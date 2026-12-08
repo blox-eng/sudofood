@@ -206,3 +206,20 @@ it("needs active time within total time", () => {
 it("says a missing status is required", () => {
   expect(errorsFor((r) => delete r.status)).toEqual(["good-1: status is required"]);
 });
+
+it("refuses markup characters in names, labels and the title", () => {
+  const recipe = fixture("good-1") as any;
+  recipe.title = "Carbonara</title><script>alert(1)</script>";
+  recipe.ingredients[0].name = '"><img src=x onerror=alert(1)>';
+  recipe.ingredients[0].part = "<main>";
+  recipe.steps[0].label = "Boil > simmer";
+  expect(parseRecipe("good-1", recipe)).toEqual({
+    ok: false,
+    errors: [
+      "good-1: title must not contain < or >",
+      "good-1: ingredients[0].name must not contain < or >",
+      "good-1: ingredients[0].part must not contain < or >",
+      "good-1: steps[0].label must not contain < or >",
+    ],
+  });
+});

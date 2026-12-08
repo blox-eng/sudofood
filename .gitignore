@@ -7,6 +7,10 @@ dist/
 venv/
 src/generated/
 
+# The site build (scripts/build-site.ts)
+site/docs/
+site/.cache/
+
 # Local Supabase
 supabase/.temp/
 supabase/.branches/

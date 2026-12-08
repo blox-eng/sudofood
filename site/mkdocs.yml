@@ -1,0 +1,32 @@
+# Built by scripts/build-site.ts, which writes docs/ from the catalog and the OpenAPI spec first.
+site_name: sudo.food
+site_description: Recipes in grams that scale, step by step, for cooks and their assistants.
+# scripts/build-site.ts sets both; tests build into temporary folders.
+docs_dir: !ENV [SITE_DOCS, docs]
+site_dir: !ENV [SITE_OUT, ../dist]
+use_directory_urls: true
+strict: true
+
+theme:
+  name: material
+  custom_dir: overrides
+  # The fonts are served from sudo.food itself (overrides/assets/fonts), never from Google.
+  font: false
+  language: en
+  features: []
+
+# No search: the worker it loads is weight for five recipes and one API page.
+plugins:
+  - neoteroi.mkdocsoad:
+      use_pymdownx: true
+
+markdown_extensions:
+  - attr_list
+  - tables
+  - pymdownx.details
+  - pymdownx.superfences
+  - pymdownx.highlight:
+      use_pygments: true
+  - pymdownx.tabbed:
+      alternate_style: true
+

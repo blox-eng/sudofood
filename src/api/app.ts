@@ -25,12 +25,15 @@ export const api = addSuggestionRoutes(addLogRoutes(addCookRoutes(addMeRoutes(ad
 
 api.onError(onError);
 
+// Shared with the site's API docs (scripts/build-site.ts).
+export const openApiInfo = {
+  title: "sudo.food",
+  version: "1",
+  description: "Recipes in grams that scale, step by step, for cooks and their assistants.",
+};
+
 api.doc31("/v1/openapi.json", (c) => ({
   openapi: "3.1.0",
-  info: {
-    title: "sudo.food",
-    version: "1",
-    description: "Recipes in grams that scale, step by step, for cooks and their assistants.",
-  },
+  info: openApiInfo,
   servers: [{ url: readConfig(c.env).publicOrigin }],
 }));

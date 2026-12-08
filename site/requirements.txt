@@ -1,0 +1,5 @@
+# Input for requirements.lock, which pins every package with hashes:
+#   pip-compile --generate-hashes --no-emit-index-url --strip-extras --output-file requirements.lock requirements.txt
+# (pip-tools 7.7.0, Python 3.12). build-site installs the lock with --require-hashes.
+mkdocs-material==9.8.2
+neoteroi-mkdocs==1.2.0

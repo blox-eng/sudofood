@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+
+{% block styles %}
+  {{ super() }}
+  <link rel="stylesheet" href="{{ 'assets/stylesheets/tui.css' | url }}">
+{% endblock %}
+
+{# Recipe titles are data: escaped here, never trusted as markup. #}
+{% block htmltitle %}
+  <title>{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}</title>
+{% endblock %}
+
+{% block header %}
+  {% set sections = [("recipes/", "[1] cookbook"), ("cooks/", "[2] latest cooks"), ("docs/", "[3] api docs")] %}
+  <header class="tui-bar" data-md-component="header">
+    <a class="tui-home" href="/"><b>sudo.food</b></a>
+    <nav aria-label="Site">
+      {% for path, label in sections %}
+        <a href="/{{ path }}"{% if page and page.url.startswith(path) %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </header>
+{% endblock %}
+
+{% block tabs %}{% endblock %}
+{% block site_nav %}{% endblock %}
+
+{% block footer %}
+  <footer class="tui-footer">
+    <span>recipes in grams that scale</span>
+    <span>code MIT · recipes CC BY-SA 4.0</span>
+  </footer>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'assets/site.js' | url }}"></script>
+{% endblock %}

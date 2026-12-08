@@ -93,8 +93,9 @@ function fenced(body: string): { before: string; json: string } {
 
 describe("a stranger's suggestion (hostile)", () => {
   it("cannot mention anyone, add markup or close the fence in the owner's issue", async () => {
-    const hostileTitle = "@owner <img src=x onerror=alert(1)>\n```\n@everyone ~~~";
-    const hostileName = "Bread\n```\n</details><script>alert(1)</script>\n@owner\n````";
+    // The schema refuses < and > in names and titles (the next test), so the markup here is Markdown.
+    const hostileTitle = "@owner ![x](javascript:alert(1))\n```\n@everyone ~~~";
+    const hostileName = "Bread\n```\n**bold** [link](javascript:alert(1))\n@owner\n````";
     const id = newId();
     const sent = recipe(id, {
       title: hostileTitle,
@@ -111,7 +112,7 @@ describe("a stranger's suggestion (hostile)", () => {
     const { title, body } = JSON.parse(issue!.body) as { title: string; body: string };
     expect(title).not.toContain("@");
     expect(title).not.toMatch(/[\n\r]/);
-    expect(title).toBe(`Recipe suggestion: owner <img src=x onerror=alert(1)> \`\`\` everyone ~~~ from ${fixture.suggestHandle}`);
+    expect(title).toBe(`Recipe suggestion: owner ![x](javascript:alert(1)) \`\`\` everyone ~~~ from ${fixture.suggestHandle}`);
 
     // Outside the fence: only sudo.food's own words. Inside: the recipe as data, with no backtick
     // that could close the fence, and the stranger's words kept exactly.
@@ -122,6 +123,23 @@ describe("a stranger's suggestion (hostile)", () => {
     expect(inIssue.title).toBe(hostileTitle);
     expect(inIssue.ingredients[0].name).toBe(hostileName);
     expect(inIssue.ingredients[1].name).toBe("Butter `x` @team");
+  });
+
+  it("refuses markup in the title and names before any issue opens", async () => {
+    const sent = recipe(newId(), {
+      title: "Toast <img src=x onerror=alert(1)>",
+      ingredients: [
+        { id: "bread", name: "</details><script>alert(1)</script>", grams: 40, part: "toast" },
+        { id: "butter", name: "Butter", grams: 10, part: "toast" },
+      ],
+    });
+    const res = await suggest(fixture.suggestCook, sent);
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toEqual({
+      code: "bad_request",
+      message: "title must not contain < or >; ingredients[0].name must not contain < or >",
+    });
+    expect(await issuesOpened()).toEqual([]);
   });
 
   it("never shows the App key or a GitHub token in an answer or a log line, nor GitHub's error words", async () => {

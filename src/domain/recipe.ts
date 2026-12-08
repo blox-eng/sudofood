@@ -2,6 +2,8 @@ import { z } from "zod";
 
 const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be lowercase words joined by '-'");
 const text = z.string().min(1);
+// Names, labels and the title land in page titles and headings; markup has no place in them.
+const plain = text.regex(/^[^<>]*$/, "must not contain < or >");
 const minutes = z.number().int().positive();
 
 function shape<Published extends boolean>(published: Published) {
@@ -12,7 +14,7 @@ function shape<Published extends boolean>(published: Published) {
 
   const swap = z.strictObject({
     id: slug,
-    name: text,
+    name: plain,
     grams,
     note: text.optional(),
     verify: z.boolean().default(true),
@@ -20,25 +22,25 @@ function shape<Published extends boolean>(published: Published) {
 
   const ingredient = z.strictObject({
     id: slug,
-    name: text,
-    tags: z.array(text).default([]),
+    name: plain,
+    tags: z.array(plain).default([]),
     grams,
-    part: text,
+    part: plain,
     swaps: z.array(swap).default([]),
     verify: z.boolean().default(true),
   });
 
   const equipment = z.strictObject({
     id: slug,
-    name: text,
-    icon: text,
+    name: plain,
+    icon: plain,
     verify: z.boolean().default(true),
   });
 
   const step = z.strictObject({
     group: z.enum(["preparation", "integration"]),
-    part: text.optional(),
-    label: text,
+    part: plain.optional(),
+    label: plain,
     text,
     uses: z.array(slug).default([]),
     heat_c: z.number().optional(),
@@ -77,7 +79,7 @@ function shape<Published extends boolean>(published: Published) {
 
   return z.strictObject({
     id: slug,
-    title: text,
+    title: plain,
     status: z.literal((published ? "published" : "draft") as Published extends true ? "published" : "draft"),
     base_servings: z.number().int().positive(),
     main: slug,

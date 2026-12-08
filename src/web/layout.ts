@@ -3,7 +3,10 @@
 import type { Context } from "hono";
 
 export class Markup {
-  constructor(readonly value: string) {}
+  readonly value: string;
+  constructor(value: string) {
+    this.value = value;
+  }
   toString(): string {
     return this.value;
   }
@@ -25,7 +28,11 @@ export function html(strings: TemplateStringsArray, ...values: Value[]): Markup 
   return new Markup(strings.reduce((out, part, i) => out + part + (i < values.length ? render(values[i]!) : ""), ""));
 }
 
+// JetBrains Mono comes from the site build (dist/assets/fonts), so pages fetch nothing from elsewhere.
+// Muted text is #959083: the board's #6f6b60 reads below 4.5:1 on the ground, so it only draws lines.
 const style = `
+@font-face{font-family:'JetBrains Mono';font-weight:400;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Regular.woff2) format('woff2')}
+@font-face{font-family:'JetBrains Mono';font-weight:700;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Bold.woff2) format('woff2')}
 body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;place-items:center}
 main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px}
 section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
@@ -33,9 +40,10 @@ section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
 h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
 p{margin:0 0 10px}
 img{display:block;max-width:100%;height:auto;margin:0 0 10px}
-label{display:block;color:#6f6b60}
+label{display:block;color:#959083}
 input{width:100%;box-sizing:border-box;margin:2px 0 12px;padding:6px 8px;background:#0f1110;color:#d9d4c7;border:1px solid #3b3b33;font:inherit}
 input:focus{outline:1px solid #9ccf6e}
+:focus-visible{outline:2px solid #e6c06a;outline-offset:2px}
 button,.button{font:inherit;cursor:pointer;border:0;padding:2px 10px;background:#9ccf6e;color:#0f1110;font-weight:700;text-decoration:none;display:inline-block}
 button.quiet{background:none;color:#e8845a;padding:0;font-weight:400}
 button[disabled]{opacity:.6;cursor:wait}
@@ -44,9 +52,9 @@ form{margin:0}
 .row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
 .actions{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
 .message{color:#e8845a;margin:0 0 12px}
-.dim{color:#6f6b60}
+.dim{color:#959083}
 .cf-turnstile{margin:0 0 12px;min-height:65px}
-footer{display:flex;gap:18px;color:#6f6b60;flex-wrap:wrap}
+footer{display:flex;gap:18px;color:#959083;flex-wrap:wrap}
 footer b{color:#0f1110;background:#9ccf6e;padding:0 4px}
 a{color:#9ccf6e}
 `;
@@ -66,6 +74,7 @@ export function renderPage(c: Context, { title, body, status = 200, scripts, tur
     `frame-src${challenges || " 'none'"}`,
     "connect-src 'self'",
     "img-src 'self'",
+    "font-src 'self'",
     `form-action 'self'${formAction ? ` ${formAction}` : ""}`,
     "base-uri 'none'",
     "frame-ancestors 'none'",

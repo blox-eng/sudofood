@@ -1,5 +1,5 @@
 // Server-rendered pages in the TUI look: one cook log, the photo upload page, the photos themselves,
-// the report and suggest forms, the owner's /admin, the 404 page (Task 17 restyles it) and the page
+// the report and suggest forms, the owner's /admin, the 404 page and the page
 // every unexpected error answers with.
 import { type Context, Hono } from "hono";
 import { ApiError, downMessage, unavailable } from "../api/errors.ts";
@@ -39,7 +39,12 @@ export function notFoundPage(c: Context) {
   return renderPage(c, {
     title: "404",
     status: 404,
-    body: panel("404", html`<h1>404: dinner not found. sudo make me dinner?</h1><p><a href="/">Back to sudo.food</a></p>`),
+    body: panel(
+      "[q] order pizza",
+      html`<h1>404: dinner not found. sudo make me dinner?</h1>
+<p>Nothing is cooking at this address.</p>
+<p class="actions"><a href="/">back home</a><a href="/recipes/">open the cookbook</a></p>`,
+    ),
   });
 }
 
