@@ -133,6 +133,7 @@ export const findRecipes = createRoute({
     "When no recipe uses them all, it lists the recipes that use some, most first, with match: partial and the " +
     "ingredients no recipe uses in unmatched_terms. Leave both out to list every recipe.",
   "x-access": "public",
+  "x-effect": "read",
   request: {
     query: strictQuery({
       max_total: z.coerce
@@ -173,6 +174,7 @@ export const getRecipe = createRoute({
     "ingredient, swaps, equipment, preparation and integration steps with the weights each step uses, and the " +
     "failure modes. A figure with verify: true is not yet verified; say so to the cook.",
   "x-access": "public",
+  "x-effect": "read",
   request: {
     params: z.object({
       id: z.string().openapi({ param: { name: "id", in: "path" }, description: "The recipe id.", example: "carbonara" }),

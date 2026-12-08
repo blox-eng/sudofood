@@ -74,6 +74,7 @@ export const getStandards = createRoute({
     "public source it comes from. Name a food (\"chicken\", \"ground beef\", \"pork\") or leave it out to list them all. " +
     "A food that matches several standards lists the hottest first.",
   "x-access": "public",
+  "x-effect": "read",
   request: {
     query: strictQuery({
       food: z
@@ -107,6 +108,7 @@ export const convertRoute = createRoute({
     "and an ingredient. Cups, tablespoons, teaspoons, ml and l need an ingredient whose density is known; " +
     "ounces and pounds don't.",
   "x-access": "public",
+  "x-effect": "read",
   request: {
     body: {
       content: {
@@ -153,6 +155,7 @@ export const debugRoute = createRoute({
     "Says what went wrong with a recipe from what the cook saw (\"skin went chewy\"): the likely causes, their fixes " +
     "and the step where it happens, from the recipe's own failure modes. When none is known, message says what to tell the cook.",
   "x-access": "public",
+  "x-effect": "read",
   request: {
     params: recipeId,
     body: {

@@ -4,5 +4,8 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-12-03",
   "assets": { "directory": "./dist" },
-  "vars": { "PUBLIC_ORIGIN": "http://localhost:8787" }
+  "vars": { "PUBLIC_ORIGIN": "http://localhost:8787" },
+  // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
+  "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }]
 }
