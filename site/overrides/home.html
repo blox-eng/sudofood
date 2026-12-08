@@ -1,0 +1,93 @@
+{% extends "main.html" %}
+
+{#- The landing page. scripts/build-site.ts puts the MCP address into the page's meta from the
+    Worker's own config, so the page and the token audience name the same address. -#}
+{% block content %}
+{% set mcp = page.meta.mcp_url | e %}
+{% set dishes = ["burger", "steak", "pizza", "spaghetti"] %}
+{% set assistants = ["Claude", "ChatGPT", "Claude Code", "Cursor", "VS Code", "Windsurf", "Zed", "Goose", "Cline", "Continue", "LibreChat", "Raycast"] %}
+<div class="landing">
+  <section class="hero" aria-labelledby="hero-title">
+    <div class="hero-text">
+      <h1 id="hero-title">sudo <b>cook</b> dinner</h1>
+      <p class="lede">An open cookbook your assistant can run. Every ingredient is weighed in grams, every step can be checked, and every dish builds the same way twice.</p>
+      <div class="panel build-log">
+        <p class="panel-title build-log-title">build {{ dishes[0] }}</p>
+        <div class="lines"><div class="ln cmd on">$ <b>sudo cook {{ dishes[0] }}</b></div></div>
+      </div>
+      <div class="dish-tabs" role="group" aria-label="Dish to build">
+        {% for dish in dishes %}<button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ dish }}</button>{% endfor %}
+      </div>
+      <div class="mcp">
+        <code>{{ mcp }}</code>
+        <button type="button" class="copy">Copy</button>
+        <span class="copy-status" role="status"></span>
+      </div>
+    </div>
+    <figure class="hero-figure">
+      <canvas id="hero-canvas" role="img" aria-label="A plate falls, then ingredient bricks drop onto it layer by layer and build a dish: a burger, a steak plate, a pizza or spaghetti."></canvas>
+      <figcaption><button type="button" class="rebuild">rebuild</button><button type="button" class="hero-pause" aria-pressed="false">pause build</button> drawings in bricks, not recipes from the cookbook</figcaption>
+    </figure>
+  </section>
+
+  <p class="connect-intro"><span class="prompt">$</span> sudo add sudo.food <span class="comment"># no curl | sh. Paste one address, click a few times.</span></p>
+
+  <div class="connect">
+    <section class="panel vendor" aria-label="Add to Claude">
+      <h2 class="panel-title">[1] claude</h2>
+      <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
+      <p class="address">address: <code>{{ mcp }}</code></p>
+      <ol>
+        <li>On claude.ai, open Customize, then Connectors. The button above goes there.</li>
+        <li>Click "+ Add", then "Add custom connector".</li>
+        <li>Paste <code>{{ mcp }}</code> and click "Continue".</li>
+        <li>For the sign-in method, keep "OAuth" with "Automatic registration (DCR)".</li>
+        <li>Open the three-dot menu under Other options and turn on "Sign in when needed", so recipes work before you sign in. Click "Add".</li>
+        <li>In a chat, click "+", then "Connectors", and switch sudo.food on.</li>
+      </ol>
+      <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first in Organization settings, then Connectors.</p>
+      <p class="source">Steps from the <a href="https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp">Claude Help Center: custom connectors using remote MCP</a>, read on 2026-12-08.</p>
+    </section>
+
+    <section class="panel vendor" aria-label="Add to ChatGPT">
+      <h2 class="panel-title">[2] chatgpt</h2>
+      <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
+      <p class="address">address: <code>{{ mcp }}</code></p>
+      <ol>
+        <li>On chatgpt.com, open Plugins. The button above goes there.</li>
+        <li>Select "+", then "Add custom MCP server".</li>
+        <li>Name it sudo.food.</li>
+        <li>Under "Connection", paste <code>{{ mcp }}</code>.</li>
+        <li>Choose OAuth for authentication.</li>
+        <li>Tick "I understand and want to continue", then select "Create as a plugin".</li>
+        <li>In a chat, type @ and pick sudo.food.</li>
+      </ol>
+      <p class="fine">Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web. On Business, admins and owners create the plugin.</p>
+      <p class="source">Steps from the <a href="https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta">OpenAI Help Center: connecting custom MCP servers in ChatGPT</a>, read on 2026-12-08.</p>
+    </section>
+
+    <section class="panel generic" aria-labelledby="generic-title">
+      <h2 class="panel-title" id="generic-title">[3] any other assistant</h2>
+      <p>Add <code>{{ mcp }}</code> as a remote MCP server, then sign in when your assistant asks.</p>
+      <p class="fine">Finding and reading recipes needs no sign-in. Cursor reads today; its sign-in waits on a fix upstream.</p>
+    </section>
+  </div>
+
+  <div class="assistants" role="region" aria-label="Assistants that speak MCP">
+    <button type="button" class="assistants-pause" aria-pressed="false">pause</button>
+    <div class="assistants-window">
+      <ul class="assistants-track">
+        {% for name in assistants %}<li>{{ name }}</li>{% endfor %}
+        {% for name in assistants %}<li aria-hidden="true">{{ name }}</li>{% endfor %}
+      </ul>
+    </div>
+  </div>
+
+  <p class="more"><a href="/recipes/">Or just read the cookbook</a>. No assistant required; wet hands tolerated.</p>
+</div>
+{% endblock %}
+
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'assets/hero.js' | url }}"></script>
+{% endblock %}

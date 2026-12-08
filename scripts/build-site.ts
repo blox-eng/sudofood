@@ -9,6 +9,8 @@ import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
+import { unstable_readConfig } from "wrangler";
+import { readAuthConfig } from "../src/config.ts";
 import type { Recipe } from "../src/domain/recipe.ts";
 import { scale } from "../src/domain/scale.ts";
 import { html, Markup } from "../src/web/layout.ts";
@@ -185,11 +187,13 @@ const latestCooks = page(
   html`<section class="panel" aria-labelledby="latest-title"><h1 class="panel-title" id="latest-title">[2] latest cooks</h1><div class="logs feed" data-logs="/v1/logs?limit=20" data-empty="No cooks yet. Be the first: cook('carbonara')." aria-live="polite">loading cook logs…</div></section>`,
 );
 
-// Task 18 replaces this with the landing page.
-const home = page(
-  "sudo.food",
-  html`<section class="panel" aria-labelledby="home-title"><h1 class="panel-title" id="home-title">[0] sudo.food</h1><p>Recipes in grams that scale, step by step, for cooks and their assistants.</p><ul class="links"><li><a href="/recipes/">open the cookbook</a></li><li><a href="/cooks/">see the latest cooks</a></li><li><a href="/docs/">read the API docs</a></li></ul></section>`,
-);
+// The landing page is site/overrides/home.html. Its MCP address comes from the Worker's own config,
+// the same value that sets the token audience.
+function home(): string {
+  const { vars } = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+  const mcpUrl = readAuthConfig(vars as Record<string, string>).resource;
+  return `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(mcpUrl)}\n---\n`;
+}
 
 function apiDocs(instructions: string, specPath: string): string {
   return page(
@@ -322,7 +326,7 @@ export async function buildSite({ recipes, docs, out, cache }: SiteBuild): Promi
   mkdirSync(join(docs, "recipes"), { recursive: true });
   mkdirSync(join(docs, "cooks"));
   mkdirSync(join(docs, "docs"));
-  writeFileSync(join(docs, "index.md"), home);
+  writeFileSync(join(docs, "index.md"), home());
   writeFileSync(join(docs, "recipes", "index.md"), cookbook(published));
   for (const recipe of published) writeFileSync(join(docs, "recipes", `${recipe.id}.md`), recipePage(recipe, icon));
   writeFileSync(join(docs, "cooks", "index.md"), latestCooks);
@@ -333,12 +337,12 @@ export async function buildSite({ recipes, docs, out, cache }: SiteBuild): Promi
   writeFileSync(join(docs, "docs", "index.md"), apiDocs(instructions, join(cache, "openapi.json")));
 
   await build({
-    entryPoints: [join(site, "script.ts")],
+    entryPoints: { site: join(site, "script.ts"), hero: join(site, "hero.ts") },
     bundle: true,
     format: "iife",
     target: "es2022",
     minify: true,
-    outfile: join(docs, "assets", "site.js"),
+    outdir: join(docs, "assets"),
     logLevel: "warning",
   });
 
