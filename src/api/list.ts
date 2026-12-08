@@ -29,15 +29,41 @@ export function page<T>(all: T[], limit: number, cursor?: string): Page<T> {
   return { items: all.slice(start, end), next_cursor: end < all.length ? encode(end) : null };
 }
 
+// A database list pages by its sort key, newest first, so a new or hidden row between two requests
+// neither repeats nor skips an item. The cursor names the last item sent; anything else is refused.
+export type Key = { created_at: string; id: string };
+
+const keyPattern =
+  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:00)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+
+export function keyOf(cursor?: string): Key | undefined {
+  if (cursor === undefined) return undefined;
+  const match = keyPattern.exec(safeAtob(cursor));
+  if (!match || Number.isNaN(Date.parse(match[1]!))) throw invalidCursor();
+  return { created_at: match[1]!, id: match[2]! };
+}
+
+// rows: up to limit + 1, the extra one meaning there is a next page.
+export function keyPage<T extends Key>(rows: T[], limit: number): Page<T> {
+  const last = rows.length > limit ? rows[limit - 1] : undefined;
+  return { items: rows.slice(0, limit), next_cursor: last ? toCursor(`${last.created_at}|${last.id}`) : null };
+}
+
 function encode(offset: number): string {
-  return btoa(`offset:${offset}`).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  return toCursor(`offset:${offset}`);
+}
+
+function toCursor(text: string): string {
+  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
 function decode(cursor: string): number {
   const match = /^offset:(\d+)$/.exec(safeAtob(cursor));
-  if (!match) throw new ApiError(400, "bad_request", "That cursor is not valid. Leave it out to start from the first page.");
+  if (!match) throw invalidCursor();
   return Number(match[1]);
 }
+
+const invalidCursor = () => new ApiError(400, "bad_request", "That cursor is not valid. Leave it out to start from the first page.");
 
 function safeAtob(text: string): string {
   try {

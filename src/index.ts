@@ -5,6 +5,7 @@ import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { gate } from "./mcp/access.ts";
 import { rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
+import { notFoundPage, webPages } from "./web/pages.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
 
@@ -14,6 +15,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);
 app.route("/", api);
+app.route("/", webPages);
 app.all("/mcp", async (c) => {
   const sessions = c.env.MCP_SESSION;
   const sessionId = c.req.header("mcp-session-id");
@@ -40,6 +42,6 @@ app.all("/mcp", async (c) => {
   }
   return sessions.get(id).fetch(forward);
 });
-app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : c.text("404 Not Found", 404)));
+app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
 export default app;

@@ -287,7 +287,7 @@ async function rows(res: Response): Promise<Session[]> {
 
 // Reads go with the cook's own token: row-level security shows them only their own sessions, so
 // another cook's code finds nothing. A stored session the Worker cannot follow ends in plain words.
-async function load(db: CookDb, input: string, now: Date): Promise<{ session: Session; recipe: Recipe }> {
+export async function load(db: CookDb, input: string, now: Date): Promise<{ session: Session; recipe: Recipe }> {
   const wanted = codeSuffix(input);
   if (!wanted) throw noCook(input);
   const session = (await rows(await db(`/cook_sessions?select=${columns}&code=like.*-${wanted.suffix}`))).find(

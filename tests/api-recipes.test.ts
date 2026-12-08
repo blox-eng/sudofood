@@ -273,6 +273,7 @@ describe("/v1/openapi.json", () => {
       "session_expired",
       "sign_in_required",
       "sign_in_unavailable",
+      "unavailable",
       "internal",
     ]);
     for (const path of Object.values(body.paths) as any[]) {
@@ -293,12 +294,16 @@ describe("/v1/openapi.json", () => {
       "cook_status",
       "debug_dinner",
       "find_recipes",
+      "finish_cook",
       "get_recipe",
       "get_standards",
+      "latest_cooks",
+      "list_cook_logs",
+      "log_cook",
       "me",
       "my_cooks",
     ]);
-    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks"];
+    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks", "finish_cook", "log_cook"];
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
       expect(op["x-access"], op.operationId).toBe(cookOperations.includes(op.operationId) ? "cook" : "public");

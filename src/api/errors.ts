@@ -18,6 +18,7 @@ const errorCodes = [
   "session_expired",
   "sign_in_required",
   "sign_in_unavailable",
+  "unavailable",
   "internal",
 ] as const;
 
@@ -33,6 +34,12 @@ export class ApiError extends Error {
     super(message);
   }
 }
+
+export const downMessage =
+  "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com";
+
+// The database did not answer, or answered with an error the request cannot fix.
+export const unavailable = () => new ApiError(503, "unavailable", downMessage);
 
 export const errorSchema = z
   .object({ error: z.object({ code: z.enum(errorCodes), message: z.string() }) })

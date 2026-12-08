@@ -119,8 +119,13 @@ function fromBase64Url(value: string): Uint8Array<ArrayBuffer> | null {
 }
 
 // A form token tied to the cook and to what the form acts on (an authorization request, the account).
-export async function formToken(env: Env, purpose: string, session: Session, subject = ""): Promise<string> {
-  return toBase64Url(await crypto.subtle.sign("HMAC", await hmacKey(env), message([purpose, session.userId, subject])));
+export function formToken(env: Env, purpose: string, session: Session, subject = ""): Promise<string> {
+  return sign(env, [purpose, session.userId, subject]);
+}
+
+// An HMAC of the parts with the Worker's secret; the first part names what it is for.
+export async function sign(env: Env, parts: string[]): Promise<string> {
+  return toBase64Url(await crypto.subtle.sign("HMAC", await hmacKey(env), message(parts)));
 }
 
 // crypto.subtle.verify compares in constant time.

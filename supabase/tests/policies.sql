@@ -22,7 +22,7 @@ insert into public.profiles (user_id, handle) values
   ('b0000000-0000-4000-8000-00000000000b', 'pgtap_b');
 
 insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values
-  ('porchetta-aaaaaa', 'a0000000-0000-4000-8000-00000000000a', 'porchetta', 4, 'cooking', 1),
+  ('porchetta-aaaaaa', 'a0000000-0000-4000-8000-00000000000a', 'porchetta', 4, 'finished', 1),
   ('carbonara-bbbbbb', 'b0000000-0000-4000-8000-00000000000b', 'carbonara', 2, 'cooking', 1);
 
 insert into public.cook_logs (id, user_id, recipe_id, rating, notes, hidden) values
