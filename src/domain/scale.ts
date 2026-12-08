@@ -34,7 +34,7 @@ export function scale(recipe: Recipe, serves: number): Scaled {
   };
 }
 
-function forDisplay(grams: number): number {
+export function forDisplay(grams: number): number {
   if (grams < 0.1) return trace(grams);
   return roundTo(grams, grams < 10 ? 1 : 0);
 }

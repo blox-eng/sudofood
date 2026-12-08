@@ -1,0 +1,178 @@
+{
+  "standards": [
+    {
+      "id": "poultry",
+      "food": "Poultry: all, including ground poultry",
+      "names": [
+        "poultry",
+        "chicken",
+        "turkey",
+        "duck",
+        "goose",
+        "ground chicken",
+        "ground turkey"
+      ],
+      "core_f": 165,
+      "rest_minutes": 0,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": false
+    },
+    {
+      "id": "ground-meat",
+      "food": "Ground meat: beef, pork, veal and lamb",
+      "names": [
+        "ground meat",
+        "ground beef",
+        "ground pork",
+        "ground veal",
+        "ground lamb",
+        "minced meat",
+        "mince",
+        "burger",
+        "meatball"
+      ],
+      "core_f": 160,
+      "rest_minutes": 0,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": false
+    },
+    {
+      "id": "whole-cuts",
+      "food": "Beef, pork, veal and lamb: steaks, chops and roasts",
+      "names": [
+        "beef",
+        "pork",
+        "veal",
+        "lamb",
+        "steak",
+        "chop",
+        "roast",
+        "pork loin",
+        "pork belly"
+      ],
+      "core_f": 145,
+      "rest_minutes": 3,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": false
+    },
+    {
+      "id": "fish",
+      "food": "Fish & Shellfish",
+      "names": [
+        "fish",
+        "shellfish",
+        "salmon",
+        "tuna",
+        "cod",
+        "trout",
+        "sea bass"
+      ],
+      "core_f": 145,
+      "rest_minutes": 0,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": false
+    },
+    {
+      "id": "eggs",
+      "food": "Egg dishes",
+      "names": [
+        "egg",
+        "egg dish",
+        "frittata",
+        "quiche"
+      ],
+      "core_f": 160,
+      "rest_minutes": 0,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": true
+    },
+    {
+      "id": "ham-fresh",
+      "food": "Ham, fresh or smoked (uncooked)",
+      "names": [
+        "ham",
+        "fresh ham",
+        "raw ham",
+        "uncooked ham"
+      ],
+      "core_f": 145,
+      "rest_minutes": 3,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": true
+    },
+    {
+      "id": "ham-precooked",
+      "food": "Ham, fully cooked (to reheat)",
+      "names": [
+        "ham",
+        "cooked ham",
+        "precooked ham",
+        "fully cooked ham"
+      ],
+      "core_f": 140,
+      "rest_minutes": 0,
+      "note": "140 °F for hams packaged in USDA-inspected plants; 165 °F for all others.",
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": true
+    },
+    {
+      "id": "leftovers",
+      "food": "Leftovers and casseroles",
+      "names": [
+        "leftover",
+        "casserole"
+      ],
+      "core_f": 165,
+      "rest_minutes": 0,
+      "note": null,
+      "source": {
+        "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
+        "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
+        "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
+      },
+      "verify": true
+    }
+  ]
+}

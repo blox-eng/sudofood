@@ -1,0 +1,149 @@
+{
+  "units_source": {
+    "name": "NIST Special Publication 811 (2008), Appendix B: US customary cup, tablespoon, teaspoon, fluid ounce; avoirdupois ounce and pound",
+    "url": "https://www.nist.gov/pml/special-publication-811",
+    "licence": "Public domain; U.S. Government work (17 U.S.C. 105)",
+    "verify": false
+  },
+  "volume_ml": {
+    "cup": 236.5882365,
+    "tbsp": 14.78676478125,
+    "tsp": 4.92892159375,
+    "ml": 1,
+    "l": 1000
+  },
+  "weight_g": {
+    "g": 1,
+    "kg": 1000,
+    "oz": 28.349523125,
+    "lb": 453.59237
+  },
+  "densities": [
+    {
+      "id": "flour",
+      "names": [
+        "flour",
+        "all-purpose flour",
+        "plain flour",
+        "wheat flour"
+      ],
+      "g_per_cup": 125,
+      "food": "Wheat flour, white, all-purpose, enriched, bleached",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 168894, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/168894",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "sugar",
+      "names": [
+        "sugar",
+        "white sugar",
+        "granulated sugar",
+        "caster sugar"
+      ],
+      "g_per_cup": 200,
+      "food": "Sugars, granulated",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 169655, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/169655",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "butter",
+      "names": [
+        "butter"
+      ],
+      "g_per_cup": 227,
+      "food": "Butter, salted",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 173410, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/173410",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "rice",
+      "names": [
+        "rice",
+        "white rice",
+        "long-grain rice",
+        "uncooked rice"
+      ],
+      "g_per_cup": 185,
+      "food": "Rice, white, long-grain, regular, raw, enriched",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 168877, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/168877",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "water",
+      "names": [
+        "water"
+      ],
+      "g_per_ml": 1,
+      "food": "Beverages, water, tap, drinking",
+      "source": {
+        "name": "1 g per ml, the kitchen convention; USDA FoodData Central, SR Legacy, FDC 173647, '8 fl oz serving' = 237 g agrees (236.6 ml)",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/173647",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "milk",
+      "names": [
+        "milk",
+        "whole milk"
+      ],
+      "g_per_cup": 244,
+      "food": "Milk, whole, 3.25% milkfat, with added vitamin D",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 171265, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/171265",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "oil",
+      "names": [
+        "oil",
+        "vegetable oil",
+        "canola oil",
+        "rapeseed oil",
+        "sunflower oil"
+      ],
+      "g_per_cup": 218,
+      "food": "Oil, canola",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 172336, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/172336",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    },
+    {
+      "id": "olive-oil",
+      "names": [
+        "olive oil"
+      ],
+      "g_per_cup": 216,
+      "food": "Oil, olive, salad or cooking",
+      "source": {
+        "name": "USDA FoodData Central, SR Legacy, FDC 171413, household measure '1 cup'",
+        "url": "https://fdc.nal.usda.gov/portal-data/external/171413",
+        "licence": "Public domain (CC0 1.0); U.S. Government work"
+      },
+      "verify": false
+    }
+  ]
+}

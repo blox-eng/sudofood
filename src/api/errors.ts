@@ -1,10 +1,15 @@
 import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
+import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { readConfig } from "../config.ts";
+import { ConvertError } from "../domain/convert.ts";
 import { ServingsError } from "../domain/scale.ts";
+import { clip } from "../domain/text.ts";
 
-const errorCodes = ["bad_request", "not_found", "internal"] as const;
+export { clip };
+
+const errorCodes = ["bad_request", "not_found", "cannot_convert", "internal"] as const;
 
 export type ErrorCode = (typeof errorCodes)[number];
 
@@ -31,11 +36,6 @@ export const errorResponse = (description: string) => ({
 
 export const serverErrorResponse = errorResponse("sudo.food failed to answer. Try again in a few minutes.");
 
-// Text a caller sent, echoed in a message, is cut to 60 characters.
-export function clip(text: string): string {
-  return text.length > 60 ? `${text.slice(0, 60)}…` : text;
-}
-
 function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, message: string) {
   return c.json({ error: { code, message } }, status);
 }
@@ -43,6 +43,10 @@ function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, me
 export function onError(err: Error, c: Context) {
   if (err instanceof ApiError) return errorJson(c, err.status, err.code, err.message);
   if (err instanceof ServingsError) return errorJson(c, 400, "bad_request", err.message);
+  if (err instanceof ConvertError) return errorJson(c, 422, "cannot_convert", err.message);
+  if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
+    return errorJson(c, 400, "bad_request", "The request body is not valid JSON.");
+  }
   console.error(err);
   return errorJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
 }

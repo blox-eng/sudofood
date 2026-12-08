@@ -267,6 +267,7 @@ describe("/v1/openapi.json", () => {
     expect(body.components.schemas.Error.properties.error.properties.code.enum).toEqual([
       "bad_request",
       "not_found",
+      "cannot_convert",
       "internal",
     ]);
     for (const path of Object.values(body.paths) as any[]) {
@@ -279,12 +280,20 @@ describe("/v1/openapi.json", () => {
     expect(status).toBe(200);
 
     const operations = Object.values(body.paths).flatMap((path: any) => Object.values(path)) as any[];
-    expect(operations.map((op) => op.operationId).sort()).toEqual(["find_recipes", "get_recipe"]);
+    expect(operations.map((op) => op.operationId).sort()).toEqual([
+      "convert",
+      "debug_dinner",
+      "find_recipes",
+      "get_recipe",
+      "get_standards",
+    ]);
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
       expect(op["x-access"], op.operationId).toBe("public");
       expect(op.responses["200"].content["application/json"].example, op.operationId).toBeDefined();
-      for (const param of op.parameters) expect(param.example ?? param.schema.example, param.name).toBeDefined();
+      for (const param of op.parameters ?? []) expect(param.example ?? param.schema.example, param.name).toBeDefined();
+      const body = op.requestBody?.content["application/json"];
+      if (body) expect(body.example ?? body.schema.example, op.operationId).toBeDefined();
     }
   });
 });

@@ -1,5 +1,6 @@
 import { recipes } from "../generated/recipes.ts";
 import type { Recipe } from "./recipe.ts";
+import { normalize } from "./text.ts";
 
 export type Search = { maxTotal?: number; terms?: string[] };
 
@@ -46,22 +47,6 @@ export const catalog = createCatalog(recipes);
 function searchWords(ingredient: Recipe["ingredients"][number]): Set<string> {
   const phrases = [ingredient.id, ingredient.name, ...ingredient.tags].map(normalize);
   return new Set([...phrases, ...phrases.flatMap((phrase) => phrase.split(" "))]);
-}
-
-function normalize(text: string): string {
-  return text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word !== "")
-    .map(singular)
-    .join(" ");
-}
-
-function singular(word: string): string {
-  if (word.length > 4 && word.endsWith("ies")) return `${word.slice(0, -3)}y`;
-  if (/(o|ch|sh|x|ss)es$/.test(word)) return word.slice(0, -2);
-  if (/[^s]s$/.test(word)) return word.slice(0, -1);
-  return word;
 }
 
 function editDistance(a: string, b: string): number {
