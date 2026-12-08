@@ -304,8 +304,9 @@ describe("/v1/openapi.json", () => {
       "log_cook",
       "me",
       "my_cooks",
+      "suggest_recipe",
     ]);
-    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks", "finish_cook", "log_cook"];
+    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks", "finish_cook", "log_cook", "suggest_recipe"];
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
       expect(op["x-access"], op.operationId).toBe(cookOperations.includes(op.operationId) ? "cook" : "public");

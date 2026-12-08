@@ -313,15 +313,24 @@ set local role service_role;
 select throws_ok($$ delete from public.cook_logs where id = '10000000-0000-4000-8000-00000000000a' $$, '23503', null, 'a reported log cannot be deleted while its reports exist');
 reset role;
 
--- Suggestions are keyed per cook, so one cook cannot block another's issue number
+-- Suggestions are keyed per cook, so one cook cannot block another's issue number. The Worker
+-- records them (supabase/tests/suggestions.sql); a cook records none, as themselves or as another.
 insert into public.suggestions (user_id, issue_number) values ('a0000000-0000-4000-8000-00000000000a', 101);
+set local role service_role;
+select lives_ok(
+  $$ insert into public.suggestions (user_id, issue_number) values ('b0000000-0000-4000-8000-00000000000b', 101) $$,
+  'B''s issue 101 is recorded although A has a row for it'
+);
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
-select lives_ok($$ insert into public.suggestions (issue_number) values (101) $$, 'B records issue 101 although A has a row for it');
 select throws_ok(
   $$ insert into public.suggestions (user_id, issue_number) values ('a0000000-0000-4000-8000-00000000000a', 103) $$,
   '42501', null, 'B cannot record a suggestion as A'
 );
+-- A's claim, which the count below sees (probe.leaks above, calling every function A may, claimed one too).
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select public.count_my_writes('suggestion', now() - interval '1 hour') as suggestions_before \gset
+select public.claim_suggestion() as claimed \gset
 reset role;
 select col_is_pk('public', 'suggestions', array['user_id', 'issue_number'], 'suggestions are keyed by cook and issue');
 
@@ -361,7 +370,7 @@ set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","
 -- A: fixture, 'again', 'too salty' and three bulk logs in the last hour; the 2-hour-old one is outside.
 select is(public.count_my_writes('cook_log', now() - interval '1 hour'), 6, 'count_my_writes counts A''s logs in the window');
 select is(public.count_my_writes('cook_log', now() - interval '3 hours'), 7, 'count_my_writes widens with the window');
-select is(public.count_my_writes('suggestion', now() - interval '1 hour'), 1, 'count_my_writes counts suggestions');
+select is(public.count_my_writes('suggestion', now() - interval '1 hour'), :suggestions_before + 1, 'count_my_writes counts suggestions');
 select is(public.count_my_writes('cook_session', now() - interval '1 hour'), 2, 'count_my_writes counts sessions');
 select throws_ok($$ select public.count_my_writes('photo', now()) $$, '22023', null, 'an unknown kind is refused');
 select is_empty($$ select 1 from public.suggestions where user_id <> 'a0000000-0000-4000-8000-00000000000a' $$, 'A reads only A''s suggestions');
@@ -380,8 +389,11 @@ create temp table before_count as select public.count_public_writes_today() as n
 insert into public.cook_logs (user_id, recipe_id, rating) values ('a0000000-0000-4000-8000-00000000000a', 'salmon', 4);
 insert into public.cook_logs (user_id, recipe_id, rating, created_at) values ('a0000000-0000-4000-8000-00000000000a', 'salmon', 4, now() - interval '1 day');
 insert into public.reports (log_id, reason) values ('10000000-0000-4000-8000-00000000000a', 'spam');
-insert into public.suggestions (user_id, issue_number) values ('b0000000-0000-4000-8000-00000000000b', 102);
 insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values ('doner-ffffff', 'b0000000-0000-4000-8000-00000000000b', 'doner', 2, 'cooking', 1);
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select public.claim_suggestion() as claimed \gset
+set local role service_role;
 select is(public.count_public_writes_today() - (select n from before_count), 2, 'count_public_writes_today counts today''s logs and suggestions; reports and started cooks have pools of their own');
 select is((select count(*)::int from public.cook_logs where id = '10000000-0000-4000-8000-0000000000bb' and hidden), 1, 'the service role reads hidden logs');
 reset role;

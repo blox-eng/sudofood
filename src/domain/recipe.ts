@@ -133,15 +133,61 @@ export type Recipe = z.output<typeof recipeSchema>;
 
 export type ParseResult = { ok: true; recipe: Recipe } | { ok: false; errors: string[] };
 
-export function parseRecipe(name: string, input: unknown): ParseResult {
+function validate(input: unknown): ParseResult {
   const result = recipeSchema.safeParse(input);
-  if (!result.success) {
-    return { ok: false, errors: result.error.issues.map((issue) => `${name}: ${describe(issue, input)}`) };
-  }
-  if (result.data.id !== name) {
-    return { ok: false, errors: [`${name}: id '${result.data.id}' does not match the file name`] };
-  }
+  if (!result.success) return { ok: false, errors: result.error.issues.map((issue) => describe(issue, input)) };
   return { ok: true, recipe: result.data };
+}
+
+export function parseRecipe(name: string, input: unknown): ParseResult {
+  const result = validate(input);
+  if (!result.ok) return { ok: false, errors: result.errors.map((error) => `${name}: ${error}`) };
+  if (result.recipe.id !== name) {
+    return { ok: false, errors: [`${name}: id '${result.recipe.id}' does not match the file name`] };
+  }
+  return result;
+}
+
+const allFields: Recipe["verify_fields"] = ["base_servings", "main", "level", "times"];
+
+// A stranger's recipe, as the owner would publish it: status published, and every figure and field
+// marked to verify, whatever the stranger said, because nobody has checked them yet.
+export function parseSuggestion(input: unknown): ParseResult {
+  if (input === null || typeof input !== "object" || Array.isArray(input)) return { ok: false, errors: ["recipe must be an object"] };
+  const result = validate({ ...input, status: "published" });
+  if (!result.ok) return result;
+  const toVerify = <Item extends { verify: boolean }>(items: Item[]) => items.map((item) => ({ ...item, verify: true }));
+  // Parsed with status "published", so it has the published shape.
+  const recipe = result.recipe as Extract<Recipe, { status: "published" }>;
+  return {
+    ok: true,
+    recipe: {
+      ...recipe,
+      verify_fields: allFields,
+      ingredients: recipe.ingredients.map((ingredient) => ({ ...ingredient, verify: true, swaps: toVerify(ingredient.swaps) })),
+      equipment: toVerify(recipe.equipment),
+      steps: toVerify(recipe.steps),
+      failure_modes: toVerify(recipe.failure_modes),
+    },
+  };
+}
+
+// The GitHub issue for a suggestion. The stranger's words stay inside the fenced JSON, where GitHub
+// renders no markup and notifies no one; with every backtick escaped (\u0060, the same JSON), no
+// text can close the fence. The title loses its @ and line breaks, so it mentions no one.
+export function suggestionIssue(recipe: Recipe, handle: string): { title: string; body: string; labels: string[] } {
+  const name = recipe.title.replace(/@/g, "").replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ").replace(/\s+/g, " ").trim().slice(0, 120) || recipe.id;
+  const json = JSON.stringify(recipe, null, 2).replace(/`/g, "\\u0060");
+  return {
+    title: `Recipe suggestion: ${name} from ${handle}`,
+    body:
+      "A cook suggested this recipe on sudo.food. Every figure is marked to verify.\n\n" +
+      `To approve it, add it to main as recipes/${recipe.id}.json; to decline it, close this issue.\n\n` +
+      "```json\n" +
+      json +
+      "\n```\n",
+    labels: ["recipe-suggestion"],
+  };
 }
 
 function describe(issue: z.core.$ZodIssue, input: unknown): string {

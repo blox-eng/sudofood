@@ -141,16 +141,11 @@ describe("hourly limits per cook", () => {
     });
   });
 
-  it("hold suggestions written straight at the database to theirs", async () => {
+  it("hold suggestions claimed straight at the database to theirs", async () => {
     const limit = perHour("suggestion");
-    const suggest = (issue: number) =>
-      fetch(`${env.SUPABASE_URL}/rest/v1/suggestions`, {
-        method: "POST",
-        headers: { apikey: fixture.publishableKey, ...asCook(cookF) },
-        body: JSON.stringify({ issue_number: issue }),
-      });
-    for (let issue = 1; issue <= limit; issue++) expect((await suggest(issue)).status).toBe(201);
-    const res = await suggest(limit + 1);
+    const claim = () => rest("/rpc/claim_suggestion", { method: "POST", body: "{}" }, cookF);
+    for (let i = 0; i < limit; i++) expect((await claim()).ok).toBe(true);
+    const res = await claim();
     expect(res.status).toBe(429);
     expect(((await res.json()) as { message: string }).message).toBe(
       `You've sent ${limit} suggestions in the last hour. Try again in 60 minutes.`,
@@ -186,16 +181,14 @@ describe("each cook's share of the day", () => {
     const missing = perDay("account_writes") - perHour("cook_log");
     expect(missing).toBeGreaterThan(0);
     expect(missing).toBeLessThanOrEqual(perHour("suggestion"));
-    const filled = await rest("/suggestions", {
-      method: "POST",
-      body: JSON.stringify(Array.from({ length: missing }, (_, i) => ({ issue_number: i + 1 }))),
-    }, cookD);
-    expect(filled.status).toBe(201);
+    for (let i = 0; i < missing; i++) {
+      expect((await rest("/rpc/claim_suggestion", { method: "POST", body: "{}" }, cookD)).ok).toBe(true);
+    }
 
     const res = await logCook(cookD);
     expect(res.status).toBe(429);
     expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.account });
-    const suggestion = await rest("/suggestions", { method: "POST", body: JSON.stringify({ issue_number: 999 }) }, cookD);
+    const suggestion = await rest("/rpc/claim_suggestion", { method: "POST", body: "{}" }, cookD);
     expect(suggestion.status).toBe(429);
     expect(((await suggestion.json()) as { message: string }).message).toBe(words.account);
 

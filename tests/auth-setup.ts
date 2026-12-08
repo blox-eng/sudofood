@@ -8,6 +8,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { AddressInfo } from "node:net";
 import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import type { TestProject } from "vitest/node";
+import { fakeGitHub } from "./fake-github.ts";
 
 const resource = "http://localhost:8787/mcp";
 
@@ -43,6 +44,16 @@ export type AuthFixture = {
   secretKey: string;
   publishableKey: string;
   mailUrl: string;
+  // The fake GitHub API (tests/fake-github.ts) and the App settings the Worker gets for it.
+  github: { apiUrl: string; controlUrl: string; appId: string; installationId: string; privateKey: string; repository: string };
+  // Cooks with handles that only tests/suggestions.test.ts writes as: one to suggest as (an MCP
+  // token and its first-party token, for the web form), one to fill to the daily share.
+  suggestCook: string;
+  suggestCookFirstParty: string;
+  suggestHandle: string;
+  fullCook: string;
+  // Cooks that only tests/suggestions.test.ts brings to one below the hour's suggestions.
+  spareCooks: string[];
 };
 
 declare module "vitest" {
@@ -115,7 +126,10 @@ export default async function setup(project: TestProject) {
   const testPublic = { ...(await exportJWK(publicKey)), kid: testKid, alg: "ES256", use: "sig" };
   const jwks = JSON.stringify({ keys: [...keys, testPublic] });
 
-  const server: Server = createServer((req, res) => {
+  const repository = "test-owner/sudofood";
+  const github = await fakeGitHub(repository);
+  const server: Server = createServer(async (req, res) => {
+    if (await github.handle(req, res)) return;
     if (req.method === "POST" && req.url === "/age") return age(req, res);
     if (req.method === "POST" && req.url === "/setting") return setting(req, res);
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
@@ -192,6 +206,23 @@ export default async function setup(project: TestProject) {
       });
       limitCooks.push(await forResource(firstParty));
     }
+    const suggestHandle = `suggest-${randomBytes(3).toString("hex")}`;
+    const suggestCookFirstParty = await signIn(await newCook());
+    const fullFirstParty = await signIn(await newCook());
+    const spareFirstParty = [await signIn(await newCook()), await signIn(await newCook())];
+    const handled: [string, string][] = [
+      [suggestCookFirstParty, suggestHandle],
+      [fullFirstParty, `full-${randomBytes(3).toString("hex")}`],
+      ...spareFirstParty.map((firstParty): [string, string] => [firstParty, `spare-${randomBytes(3).toString("hex")}`]),
+    ];
+    for (const [firstParty, handle] of handled) {
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle }),
+      });
+    }
+
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -216,6 +247,19 @@ export default async function setup(project: TestProject) {
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
       mailUrl: MAILPIT_URL,
+      github: {
+        apiUrl: `http://127.0.0.1:${port}/github`,
+        controlUrl: `http://127.0.0.1:${port}/__github`,
+        appId: github.appId,
+        installationId: github.installationId,
+        privateKey: github.privateKey,
+        repository,
+      },
+      suggestCook: await forResource(suggestCookFirstParty),
+      suggestCookFirstParty,
+      suggestHandle,
+      fullCook: await forResource(fullFirstParty),
+      spareCooks: await Promise.all(spareFirstParty.map(forResource)),
     });
   } catch (err) {
     await cleanUp();

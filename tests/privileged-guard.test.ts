@@ -13,6 +13,9 @@ const allowed = [
   // Cooks cannot write cook_sessions themselves (no skipping steps or reviving a session straight at
   // the database), so the Worker writes them, always for the verified cook alone.
   "src/api/routes/cooks.ts",
+  // Cooks cannot record suggestions themselves: the Worker records one after its GitHub issue opens,
+  // and gives back the cook's claim when the issue does not open.
+  "src/api/routes/suggestions.ts",
 ];
 
 function sources(dir: string): string[] {

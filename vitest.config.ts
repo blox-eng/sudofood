@@ -33,6 +33,12 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
           UPLOADS_PER_DAY: "1000000",
           SUPABASE_SECRET_KEY: inject("auth").secretKey,
           AUTH_SECRET: "test-only-auth-secret-0123456789abcdef",
+          // The GitHub App, against the fake GitHub API that tests/auth-setup.ts serves (tests/fake-github.ts).
+          GITHUB_API_URL: inject("auth").github.apiUrl,
+          GITHUB_APP_ID: inject("auth").github.appId,
+          GITHUB_APP_INSTALLATION_ID: inject("auth").github.installationId,
+          GITHUB_APP_PRIVATE_KEY: inject("auth").github.privateKey,
+          GITHUB_REPOSITORY: inject("auth").github.repository,
           // Cloudflare's documented always-pass Turnstile test secret.
           TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
         },

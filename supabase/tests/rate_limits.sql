@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(38);
+select plan(37);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('d0000000-0000-4000-8000-00000000000d', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-d@example.test'),
@@ -58,17 +58,12 @@ select lives_ok(
 );
 
 set local request.jwt.claims to '{"sub":"d0000000-0000-4000-8000-00000000000d","role":"authenticated","session_id":"d5000000-0000-4000-8000-00000000000d"}';
-select throws_ok(
-  $$ insert into public.suggestions (issue_number) select n from generate_series(1, 4) n $$,
-  'PT429', 'You''ve sent 3 suggestions in the last hour. Try again in 60 minutes.',
-  'one bulk insert over the limit is refused too'
-);
 select lives_ok(
-  $$ insert into public.suggestions (issue_number) select n from generate_series(1, 3) n $$,
+  $$ select public.claim_suggestion() from generate_series(1, 3) $$,
   'three suggestions in an hour'
 );
 select throws_ok(
-  $$ insert into public.suggestions (issue_number) values (4) $$,
+  $$ select public.claim_suggestion() $$,
   'PT429', 'You''ve sent 3 suggestions in the last hour. Try again in 60 minutes.',
   'a fourth suggestion in the hour is refused'
 );
@@ -120,7 +115,7 @@ select throws_ok(
   'a fourth write of the day is refused with the account''s words'
 );
 select throws_ok(
-  $$ insert into public.suggestions (issue_number) values (1) $$,
+  $$ select public.claim_suggestion() $$,
   'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
   'the share covers suggestions too'
 );
@@ -187,7 +182,7 @@ update private.settings set value = public.count_public_writes_today()::text whe
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"d1000000-0000-4000-8000-00000000000d","role":"authenticated","session_id":"d6000000-0000-4000-8000-00000000000d"}';
 select throws_ok(
-  $$ insert into public.suggestions (issue_number) values (9) $$,
+  $$ select public.claim_suggestion() $$,
   'PT503', 'sudo.food is taking a breather. Try again tomorrow.',
   'a write past the cap for everyone is refused'
 );

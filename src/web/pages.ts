@@ -1,8 +1,10 @@
 // Server-rendered pages in the TUI look: one cook log, the photo upload page, the photos themselves,
-// the 404 page (Task 17 restyles it) and the page every unexpected error answers with.
+// the suggest form, the 404 page (Task 17 restyles it) and the page every unexpected error answers with.
 import { type Context, Hono } from "hono";
 import { ApiError, downMessage, unavailable } from "../api/errors.ts";
 import { photoIsPublic, publicLog } from "../api/routes/logs.ts";
+import { suggest, tooLong } from "../api/routes/suggestions.ts";
+import { currentSession } from "../auth/session.ts";
 import { readConfig } from "../config.ts";
 import { networkMessage, uploadRefusal, writeRefusal } from "../limits.ts";
 import { checkPhotoLink } from "../photos/link.ts";
@@ -15,7 +17,10 @@ type PageContext = Context<{ Bindings: Env }>;
 
 const words = {
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
+  formExpired: "This form has expired. Go back, reload the page and try again.",
   expired: "This photo link expired. Ask your assistant for a new one.",
+  notJson: "The recipe is not valid JSON.",
+  signedOut: "Your sign-in ended. Sign in again, then send the recipe.",
   person: "Confirm you're a person, then send again.",
   storageFailed: "Your photo didn't upload. Your cook log is fine. Try the same link again in a few minutes.",
   tooSlow: "That upload took too long. Try again on a better connection.",
@@ -291,4 +296,67 @@ webPages.get("/photos/:key", async (c) => {
       "cache-control": "public, max-age=300",
     },
   });
+});
+
+// --- the suggest form: a signed-in cook sends a recipe, which becomes a GitHub issue for the owner ---
+
+const suggestPath = "/forms/suggest";
+// The recipe and Turnstile's answer, with room to spare: GitHub takes an issue body of 65,536 characters.
+const maxSuggestBytes = 200_000;
+
+function suggestPage(c: PageContext, options: { recipe?: string; text?: string; status?: number } = {}) {
+  return renderPage(c, {
+    title: "Suggest a recipe",
+    status: options.status ?? 200,
+    turnstile: true,
+    body: panel(
+      "suggest",
+      html`<h1>Suggest a recipe</h1>
+<p class="dim">Paste the recipe as JSON, weights in grams. The owner reviews it on GitHub; it shows in the cookbook once approved.</p>
+${options.text ? html`<p class="message">${options.text}</p>` : ""}
+<form method="post">
+<label for="recipe">recipe</label>
+<textarea id="recipe" name="recipe" rows="16" required>${options.recipe ?? ""}</textarea>
+<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SITE_KEY}" data-action="suggest"></div>
+<button type="submit">Send suggestion</button>
+</form>`,
+    ),
+  });
+}
+
+webPages.get(suggestPath, async (c) => {
+  if (!(await currentSession(c))) return c.redirect(`/auth/sign-in?next=${encodeURIComponent(suggestPath)}`, 303);
+  return suggestPage(c);
+});
+
+webPages.post(suggestPath, async (c) => {
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, "refused", words.formExpired);
+  if (Number(c.req.header("content-length") ?? 0) > maxSuggestBytes) return suggestPage(c, { text: tooLong, status: 413 });
+  const session = await currentSession(c);
+  if (!session) return notice(c, 403, "refused", words.signedOut);
+  const form = await c.req.parseBody();
+  const recipe = typeof form.recipe === "string" ? form.recipe : "";
+  if (!(await passesTurnstile(c.env, form["cf-turnstile-response"], "suggest", c.req.header("cf-connecting-ip")))) {
+    return suggestPage(c, { recipe, text: words.person, status: 400 });
+  }
+  let input: unknown;
+  try {
+    input = JSON.parse(recipe);
+  } catch {
+    return suggestPage(c, { recipe, text: words.notJson, status: 400 });
+  }
+  try {
+    const sent = await suggest(c.env, session, input);
+    return notice(
+      c,
+      201,
+      "suggest",
+      `Sent as issue #${sent.issue_number}. The owner reviews it; once approved, it shows in the cookbook.`,
+      html`<p><a href="${sent.issue_url}">Follow it on GitHub</a></p>`,
+    );
+  } catch (err) {
+    if (err instanceof ApiError && err.status !== 401) return suggestPage(c, { recipe, text: err.message, status: err.status });
+    if (err instanceof ApiError) return notice(c, 403, "refused", words.signedOut);
+    throw err;
+  }
 });
