@@ -6,6 +6,7 @@ const nodeTests = [
   "tests/photos-metadata.test.ts",
   "tests/recipe-schema.test.ts",
   "tests/recipes-content.test.ts",
+  "tests/scale.test.ts",
 ];
 
 export default defineConfig({

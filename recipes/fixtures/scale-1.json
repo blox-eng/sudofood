@@ -1,0 +1,30 @@
+{
+  "id": "scale-1",
+  "title": "Roast pork for eight",
+  "status": "published",
+  "base_servings": 8,
+  "main": "pork",
+  "level": "medium",
+  "total_minutes": 180,
+  "active_minutes": 30,
+  "ingredients": [
+    {
+      "id": "pork",
+      "name": "Pork belly",
+      "grams": 1750,
+      "part": "main",
+      "swaps": [{ "id": "pork-shoulder", "name": "Pork shoulder", "grams": 1800 }]
+    },
+    {
+      "id": "pepper",
+      "name": "Black pepper",
+      "grams": 2.5,
+      "part": "main",
+      "swaps": [{ "id": "white-pepper", "name": "White pepper", "grams": 2.5 }]
+    }
+  ],
+  "steps": [
+    { "group": "preparation", "label": "Season", "text": "Rub the pepper into the pork.", "uses": ["pork", "pepper"] },
+    { "group": "integration", "label": "Roast", "text": "Roast until the skin crackles.", "heat_c": 180, "minutes": 150, "uses": ["pork"] }
+  ]
+}
