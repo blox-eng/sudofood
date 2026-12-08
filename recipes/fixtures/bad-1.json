@@ -1,0 +1,17 @@
+{
+  "id": "bad-1",
+  "title": "Toast with no butter weight",
+  "status": "published",
+  "base_servings": 2,
+  "main": "bread",
+  "level": "easy",
+  "total_minutes": 6,
+  "active_minutes": 4,
+  "ingredients": [
+    { "id": "bread", "name": "Sourdough bread", "grams": 200, "part": "main" },
+    { "id": "salt", "name": "Flaky salt", "grams": 1, "part": "main" },
+    { "id": "butter", "name": "Salted butter", "part": "main" }
+  ],
+  "steps": [{ "group": "integration", "label": "Toast", "text": "Toast and butter the bread.", "uses": ["bread", "butter", "salt"] }],
+  "failure_modes": []
+}

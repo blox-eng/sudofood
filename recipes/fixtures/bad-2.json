@@ -1,0 +1,16 @@
+{
+  "id": "bad-2",
+  "title": "Roast with a missing main",
+  "status": "published",
+  "base_servings": 8,
+  "main": "loin",
+  "level": "hard",
+  "total_minutes": 240,
+  "active_minutes": 60,
+  "ingredients": [
+    { "id": "belly", "name": "Pork belly", "grams": 2500, "part": "main" },
+    { "id": "salt", "name": "Fine salt", "grams": 30, "part": "main" }
+  ],
+  "steps": [{ "group": "integration", "label": "Roast", "text": "Roast the belly.", "heat_c": 160, "minutes": 180, "uses": ["belly"] }],
+  "failure_modes": []
+}

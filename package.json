@@ -5,18 +5,20 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "check": "sh scripts/check.sh",
-    "gen": "echo 'no recipes yet'",
+    "gen": "node scripts/gen-catalog.ts --allow-empty",
     "typecheck": "tsc --noEmit",
-    "pretest": "node scripts/ensure-dist.mjs",
+    "pretest": "node scripts/ensure-dist.mjs && pnpm gen",
     "test": "vitest run",
     "test:db": "echo 'no tests yet'",
     "test:e2e": "echo 'no tests yet'",
-    "predev": "node scripts/ensure-dist.mjs",
+    "predev": "node scripts/ensure-dist.mjs && pnpm gen",
     "dev": "wrangler dev",
-    "types": "wrangler types --include-runtime=false --strict-vars=false"
+    "types": "wrangler types --include-runtime=false --strict-vars=false",
+    "pretypecheck": "pnpm gen"
   },
   "dependencies": {
-    "hono": "5.0.0"
+    "hono": "5.0.0",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.4",
