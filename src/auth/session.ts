@@ -128,11 +128,15 @@ export async function sign(env: Env, parts: string[]): Promise<string> {
   return toBase64Url(await crypto.subtle.sign("HMAC", await hmacKey(env), message(parts)));
 }
 
-// crypto.subtle.verify compares in constant time.
-export async function checkFormToken(env: Env, purpose: string, session: Session, subject: string, token: unknown): Promise<boolean> {
+export function checkFormToken(env: Env, purpose: string, session: Session, subject: string, token: unknown): Promise<boolean> {
+  return checkSigned(env, [purpose, session.userId, subject], token);
+}
+
+// Whether the token is sign(env, parts). crypto.subtle.verify compares in constant time.
+export async function checkSigned(env: Env, parts: string[], token: unknown): Promise<boolean> {
   const signature = typeof token === "string" ? fromBase64Url(token) : null;
   if (!signature) return false;
-  return crypto.subtle.verify("HMAC", await hmacKey(env), signature, message([purpose, session.userId, subject]));
+  return crypto.subtle.verify("HMAC", await hmacKey(env), signature, message(parts));
 }
 
 // Wrong codes are counted by this, so the email itself is never stored.

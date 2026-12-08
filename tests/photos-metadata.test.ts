@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, it } from "vitest";
@@ -84,4 +85,13 @@ it("keeps every recipe photo a metadata-free JPEG of at most 2000 px", () => {
     jpegProblems(readFileSync(file)).map((problem) => `${relative(root, file)} ${problem}`),
   );
   expect(problems).toEqual([]);
+});
+
+// The API links recipe photos as <origin>/photos/recipes/<id>/<file>; static assets serve them from dist/.
+it("puts every recipe photo in the static assets at photos/recipes/<id>/<file>", () => {
+  execFileSync("node", ["scripts/ensure-dist.mjs"], { cwd: root });
+  for (const file of photoFiles(photosDir)) {
+    const served = join(root, "dist", "photos", "recipes", relative(photosDir, file));
+    expect(readFileSync(served).equals(readFileSync(file)), relative(root, served)).toBe(true);
+  }
 });

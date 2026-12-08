@@ -12,7 +12,12 @@
     // Cloudflare's always-pass Turnstile test site key; the live widget's key replaces it at go-live.
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     // How long cook_next waits for the cook to answer a checkpoint form before it gives the question as text.
-    "ELICIT_TIMEOUT_SECONDS": "300"
+    "ELICIT_TIMEOUT_SECONDS": "300",
+    // Cook photos: the largest upload taken (5 MB), and the most uploads a day (Task 14 enforces it).
+    "PHOTO_MAX_BYTES": "5242880",
+    "UPLOADS_PER_DAY": "100",
+    // How long a photo upload may take to arrive before the Worker gives up on it.
+    "UPLOAD_TIMEOUT_SECONDS": "60"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).

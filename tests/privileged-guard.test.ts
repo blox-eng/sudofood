@@ -7,7 +7,7 @@ const allowed = [
   "src/index.ts", // the daily cron (Task 19)
   "src/limits.ts", // the daily public-write cap (Task 14)
   "src/auth/pages.ts", // the wrong-code counter
-  "src/web/pages.ts", // photo attach and the anonymous report form (Tasks 13, 16)
+  "src/web/pages.ts", // photo attach and serving from the private bucket, the anonymous report form (Tasks 13, 16)
   "src/api/routes/admin.ts", // the owner's moderation (Task 16)
   "src/api/routes/logs.ts", // the anonymous report only (Task 16)
   // Cooks cannot write cook_sessions themselves (no skipping steps or reviving a session straight at

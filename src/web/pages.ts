@@ -1,7 +1,24 @@
-// Server-rendered pages in the TUI look: one cook log, and the 404 page (Task 17 restyles it).
+// Server-rendered pages in the TUI look: one cook log, the photo upload page, the photos themselves,
+// the 404 page (Task 17 restyles it) and the page every unexpected error answers with.
 import { type Context, Hono } from "hono";
-import { publicLog } from "../api/routes/logs.ts";
-import { html, panel, renderPage } from "./layout.ts";
+import { ApiError, downMessage, unavailable } from "../api/errors.ts";
+import { photoIsPublic, publicLog } from "../api/routes/logs.ts";
+import { readConfig } from "../config.ts";
+import { checkPhotoLink } from "../photos/link.ts";
+import { extensions, type PhotoType, stripMetadata } from "../photos/strip.ts";
+import { privileged, privilegedStorage } from "../store/privileged.ts";
+import { passesTurnstile } from "../turnstile.ts";
+import { html, type Markup, panel, renderPage } from "./layout.ts";
+
+type PageContext = Context<{ Bindings: Env }>;
+
+const words = {
+  badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
+  expired: "This photo link expired. Ask your assistant for a new one.",
+  person: "Confirm you're a person, then send again.",
+  storageFailed: "Your photo didn't upload. Your cook log is fine. Try the same link again in a few minutes.",
+  tooSlow: "That upload took too long. Try again on a better connection.",
+};
 
 export function notFoundPage(c: Context) {
   return renderPage(c, {
@@ -9,6 +26,16 @@ export function notFoundPage(c: Context) {
     status: 404,
     body: panel("404", html`<h1>404: dinner not found. sudo make me dinner?</h1><p><a href="/">Back to sudo.food</a></p>`),
   });
+}
+
+const notice = (c: Context, status: number, label: string, text: string, extra: Markup | string = "") =>
+  renderPage(c, { title: label, status, body: panel(label, html`<p class="message">${text}</p>${extra}`) });
+
+// The one error handler for pages: a database that does not answer reads as the down words with 503.
+export function pageError(err: Error, c: Context) {
+  if (err instanceof ApiError && err.status === 503) return notice(c, 503, "down", downMessage);
+  console.error(err);
+  return notice(c, 500, "error", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
 
 export const webPages = new Hono<{ Bindings: Env }>();
@@ -24,11 +51,232 @@ webPages.get("/cooks/:id", async (c) => {
     body: panel(
       "cook log",
       html`<h1>${log.recipe_title}</h1>
+${log.photo_key ? html`<img src="/photos/${log.photo_key}" alt="The cook's photo of ${log.recipe_title}">` : ""}
 <p class="row"><span>by ${handle}</span><span title="${log.rating}/5">${stars} ${log.rating}/5</span></p>
 <p class="dim">${log.created_at.slice(0, 10)}</p>
 ${notes ? html`<p>${notes}</p>` : ""}
 ${changes ? html`<p><span class="dim">changes:</span> ${changes}</p>` : ""}
 <p><a href="/cookbook/">The cookbook</a></p>`,
     ),
+  });
+});
+
+// --- the private "add a photo" link ---
+
+// The log a link may add a photo to: signed, not expired, shown to the public, and without a photo yet.
+async function openLog(env: Env, link: string): Promise<string | undefined> {
+  const id = await checkPhotoLink(env, link);
+  if (!id) return undefined;
+  const log = await publicLog(env, id);
+  return log && log.photo_key === null ? id : undefined;
+}
+
+function uploadPage(c: PageContext, text?: string, status = 200) {
+  return renderPage(c, {
+    title: "Add a photo",
+    status,
+    turnstile: true,
+    body: panel(
+      "photo",
+      html`<h1>Add a photo of your cook</h1>
+<p class="dim">One photo: JPEG, PNG or WebP under 5 MB. Location and camera data are removed before anyone sees it.</p>
+${text ? html`<p class="message">${text}</p>` : ""}
+<form method="post" enctype="multipart/form-data">
+<label for="photo">photo</label>
+<input id="photo" name="photo" type="file" accept="image/jpeg,image/png,image/webp" required>
+<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SITE_KEY}" data-action="photo"></div>
+<button type="submit">Add photo</button>
+</form>`,
+    ),
+  });
+}
+
+const expired = (c: Context, status = 410) => notice(c, status, "photo", words.expired);
+const badFile = (c: PageContext, status: number) => uploadPage(c, words.badFile, status);
+const storageFailed = (c: Context) => notice(c, 503, "photo", words.storageFailed);
+
+function positive(env: Env, name: "PHOTO_MAX_BYTES" | "UPLOAD_TIMEOUT_SECONDS"): number {
+  const value = Number(env[name]);
+  if (!Number.isInteger(value) || value <= 0) throw new Error(`${name} must be a whole number above 0.`);
+  return value;
+}
+
+// The request body, read with a size cap and a deadline: a large or stalled upload is never held whole.
+async function readCapped(body: ReadableStream<Uint8Array> | null, limit: number, ms: number): Promise<Uint8Array | "too large" | "too slow"> {
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  if (body) {
+    const reader = body.getReader();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<"too slow">((resolve) => {
+      timer = setTimeout(() => resolve("too slow"), ms);
+    });
+    try {
+      for (;;) {
+        const next = await Promise.race([reader.read(), late]);
+        if (next === "too slow") return next;
+        if (next.done) break;
+        size += next.value.length;
+        if (size > limit) return "too large";
+        parts.push(next.value);
+      }
+    } finally {
+      clearTimeout(timer);
+      await reader.cancel().catch(() => undefined);
+    }
+  }
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.length;
+  }
+  return out;
+}
+
+// A random name, so the key the public log shows tells nothing and leads to nothing else.
+function randomKey(type: PhotoType): string {
+  const hex = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex}.${extensions[type]}`;
+}
+
+async function removeStored(env: Env, key: string): Promise<void> {
+  try {
+    const res = await privilegedStorage(env, `/object/photos/${key}`, { method: "DELETE" });
+    await res.body?.cancel();
+  } catch (err) {
+    console.error("photos: could not remove an unattached photo", key, err);
+  }
+}
+
+webPages.get("/photos/add/:link", async (c) => ((await openLog(c.env, c.req.param("link"))) ? uploadPage(c) : expired(c)));
+
+webPages.post("/photos/add/:link", async (c) => {
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return expired(c, 403);
+  const id = await openLog(c.env, c.req.param("link"));
+  if (!id) return expired(c);
+
+  // The form around the photo adds a few hundred bytes; 64 KiB leaves room for any browser's.
+  const max = positive(c.env, "PHOTO_MAX_BYTES");
+  const limit = max + 65_536;
+  const body =
+    Number(c.req.header("content-length") ?? 0) > limit
+      ? "too large"
+      : await readCapped(c.req.raw.body, limit, positive(c.env, "UPLOAD_TIMEOUT_SECONDS") * 1000);
+  if (body === "too large") return badFile(c, 413);
+  if (body === "too slow") return uploadPage(c, words.tooSlow, 408);
+  let form: FormData;
+  try {
+    form = await new Response(body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
+  } catch {
+    return badFile(c, 400);
+  }
+
+  if (!(await passesTurnstile(c.env, form.get("cf-turnstile-response"), "photo", c.req.header("cf-connecting-ip")))) {
+    return uploadPage(c, words.person, 400);
+  }
+  const file = form.get("photo");
+  if (!(file instanceof File)) return badFile(c, 400);
+  if (file.size > max) return badFile(c, 413);
+  const photo = stripMetadata(new Uint8Array(await file.arrayBuffer()));
+  if (!photo) return badFile(c, 400);
+
+  // Store first, then attach while the log is still shown and has no photo, in one filtered update.
+  // A failure anywhere leaves the log as it was, and the same link works again.
+  const key = randomKey(photo.type);
+  try {
+    const stored = await privilegedStorage(c.env, `/object/photos/${key}`, {
+      method: "POST",
+      headers: { "content-type": photo.type, "x-upsert": "false" },
+      body: photo.bytes,
+    });
+    if (!stored.ok) {
+      console.error("photos: storage answered", stored.status, await stored.text());
+      return storageFailed(c);
+    }
+  } catch (err) {
+    console.error("photos: storage did not answer", err);
+    return storageFailed(c);
+  }
+
+  const attached = await attach(c.env, id, key);
+  if (attached === "attached") return notice(c, 200, "photo", "Photo added.", html`<p><a href="/cooks/${id}">See your cook log</a></p>`);
+  if (attached === "unknown") {
+    console.error("photos: kept a photo whose attach is unknown", key);
+  } else {
+    await removeStored(c.env, key);
+  }
+  return attached === "taken" ? expired(c) : storageFailed(c);
+});
+
+// Attaches the stored photo while the log is shown and has none, in one filtered update. When the
+// answer is lost, the log is read again: the update may have happened all the same.
+async function attach(env: Env, id: string, key: string): Promise<"attached" | "taken" | "failed" | "unknown"> {
+  let res: Response;
+  let rows: unknown[] = [];
+  try {
+    res = await privileged(env, `/cook_logs?id=eq.${id}&photo_key=is.null&hidden=is.false&deleted_at=is.null&select=id`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json", prefer: "return=representation" },
+      body: JSON.stringify({ photo_key: key }),
+    });
+    if (res.ok) rows = (await res.json()) as unknown[];
+  } catch (err) {
+    console.error("photos: the attach got no answer", err);
+    const current = await storedKey(env, id);
+    return current === undefined ? "unknown" : current === key ? "attached" : "failed";
+  }
+  if (!res.ok) {
+    console.error("photos: the database answered", res.status, await res.text());
+    return "failed";
+  }
+  return rows.length > 0 ? "attached" : "taken";
+}
+
+// The log's photo key as the database holds it now, or undefined when it cannot be read.
+async function storedKey(env: Env, id: string): Promise<string | null | undefined> {
+  try {
+    const res = await privileged(env, `/cook_logs?id=eq.${id}&select=photo_key`);
+    if (!res.ok) throw new Error(`the database answered ${res.status}`);
+    const [row] = (await res.json()) as { photo_key: string | null }[];
+    return row?.photo_key ?? null;
+  } catch (err) {
+    console.error("photos: could not read the log again", err);
+    return undefined;
+  }
+}
+
+// --- photos: served only through the Worker, and only while their log is public ---
+
+const photoKey = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
+const typeOf: Record<string, PhotoType> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
+
+webPages.get("/photos/:key", async (c) => {
+  const key = c.req.param("key");
+  const extension = photoKey.exec(key)?.[1];
+  if (!extension || !(await photoIsPublic(c.env, key))) return notFoundPage(c);
+
+  let res: Response;
+  try {
+    res = await privilegedStorage(c.env, `/object/photos/${key}`);
+  } catch (err) {
+    console.error("photos: storage did not answer", err);
+    throw unavailable();
+  }
+  if (!res.ok) {
+    await res.body?.cancel();
+    if (res.status < 500) return notFoundPage(c);
+    console.error("photos: storage answered", res.status);
+    throw unavailable();
+  }
+  return new Response(res.body, {
+    headers: {
+      "content-type": typeOf[extension]!,
+      "content-disposition": "inline",
+      "x-content-type-options": "nosniff",
+      "content-security-policy": "default-src 'none'; sandbox",
+      // Short, so a photo the owner hides leaves browsers' caches soon after.
+      "cache-control": "public, max-age=300",
+    },
   });
 });

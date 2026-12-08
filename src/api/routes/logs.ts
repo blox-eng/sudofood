@@ -322,12 +322,20 @@ async function publicPage(env: Env, filter: string, limit: number, cursor?: stri
 }
 
 // One public log for its page, or undefined when it is unknown, hidden or deleted.
-export async function publicLog(env: Env, id: string): Promise<CookLog | undefined> {
+export async function publicLog(env: Env, id: string): Promise<(CookLog & { photo_key: string | null }) | undefined> {
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id)) return undefined;
-  const rows = await json<Row[]>(
-    await reach(publicDb(env)(`/public_cook_logs?select=${publicColumns}&id=eq.${id}&recipe_id=in.(${publishedIds()})`)),
+  const rows = await json<(Row & { photo_key: string | null })[]>(
+    await reach(publicDb(env)(`/public_cook_logs?select=${publicColumns},photo_key&id=eq.${id}&recipe_id=in.(${publishedIds()})`)),
   );
-  return rows[0] && view(rows[0], readConfig(env).publicOrigin);
+  return rows[0] && { ...view(rows[0], readConfig(env).publicOrigin), photo_key: rows[0].photo_key };
+}
+
+// Whether a photo belongs to a log the public sees. The caller checks the key's shape first.
+export async function photoIsPublic(env: Env, key: string): Promise<boolean> {
+  const rows = await json<unknown[]>(
+    await reach(publicDb(env)(`/public_cook_logs?select=id&photo_key=eq.${key}&recipe_id=in.(${publishedIds()})`)),
+  );
+  return rows.length > 0;
 }
 
 export function addLogRoutes(app: OpenAPIHono<ApiEnv>) {

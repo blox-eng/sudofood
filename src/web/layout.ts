@@ -32,6 +32,7 @@ section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
 .label{position:absolute;top:-11px;left:10px;background:#0f1110;padding:0 6px;color:#9ccf6e;font-weight:700}
 h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
 p{margin:0 0 10px}
+img{display:block;max-width:100%;height:auto;margin:0 0 10px}
 label{display:block;color:#6f6b60}
 input{width:100%;box-sizing:border-box;margin:2px 0 12px;padding:6px 8px;background:#0f1110;color:#d9d4c7;border:1px solid #3b3b33;font:inherit}
 input:focus{outline:1px solid #9ccf6e}

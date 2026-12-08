@@ -27,8 +27,15 @@ api_url = "http://127.0.0.1"
 enabled = true
 port = 54324
 
+# Cook photos (Task 13): a private bucket, read and written only by the Worker with the secret key.
 [storage]
-enabled = false
+enabled = true
+file_size_limit = "5MiB"
+
+[storage.buckets.photos]
+public = false
+file_size_limit = "5MiB"
+allowed_mime_types = ["image/jpeg", "image/png", "image/webp"]
 
 [realtime]
 enabled = false

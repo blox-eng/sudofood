@@ -12,3 +12,5 @@ if ! supabase start > "$log" 2>&1; then
   cat "$log"
   exit 1
 fi
+# A stack restored from its backup skips config.toml's buckets; this creates any that are missing.
+supabase seed buckets --local > "$log" 2>&1 || { cat "$log"; exit 1; }

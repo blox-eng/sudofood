@@ -5,7 +5,7 @@ import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { gate } from "./mcp/access.ts";
 import { rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
-import { notFoundPage, webPages } from "./web/pages.ts";
+import { notFoundPage, pageError, webPages } from "./web/pages.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
 
@@ -42,6 +42,7 @@ app.all("/mcp", async (c) => {
   }
   return sessions.get(id).fetch(forward);
 });
+app.onError(pageError);
 app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
 export default app;
