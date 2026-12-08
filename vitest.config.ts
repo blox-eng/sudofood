@@ -5,6 +5,7 @@ const nodeTests = [
   "tests/no-legacy.test.ts",
   "tests/photos-metadata.test.ts",
   "tests/privileged-guard.test.ts",
+  "tests/free-plan.test.ts",
   "tests/recipe-schema.test.ts",
   "tests/recipes-content.test.ts",
   "tests/scale.test.ts",

@@ -30,6 +30,8 @@ export type AuthFixture = {
   lateSessions: { token: string; firstParty: string }[];
   // POST { code, days }: makes a cook session look idle for that many days (tests/mcp-cook, api-cooks).
   ageUrl: string;
+  // POST { key, days }: makes a stored photo look that many days old (tests/cron.test.ts).
+  photoAgeUrl: string;
   // POST { key, value }: sets one limit_* in private.settings (tests/caps.test.ts, which restores it).
   settingUrl: string;
   // POST { user_id }: how many write-ledger rows a cook has (tests/admin.test.ts); the ledger is not exposed.
@@ -56,6 +58,8 @@ export type AuthFixture = {
   fullCook: string;
   // Cooks that only tests/suggestions.test.ts brings to one below the hour's suggestions.
   spareCooks: string[];
+  // A cook whose logs only tests/cron.test.ts writes, with a handle.
+  sweepCook: string;
   // Cloudflare Access, faked: the team's address (its certs are served under it), the application's
   // audience, the owner's address and the private key that signs the team's tokens (tests/admin.test.ts).
   access: { teamDomain: string; aud: string; ownerEmail: string; key: JWK };
@@ -143,6 +147,7 @@ export default async function setup(project: TestProject) {
   const server: Server = createServer(async (req, res) => {
     if (await github.handle(req, res)) return;
     if (req.method === "POST" && req.url === "/age") return age(req, res);
+    if (req.method === "POST" && req.url === "/photo-age") return photoAge(req, res);
     if (req.method === "POST" && req.url === "/setting") return setting(req, res);
     if (req.method === "POST" && req.url === "/ledger") return ledger(req, res);
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
@@ -161,6 +166,21 @@ export default async function setup(project: TestProject) {
         return;
       }
       const sql = `set session_replication_role = replica; update public.cook_sessions set last_activity = now() - interval '${days} days' where code = '${code}'`;
+      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
+      res.writeHead(204).end();
+    });
+  }
+  // Storage stamps every object with now(); the values are checked before they reach the SQL.
+  function photoAge(req: IncomingMessage, res: ServerResponse) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const { key, days } = JSON.parse(body) as { key: unknown; days: unknown };
+      if (typeof key !== "string" || !/^[0-9a-f]{32}\.(jpg|png|webp)$/.test(key) || typeof days !== "number" || !Number.isInteger(days)) {
+        res.writeHead(400).end();
+        return;
+      }
+      const sql = `update storage.objects set created_at = now() - interval '${days} days' where bucket_id = 'photos' and name = '${key}'`;
       execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
       res.writeHead(204).end();
     });
@@ -238,8 +258,10 @@ export default async function setup(project: TestProject) {
     const suggestCookFirstParty = await signIn(await newCook());
     const fullFirstParty = await signIn(await newCook());
     const spareFirstParty = [await signIn(await newCook()), await signIn(await newCook())];
+    const sweepFirstParty = await signIn(await newCook());
     const handled: [string, string][] = [
       [suggestCookFirstParty, suggestHandle],
+      [sweepFirstParty, `sweep-${randomBytes(3).toString("hex")}`],
       [fullFirstParty, `full-${randomBytes(3).toString("hex")}`],
       ...spareFirstParty.map((firstParty): [string, string] => [firstParty, `spare-${randomBytes(3).toString("hex")}`]),
     ];
@@ -266,6 +288,7 @@ export default async function setup(project: TestProject) {
       revocable: await forResource(revocableFirstParty),
       lateSessions: await Promise.all(lateFirstParty.map(async (firstParty) => ({ token: await forResource(firstParty), firstParty }))),
       ageUrl: `http://127.0.0.1:${port}/age`,
+      photoAgeUrl: `http://127.0.0.1:${port}/photo-age`,
       settingUrl: `http://127.0.0.1:${port}/setting`,
       ledgerUrl: `http://127.0.0.1:${port}/ledger`,
       cookAFirstParty,
@@ -289,6 +312,7 @@ export default async function setup(project: TestProject) {
       suggestHandle,
       fullCook: await forResource(fullFirstParty),
       spareCooks: await Promise.all(spareFirstParty.map(forResource)),
+      sweepCook: await forResource(sweepFirstParty),
       access: {
         teamDomain: `http://127.0.0.1:${port}`,
         aud: randomBytes(32).toString("hex"),

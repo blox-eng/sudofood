@@ -18,6 +18,8 @@
     "UPLOADS_PER_DAY": "300",
     // How long a photo upload may take to arrive before the Worker gives up on it.
     "UPLOAD_TIMEOUT_SECONDS": "60",
+    // The daily cron removes at most this many stored photos that no cook log points at.
+    "PHOTOS_SWEPT_PER_RUN": "200",
     // Where suggestions go: GitHub's API (tests point it at a fake).
     "GITHUB_API_URL": "https://api.github.com"
   },
@@ -50,6 +52,9 @@
     { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
     { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
   ],
+  // Daily: one query keeps the free Supabase project from pausing, then the cron prunes the
+  // wrong-code counter and removes orphan photos (src/index.ts).
+  "triggers": { "crons": ["17 4 * * *"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }]

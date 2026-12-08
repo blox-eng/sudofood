@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 
 // The files that may use the service client, which row-level security does not stop. Each has its reason.
 const allowed = [
-  "src/index.ts", // the daily cron (Task 19)
+  // The daily cron (Task 19): the keep-alive query, the wrong-code counter's old rows, and stored
+  // photos that no cook log points at, which only the service key can list and remove.
+  "src/index.ts",
   "src/limits.ts", // the count of photos added today, for UPLOADS_PER_DAY (Task 14)
   "src/auth/pages.ts", // the wrong-code counter
   // Photo attach and serving from the private bucket (Task 13); the anonymous report form, since

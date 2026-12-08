@@ -6,6 +6,7 @@ import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { batchMessage, formAllowed, maxBatch, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
+import { privileged, privilegedStorage } from "./store/privileged.ts";
 import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
 import { networkLimitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
@@ -62,4 +63,37 @@ app.all("/mcp", async (c) => {
 app.onError(pageError);
 app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
-export default app;
+// The daily cron. Its one query keeps the free Supabase project from pausing; the same call prunes the
+// wrong-code counter and names stored photos that no cook log points at, which storage then removes.
+// Any failure is logged and thrown, so Cloudflare marks the run failed.
+async function upkeep(env: Env): Promise<void> {
+  const maxPhotos = Number(env.PHOTOS_SWEPT_PER_RUN);
+  if (!Number.isInteger(maxPhotos) || maxPhotos < 1) throw new Error("PHOTOS_SWEPT_PER_RUN must be a whole number above 0.");
+  const res = await privileged(env, "/rpc/upkeep", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ max_photos: maxPhotos }),
+  });
+  if (!res.ok) throw new Error(`the database answered ${res.status}: ${await res.text()}`);
+  const orphans = ((await res.json()) as { photo_key: string }[]).map((row) => row.photo_key);
+  if (orphans.length === 0) return;
+  const removed = await privilegedStorage(env, "/object/photos", {
+    method: "DELETE",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ prefixes: orphans }),
+  });
+  if (!removed.ok) throw new Error(`storage answered ${removed.status}: ${await removed.text()}`);
+  await removed.body?.cancel();
+}
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_controller, env) {
+    try {
+      await upkeep(env);
+    } catch (err) {
+      console.error("cron: the daily upkeep failed", err);
+      throw err;
+    }
+  },
+} satisfies ExportedHandler<Env>;
