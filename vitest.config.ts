@@ -19,11 +19,20 @@ export default defineConfig({
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
       {
-        // The Worker checks tokens against the test JWKS that tests/auth-setup.ts serves.
+        // The Worker checks tokens against the test JWKS that tests/auth-setup.ts serves, and signs
+        // cooks in on the local stack that tests/auth-setup.ts starts.
         plugins: [
           cloudflareTest(({ inject }) => ({
             wrangler: { configPath: "./wrangler.jsonc" },
-            miniflare: { bindings: { AUTH_JWKS_URL: inject("auth").testJwksUrl } },
+            miniflare: {
+              bindings: {
+                AUTH_JWKS_URL: inject("auth").testJwksUrl,
+                SUPABASE_SECRET_KEY: inject("auth").secretKey,
+                AUTH_SECRET: "test-only-auth-secret-0123456789abcdef",
+                // Cloudflare's documented always-pass Turnstile test secret.
+                TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+              },
+            },
           })),
         ],
         test: {

@@ -123,23 +123,21 @@ export function refusal(env: Env, refused: "missing" | "invalid" | "unavailable"
   return new ApiError(401, "sign_in_required", message, { "www-authenticate": challenge(env, invalid) });
 }
 
-function cookAccess(live: boolean): MiddlewareHandler<ApiEnv> {
-  return async (c, next) => {
-    const access = await authenticate(c.req.header("authorization"), c.env, live);
-    if (!("cook" in access)) throw refusal(c.env, access.refused);
-    c.set("cook", access.cook);
-    return next();
-  };
-}
+const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {
+  const access = await authenticate(c.req.header("authorization"), c.env, true);
+  if (!("cook" in access)) throw refusal(c.env, access.refused);
+  c.set("cook", access.cook);
+  return next();
+};
 
 type AccessRoute = { method: string; path: string; "x-access": string; "x-effect": string };
 
-// Puts the sign-in check in front of every route marked x-access cook. Reads check the token; writes
-// also ask Supabase that the session is still live. Refusals are ApiErrors for the app's onError.
-// Call it before the routes are added.
+// Puts the sign-in check in front of every route marked x-access cook: the token, and Supabase's word
+// that its session is still live, for reads too, so a revoked assistant stops at once.
+// Refusals are ApiErrors for the app's onError. Call it before the routes are added.
 export function addCookAccess(app: OpenAPIHono<ApiEnv>, routes: AccessRoute[]): OpenAPIHono<ApiEnv> {
   for (const route of routes.filter((candidate) => candidate["x-access"] === "cook")) {
-    app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), cookAccess(route["x-effect"] !== "read"));
+    app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), cookAccess);
   }
   return app;
 }

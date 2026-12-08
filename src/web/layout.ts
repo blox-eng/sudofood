@@ -1,0 +1,96 @@
+// Server-rendered pages in the TUI look of docs/design/tui-reference.html.
+// Every value goes through `html`, which escapes it unless it is already markup.
+import type { Context } from "hono";
+
+export class Markup {
+  constructor(readonly value: string) {}
+  toString(): string {
+    return this.value;
+  }
+}
+
+const entities: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
+export const escape = (value: string) => value.replace(/[&<>"']/g, (char) => entities[char]!);
+
+type Value = Markup | string | number | null | undefined | false | Value[];
+
+function render(value: Value): string {
+  if (value instanceof Markup) return value.value;
+  if (Array.isArray(value)) return value.map(render).join("");
+  if (value === null || value === undefined || value === false) return "";
+  return escape(String(value));
+}
+
+export function html(strings: TemplateStringsArray, ...values: Value[]): Markup {
+  return new Markup(strings.reduce((out, part, i) => out + part + (i < values.length ? render(values[i]!) : ""), ""));
+}
+
+const style = `
+body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;place-items:center}
+main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px}
+section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
+.label{position:absolute;top:-11px;left:10px;background:#0f1110;padding:0 6px;color:#9ccf6e;font-weight:700}
+h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
+p{margin:0 0 10px}
+label{display:block;color:#6f6b60}
+input{width:100%;box-sizing:border-box;margin:2px 0 12px;padding:6px 8px;background:#0f1110;color:#d9d4c7;border:1px solid #3b3b33;font:inherit}
+input:focus{outline:1px solid #9ccf6e}
+button,.button{font:inherit;cursor:pointer;border:0;padding:2px 10px;background:#9ccf6e;color:#0f1110;font-weight:700;text-decoration:none;display:inline-block}
+button.quiet{background:none;color:#e8845a;padding:0;font-weight:400}
+button[disabled]{opacity:.6;cursor:wait}
+[hidden]{display:none!important}
+form{margin:0}
+.row{display:flex;justify-content:space-between;gap:12px;align-items:baseline}
+.actions{display:flex;gap:14px;flex-wrap:wrap;align-items:center}
+.message{color:#e8845a;margin:0 0 12px}
+.dim{color:#6f6b60}
+.cf-turnstile{margin:0 0 12px;min-height:65px}
+footer{display:flex;gap:18px;color:#6f6b60;flex-wrap:wrap}
+footer b{color:#0f1110;background:#9ccf6e;padding:0 4px}
+a{color:#9ccf6e}
+`;
+
+// formAction: where a form may send the browser besides sudo.food itself (the consent's redirect).
+export type Page = { title: string; body: Markup; status?: number; scripts?: Markup; turnstile?: boolean; formAction?: string };
+
+// A new nonce per response: the page's own style and scripts run, nothing injected does.
+// Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.
+export function renderPage(c: Context, { title, body, status = 200, scripts, turnstile, formAction }: Page): Response {
+  const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
+  const challenges = turnstile ? " https://challenges.cloudflare.com" : "";
+  const csp = [
+    "default-src 'none'",
+    `script-src 'nonce-${nonce}'${challenges}`,
+    `style-src 'nonce-${nonce}'`,
+    `frame-src${challenges || " 'none'"}`,
+    "connect-src 'self'",
+    "img-src 'self'",
+    `form-action 'self'${formAction ? ` ${formAction}` : ""}`,
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+  const document = html`<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title} · sudo.food</title>
+<style nonce="${nonce}">${new Markup(style)}</style>
+${turnstile ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
+</head>
+<body>
+<main>
+${body}
+<footer><span><b>sudo.food</b> recipes in grams that scale</span></footer>
+</main>
+${scripts ? html`<script nonce="${nonce}">${scripts}</script>` : ""}
+</body>
+</html>`;
+  c.header("content-security-policy", csp);
+  c.header("cache-control", "no-store");
+  c.header("referrer-policy", "same-origin");
+  c.header("x-content-type-options", "nosniff");
+  return c.html(document.value, status as 200);
+}
+
+export const panel = (label: string, content: Markup) => html`<section><span class="label">${label}</span>${content}</section>`;

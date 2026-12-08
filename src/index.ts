@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
+import { authPages } from "./auth/pages.ts";
 import { gate } from "./mcp/access.ts";
 import { rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
 
@@ -11,6 +12,7 @@ const app = new Hono<{ Bindings: Env }>();
 
 app.get("/health", (c) => c.json({ ok: true }));
 for (const path of metadataPaths) app.get(path, protectedResource);
+app.route("/", authPages);
 app.route("/", api);
 app.all("/mcp", async (c) => {
   const sessions = c.env.MCP_SESSION;

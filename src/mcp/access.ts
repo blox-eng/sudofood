@@ -12,16 +12,15 @@ function calledRoute(message: unknown) {
   return toolRoutes.get(params.name);
 }
 
-// Before the transport: a call to a cook tool, alone or in a batch, needs a good token, and any
-// token sent must be good. Answers the response to send, or the request to forward.
+// Before the transport: a call to a cook tool, alone or in a batch, needs a good token from a live
+// session (getUser), read or write, and any token sent must be good. Answers the response to send, or the request to forward.
 export async function gate(request: Request, messages: unknown[], env: Env): Promise<Response | Request> {
   const cookCalls = messages.map(calledRoute).filter((route) => route?.["x-access"] === "cook");
-  const live = cookCalls.some((route) => route?.["x-effect"] !== "read");
   const authorization = request.headers.get("authorization") ?? undefined;
 
   let subject: string | undefined;
   if (authorization !== undefined || cookCalls.length > 0) {
-    const access = await authenticate(authorization, env, live);
+    const access = await authenticate(authorization, env, cookCalls.length > 0);
     if ("cook" in access) {
       subject = access.cook.userId;
     } else if (access.refused === "unavailable") {

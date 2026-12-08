@@ -52,6 +52,38 @@ refresh_token_reuse_interval = 10
 enable_signup = true
 enable_anonymous_sign_ins = false
 
+# Sign-in is an email code or a passkey. No passwords: migration 0002 refuses any password.
+[auth.email]
+enabled = true
+enable_confirmations = true
+otp_length = 6
+otp_expiry = 600
+max_frequency = "1s"
+
+# The mails carry only the code, so the session lands on the sudo.food page that asked for it.
+[auth.email.template.magic_link]
+subject = "Your sudo.food code"
+content_path = "./supabase/templates/code.html"
+
+[auth.email.template.confirmation]
+subject = "Your sudo.food code"
+content_path = "./supabase/templates/code.html"
+
+[auth.passkey]
+enabled = true
+
+# The relying party is the Worker's origin (PUBLIC_ORIGIN); hosted projects set their own.
+[auth.webauthn]
+rp_display_name = "sudo.food"
+rp_id = "localhost"
+rp_origins = ["http://localhost:8787"]
+
+# Assistants sign in through Supabase's OAuth 2.1 server; the consent page is on the Worker.
+[auth.oauth_server]
+enabled = true
+authorization_url_path = "/auth/consent"
+allow_dynamic_registration = true
+
 [auth.hook.custom_access_token]
 enabled = true
 uri = "pg-functions://postgres/private/custom_access_token_hook"

@@ -10,7 +10,7 @@
     "pretest": "node scripts/ensure-dist.mjs && pnpm gen",
     "test": "vitest run",
     "test:db": "supabase test db",
-    "test:e2e": "echo 'no tests yet'",
+    "test:e2e": "playwright test",
     "predev": "node scripts/ensure-dist.mjs && pnpm gen",
     "dev": "wrangler dev",
     "types": "wrangler types --include-runtime=false --strict-vars=false",
@@ -30,6 +30,7 @@
   "devDependencies": {
     "@cloudflare/vitest-plugin": "^1.10.4",
     "@cloudflare/workers-types": "^5.20261203.1",
+    "@playwright/test": "1.65.2",
     "@types/node": "^24.19.4",
     "supabase": "3.5.0",
     "typescript": "^7.0.2",

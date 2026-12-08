@@ -11,8 +11,12 @@ Needs Node 24 and pnpm (the version in `package.json`; `corepack enable` picks i
 ```sh
 pnpm install
 pnpm dev     # http://localhost:8787
-pnpm check   # generate, typecheck, test, database tests
+pnpm check   # generate, typecheck, test, database tests, browser tests
 ```
+
+`pnpm dev` needs `.dev.vars` (git-ignored) with the Worker's secrets. `node scripts/dev-vars.mjs` writes one for the local stack when it is missing: the stack's secret key, a random `AUTH_SECRET` and Cloudflare's always-pass Turnstile test secret. Sign in at http://localhost:8787/auth/sign-in; the code arrives in the mail catcher at http://localhost:54324.
+
+Browser tests (`pnpm test:e2e`, Playwright) start the stack and `wrangler dev` themselves. They need Chromium once: `pnpm exec playwright install --only-shell chromium`.
 
 The database is a local Supabase stack in Docker (API on port 54321, Postgres on 54322, Studio on 54323, mail catcher on 54324). `pnpm check` starts it when it is not running and leaves it running for faster reruns.
 

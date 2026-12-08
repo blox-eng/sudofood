@@ -1,0 +1,18 @@
+{
+  "about": "Hosts of the assistants whose OAuth callbacks sudo.food recognises on its consent page. A self-registered client that sends the cook back anywhere else gets the line 'This assistant registered itself. sudo.food has not checked it.' Loopback callbacks (Claude Code and other local clients) are never listed: any local program can claim them.",
+  "checked": "2026-12-08",
+  "hosts": [
+    {
+      "host": "claude.ai",
+      "name": "Claude",
+      "callbacks": ["https://claude.ai/api/mcp/auth_callback"],
+      "source": "https://claude.com/docs/connectors/building/authentication.md (Callback URLs)"
+    },
+    {
+      "host": "chatgpt.com",
+      "name": "ChatGPT",
+      "callbacks": ["https://chatgpt.com/connector_platform_oauth_redirect", "https://chatgpt.com/connector/oauth/{callback_id}"],
+      "source": "https://developers.openai.com/apps-sdk/build/auth"
+    }
+  ]
+}

@@ -11,6 +11,12 @@ insert into auth.users (id, instance_id, aud, role, email) values
   ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-b@example.test'),
   ('c0000000-0000-4000-8000-00000000000c', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-c@example.test');
 
+-- Their live sessions; each claim below names one (migration 0003 refuses tokens without).
+insert into auth.sessions (id, user_id) values
+  ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a'),
+  ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b'),
+  ('c5000000-0000-4000-8000-00000000000c', 'c0000000-0000-4000-8000-00000000000c');
+
 insert into public.profiles (user_id, handle) values
   ('a0000000-0000-4000-8000-00000000000a', 'pgtap_a'),
   ('b0000000-0000-4000-8000-00000000000b', 'pgtap_b');
@@ -98,7 +104,7 @@ select ok(not has_table_privilege('authenticated', 'public.profiles', 'DELETE'),
 
 -- Cook A against cook B's sessions
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 
 select results_eq($$ select code from public.cook_sessions $$, $$ values ('porchetta-aaaaaa') $$, 'A sees only A''s sessions');
 select lives_ok($$ update public.cook_sessions set step = 9 where code = 'carbonara-bbbbbb' $$, 'A''s update of B''s session runs');
@@ -119,7 +125,7 @@ select is((select user_id from public.cook_sessions where code = 'salmon-dddddd'
 
 -- Cook A against cook B's logs
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 
 select lives_ok($$ update public.cook_logs set notes = 'pwned' where id = '10000000-0000-4000-8000-00000000000b' $$, 'A''s update of B''s log runs');
 select lives_ok($$ update public.cook_logs set deleted_at = now() where id = '10000000-0000-4000-8000-00000000000b' $$, 'A''s soft delete of B''s log runs');
@@ -167,7 +173,7 @@ select is((select count(*)::int from public.cook_logs where id = '10000000-0000-
 
 -- Hidden logs: not even their own cook reads them
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select is_empty($$ select 1 from public.cook_logs where hidden $$, 'B cannot read B''s own hidden log');
 select is_empty($$ select 1 from public.public_cook_logs where id = '10000000-0000-4000-8000-0000000000bb' $$, 'the public view leaves hidden logs out for B');
 
@@ -205,7 +211,7 @@ set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
 select is_empty($$ select * from probe.leaks('@example.test') $$, 'nothing anon can read returns an email');
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select is_empty($$ select * from probe.leaks('@example.test') $$, 'nothing cook A can read returns an email, not even A''s own');
 reset role;
 select is_empty(
@@ -218,7 +224,7 @@ select is_empty(
 
 -- Handles: 3 to 30 of [a-z0-9_-], unique whatever the case
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated","session_id":"c5000000-0000-4000-8000-00000000000c"}';
 select throws_ok($$ insert into public.profiles (handle) values ('ab') $$, '23514', null, 'a 2-character handle is refused');
 select throws_ok($$ insert into public.profiles (handle) values (repeat('a', 31)) $$, '23514', null, 'a 31-character handle is refused');
 select throws_ok($$ insert into public.profiles (handle) values ('cook c') $$, '23514', null, 'a handle with a space is refused');
@@ -282,14 +288,14 @@ insert into public.reports (log_id, reason) values ('10000000-0000-4000-8000-000
 insert into public.cook_logs (id, user_id, recipe_id, rating, notes) values
   ('10000000-0000-4000-8000-0000000000a2', 'a0000000-0000-4000-8000-00000000000a', 'salmon', 2, 'too salty');
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select lives_ok($$ update public.cook_logs set notes = 'nothing to see' where id = '10000000-0000-4000-8000-00000000000a' $$, 'A''s edit of A''s reported log runs');
 select lives_ok($$ update public.cook_logs set deleted_at = now() where id = '10000000-0000-4000-8000-00000000000a' $$, 'A''s soft delete of A''s reported log runs');
 select throws_ok($$ delete from public.cook_logs where id = '10000000-0000-4000-8000-00000000000a' $$, '42501', null, 'A cannot hard-delete A''s reported log');
 select lives_ok($$ update public.cook_logs set deleted_at = now() where id = '10000000-0000-4000-8000-0000000000a2' $$, 'A soft-deletes an unreported log of A''s own');
 select lives_ok($$ update public.cook_logs set deleted_at = null, notes = 'back' where id = '10000000-0000-4000-8000-0000000000a2' $$, 'A''s undelete runs');
 select throws_ok($$ delete from public.cook_sessions where code = 'porchetta-aaaaaa' $$, '42501', null, 'A cannot delete A''s own session');
-set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select lives_ok($$ update public.cook_logs set notes = 'innocent', deleted_at = now() where id = '10000000-0000-4000-8000-0000000000bb' $$, 'B''s edit of B''s hidden log runs');
 reset role;
 select is((select notes from public.cook_logs where id = '10000000-0000-4000-8000-00000000000a'), 'crisp skin', 'a reported log cannot be edited by its cook');
@@ -309,7 +315,7 @@ reset role;
 -- Suggestions are keyed per cook, so one cook cannot block another's issue number
 insert into public.suggestions (user_id, issue_number) values ('a0000000-0000-4000-8000-00000000000a', 101);
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select lives_ok($$ insert into public.suggestions (issue_number) values (101) $$, 'B records issue 101 although A has a row for it');
 select throws_ok(
   $$ insert into public.suggestions (user_id, issue_number) values ('a0000000-0000-4000-8000-00000000000a', 103) $$,
@@ -323,7 +329,7 @@ select col_is_pk('public', 'suggestions', array['user_id', 'issue_number'], 'sug
 set local role service_role;
 select public.count_public_writes_today() as public_before \gset
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select public.count_my_writes('cook_log', now() - interval '1 hour') as logs_before \gset
 select public.count_my_writes('cook_session', now() - interval '1 hour') as sessions_before \gset
 insert into public.cook_logs (recipe_id, rating, client_ref) values ('doner', 3, 'bulk-1'), ('doner', 3, 'bulk-2'), ('doner', 3, 'bulk-3');
@@ -338,7 +344,7 @@ reset role;
 delete from public.cook_logs where client_ref like 'bulk-%' and user_id = 'a0000000-0000-4000-8000-00000000000a';
 delete from public.cook_sessions where code = 'salmon-dddddd';
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select is(public.count_my_writes('cook_log', now() - interval '1 hour'), :logs_before + 3, 'hard-deleted logs still count');
 select is(public.count_my_writes('cook_session', now() - interval '1 hour'), :sessions_before, 'a deleted session still counts');
 set local role service_role;
@@ -350,7 +356,7 @@ insert into public.cook_logs (user_id, recipe_id, rating, created_at) values
   ('a0000000-0000-4000-8000-00000000000a', 'porchetta', 3, now() - interval '2 hours');
 
 set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 -- A: fixture, 'again', 'too salty' and three bulk logs in the last hour; the 2-hour-old one is outside.
 select is(public.count_my_writes('cook_log', now() - interval '1 hour'), 6, 'count_my_writes counts A''s logs in the window');
 select is(public.count_my_writes('cook_log', now() - interval '3 hours'), 7, 'count_my_writes widens with the window');
@@ -358,7 +364,7 @@ select is(public.count_my_writes('suggestion', now() - interval '1 hour'), 1, 'c
 select is(public.count_my_writes('cook_session', now() - interval '1 hour'), 2, 'count_my_writes counts sessions');
 select throws_ok($$ select public.count_my_writes('photo', now()) $$, '22023', null, 'an unknown kind is refused');
 select is_empty($$ select 1 from public.suggestions where user_id <> 'a0000000-0000-4000-8000-00000000000a' $$, 'A reads only A''s suggestions');
-set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated"}';
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select is(public.count_my_writes('cook_log', now() - interval '1 hour'), 2, 'a hidden log still counts against its cook');
 reset role;
 

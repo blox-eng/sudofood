@@ -8,8 +8,13 @@
     "PUBLIC_ORIGIN": "http://localhost:8787",
     // The local Supabase stack (`pnpm db:start`). Its auth issues the tokens; the JWKS checks them.
     "SUPABASE_URL": "http://127.0.0.1:54321",
-    "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json"
+    "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
+    // Cloudflare's always-pass Turnstile test site key; the live widget's key replaces it at go-live.
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
   },
+  // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
+  // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
+  "secrets": { "required": ["AUTH_SECRET", "TURNSTILE_SECRET", "SUPABASE_SECRET_KEY"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }]

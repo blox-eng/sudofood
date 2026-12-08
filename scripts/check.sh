@@ -15,7 +15,12 @@ fi
 
 if [ -f site/requirements.txt ]; then
   pnpm build:site
+else
+  echo "skip build:site: no site/requirements.txt yet (wrangler dev serves the stub dist/)"
+fi
+
+if ls e2e/*.spec.ts > /dev/null 2>&1; then
   pnpm test:e2e
 else
-  echo "skip test:e2e: no site/requirements.txt yet"
+  echo "skip test:e2e: no tests in e2e/ yet"
 fi

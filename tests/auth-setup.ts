@@ -11,7 +11,7 @@ import type { TestProject } from "vitest/node";
 
 const resource = "http://localhost:8787/mcp";
 
-type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; PUBLISHABLE_KEY: string };
+type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string; MAILPIT_URL: string };
 
 export type AuthFixture = {
   issuer: string;
@@ -26,6 +26,10 @@ export type AuthFixture = {
   cookAFirstParty: string;
   revocableFirstParty: string;
   handleA: string;
+  // The stack's secret key (the Worker's privileged client) and its mail catcher.
+  secretKey: string;
+  publishableKey: string;
+  mailUrl: string;
 };
 
 declare module "vitest" {
@@ -51,7 +55,7 @@ async function call(url: string, init: RequestInit): Promise<any> {
 }
 
 export default async function setup(project: TestProject) {
-  const { API_URL, SERVICE_ROLE_KEY, PUBLISHABLE_KEY } = stack();
+  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL } = stack();
   const auth = `${API_URL}/auth/v1`;
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
   const userIds: string[] = [];
@@ -134,6 +138,9 @@ export default async function setup(project: TestProject) {
       cookAFirstParty,
       revocableFirstParty,
       handleA,
+      secretKey: SECRET_KEY,
+      publishableKey: PUBLISHABLE_KEY,
+      mailUrl: MAILPIT_URL,
     });
   } catch (err) {
     await cleanUp();

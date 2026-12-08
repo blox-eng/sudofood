@@ -11,3 +11,7 @@ src/generated/
 supabase/.temp/
 supabase/.branches/
 supabase/signing_keys.json
+
+# Playwright
+test-results/
+playwright-report/
