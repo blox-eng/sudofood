@@ -92,10 +92,8 @@ select results_eq($$ select probe.cols('public.cook_logs', 'INSERT') $$,
   $$ values ('changes'), ('client_ref'), ('notes'), ('rating'), ('recipe_id'), ('session_code') $$, 'cooks insert only these log columns');
 select results_eq($$ select probe.cols('public.cook_logs', 'UPDATE') $$,
   $$ values ('changes'), ('deleted_at'), ('notes'), ('rating') $$, 'cooks update only these log columns');
-select results_eq($$ select probe.cols('public.cook_sessions', 'INSERT') $$,
-  $$ values ('code'), ('last_activity'), ('recipe_id'), ('serves'), ('state'), ('step'), ('wait_until') $$, 'cooks insert only these session columns');
-select results_eq($$ select probe.cols('public.cook_sessions', 'UPDATE') $$,
-  $$ values ('last_activity'), ('state'), ('step'), ('wait_until') $$, 'cooks update only these session columns');
+select is_empty($$ select probe.cols('public.cook_sessions', 'INSERT') $$, 'cooks insert no session column: the Worker starts sessions');
+select is_empty($$ select probe.cols('public.cook_sessions', 'UPDATE') $$, 'cooks update no session column: the Worker moves them');
 select results_eq($$ select probe.cols('public.profiles', 'INSERT') $$, $$ values ('handle') $$, 'cooks insert only a handle');
 select results_eq($$ select probe.cols('public.profiles', 'UPDATE') $$, $$ values ('handle') $$, 'cooks update only a handle');
 select ok(not has_table_privilege('authenticated', 'public.cook_logs', 'DELETE'), 'cooks never hard-delete logs');
@@ -107,21 +105,24 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 
 select results_eq($$ select code from public.cook_sessions $$, $$ values ('porchetta-aaaaaa') $$, 'A sees only A''s sessions');
-select lives_ok($$ update public.cook_sessions set step = 9 where code = 'carbonara-bbbbbb' $$, 'A''s update of B''s session runs');
+select throws_ok($$ update public.cook_sessions set step = 9 where code = 'carbonara-bbbbbb' $$, '42501', null, 'A cannot update B''s session');
 select throws_ok($$ delete from public.cook_sessions where code = 'carbonara-bbbbbb' $$, '42501', null, 'A cannot delete B''s session');
 select throws_ok(
   $$ insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values ('salmon-cccccc', 'b0000000-0000-4000-8000-00000000000b', 'salmon', 2, 'cooking', 1) $$,
   '42501', null, 'A cannot start a session as B'
 );
-select lives_ok(
+select throws_ok(
   $$ insert into public.cook_sessions (code, recipe_id, serves, state, step) values ('salmon-dddddd', 'salmon', 2, 'cooking', 1) $$,
-  'A starts a session of A''s own'
+  '42501', null, 'A cannot start a session of A''s own straight at the database'
 );
 
 reset role;
+-- As the Worker does, through the service role.
+insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values
+  ('salmon-dddddd', 'a0000000-0000-4000-8000-00000000000a', 'salmon', 2, 'cooking', 1);
 select is((select step from public.cook_sessions where code = 'carbonara-bbbbbb'), 1, 'B''s session step is unchanged');
 select is((select count(*)::int from public.cook_sessions where code = 'carbonara-bbbbbb'), 1, 'B''s session still exists');
-select is((select user_id from public.cook_sessions where code = 'salmon-dddddd'), 'a0000000-0000-4000-8000-00000000000a'::uuid, 'a new session belongs to the signed-in cook');
+select is((select user_id from public.cook_sessions where code = 'salmon-dddddd'), 'a0000000-0000-4000-8000-00000000000a'::uuid, 'the Worker''s session belongs to the cook it names');
 
 -- Cook A against cook B's logs
 set local role authenticated;

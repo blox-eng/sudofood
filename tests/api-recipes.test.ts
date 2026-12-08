@@ -269,6 +269,8 @@ describe("/v1/openapi.json", () => {
       "bad_request",
       "not_found",
       "cannot_convert",
+      "conflict",
+      "session_expired",
       "sign_in_required",
       "sign_in_unavailable",
       "internal",
@@ -285,16 +287,22 @@ describe("/v1/openapi.json", () => {
     const operations = Object.values(body.paths).flatMap((path: any) => Object.values(path)) as any[];
     expect(operations.map((op) => op.operationId).sort()).toEqual([
       "convert",
+      "cook",
+      "cook_answer",
+      "cook_next",
+      "cook_status",
       "debug_dinner",
       "find_recipes",
       "get_recipe",
       "get_standards",
       "me",
+      "my_cooks",
     ]);
+    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks"];
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
-      expect(op["x-access"], op.operationId).toBe(op.operationId === "me" ? "cook" : "public");
-      expect(op.responses["200"].content["application/json"].example, op.operationId).toBeDefined();
+      expect(op["x-access"], op.operationId).toBe(cookOperations.includes(op.operationId) ? "cook" : "public");
+      expect((op.responses["200"] ?? op.responses["201"]).content["application/json"].example, op.operationId).toBeDefined();
       for (const param of op.parameters ?? []) expect(param.example ?? param.schema.example, param.name).toBeDefined();
       const body = op.requestBody?.content["application/json"];
       if (body) expect(body.example ?? body.schema.example, op.operationId).toBeDefined();

@@ -14,6 +14,25 @@ const weight = {
 const photo = z.string().nullable().openapi({ description: "Absolute link to the photo; null when there is none." });
 const verify = z.boolean().openapi({ description: "true: not yet verified by cooking it." });
 
+export const stepSchema = z
+  .object({
+    group: z.enum(["preparation", "integration"]),
+    part: z.string().optional(),
+    label: z.string(),
+    text: z.string(),
+    uses: z.array(z.object({ id: z.string(), name: z.string(), ...weight })),
+    heat_c: z.number().optional(),
+    minutes: z.number().optional(),
+    done_when: z.string().optional(),
+    checkpoint: z
+      .object({ question: z.string(), answers: z.array(z.enum(["yes", "partly", "no"])), fix: z.string() })
+      .optional(),
+    wait_hours: z.object({ min: z.number(), max: z.number() }).optional(),
+    photo,
+    verify,
+  })
+  .openapi("Step");
+
 const summarySchema = z
   .object({
     id: z.string(),
@@ -45,24 +64,7 @@ const recipeSchema = summarySchema
       }),
     ),
     equipment: z.array(z.object({ id: z.string(), name: z.string(), icon: z.string(), verify })),
-    steps: z.array(
-      z.object({
-        group: z.enum(["preparation", "integration"]),
-        part: z.string().optional(),
-        label: z.string(),
-        text: z.string(),
-        uses: z.array(z.object({ id: z.string(), name: z.string(), ...weight })),
-        heat_c: z.number().optional(),
-        minutes: z.number().optional(),
-        done_when: z.string().optional(),
-        checkpoint: z
-          .object({ question: z.string(), answers: z.array(z.enum(["yes", "partly", "no"])), fix: z.string() })
-          .optional(),
-        wait_hours: z.object({ min: z.number(), max: z.number() }).optional(),
-        photo,
-        verify,
-      }),
-    ),
+    steps: z.array(stepSchema),
     failure_modes: z.array(
       z.object({ symptoms: z.array(z.string()), step: z.number(), cause: z.string(), fix: z.string(), verify }),
     ),
@@ -86,7 +88,7 @@ function summary(recipe: Recipe, origin: string): z.infer<typeof summarySchema> 
   return { id, title, level, total_minutes, active_minutes, base_servings, cover: photoUrl(origin, cover), verify_fields };
 }
 
-function scaled(recipe: Recipe, serves: number, origin: string): z.infer<typeof recipeSchema> {
+export function scaled(recipe: Recipe, serves: number, origin: string): z.infer<typeof recipeSchema> {
   const weights = scale(recipe, serves).ingredients;
   const byId = new Map(recipe.ingredients.map((ingredient, i) => [ingredient.id, { ingredient, weight: weights[i]! }]));
 

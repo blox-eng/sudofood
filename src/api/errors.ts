@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { readConfig } from "../config.ts";
 import { ConvertError } from "../domain/convert.ts";
 import { ServingsError } from "../domain/scale.ts";
+import { CookError } from "../domain/session.ts";
 import { clip } from "../domain/text.ts";
 
 export { clip };
@@ -13,6 +14,8 @@ const errorCodes = [
   "bad_request",
   "not_found",
   "cannot_convert",
+  "conflict",
+  "session_expired",
   "sign_in_required",
   "sign_in_unavailable",
   "internal",
@@ -52,12 +55,22 @@ export function onError(err: Error, c: Context) {
   if (err instanceof ApiError) return errorJson(c, err.status, err.code, err.message, err.headers);
   if (err instanceof ServingsError) return errorJson(c, 400, "bad_request", err.message);
   if (err instanceof ConvertError) return errorJson(c, 422, "cannot_convert", err.message);
+  if (err instanceof CookError) return errorJson(c, ...cookStatus[err.kind], err.message);
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
     return errorJson(c, 400, "bad_request", "The request body is not valid JSON.");
   }
   console.error(err);
   return errorJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
+
+const cookStatus: Record<CookError["kind"], [ContentfulStatusCode, ErrorCode]> = {
+  not_found: [404, "not_found"],
+  expired: [410, "session_expired"],
+  no_question: [409, "conflict"],
+  draft: [409, "conflict"],
+  bad_answer: [400, "bad_request"],
+  broken: [409, "conflict"],
+};
 
 export function apiNotFound(c: Context<{ Bindings: Env }>) {
   const origin = readConfig(c.env).publicOrigin;

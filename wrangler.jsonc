@@ -10,7 +10,9 @@
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
     // Cloudflare's always-pass Turnstile test site key; the live widget's key replaces it at go-live.
-    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA"
+    "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    // How long cook_next waits for the cook to answer a checkpoint form before it gives the question as text.
+    "ELICIT_TIMEOUT_SECONDS": "300"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).

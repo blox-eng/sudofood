@@ -2,15 +2,16 @@ import { OpenAPIHono } from "@hono/zod-openapi";
 import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
 import { readConfig } from "../config.ts";
 import { onError, validationHook } from "./errors.ts";
+import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
 import { addKitchenRoutes, kitchenRoutes } from "./routes/kitchen.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 
 // The route registry: the REST API and the MCP tools are both built from it.
-export const routes = [...recipeRoutes, ...kitchenRoutes, ...meRoutes];
+export const routes = [...recipeRoutes, ...kitchenRoutes, ...meRoutes, ...cookRoutes];
 
 const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook }), routes);
-export const api = addMeRoutes(addKitchenRoutes(addRecipeRoutes(app)));
+export const api = addCookRoutes(addMeRoutes(addKitchenRoutes(addRecipeRoutes(app))));
 
 api.onError(onError);
 

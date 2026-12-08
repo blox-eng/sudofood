@@ -4,14 +4,14 @@
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer, type Server } from "node:http";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import type { TestProject } from "vitest/node";
 
 const resource = "http://localhost:8787/mcp";
 
-type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string; MAILPIT_URL: string };
+type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string; MAILPIT_URL: string; DB_URL: string };
 
 export type AuthFixture = {
   issuer: string;
@@ -22,6 +22,10 @@ export type AuthFixture = {
   cookA: string;
   cookB: string;
   revocable: string;
+  // More sessions of cook A's, for tests that revoke one: an MCP token and its first-party token.
+  lateSessions: { token: string; firstParty: string }[];
+  // POST { code, days }: makes a cook session look idle for that many days (tests/mcp-cook, api-cooks).
+  ageUrl: string;
   // The same sessions' first-party tokens, as the stack issued them (aud ["authenticated"]).
   cookAFirstParty: string;
   revocableFirstParty: string;
@@ -55,7 +59,7 @@ async function call(url: string, init: RequestInit): Promise<any> {
 }
 
 export default async function setup(project: TestProject) {
-  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL } = stack();
+  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL } = stack();
   const auth = `${API_URL}/auth/v1`;
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
   const userIds: string[] = [];
@@ -102,9 +106,27 @@ export default async function setup(project: TestProject) {
   const testPublic = { ...(await exportJWK(publicKey)), kid: testKid, alg: "ES256", use: "sig" };
   const jwks = JSON.stringify({ keys: [...keys, testPublic] });
 
-  const server: Server = createServer((_req, res) => {
+  const server: Server = createServer((req, res) => {
+    if (req.method === "POST" && req.url === "/age") return age(req, res);
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
   });
+
+  // The database stamps every session write with now(), so only a write with triggers off can
+  // backdate one; the values are checked before they reach the SQL.
+  function age(req: IncomingMessage, res: ServerResponse) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const { code, days } = JSON.parse(body) as { code: unknown; days: unknown };
+      if (typeof code !== "string" || !/^[a-z0-9-]+-[a-z2-7]{6}$/.test(code) || typeof days !== "number" || !Number.isFinite(days)) {
+        res.writeHead(400).end();
+        return;
+      }
+      const sql = `set session_replication_role = replica; update public.cook_sessions set last_activity = now() - interval '${days} days' where code = '${code}'`;
+      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
+      res.writeHead(204).end();
+    });
+  }
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
 
@@ -119,6 +141,7 @@ export default async function setup(project: TestProject) {
     const cookAFirstParty = await signIn(emailA);
     const revocableFirstParty = await signIn(emailA);
     const cookBFirstParty = await signIn(emailB);
+    const lateFirstParty = [await signIn(emailA), await signIn(emailA)];
 
     const handleA = `cook-${randomBytes(3).toString("hex")}`;
     await call(`${API_URL}/rest/v1/profiles`, {
@@ -135,6 +158,8 @@ export default async function setup(project: TestProject) {
       cookA: await forResource(cookAFirstParty),
       cookB: await forResource(cookBFirstParty),
       revocable: await forResource(revocableFirstParty),
+      lateSessions: await Promise.all(lateFirstParty.map(async (firstParty) => ({ token: await forResource(firstParty), firstParty }))),
+      ageUrl: `http://127.0.0.1:${port}/age`,
       cookAFirstParty,
       revocableFirstParty,
       handleA,

@@ -35,6 +35,8 @@ export class McpSession extends DurableObject<Env> {
   #transport?: WebStandardStreamableHTTPServerTransport;
   // The cook this session belongs to, from the first request that carried a token.
   #subject?: string;
+  // The newest token the cook's client sent: an answer that comes late uses it, not the call's own.
+  #authorization?: string;
 
   get sessionId(): string | undefined {
     return this.#transport?.sessionId;
@@ -54,14 +56,17 @@ export class McpSession extends DurableObject<Env> {
     } else if (subject !== unverified) {
       this.#subject = subject;
     }
+    // The Worker checked this token and that it is the session's cook's.
+    if (subject !== undefined && subject !== unverified) this.#authorization = request.headers.get("authorization") ?? undefined;
 
     if (!this.#transport) {
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => this.ctx.id.toString() });
       transport.onclose = () => {
         this.#transport = undefined;
         this.#subject = undefined;
+        this.#authorization = undefined;
       };
-      await createServer(this.env).connect(transport);
+      await createServer(this.env, () => this.#authorization).connect(transport);
       this.#transport = transport;
     }
     return this.#transport.handleRequest(request);
