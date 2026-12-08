@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sudo.food hero</title>
+<meta name="claude:search" content="A landing-page hero mockup for an open cookbook API. A plate falls in isometric 3D, then ingredient bricks drop onto it layer by layer and build a burger, a steak plate, a pizza or spaghetti, while a terminal-style build log prints each ingredient. Dark terminal palette with green, amber and orange accents; tabs switch between dishes.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap">
+<style>
+/* VOICE: a terminal that cooks; dry, exact, a little smug.
+   IDEA: a recipe compiles. Each ingredient is a weighed brick; the dish is the build.
+   PICTURE: a plate falls, then each ingredient drops as bricks and builds a burger, steak, pizza or spaghetti.
+   COLOUR and TYPE: TUI board ground #0f1110, ink #d9d4c7, green/amber/orange; JetBrains Mono only.
+   LAYOUT: title and build log left, the stack right; stacks under 760px. */
+:root{color-scheme:dark;--bg:#0f1110;--ink:#d9d4c7;--mut:#8a8577;--dim:#3b4a3b;--g:#9ccf6e;--a:#e6c06a;--o:#e8845a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 'JetBrains Mono',ui-monospace,monospace;overflow-x:clip}
+.hero{max-width:1240px;margin:0 auto;padding:clamp(28px,5vw,72px) max(5vw,16px);display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:clamp(24px,4vw,56px);align-items:center;min-height:min(92vh,760px)}
+h1{font-size:clamp(36px,5.4vw,56px);line-height:1.05;margin:0 0 14px;font-weight:700;text-wrap:balance}
+h1 b{color:var(--g)}
+.lede{color:var(--mut);max-width:34em;margin:0 0 24px}
+.log{border:1px solid var(--dim);padding:14px 14px 10px;position:relative;min-height:236px;font-size:13.5px}
+.log>span{position:absolute;top:-11px;left:10px;background:var(--bg);padding:0 6px;color:var(--g);font-weight:700}
+.ln{display:grid;grid-template-columns:1fr auto 74px;gap:10px;white-space:nowrap;opacity:0;transform:translateY(4px);transition:opacity .2s,transform .2s}
+.ln.on{opacity:1;transform:none}
+.ln i{font-style:normal;width:10px;height:10px;display:inline-block;margin-right:8px;vertical-align:-1px}
+.ln .gr{color:var(--a);text-align:right}
+.ln .pc{color:var(--mut);text-align:right}
+.cmd,.ok{display:block}.cmd{color:var(--mut)}.cmd b{color:var(--ink);font-weight:400}
+.ok{color:var(--g)}
+.tabs{display:flex;flex-wrap:wrap;gap:8px;margin:18px 0 0}
+.tabs button{font:inherit;font-size:13px;color:var(--mut);background:none;border:1px solid var(--dim);padding:10px 12px;min-height:44px;cursor:pointer}
+.tabs button[aria-pressed=true]{color:var(--bg);background:var(--g);border-color:var(--g)}
+.tabs button:focus-visible,.copy:focus-visible,.fig:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.mcp{margin-top:22px;display:flex;align-items:center;gap:10px;flex-wrap:wrap;border:1px solid #5a3d2e;padding:8px 8px 8px 14px}
+.mcp code{color:var(--o);flex:1;overflow-wrap:anywhere}
+.copy{font:inherit;font-size:13px;background:var(--o);color:var(--bg);border:0;padding:10px 14px;min-height:44px;cursor:pointer;font-weight:700}
+.fig{position:relative;aspect-ratio:1/0.92;width:100%;cursor:pointer}
+.fig canvas{position:absolute;inset:0;width:100%;height:100%}
+.hint{position:absolute;right:0;bottom:0;font-size:12px;color:var(--mut)}
+.note{max-width:1240px;margin:0 auto;padding:0 max(5vw,16px) 32px;color:var(--mut);font-size:13px}
+@media(max-width:760px){.hero{grid-template-columns:minmax(0,1fr)}.fig{order:-1;max-width:520px;margin:0 auto}}
+</style>
+</head>
+<body>
+<main class="hero">
+<div>
+<h1>sudo <b>cook</b> dinner</h1>
+<p class="lede">An open cookbook your assistant can run. Every ingredient is weighed in grams, every step can be checked, and every dish builds the same way twice.</p>
+<div class="log" aria-live="off"><span id="logt">build porchetta</span><div id="lines"></div></div>
+<div class="tabs" role="group" aria-label="Dish to build" id="tabs"></div>
+<div class="mcp"><code>https://mcp.sudo.food</code><button class="copy" id="copy" type="button">Copy</button></div>
+</div>
+<div class="fig" id="fig" tabindex="0" role="img" aria-label="A plate falls, then ingredient bricks drop onto it layer by layer and build a dish: a burger, a steak plate, a pizza or spaghetti">
+<canvas id="c"></canvas><span class="hint">click to rebuild</span>
+</div>
+</main>
+<p class="note">Mockup. The dishes are drawings built from bricks, not recipes from the cookbook.</p>
+<script>
+{
+// Each dish is a list of layers on a 7x7 grid. A layer is a name, a colour, a height (in cells),
+// a mask of which cells it covers, and an optional brick size (under 1 = a small piece).
+const C = 3, d2 = (x, y) => Math.hypot(x - C, y - C);
+const disc = r => (x, y) => d2(x, y) <= r;
+const ring = (a, b) => (x, y) => d2(x, y) > a && d2(x, y) <= b;
+const sq = r => (x, y) => Math.abs(x - C) <= r && Math.abs(y - C) <= r;
+const at = list => (x, y) => list.some(([i, j]) => i === x && j === y);
+const PLATE = ['plate', '#cfcabd', 0.16, disc(3.4)];
+const DISHES = [
+  { id:'burger', layers:[PLATE, ['bun_bottom','#d9a05b',0.42,disc(2.3)], ['patty','#5a3523',0.4,disc(2.5)], ['cheese','#f2c14e',0.1,sq(2)], ['lettuce','#7fbf4a',0.12,disc(2.5)], ['tomato','#d9473a',0.12,disc(2.1)], ['bun_top','#d9a05b',0.5,disc(2.3)], ['bun_dome','#e0ad6a',0.34,disc(1.5)], ['sesame','#f4ecd8',0.08,at([[2,3],[3,2],[4,3],[3,4]]),0.4]] },
+  { id:'steak', layers:[PLATE, ['potatoes','#e6b65a',0.4,at([[1,2],[1,3],[2,1],[5,3],[5,4],[4,5]]),0.7], ['green_beans','#6fae4a',0.18,at([[1,4],[2,5],[3,5],[5,2],[4,1]]),0.8], ['steak','#7a3b2a',0.46,(x,y)=>x>=2&&x<=4&&y>=2&&y<=4&&!(x===4&&y===4)], ['sear','#4a2418',0.06,at([[2,3],[3,2],[3,3],[3,4],[4,3]])], ['herb_butter','#f2d675',0.16,at([[3,3]]),0.6]] },
+  { id:'pizza', layers:[PLATE, ['dough','#e8c48a',0.16,disc(3.0)], ['crust','#c98d4a',0.14,ring(2.4,3.0)], ['tomato_sauce','#c8382b',0.05,disc(2.4)], ['mozzarella','#f3e6b5',0.06,(x,y)=>d2(x,y)<=2.3&&(x*7+y*3)%4!==0], ['pepperoni','#a3262a',0.08,at([[2,2],[4,2],[3,3],[2,4],[4,4]]),0.72], ['basil','#4f9a3c',0.06,at([[3,2],[2,3],[4,4]]),0.5]] },
+  { id:'spaghetti', layers:[PLATE, ['spaghetti','#f0d78c',0.3,disc(2.4)], ['spaghetti','#f3dc95',0.3,disc(1.7)], ['spaghetti','#f6e2a2',0.3,disc(1.0)], ['ragu','#c8382b',0.12,disc(1.3)], ['meatballs','#6b3b2a',0.5,at([[2,3],[3,2],[4,4]]),0.62], ['parmigiano','#f4f1ea',0.06,at([[3,3],[2,2],[4,3]]),0.4]] }
+];
+const STAG = 16, FALL = 480, GAP = 240, HOLD = 3000;
+const canvas = document.getElementById('c'), ctx = canvas.getContext('2d');
+const fig = document.getElementById('fig'), lines = document.getElementById('lines'), logt = document.getElementById('logt'), tabs = document.getElementById('tabs');
+const reduce = matchMedia('(prefers-reduced-motion: reduce)');
+let T = 30, w = 0, h = 0, DPR = 1, dish = 0, t0 = null, pieces = [], marks = [], end = 0, shown = 0, auto = true;
+
+const hex = c => { const n = parseInt(c.slice(1), 16); return [n >> 16, n >> 8 & 255, n & 255]; };
+const shade = (rgb, k) => 'rgb(' + rgb.map(v => Math.round(Math.min(255, v * k))).join(',') + ')';
+
+function build(i){
+  const d = DISHES[i], top = {};
+  pieces = []; marks = []; let t = 0;
+  d.layers.forEach(([name, col, hz, mask, s = 1]) => {
+    const cells = [];
+    for (let k = 0; k <= 12; k++) for (let x = 0; x < 7; x++) { const y = k - x; if (y >= 0 && y < 7 && mask(x, y)) cells.push([x, y]); }
+    cells.forEach(([x, y], n) => {
+      const z = top[x + ',' + y] || 0;
+      pieces.push({ x, y, z, hz, s, rgb: hex(col), delay: t + n * STAG });
+      top[x + ',' + y] = z + hz;
+    });
+    t += Math.max(GAP, cells.length * STAG);
+    marks.push({ name, col, n: cells.length, at: t - GAP + FALL });
+  });
+  end = t + FALL;
+  logt.textContent = 'build ' + d.id;
+  lines.innerHTML = '<div class="ln cmd on">$ <b>sudo cook ' + d.id + '</b></div>' +
+    marks.map(m => '<div class="ln"><span><i style="background:' + m.col + '"></i>+ ' + m.name + '</span><span class="pc"></span><span class="gr">' + m.n + (m.n === 1 ? ' brick' : ' bricks') + '</span></div>').join('') +
+    '<div class="ln ok">✓ served · ' + pieces.length + ' bricks, plate first</div>';
+  shown = 0; t0 = null;
+  [...tabs.children].forEach((b, n) => b.setAttribute('aria-pressed', n === i));
+}
+
+function resize(){
+  const r = canvas.getBoundingClientRect(); if (!r.width) return;
+  DPR = Math.min(devicePixelRatio || 1, 2); w = r.width; h = r.height;
+  canvas.width = Math.round(w * DPR); canvas.height = Math.round(h * DPR);
+  T = Math.max(10, Math.min(w / 15, h / 11));
+}
+
+const P = (x, y, z) => [(x - y) * T, (x + y - 7) * T * 0.5 - z * T];
+function poly(p, fill){
+  ctx.beginPath(); ctx.moveTo(p[0][0], p[0][1]);
+  for (let i = 1; i < p.length; i++) ctx.lineTo(p[i][0], p[i][1]);
+  ctx.closePath(); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = '#0f1110'; ctx.lineWidth = 1; ctx.stroke();
+}
+function box(b, z, hz, a){
+  const o = (1 - b.s) / 2, x0 = b.x + o, y0 = b.y + o, x1 = x0 + b.s, y1 = y0 + b.s, zt = z + hz;
+  ctx.globalAlpha = a;
+  poly([P(x0,y1,z),P(x1,y1,z),P(x1,y1,zt),P(x0,y1,zt)], shade(b.rgb, 0.74));
+  poly([P(x1,y0,z),P(x1,y1,z),P(x1,y1,zt),P(x1,y0,zt)], shade(b.rgb, 0.56));
+  poly([P(x0,y0,zt),P(x1,y0,zt),P(x1,y1,zt),P(x0,y1,zt)], shade(b.rgb, 1.08));
+  ctx.globalAlpha = 1;
+}
+
+function draw(now){
+  if (!w) { resize(); if (!w) return; }
+  const still = reduce.matches, t = still ? 1e6 : (t0 === null ? 0 : now - t0);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, w, h);
+  ctx.save(); ctx.translate(w / 2, h * 0.56);
+  const items = pieces.map(b => {
+    const p = still ? 1 : Math.max(0, Math.min(1, (t - b.delay) / FALL));
+    const dt = t - b.delay - FALL, sq = (!still && dt >= 0 && dt < 160) ? 1 - 0.25 * (1 - dt / 160) : 1;
+    return { b, z: b.z + (1 - p * p) * 9, hz: b.hz * sq, a: Math.min(1, p * 2) };
+  }).filter(o => o.a > 0.01);
+  items.sort((m, n) => (m.b.x + m.b.y) - (n.b.x + n.b.y) || m.b.z - n.b.z);
+  items.forEach(o => box(o.b, o.z, o.hz, o.a));
+  ctx.restore();
+  const n = still || t >= end ? marks.length + 1 : marks.filter(m => t >= m.at).length;
+  for (let i = shown; i < n; i++) lines.children[i + 1].classList.add('on');
+  shown = Math.max(shown, n);
+  if (auto && !still && t > end + HOLD) { dish = (dish + 1) % DISHES.length; build(dish); }
+}
+
+function frame(now){ if (t0 === null) t0 = now; draw(now); requestAnimationFrame(frame); }
+const replay = () => { build(dish); if (reduce.matches) draw(0); };
+tabs.innerHTML = DISHES.map(d => '<button type="button" aria-pressed="false">' + d.id + '</button>').join('');
+[...tabs.children].forEach((b, i) => b.addEventListener('click', () => { auto = false; dish = i; replay(); }));
+fig.addEventListener('click', replay);
+fig.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); replay(); } });
+document.getElementById('copy').addEventListener('click', async e => {
+  try { await navigator.clipboard.writeText('https://mcp.sudo.food'); e.target.textContent = 'Copied'; }
+  catch { e.target.textContent = 'Select and copy'; }
+  setTimeout(() => e.target.textContent = 'Copy', 1600);
+});
+const ro = new ResizeObserver(() => { resize(); if (reduce.matches) draw(0); }); ro.observe(canvas);
+build(0); resize();
+if (reduce.matches) draw(0); else requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
