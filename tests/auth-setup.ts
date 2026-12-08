@@ -32,6 +32,8 @@ export type AuthFixture = {
   ageUrl: string;
   // POST { key, value }: sets one limit_* in private.settings (tests/caps.test.ts, which restores it).
   settingUrl: string;
+  // POST { user_id }: how many write-ledger rows a cook has (tests/admin.test.ts); the ledger is not exposed.
+  ledgerUrl: string;
   // The same sessions' first-party tokens, as the stack issued them (aud ["authenticated"]).
   cookAFirstParty: string;
   revocableFirstParty: string;
@@ -54,6 +56,9 @@ export type AuthFixture = {
   fullCook: string;
   // Cooks that only tests/suggestions.test.ts brings to one below the hour's suggestions.
   spareCooks: string[];
+  // Cloudflare Access, faked: the team's address (its certs are served under it), the application's
+  // audience, the owner's address and the private key that signs the team's tokens (tests/admin.test.ts).
+  access: { teamDomain: string; aud: string; ownerEmail: string; key: JWK };
 };
 
 declare module "vitest" {
@@ -126,12 +131,19 @@ export default async function setup(project: TestProject) {
   const testPublic = { ...(await exportJWK(publicKey)), kid: testKid, alg: "ES256", use: "sig" };
   const jwks = JSON.stringify({ keys: [...keys, testPublic] });
 
+  // Access signs with RS256; its certs live at <team domain>/cdn-cgi/access/certs.
+  const accessKeys = await generateKeyPair("RS256", { extractable: true });
+  const accessKid = `access-${randomBytes(4).toString("hex")}`;
+  const accessCerts = JSON.stringify({ keys: [{ ...(await exportJWK(accessKeys.publicKey)), kid: accessKid, alg: "RS256", use: "sig" }] });
+
   const repository = "test-owner/sudofood";
   const github = await fakeGitHub(repository);
   const server: Server = createServer(async (req, res) => {
     if (await github.handle(req, res)) return;
     if (req.method === "POST" && req.url === "/age") return age(req, res);
     if (req.method === "POST" && req.url === "/setting") return setting(req, res);
+    if (req.method === "POST" && req.url === "/ledger") return ledger(req, res);
+    if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
   });
 
@@ -164,6 +176,20 @@ export default async function setup(project: TestProject) {
       const sql = `update private.settings set value = '${value}' where key = '${key}'`;
       execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
       res.writeHead(204).end();
+    });
+  }
+  function ledger(req: IncomingMessage, res: ServerResponse) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const { user_id } = JSON.parse(body) as { user_id: unknown };
+      if (typeof user_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user_id)) {
+        res.writeHead(400).end();
+        return;
+      }
+      const sql = `select count(*) from private.write_ledger where user_id = '${user_id}'`;
+      const count = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atc", sql], { encoding: "utf8" }).trim();
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ count: Number(count) }));
     });
   }
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -239,6 +265,7 @@ export default async function setup(project: TestProject) {
       lateSessions: await Promise.all(lateFirstParty.map(async (firstParty) => ({ token: await forResource(firstParty), firstParty }))),
       ageUrl: `http://127.0.0.1:${port}/age`,
       settingUrl: `http://127.0.0.1:${port}/setting`,
+      ledgerUrl: `http://127.0.0.1:${port}/ledger`,
       cookAFirstParty,
       revocableFirstParty,
       handleA,
@@ -260,6 +287,12 @@ export default async function setup(project: TestProject) {
       suggestHandle,
       fullCook: await forResource(fullFirstParty),
       spareCooks: await Promise.all(spareFirstParty.map(forResource)),
+      access: {
+        teamDomain: `http://127.0.0.1:${port}`,
+        aud: randomBytes(32).toString("hex"),
+        ownerEmail: "owner@example.test",
+        key: { ...(await exportJWK(accessKeys.privateKey)), kid: accessKid, alg: "RS256" },
+      },
     });
   } catch (err) {
     await cleanUp();

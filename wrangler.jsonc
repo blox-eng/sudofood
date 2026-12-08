@@ -25,6 +25,8 @@
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
   // The GitHub App that opens suggestion issues (only `issues: write`, on the sudofood repository):
   // its id, its installation's id, its private key as PKCS#8 PEM, and the repository as owner/name.
+  // Cloudflare Access in front of /admin: the team's address (https://<team>.cloudflareaccess.com),
+  // the application's audience tag, and the owner's email. Settings, so no name lands in the repository.
   "secrets": {
     "required": [
       "AUTH_SECRET",
@@ -33,7 +35,10 @@
       "GITHUB_APP_ID",
       "GITHUB_APP_INSTALLATION_ID",
       "GITHUB_APP_PRIVATE_KEY",
-      "GITHUB_REPOSITORY"
+      "GITHUB_REPOSITORY",
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "OWNER_EMAIL"
     ]
   },
   // In Cloudflare's 60-second windows (counted per Cloudflare location, kept in memory, never stored):

@@ -49,3 +49,26 @@ export function readAuthConfig(env: AuthEnv): AuthConfig {
     ...(env.SUPABASE_PUBLISHABLE_KEY ? { apiKey: env.SUPABASE_PUBLISHABLE_KEY } : {}),
   };
 }
+
+// Cloudflare Access in front of /admin: the team that signs (its certs at <team>/cdn-cgi/access/certs),
+// the application's audience tag, and the one email Access must vouch for.
+export type AccessConfig = { issuer: string; certsUrl: string; audience: string; ownerEmail: string };
+
+type AccessEnv = { PUBLIC_ORIGIN?: string; ACCESS_TEAM_DOMAIN?: string; ACCESS_AUD?: string; OWNER_EMAIL?: string };
+
+// Emails compare in ASCII lowercase only: Unicode lowercasing turns other letters into ASCII ones
+// (KELVIN SIGN into "k"), so a stranger's address could match the owner's.
+export const asciiLower = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+export function readAccessConfig(env: AccessEnv): AccessConfig {
+  const team = httpUrl("ACCESS_TEAM_DOMAIN", env.ACCESS_TEAM_DOMAIN);
+  // A local team (the tests' fake) only while sudo.food itself runs locally.
+  const local =
+    (team.hostname === "localhost" || team.hostname === "127.0.0.1") && new URL(readConfig(env).publicOrigin).hostname === "localhost";
+  if (team.origin !== env.ACCESS_TEAM_DOMAIN || (team.protocol !== "https:" && !local)) {
+    throw new Error(`ACCESS_TEAM_DOMAIN must be an https origin, such as https://<team>.cloudflareaccess.com. Got '${env.ACCESS_TEAM_DOMAIN}'.`);
+  }
+  if (!env.ACCESS_AUD) throw new Error("ACCESS_AUD is not set.");
+  if (!env.OWNER_EMAIL) throw new Error("OWNER_EMAIL is not set.");
+  return { issuer: team.origin, certsUrl: `${team.origin}/cdn-cgi/access/certs`, audience: env.ACCESS_AUD, ownerEmail: asciiLower(env.OWNER_EMAIL) };
+}

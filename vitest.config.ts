@@ -39,6 +39,10 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
           GITHUB_APP_INSTALLATION_ID: inject("auth").github.installationId,
           GITHUB_APP_PRIVATE_KEY: inject("auth").github.privateKey,
           GITHUB_REPOSITORY: inject("auth").github.repository,
+          // Cloudflare Access in front of /admin, faked by tests/auth-setup.ts.
+          ACCESS_TEAM_DOMAIN: inject("auth").access.teamDomain,
+          ACCESS_AUD: inject("auth").access.aud,
+          OWNER_EMAIL: inject("auth").access.ownerEmail,
           // Cloudflare's documented always-pass Turnstile test secret.
           TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
         },

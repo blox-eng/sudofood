@@ -7,9 +7,11 @@ const allowed = [
   "src/index.ts", // the daily cron (Task 19)
   "src/limits.ts", // the count of photos added today, for UPLOADS_PER_DAY (Task 14)
   "src/auth/pages.ts", // the wrong-code counter
-  "src/web/pages.ts", // photo attach and serving from the private bucket, the anonymous report form (Tasks 13, 16)
-  "src/api/routes/admin.ts", // the owner's moderation (Task 16)
-  "src/api/routes/logs.ts", // the anonymous report only (Task 16)
+  // Photo attach and serving from the private bucket (Task 13); the anonymous report form, since
+  // visitors cannot write reports themselves (Task 16).
+  "src/web/pages.ts",
+  // The owner's moderation queue, hide, show again and delete, behind the Cloudflare Access check (Task 16).
+  "src/api/routes/admin.ts",
   // Cooks cannot write cook_sessions themselves (no skipping steps or reviving a session straight at
   // the database), so the Worker writes them, always for the verified cook alone.
   "src/api/routes/cooks.ts",

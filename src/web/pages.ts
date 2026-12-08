@@ -1,17 +1,20 @@
 // Server-rendered pages in the TUI look: one cook log, the photo upload page, the photos themselves,
-// the suggest form, the 404 page (Task 17 restyles it) and the page every unexpected error answers with.
+// the report and suggest forms, the owner's /admin, the 404 page (Task 17 restyles it) and the page
+// every unexpected error answers with.
 import { type Context, Hono } from "hono";
 import { ApiError, downMessage, unavailable } from "../api/errors.ts";
+import { deleteLog, isOwner, moderationQueue, setHidden } from "../api/routes/admin.ts";
 import { photoIsPublic, publicLog } from "../api/routes/logs.ts";
 import { suggest, tooLong } from "../api/routes/suggestions.ts";
 import { currentSession } from "../auth/session.ts";
 import { readConfig } from "../config.ts";
+import { catalog } from "../domain/catalog.ts";
 import { networkMessage, uploadRefusal, writeRefusal } from "../limits.ts";
 import { checkPhotoLink } from "../photos/link.ts";
 import { extensions, type PhotoType, stripMetadata } from "../photos/strip.ts";
 import { privileged, privilegedStorage } from "../store/privileged.ts";
 import { passesTurnstile } from "../turnstile.ts";
-import { html, type Markup, panel, renderPage } from "./layout.ts";
+import { html, Markup, panel, renderPage } from "./layout.ts";
 
 type PageContext = Context<{ Bindings: Env }>;
 
@@ -20,6 +23,12 @@ const words = {
   formExpired: "This form has expired. Go back, reload the page and try again.",
   expired: "This photo link expired. Ask your assistant for a new one.",
   notJson: "The recipe is not valid JSON.",
+  noReason: "Say what's wrong with this cook log, then send again.",
+  longReason: "Keep the reason under 1,000 characters, then send again.",
+  reported: "Thanks. The owner will look at this cook log.",
+  ownerOnly: "Only sudo.food's owner can open this page.",
+  photoKept: "The photo could not be removed, so the cook log is kept. Try again in a few minutes.",
+  gone: "That cook log is gone already.",
   signedOut: "Your sign-in ended. Sign in again, then send the recipe.",
   person: "Confirm you're a person, then send again.",
   storageFailed: "Your photo didn't upload. Your cook log is fine. Try the same link again in a few minutes.",
@@ -64,9 +73,128 @@ ${log.photo_key ? html`<img src="/photos/${log.photo_key}" alt="The cook's photo
 <p class="dim">${log.created_at.slice(0, 10)}</p>
 ${notes ? html`<p>${notes}</p>` : ""}
 ${changes ? html`<p><span class="dim">changes:</span> ${changes}</p>` : ""}
-<p><a href="/cookbook/">The cookbook</a></p>`,
+<p class="actions"><a href="/cookbook/">The cookbook</a><a href="/forms/report/${log.id}">Report</a></p>`,
     ),
   });
+});
+
+// --- the report form: anyone flags a public log for the owner ---
+
+const maxReason = 1000;
+
+function reportPage(c: PageContext, id: string, options: { reason?: string; text?: string; status?: number } = {}) {
+  return renderPage(c, {
+    title: "Report a cook log",
+    status: options.status ?? 200,
+    turnstile: true,
+    body: panel(
+      "report",
+      html`<h1>Report a cook log</h1>
+<p class="dim">Tell the owner what's wrong with <a href="/cooks/${id}">this cook log</a>: spam, something rude, or something unsafe.</p>
+${options.text ? html`<p class="message">${options.text}</p>` : ""}
+<form method="post">
+<label for="reason">reason</label>
+<textarea id="reason" name="reason" rows="5" maxlength="${maxReason}" required>${options.reason ?? ""}</textarea>
+<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SITE_KEY}" data-action="report"></div>
+<button type="submit">Send report</button>
+</form>`,
+    ),
+  });
+}
+
+webPages.get("/forms/report/:id", async (c) => {
+  const log = await publicLog(c.env, c.req.param("id"));
+  return log ? reportPage(c, log.id) : notFoundPage(c);
+});
+
+webPages.post("/forms/report/:id", async (c) => {
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, "refused", words.formExpired);
+  const log = await publicLog(c.env, c.req.param("id"));
+  if (!log) return notFoundPage(c);
+  const form = await c.req.parseBody();
+  const reason = typeof form.reason === "string" ? form.reason.trim() : "";
+  if (!(await passesTurnstile(c.env, form["cf-turnstile-response"], "report", c.req.header("cf-connecting-ip")))) {
+    return reportPage(c, log.id, { reason, text: words.person, status: 400 });
+  }
+  if (reason === "") return reportPage(c, log.id, { text: words.noReason, status: 400 });
+  if (reason.length > maxReason) return reportPage(c, log.id, { reason, text: words.longReason, status: 400 });
+
+  // Reports are anonymous, so only the service role writes them; the database's own daily pool for
+  // reports still applies, and the form has the per-address limit of every form.
+  let res: Response;
+  try {
+    res = await privileged(c.env, "/reports", {
+      method: "POST",
+      headers: { "content-type": "application/json", prefer: "return=minimal" },
+      body: JSON.stringify({ log_id: log.id, reason }),
+    });
+  } catch (err) {
+    console.error("reports: the database did not answer", err);
+    throw unavailable();
+  }
+  const refused = await writeRefusal(res);
+  if (refused) return notice(c, refused.status, "limit", refused.message);
+  if (!res.ok) {
+    console.error("reports: the database answered", res.status, await res.text());
+    throw unavailable();
+  }
+  return notice(c, 200, "report", words.reported, html`<p><a href="/">Back to sudo.food</a></p>`);
+});
+
+// --- /admin: the owner, vouched for by Cloudflare Access, hides, shows again or deletes logs ---
+
+const ownerOnly = (c: Context) => notice(c, 403, "admin", words.ownerOnly);
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+webPages.use("/admin/*", async (c, next) => ((await isOwner(c.env, c.req.raw)) ? next() : ownerOnly(c)));
+
+// Asks before a delete, which cannot be undone.
+const confirmDelete = new Markup(
+  `for (const form of document.querySelectorAll("form[data-confirm]")) form.addEventListener("submit", (event) => { if (!confirm(form.dataset.confirm)) event.preventDefault(); });`,
+);
+
+webPages.get("/admin", async (c) => {
+  const logs = await moderationQueue(c.env);
+  const rows = logs.map((log) => {
+    const title = catalog.get(log.recipe_id)?.title ?? log.recipe_id;
+    const reports = log.report_count === 1 ? "1 report" : `${log.report_count} reports`;
+    return panel(
+      log.hidden ? "hidden" : reports,
+      html`<p class="row"><span>${log.hidden ? title : html`<a href="/cooks/${log.id}">${title}</a>`} by ${log.handle}</span><span>${log.rating}/5</span></p>
+<p class="dim">${log.created_at.slice(0, 10)} · ${reports}${log.hidden ? " · hidden" : ""}</p>
+${log.reasons.map((reason) => html`<p class="message">${reason}</p>`)}
+${log.notes ? html`<p>${log.notes}</p>` : ""}
+${log.changes ? html`<p><span class="dim">changes:</span> ${log.changes}</p>` : ""}
+<div class="actions">
+${
+  log.hidden
+    ? html`<form method="post" action="/admin/logs/${log.id}/show"><button type="submit">Show again</button></form>`
+    : html`<form method="post" action="/admin/logs/${log.id}/hide"><button type="submit">Hide</button></form>`
+}
+<form method="post" action="/admin/logs/${log.id}/delete" data-confirm="Delete this cook log and its photo for good?"><button type="submit" class="quiet">Delete</button></form>
+</div>`,
+    );
+  });
+  return renderPage(c, {
+    title: "admin",
+    scripts: confirmDelete,
+    body: html`${panel("admin", html`<h1>Cook logs</h1><p class="dim">Most reports first, then newest. Hidden logs show only here, until you show them again.</p>`)}${
+      rows.length > 0 ? rows : panel("empty", html`<p>No cook logs yet.</p>`)
+    }`,
+  });
+});
+
+webPages.post("/admin/logs/:id/:action", async (c) => {
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, "refused", words.formExpired);
+  const id = c.req.param("id");
+  const action = c.req.param("action");
+  if (!uuid.test(id) || (action !== "hide" && action !== "show" && action !== "delete")) return notFoundPage(c);
+  if (action !== "delete") {
+    return (await setHidden(c.env, id, action === "hide")) ? c.redirect("/admin", 303) : notice(c, 404, "admin", words.gone);
+  }
+  const deleted = await deleteLog(c.env, id);
+  if (deleted === "photo kept") return notice(c, 503, "admin", words.photoKept);
+  return deleted === "gone" ? notice(c, 404, "admin", words.gone) : c.redirect("/admin", 303);
 });
 
 // --- the private "add a photo" link ---
