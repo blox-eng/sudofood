@@ -1,0 +1,29 @@
+{
+  "name": "sudofood",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.26.0",
+  "scripts": {
+    "check": "sh scripts/check.sh",
+    "gen": "echo 'no recipes yet'",
+    "typecheck": "tsc --noEmit",
+    "pretest": "node scripts/ensure-dist.mjs",
+    "test": "vitest run",
+    "test:db": "echo 'no tests yet'",
+    "test:e2e": "echo 'no tests yet'",
+    "predev": "node scripts/ensure-dist.mjs",
+    "dev": "wrangler dev",
+    "types": "wrangler types --include-runtime=false --strict-vars=false"
+  },
+  "dependencies": {
+    "hono": "5.0.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "^1.10.4",
+    "@cloudflare/workers-types": "^5.20261203.1",
+    "@types/node": "^24.19.4",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.171.1"
+  }
+}

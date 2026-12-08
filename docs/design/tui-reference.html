@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>TUI: htop for your kitchen</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&amp;display=swap">
+<style>
+body{margin:0}
+.st{cursor:pointer;border:0;font:inherit;background:none;color:inherit;text-align:left;padding:0}
+</style>
+</helmet>
+<div style="width: 960px; height: 600px; box-sizing: border-box; padding: 10px; background: #0f1110; color: #d9d4c7; font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 20px; display: grid; grid-template-columns: 230px minmax(0, 1fr) 300px; grid-template-rows: minmax(0, 1fr) minmax(0, 1fr) 22px; gap: 8px">
+<section style="grid-row: 1 / 3; border: 1px solid #3b4a3b; padding: 10px; position: relative">
+<span style="position: absolute; top: -11px; left: 10px; background: #0f1110; padding: 0 6px; color: #9ccf6e; font-weight: 700">[1] cookbook</span>
+<sc-for list="{{recipes}}" as="r" hint-placeholder-count="6"><button class="st" onClick="{{r.pick}}" style="display: flex; justify-content: space-between; width: 100%; background: {{r.bg}}; color: {{r.fg}}; padding: 0 6px"><span>{{r.name}}</span><span style="color: {{r.tc}}">{{r.t}}</span></button></sc-for>
+<div style="margin-top: 16px; color: #6f6b60">filter: time&lt;3h<br>sort:   last cooked</div>
+</section>
+<section style="border: 1px solid #3b3b33; padding: 10px; position: relative">
+<span style="position: absolute; top: -11px; left: 10px; background: #0f1110; padding: 0 6px; color: #e6c06a; font-weight: 700">[2] ingredients · serves 8 · % of loin</span>
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="8"><div style="display: grid; grid-template-columns: 118px minmax(0, 1fr) 64px; gap: 8px; white-space: pre"><span>{{r.name}}</span><span style="color: #6f6b60">[<span style="color: #9ccf6e">{{r.bar}}</span>{{r.rest}}]</span><span style="text-align: right; color: #e6c06a">{{r.g}}</span></div></sc-for>
+</section>
+<section style="border: 1px solid #3b3b33; padding: 10px; position: relative">
+<span style="position: absolute; top: -11px; left: 10px; background: #0f1110; padding: 0 6px; color: #e6c06a; font-weight: 700">[4] photo</span>
+<sc-if value="{{photo}}" hint-placeholder-val="{{ true }}"><img src="{{photo}}" alt="Recipe photo" style="width: 100%; height: 100%; object-fit: cover; display: block"></sc-if>
+<sc-if value="{{nophoto}}" hint-placeholder-val="{{ false }}"><div style="height: 100%; display: grid; place-items: center; color: #6f6b60">no photo yet · press p to add one</div></sc-if>
+</section>
+<section style="grid-column: 2 / 4; border: 1px solid #5a3d2e; padding: 10px; position: relative">
+<span style="position: absolute; top: -11px; left: 10px; background: #0f1110; padding: 0 6px; color: #e8845a; font-weight: 700">[3] now cooking · step 5/6</span>
+<div style="display: flex; justify-content: space-between"><span style="color: #e8845a; font-weight: 700">blister_skin</span><span>grill 262°C  core 41.8°C  timer 00:21:40 / 00:35:00</span></div>
+<div style="white-space: pre; color: #6f6b60">[<span style="color: #e8845a">████████████████████████████████████</span>░░░░░░░░░░░░░░░░░░░░░░░] 62%</div>
+<div style="margin-top: 6px; color: #b5afa1">Indirect heat, skin facing the fire. Move it off flare-ups.</div>
+<div style="margin-top: 10px; display: flex; flex-wrap: wrap; gap: 0 18px">
+<span style="color: #9ccf6e">✓ score</span><span style="color: #9ccf6e">✓ dry_brine 48h</span><span style="color: #9ccf6e">✓ butterfly</span><span style="color: #9ccf6e">✓ roll</span><span style="color: #e8845a">▶ blister</span><span style="color: #6f6b60">· roast_to_core</span><span style="color: #6f6b60">· rest</span>
+</div>
+<div style="margin-top: 10px; color: #6f6b60">agent&gt; <span style="color: #d9d4c7">skin is bubbling on one side only, rotate 180° and keep going.</span></div>
+</section>
+<footer style="grid-column: 1 / 4; display: flex; gap: 18px; color: #6f6b60; white-space: nowrap; overflow: hidden">
+<span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">⏎</b> next step</span><span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">s</b> scale</span><span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">x</b> swap</span><span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">d</b> debug my dinner</span><span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">t</b> timer</span><span><b style="color: #0f1110; background: #9ccf6e; padding: 0 4px">q</b> order pizza</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":960,"height":600}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { r: 0 }; }
+  renderVals() {
+    const list = [['porchetta', '2h30', '/_blob/e1eff57b5bccf1a69ed0dcbc428b92b3'], ['doner', '1h10', '/_blob/125b3dba69d1965e1ee67bf81470924a'], ['calamari', '40m', '/_blob/bf9326aaebe872047db44fccb2c25a56'], ['carbonara', '35m', ''], ['salmon', '30m', ''], ['smash-burger', 'wip', '']];
+    const recipes = list.map(([name, t], i) => ({ name, t, bg: i === this.state.r ? '#2a3a26' : 'transparent', fg: i === this.state.r ? '#e9f3dc' : '#d9d4c7', tc: t === 'wip' ? '#e8845a' : '#6f6b60', pick: () => this.setState({ r: i }) }));
+    const W = 22;
+    const rows = [['pork_loin', 1750], ['pork_belly', 1750], ['onion', 300], ['yogurt', 200], ['salt_coarse', 30], ['mustard_pwd', 12], ['salt_fine', 6], ['pepper', 2.5]].map(([name, g]) => {
+      const n = Math.max(1, Math.round(Math.sqrt(g / 1750) * W));
+      return { name, g: g + 'g', bar: '|'.repeat(n), rest: ' '.repeat(W - n) };
+    });
+    const photo = list[this.state.r][2];
+    return { recipes, rows, photo, nophoto: !photo };
+  }
+}
+</script>
+</body>
+</html>
