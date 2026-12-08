@@ -8,12 +8,13 @@ const [cookD, cookE, cookF] = fixture.limitCooks as [string, string, string];
 const origin = "http://localhost:8787";
 const perHour = (kind: "cook_log" | "cook_session" | "suggestion") => fixture.limits[`limit_${kind}_per_hour`]!;
 const perDay = (name: "account_writes" | "photo") => fixture.limits[`limit_${name}_per_day`]!;
-// wrangler.jsonc: READ_LIMIT and FORM_LIMIT, per network address and minute.
+// wrangler.jsonc: READ_LIMIT (per cook when signed in, else per address) and FORM_LIMIT (per address), per minute.
 const readsPerMinute = 120;
 const formsPerMinute = 20;
 
 const words = {
   network: "Too many requests from your network. Try again in a minute.",
+  cookReads: "Too many requests from your account in the last minute. Try again in a minute.",
   breather: "sudo.food is taking a breather. Try again tomorrow.",
   account: "You've reached today's limit for your account. Try again tomorrow.",
 };
@@ -266,7 +267,7 @@ describe("limits per minute", () => {
   it("count every message of an anonymous MCP batch", async () => {
     const address = newAddress();
     const session = await open({ "cf-connecting-ip": address });
-    // Two batches (the SDK takes at most 100 messages in one) fill the minute's reads exactly.
+    // Batches of at most 20 messages fill the minute's reads exactly.
     const reads = Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "find_recipes", { max_total: 40 }));
     expect((await inBatches(reads, session)).filter((message) => message.result && !message.result.isError)).toHaveLength(reads.length);
 
@@ -282,7 +283,7 @@ describe("limits per minute", () => {
     await times(readsPerMinute, () => read(cookD), 200);
     const res = await read(cookD);
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.network });
+    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.cookReads });
 
     for (const other of [await read(), await read(cookE)]) {
       expect(other.status).toBe(200);
@@ -295,7 +296,7 @@ describe("limits per minute", () => {
     await inBatches(Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "find_recipes", { max_total: 40 })), session);
     const over = await rpc([tool(500, "get_recipe", { id: "carbonara" }), tool(501, "me")], session);
     expect(over.status).toBe(429);
-    expect((await over.json()) as unknown).toMatchObject({ error: { message: words.network } });
+    expect((await over.json()) as unknown).toMatchObject({ error: { message: words.cookReads } });
 
     const own = await rpc(tool(502, "me"), session);
     expect(own.status).toBe(200);

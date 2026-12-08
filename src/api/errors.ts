@@ -57,7 +57,7 @@ export const errorResponse = (description: string) => ({
 export const serverErrorResponse = errorResponse("sudo.food failed to answer. Try again in a few minutes.");
 
 export const networkLimitResponse = errorResponse(
-  "Too many requests from this network address in the last minute without a sign-in. Try again in a minute.",
+  "Too many requests in the last minute: from this network address without a sign-in, or from this account with one. Try again in a minute.",
 );
 export const writeLimitResponses = {
   429: errorResponse("The cook sent too many of these in the last hour. The message says how many, and when to try again."),

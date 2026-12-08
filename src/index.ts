@@ -4,7 +4,7 @@ import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
-import { batchMessage, formAllowed, maxBatch, networkMessage, readAllowed } from "./limits.ts";
+import { batchMessage, formAllowed, maxBatch, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
 import { networkLimitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
@@ -43,7 +43,7 @@ app.all("/mcp", async (c) => {
   const reads =
     messages.length === 0 ? 1 : cookId === undefined ? messages.length : messages.filter((message) => !isCookCall(message)).length;
   if (!(await readAllowed(c.env, c.req.raw, cookId, reads))) {
-    return rpcError(429, -32001, networkMessage);
+    return rpcError(429, -32001, readLimitMessage(cookId));
   }
 
   if (sessionId === undefined) {

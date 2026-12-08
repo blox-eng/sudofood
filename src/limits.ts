@@ -8,6 +8,8 @@ import { authenticate } from "./auth/verify.ts";
 import { privileged } from "./store/privileged.ts";
 
 export const networkMessage = "Too many requests from your network. Try again in a minute.";
+export const cookReadMessage = "Too many requests from your account in the last minute. Try again in a minute.";
+export const readLimitMessage = (cookId: string | undefined) => (cookId === undefined ? networkMessage : cookReadMessage);
 export const breatherMessage = "sudo.food is taking a breather. Try again tomorrow.";
 
 // The most JSON-RPC messages /mcp takes in one POST: each counts against the minute's reads.
@@ -37,7 +39,7 @@ export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
   const cookId = access && "cook" in access ? access.cook.userId : undefined;
-  if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate_limited", networkMessage);
+  if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate_limited", readLimitMessage(cookId));
   return next();
 };
 

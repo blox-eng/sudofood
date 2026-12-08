@@ -22,8 +22,9 @@
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
   "secrets": { "required": ["AUTH_SECRET", "TURNSTILE_SECRET", "SUPABASE_SECRET_KEY"] },
-  // Per network address, in Cloudflare's 60-second windows (counted per Cloudflare location, kept in
-  // memory, never stored): anonymous reads over REST and MCP, and the web forms. Signed-in writes have
+  // In Cloudflare's 60-second windows (counted per Cloudflare location, kept in memory, never stored):
+  // public reads over REST and MCP, per cook with a checked sign-in, else per network address; and the
+  // web forms, per network address. Signed-in writes have
   // hourly limits per cook in the database instead (private.settings), so cooks whose assistants share
   // an address never share an allowance.
   "ratelimits": [
