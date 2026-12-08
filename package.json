@@ -17,6 +17,7 @@
     "pretypecheck": "pnpm gen"
   },
   "dependencies": {
+    "@hono/zod-openapi": "1.6.4",
     "hono": "5.0.0",
     "zod": "4.6.7"
   },

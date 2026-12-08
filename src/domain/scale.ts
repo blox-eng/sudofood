@@ -1,8 +1,10 @@
 import type { Recipe } from "./recipe.ts";
 
+export const servingsMessage = "Servings must be between 1 and 100.";
+
 export class ServingsError extends Error {
   constructor() {
-    super("Servings must be between 1 and 100.");
+    super(servingsMessage);
   }
 }
 
