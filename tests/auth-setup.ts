@@ -1,0 +1,147 @@
+// Global setup for the auth tests, run in Node before the Workers runtime starts.
+// It signs real cooks in on the local Supabase stack and serves a test JWKS: the stack's own keys
+// plus a test key, so a hostile token signed with the test key fails only on the claim under test.
+import { execFileSync } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { createServer, type Server } from "node:http";
+import type { AddressInfo } from "node:net";
+import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
+import type { TestProject } from "vitest/node";
+
+const resource = "http://localhost:8787/mcp";
+
+type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; PUBLISHABLE_KEY: string };
+
+export type AuthFixture = {
+  issuer: string;
+  stackJwksUrl: string;
+  testJwksUrl: string;
+  testKey: JWK;
+  // Tokens for the MCP resource, signed with the stack's key on real sessions.
+  cookA: string;
+  cookB: string;
+  revocable: string;
+  // The same sessions' first-party tokens, as the stack issued them (aud ["authenticated"]).
+  cookAFirstParty: string;
+  revocableFirstParty: string;
+  handleA: string;
+};
+
+declare module "vitest" {
+  interface ProvidedContext {
+    auth: AuthFixture;
+  }
+}
+
+function stack(): Stack {
+  execFileSync("sh", ["scripts/db-start.sh"], { stdio: "inherit" });
+  const out = execFileSync("node_modules/.bin/supabase", ["status", "-o", "json"], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  return JSON.parse(out) as Stack;
+}
+
+async function call(url: string, init: RequestInit): Promise<any> {
+  const res = await fetch(url, init);
+  if (!res.ok) throw new Error(`${init.method ?? "GET"} ${new URL(url).pathname} answered ${res.status}`);
+  const text = await res.text();
+  return text ? JSON.parse(text) : undefined;
+}
+
+export default async function setup(project: TestProject) {
+  const { API_URL, SERVICE_ROLE_KEY, PUBLISHABLE_KEY } = stack();
+  const auth = `${API_URL}/auth/v1`;
+  const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
+  const userIds: string[] = [];
+
+  async function newCook(): Promise<string> {
+    const email = `cook-${randomBytes(6).toString("hex")}@example.test`;
+    const user = await call(`${auth}/admin/users`, { method: "POST", headers: admin, body: JSON.stringify({ email, email_confirm: true }) });
+    userIds.push(user.id);
+    return email;
+  }
+
+  // A session the way a cook gets one: an email code, verified.
+  async function signIn(email: string): Promise<string> {
+    const link = await call(`${auth}/admin/generate_link`, { method: "POST", headers: admin, body: JSON.stringify({ type: "magiclink", email }) });
+    const session = await call(`${auth}/verify`, {
+      method: "POST",
+      headers: { apikey: PUBLISHABLE_KEY, "content-type": "application/json" },
+      body: JSON.stringify({ type: "magiclink", token_hash: link.hashed_token }),
+    });
+    return session.access_token;
+  }
+
+  // A stack started from another checkout signs with its own key, and the tokens below would not verify.
+  const otherKey = "The running local Supabase stack uses another signing key. Run `pnpm db:stop`, then try again.";
+  const stackKeys = JSON.parse(readFileSync("supabase/signing_keys.json", "utf8")) as JWK[];
+  const stackJwksUrl = `${auth}/.well-known/jwks.json`;
+  const { keys } = (await call(stackJwksUrl, {})) as { keys: JWK[] };
+  if (keys.length === 0 || !keys.every((key) => stackKeys.some((local) => local.kid === key.kid))) throw new Error(otherKey);
+
+  // What the access-token hook issues to an OAuth client: the same claims with aud = the MCP resource.
+  // The stored key says key_ops ["verify"]; importing it to sign needs those dropped.
+  const signingOnly = ({ key_ops, use, ext, ...key }: JWK) => key;
+  async function forResource(firstParty: string): Promise<string> {
+    const { kid, alg } = decodeProtectedHeader(firstParty);
+    const jwk = stackKeys.find((key) => key.kid === kid);
+    if (!jwk || !alg) throw new Error(otherKey);
+    return new SignJWT({ ...decodeJwt(firstParty), aud: resource })
+      .setProtectedHeader({ alg, kid, typ: "JWT" })
+      .sign(await importJWK(signingOnly(jwk), alg));
+  }
+
+  const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+  const testKid = `test-${randomBytes(4).toString("hex")}`;
+  const testPublic = { ...(await exportJWK(publicKey)), kid: testKid, alg: "ES256", use: "sig" };
+  const jwks = JSON.stringify({ keys: [...keys, testPublic] });
+
+  const server: Server = createServer((_req, res) => {
+    res.writeHead(200, { "content-type": "application/json" }).end(jwks);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+
+  const cleanUp = async () => {
+    for (const id of userIds) await call(`${auth}/admin/users/${id}`, { method: "DELETE", headers: admin });
+  };
+
+  // Vitest skips the teardown when setup throws, so a failed setup removes its own cooks.
+  try {
+    const emailA = await newCook();
+    const emailB = await newCook();
+    const cookAFirstParty = await signIn(emailA);
+    const revocableFirstParty = await signIn(emailA);
+    const cookBFirstParty = await signIn(emailB);
+
+    const handleA = `cook-${randomBytes(3).toString("hex")}`;
+    await call(`${API_URL}/rest/v1/profiles`, {
+      method: "POST",
+      headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${cookAFirstParty}`, "content-type": "application/json" },
+      body: JSON.stringify({ handle: handleA }),
+    });
+
+    project.provide("auth", {
+      issuer: auth,
+      stackJwksUrl,
+      testJwksUrl: `http://127.0.0.1:${port}/jwks.json`,
+      testKey: { ...(await exportJWK(privateKey)), kid: testKid, alg: "ES256" },
+      cookA: await forResource(cookAFirstParty),
+      cookB: await forResource(cookBFirstParty),
+      revocable: await forResource(revocableFirstParty),
+      cookAFirstParty,
+      revocableFirstParty,
+      handleA,
+    });
+  } catch (err) {
+    await cleanUp();
+    throw err;
+  }
+
+  return async () => {
+    server.close();
+    await cleanUp();
+  };
+}

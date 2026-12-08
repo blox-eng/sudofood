@@ -30,7 +30,7 @@ type Route = {
   "x-access": string;
   // "read", "write" or "destroy"; the parity test refuses anything else.
   "x-effect": string;
-  request: {
+  request?: {
     params?: z.ZodObject;
     query?: z.ZodObject;
     body?: { content: { "application/json": { schema: z.ZodObject } } };
@@ -41,9 +41,9 @@ const toolRoutes: Route[] = routes.filter((route) => route["x-access"] !== "owne
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
   return {
-    params: request.params?.shape ?? {},
-    query: request.query?.shape ?? {},
-    body: request.body?.content["application/json"].schema.shape ?? {},
+    params: request?.params?.shape ?? {},
+    query: request?.query?.shape ?? {},
+    body: request?.body?.content["application/json"].schema.shape ?? {},
   };
 }
 

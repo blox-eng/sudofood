@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { catalog } from "../src/domain/catalog.ts";
 import { scale } from "../src/domain/scale.ts";
 import { unknownRecipe } from "../src/api/routes/recipes.ts";
+import worker from "../src/index.ts";
 
 async function get(path: string) {
   const res = await exports.default.fetch(`http://localhost${path}`);
@@ -268,6 +269,8 @@ describe("/v1/openapi.json", () => {
       "bad_request",
       "not_found",
       "cannot_convert",
+      "sign_in_required",
+      "sign_in_unavailable",
       "internal",
     ]);
     for (const path of Object.values(body.paths) as any[]) {
@@ -286,10 +289,11 @@ describe("/v1/openapi.json", () => {
       "find_recipes",
       "get_recipe",
       "get_standards",
+      "me",
     ]);
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
-      expect(op["x-access"], op.operationId).toBe("public");
+      expect(op["x-access"], op.operationId).toBe(op.operationId === "me" ? "cook" : "public");
       expect(op.responses["200"].content["application/json"].example, op.operationId).toBeDefined();
       for (const param of op.parameters ?? []) expect(param.example ?? param.schema.example, param.name).toBeDefined();
       const body = op.requestBody?.content["application/json"];
@@ -298,8 +302,10 @@ describe("/v1/openapi.json", () => {
   });
 });
 
-it("reads recipes with no Supabase settings", async () => {
-  expect(Object.keys(env).filter((key) => key.startsWith("SUPABASE"))).toEqual([]);
-  expect((await get("/v1/recipes/carbonara")).status).toBe(200);
-  expect((await get("/v1/recipes")).status).toBe(200);
+it("reads recipes while Supabase does not answer", async () => {
+  const down = { ...env, SUPABASE_URL: "http://127.0.0.1:9", AUTH_JWKS_URL: "http://127.0.0.1:9/auth/v1/.well-known/jwks.json" };
+  const read = (path: string) => worker.fetch(new Request(`http://localhost${path}`), down);
+
+  expect((await read("/v1/recipes/carbonara")).status).toBe(200);
+  expect((await read("/v1/recipes")).status).toBe(200);
 });

@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { ApiEnv } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
 import { catalog } from "../../domain/catalog.ts";
 import type { Recipe } from "../../domain/recipe.ts";
@@ -202,7 +203,7 @@ export const getRecipe = createRoute({
 
 export const recipeRoutes = [findRecipes, getRecipe];
 
-export function addRecipeRoutes(app: OpenAPIHono<{ Bindings: Env }>) {
+export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
     .openapi(findRecipes, (c) => {
       const { max_total, ingredients, limit, cursor } = c.req.valid("query");

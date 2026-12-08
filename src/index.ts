@@ -1,13 +1,16 @@
 import { Hono } from "hono";
 import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
-import { sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
+import { metadataPaths, protectedResource } from "./auth/metadata.ts";
+import { gate } from "./mcp/access.ts";
+import { rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.get("/health", (c) => c.json({ ok: true }));
+for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", api);
 app.all("/mcp", async (c) => {
   const sessions = c.env.MCP_SESSION;
@@ -17,9 +20,14 @@ app.all("/mcp", async (c) => {
   if (c.req.method === "GET" || (sessionId === undefined && c.req.method !== "POST")) {
     return c.body(null, 405, { allow: "POST" });
   }
+
+  const messages = c.req.method === "POST" ? await rpcMessages(c.req.raw.clone()) : [];
+  const forward = await gate(c.req.raw, messages, c.env);
+  if (forward instanceof Response) return forward;
+
   if (sessionId === undefined) {
-    if (!(await startsSession(c.req.raw.clone()))) return startWithInitialize();
-    return sessions.get(sessions.newUniqueId()).fetch(c.req.raw);
+    if (!startsSession(messages)) return startWithInitialize();
+    return sessions.get(sessions.newUniqueId()).fetch(forward);
   }
 
   let id: DurableObjectId;
@@ -28,7 +36,7 @@ app.all("/mcp", async (c) => {
   } catch {
     return sessionNotFound();
   }
-  return sessions.get(id).fetch(c.req.raw);
+  return sessions.get(id).fetch(forward);
 });
 app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : c.text("404 Not Found", 404)));
 

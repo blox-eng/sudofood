@@ -9,7 +9,14 @@ import { clip } from "../domain/text.ts";
 
 export { clip };
 
-const errorCodes = ["bad_request", "not_found", "cannot_convert", "internal"] as const;
+const errorCodes = [
+  "bad_request",
+  "not_found",
+  "cannot_convert",
+  "sign_in_required",
+  "sign_in_unavailable",
+  "internal",
+] as const;
 
 export type ErrorCode = (typeof errorCodes)[number];
 
@@ -18,6 +25,7 @@ export class ApiError extends Error {
     readonly status: ContentfulStatusCode,
     readonly code: ErrorCode,
     message: string,
+    readonly headers: Record<string, string> = {},
   ) {
     super(message);
   }
@@ -36,12 +44,12 @@ export const errorResponse = (description: string) => ({
 
 export const serverErrorResponse = errorResponse("sudo.food failed to answer. Try again in a few minutes.");
 
-function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, message: string) {
-  return c.json({ error: { code, message } }, status);
+function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, message: string, headers: Record<string, string> = {}) {
+  return c.json({ error: { code, message } }, status, headers);
 }
 
 export function onError(err: Error, c: Context) {
-  if (err instanceof ApiError) return errorJson(c, err.status, err.code, err.message);
+  if (err instanceof ApiError) return errorJson(c, err.status, err.code, err.message, err.headers);
   if (err instanceof ServingsError) return errorJson(c, 400, "bad_request", err.message);
   if (err instanceof ConvertError) return errorJson(c, 422, "cannot_convert", err.message);
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {

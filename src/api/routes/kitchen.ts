@@ -1,4 +1,5 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
+import type { ApiEnv } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
 import { catalog } from "../../domain/catalog.ts";
 import { convert, parseQuantity } from "../../domain/convert.ts";
@@ -192,7 +193,7 @@ export const debugRoute = createRoute({
 
 export const kitchenRoutes = [getStandards, convertRoute, debugRoute];
 
-export function addKitchenRoutes(app: OpenAPIHono<{ Bindings: Env }>) {
+export function addKitchenRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
     .openapi(getStandards, (c) => {
       const { food, limit, cursor } = c.req.valid("query");

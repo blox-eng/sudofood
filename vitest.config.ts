@@ -19,8 +19,20 @@ export default defineConfig({
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
       {
-        plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
-        test: { name: "workers", include: ["tests/**/*.test.ts"], exclude: nodeTests, ...timeouts },
+        // The Worker checks tokens against the test JWKS that tests/auth-setup.ts serves.
+        plugins: [
+          cloudflareTest(({ inject }) => ({
+            wrangler: { configPath: "./wrangler.jsonc" },
+            miniflare: { bindings: { AUTH_JWKS_URL: inject("auth").testJwksUrl } },
+          })),
+        ],
+        test: {
+          name: "workers",
+          include: ["tests/**/*.test.ts"],
+          exclude: nodeTests,
+          globalSetup: ["tests/auth-setup.ts"],
+          ...timeouts,
+        },
       },
     ],
   },
