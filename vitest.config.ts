@@ -8,6 +8,7 @@ const nodeTests = [
   "tests/recipe-schema.test.ts",
   "tests/recipes-content.test.ts",
   "tests/scale.test.ts",
+  "tests/jwks.test.ts",
   "tests/site-build.test.ts",
 ];
 
@@ -15,6 +16,10 @@ const nodeTests = [
 // signs in cooks of its own): the public feeds of cook logs, whose order every other file's writes
 // change, and the daily caps for everyone, which a test lowers for a moment.
 const serialTests = ["tests/logs.test.ts", "tests/caps.test.ts"];
+
+// READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
+// 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
+const readsPerMinute = 10;
 
 // Generous limits: the Workers runtime's cold start runs past vitest's 5 s default on a busy machine.
 const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
@@ -26,6 +31,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
     cloudflareTest(({ inject }) => ({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
+        ratelimits: { READ_LIMIT: { namespace_id: "1001", simple: { limit: readsPerMinute, period: 60 } } },
         bindings: {
           AUTH_JWKS_URL: inject("auth").testJwksUrl,
           // Short, so a test can let an elicitation run out (tests/mcp-cook.test.ts).
@@ -57,6 +63,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
     sequence: { groupOrder },
     fileParallelism,
     globalSetup: ["tests/auth-setup.ts"],
+    provide: { readsPerMinute },
     ...timeouts,
   },
 });

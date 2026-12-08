@@ -64,6 +64,8 @@ export type AuthFixture = {
 declare module "vitest" {
   interface ProvidedContext {
     auth: AuthFixture;
+    // READ_LIMIT's per-minute limit in tests (vitest.config.ts).
+    readsPerMinute: number;
   }
 }
 

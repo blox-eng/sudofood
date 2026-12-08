@@ -8,8 +8,9 @@ const [cookD, cookE, cookF] = fixture.limitCooks as [string, string, string];
 const origin = "http://localhost:8787";
 const perHour = (kind: "cook_log" | "cook_session" | "suggestion") => fixture.limits[`limit_${kind}_per_hour`]!;
 const perDay = (name: "account_writes" | "photo") => fixture.limits[`limit_${name}_per_day`]!;
-// wrangler.jsonc: READ_LIMIT (per cook when signed in, else per address) and FORM_LIMIT (per address), per minute.
-const readsPerMinute = 120;
+// READ_LIMIT (per cook when signed in, else per address; lowered for tests in vitest.config.ts) and
+// FORM_LIMIT (per address, as in wrangler.jsonc), per minute.
+const readsPerMinute = inject("readsPerMinute");
 const formsPerMinute = 20;
 
 const words = {

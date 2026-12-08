@@ -1,6 +1,6 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
-import { createRemoteJWKSet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
+import { createLocalJWKSet, createRemoteJWKSet, type JSONWebKeySet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { ApiError } from "../api/errors.ts";
 import { type AuthConfig, readAuthConfig } from "../config.ts";
 import { challenge } from "./metadata.ts";
@@ -19,28 +19,68 @@ export class SignInUnavailable extends Error {}
 // Supabase signs with asymmetric keys only; a symmetric or unsigned token never matches the JWKS.
 const algorithms = ["ES256", "RS256"];
 
-// One cached key set per address, kept for the isolate's life; jose refetches on an unknown key id.
-const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
+// One key set per address, kept for the isolate's life; jose refetches on an unknown key id and once
+// its copy is 5 minutes old. `good` is a copy of the last set jose loaded, taken after every load
+// (jose's own refetches too), so it never holds a key jose has dropped; `goodAt` is when it loaded.
+// `failedAt` is when a reload last failed.
+type Source = {
+  remote: ReturnType<typeof createRemoteJWKSet>;
+  loaded?: JSONWebKeySet;
+  good?: JWTVerifyGetKey;
+  goodAt?: number;
+  failedAt?: number;
+};
+const sources = new Map<string, Source>();
+const cacheMaxAgeMs = 5 * 60_000;
+
+// After a failed reload, the next 30 s answer from the last good keys (or "unavailable") without
+// fetching, so one slow or broken JWKS costs one fetch, not one per request. The last good keys
+// serve for at most 10 minutes after they loaded; past that, a key Supabase removed may be among
+// them, so sign-in fails closed.
+const failureCooldownMs = 30_000;
+const goodForMs = 10 * 60_000;
+
+function remember(keys: Source) {
+  const jwks = keys.remote.jwks();
+  if (!jwks || jwks === keys.loaded) return;
+  keys.loaded = jwks;
+  keys.good = createLocalJWKSet(jwks);
+  keys.goodAt = Date.now();
+}
 
 // Loads the key set before jose looks a key up, so "sign-in is unavailable" means only that this
-// fetch failed. Whatever the lookup itself throws (unknown key id, bad signature, malformed token)
-// is the token's fault, which a client can craft, so it is a refusal.
+// fetch failed and no good keys are at hand. Whatever the lookup itself throws (unknown key id, bad
+// signature, malformed token) is the token's fault, which a client can craft, so it is a refusal.
 function keySet(url: string): JWTVerifyGetKey {
-  let keys = keySets.get(url);
-  if (!keys) {
-    keys = createRemoteJWKSet(new URL(url));
-    keySets.set(url, keys);
+  let source = sources.get(url);
+  if (!source) {
+    source = { remote: createRemoteJWKSet(new URL(url), { cacheMaxAge: cacheMaxAgeMs }) };
+    sources.set(url, source);
   }
-  const remote = keys;
-  return async (header, token) => {
-    if (!remote.fresh) {
-      try {
-        await remote.reload();
-      } catch (err) {
-        throw new SignInUnavailable("The JWKS could not be fetched.", { cause: err });
-      }
+  const keys = source;
+  const fromRemote: JWTVerifyGetKey = async (header, token) => {
+    try {
+      return await keys.remote(header, token);
+    } finally {
+      remember(keys);
     }
-    return remote(header, token);
+  };
+  const fromGood: JWTVerifyGetKey = (header, token) => {
+    if (!keys.good || Date.now() - keys.goodAt! > goodForMs) throw new SignInUnavailable("No good JWKS loaded in the last 10 minutes.");
+    return keys.good(header, token);
+  };
+  return async (header, token) => {
+    if (keys.remote.fresh) return fromRemote(header, token);
+    if (keys.failedAt !== undefined && Date.now() - keys.failedAt < failureCooldownMs) return fromGood(header, token);
+    try {
+      await keys.remote.reload();
+    } catch (err) {
+      keys.failedAt = Date.now();
+      if (!keys.good) throw new SignInUnavailable("The JWKS could not be fetched.", { cause: err });
+      return fromGood(header, token);
+    }
+    keys.failedAt = undefined;
+    return fromRemote(header, token);
   };
 }
 
