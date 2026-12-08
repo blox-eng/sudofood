@@ -185,6 +185,22 @@ test("the hero's pause button stops its frames at once, and play goes on", async
   await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
 });
 
+test("the hero's pause label stays on one line on a 390 px phone", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const caption = page.locator(".hero-figure figcaption");
+  const pause = caption.getByRole("button", { name: "pause build" });
+  // "rebuild" is one word, so its height is the height of a one-line button.
+  const oneLine = (await caption.getByRole("button", { name: "rebuild" }).boundingBox())!.height;
+  expect((await pause.boundingBox())!.height).toBe(oneLine);
+  const lines = await pause.evaluate((button) => {
+    const range = document.createRange();
+    range.selectNodeContents(button);
+    return new Set([...range.getClientRects()].map((rect: { top: number }) => Math.round(rect.top))).size;
+  });
+  expect(lines).toBe(1);
+});
+
 test("the hero asks for no frame while it is scrolled off screen", async ({ page }) => {
   await countFrames(page);
   await open(page);

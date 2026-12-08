@@ -648,6 +648,7 @@ html {
   border: 1px solid var(--line-green);
   padding: 0.4rem 0.6rem;
   min-height: 2.2rem;
+  white-space: nowrap;
   cursor: pointer;
 }
 .md-typeset .dish-tabs button[aria-pressed="true"],
