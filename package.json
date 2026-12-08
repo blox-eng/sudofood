@@ -9,12 +9,15 @@
     "typecheck": "tsc --noEmit",
     "pretest": "node scripts/ensure-dist.mjs && pnpm gen",
     "test": "vitest run",
-    "test:db": "echo 'no tests yet'",
+    "test:db": "supabase test db",
     "test:e2e": "echo 'no tests yet'",
     "predev": "node scripts/ensure-dist.mjs && pnpm gen",
     "dev": "wrangler dev",
     "types": "wrangler types --include-runtime=false --strict-vars=false",
-    "pretypecheck": "pnpm gen"
+    "pretypecheck": "pnpm gen",
+    "db:start": "sh scripts/db-start.sh",
+    "db:stop": "supabase stop",
+    "db:reset": "supabase db reset"
   },
   "dependencies": {
     "@cfworker/json-schema": "4.1.8",
@@ -27,6 +30,7 @@
     "@cloudflare/vitest-plugin": "^1.10.4",
     "@cloudflare/workers-types": "^5.20261203.1",
     "@types/node": "^24.19.4",
+    "supabase": "3.5.0",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2",
     "wrangler": "^4.171.1"

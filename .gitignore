@@ -6,3 +6,8 @@ dist/
 .venv/
 venv/
 src/generated/
+
+# Local Supabase
+supabase/.temp/
+supabase/.branches/
+supabase/signing_keys.json

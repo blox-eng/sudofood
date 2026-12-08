@@ -7,6 +7,7 @@ pnpm typecheck
 pnpm test
 
 if [ -f supabase/config.toml ]; then
+  pnpm db:start
   pnpm test:db
 else
   echo "skip test:db: no supabase/config.toml yet"

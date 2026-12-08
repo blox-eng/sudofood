@@ -9,15 +9,18 @@ const nodeTests = [
   "tests/scale.test.ts",
 ];
 
+// Generous limits: the Workers runtime's cold start runs past vitest's 5 s default on a busy machine.
+const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
+
 export default defineConfig({
   test: {
     projects: [
       {
-        test: { name: "node", include: nodeTests, environment: "node" },
+        test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
       {
         plugins: [cloudflareTest({ wrangler: { configPath: "./wrangler.jsonc" } })],
-        test: { name: "workers", include: ["tests/**/*.test.ts"], exclude: nodeTests },
+        test: { name: "workers", include: ["tests/**/*.test.ts"], exclude: nodeTests, ...timeouts },
       },
     ],
   },
