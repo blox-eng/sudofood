@@ -4,7 +4,7 @@ import { readConfig } from "../../config.ts";
 import { catalog } from "../../domain/catalog.ts";
 import type { Recipe } from "../../domain/recipe.ts";
 import { scale, servingsMessage } from "../../domain/scale.ts";
-import { ApiError, clip, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
+import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import { page, pageQuery, pageSchema } from "../list.ts";
 
 const weight = {
@@ -163,6 +163,7 @@ export const findRecipes = createRoute({
       },
     },
     400: errorResponse("A query value is not valid, or the query has a key this operation does not take."),
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });
@@ -199,6 +200,7 @@ export const getRecipe = createRoute({
     },
     400: errorResponse("serves is not a whole number from 1 to 100."),
     404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });

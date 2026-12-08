@@ -4,6 +4,7 @@ import { type Context, Hono } from "hono";
 import { ApiError, downMessage, unavailable } from "../api/errors.ts";
 import { photoIsPublic, publicLog } from "../api/routes/logs.ts";
 import { readConfig } from "../config.ts";
+import { networkMessage, uploadRefusal, writeRefusal } from "../limits.ts";
 import { checkPhotoLink } from "../photos/link.ts";
 import { extensions, type PhotoType, stripMetadata } from "../photos/strip.ts";
 import { privileged, privilegedStorage } from "../store/privileged.ts";
@@ -37,6 +38,8 @@ export function pageError(err: Error, c: Context) {
   console.error(err);
   return notice(c, 500, "error", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
+
+export const networkLimitPage = (c: Context) => notice(c, 429, "slow down", networkMessage);
 
 export const webPages = new Hono<{ Bindings: Env }>();
 
@@ -155,6 +158,8 @@ webPages.post("/photos/add/:link", async (c) => {
   if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return expired(c, 403);
   const id = await openLog(c.env, c.req.param("link"));
   if (!id) return expired(c);
+  const refused = await uploadRefusal(c.env, id);
+  if (refused) return notice(c, refused.status, "limit", refused.message);
 
   // The form around the photo adds a few hundred bytes; 64 KiB leaves room for any browser's.
   const max = positive(c.env, "PHOTO_MAX_BYTES");
@@ -200,6 +205,10 @@ webPages.post("/photos/add/:link", async (c) => {
   }
 
   const attached = await attach(c.env, id, key);
+  if (attached instanceof ApiError) {
+    await removeStored(c.env, key);
+    return notice(c, attached.status, "limit", attached.message);
+  }
   if (attached === "attached") return notice(c, 200, "photo", "Photo added.", html`<p><a href="/cooks/${id}">See your cook log</a></p>`);
   if (attached === "unknown") {
     console.error("photos: kept a photo whose attach is unknown", key);
@@ -211,7 +220,8 @@ webPages.post("/photos/add/:link", async (c) => {
 
 // Attaches the stored photo while the log is shown and has none, in one filtered update. When the
 // answer is lost, the log is read again: the update may have happened all the same.
-async function attach(env: Env, id: string, key: string): Promise<"attached" | "taken" | "failed" | "unknown"> {
+// A limit the database holds at the attach (a parallel upload passed the check first) is its refusal.
+async function attach(env: Env, id: string, key: string): Promise<"attached" | "taken" | "failed" | "unknown" | ApiError> {
   let res: Response;
   let rows: unknown[] = [];
   try {
@@ -227,6 +237,8 @@ async function attach(env: Env, id: string, key: string): Promise<"attached" | "
     return current === undefined ? "unknown" : current === key ? "attached" : "failed";
   }
   if (!res.ok) {
+    const refused = await writeRefusal(res);
+    if (refused) return refused;
     console.error("photos: the database answered", res.status, await res.text());
     return "failed";
   }

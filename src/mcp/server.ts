@@ -115,14 +115,17 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
   return api.request(url, init, env);
 }
 
+// A server error reads as the down words, except the daily limit, whose words say when to come back.
 async function errorMessage(res: Response): Promise<string> {
-  if (res.status >= 500) return downMessage;
   const text = await res.text();
+  let error: { code?: string; message?: string } | undefined;
   try {
-    return (JSON.parse(text) as { error: { message: string } }).error.message;
+    error = (JSON.parse(text) as { error?: { code?: string; message?: string } }).error;
   } catch {
-    return text;
+    error = undefined;
   }
+  if (res.status >= 500 && error?.code !== "daily_limit") return downMessage;
+  return error?.message ?? text;
 }
 
 const cookAnswer = toolRoutes.find((route) => route.operationId === "cook_answer")!;

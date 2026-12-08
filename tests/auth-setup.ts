@@ -29,10 +29,16 @@ export type AuthFixture = {
   lateSessions: { token: string; firstParty: string }[];
   // POST { code, days }: makes a cook session look idle for that many days (tests/mcp-cook, api-cooks).
   ageUrl: string;
+  // POST { key, value }: sets one limit_* in private.settings (tests/caps.test.ts, which restores it).
+  settingUrl: string;
   // The same sessions' first-party tokens, as the stack issued them (aud ["authenticated"]).
   cookAFirstParty: string;
   revocableFirstParty: string;
   handleA: string;
+  // Three cooks with handles that only tests/limits.test.ts writes as, so their hourly counts are its own.
+  limitCooks: string[];
+  // The rate limits in the stack's private.settings, by key (limit_cook_log_per_hour, ...).
+  limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
   secretKey: string;
   publishableKey: string;
@@ -111,6 +117,7 @@ export default async function setup(project: TestProject) {
 
   const server: Server = createServer((req, res) => {
     if (req.method === "POST" && req.url === "/age") return age(req, res);
+    if (req.method === "POST" && req.url === "/setting") return setting(req, res);
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
   });
 
@@ -126,6 +133,21 @@ export default async function setup(project: TestProject) {
         return;
       }
       const sql = `set session_replication_role = replica; update public.cook_sessions set last_activity = now() - interval '${days} days' where code = '${code}'`;
+      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
+      res.writeHead(204).end();
+    });
+  }
+  // private.settings is not exposed over the API, so a limit is set with psql; checked before the SQL.
+  function setting(req: IncomingMessage, res: ServerResponse) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      const { key, value } = JSON.parse(body) as { key: unknown; value: unknown };
+      if (typeof key !== "string" || !/^limit_[a-z_]+$/.test(key) || typeof value !== "number" || !Number.isInteger(value) || value < 0) {
+        res.writeHead(400).end();
+        return;
+      }
+      const sql = `update private.settings set value = '${value}' where key = '${key}'`;
       execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
       res.writeHead(204).end();
     });
@@ -160,6 +182,19 @@ export default async function setup(project: TestProject) {
       body: JSON.stringify({ handle: handleC }),
     });
 
+    const limitCooks: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `limits-${randomBytes(3).toString("hex")}` }),
+      });
+      limitCooks.push(await forResource(firstParty));
+    }
+    const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
+    const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
+
     project.provide("auth", {
       issuer: auth,
       stackJwksUrl,
@@ -172,9 +207,12 @@ export default async function setup(project: TestProject) {
       revocable: await forResource(revocableFirstParty),
       lateSessions: await Promise.all(lateFirstParty.map(async (firstParty) => ({ token: await forResource(firstParty), firstParty }))),
       ageUrl: `http://127.0.0.1:${port}/age`,
+      settingUrl: `http://127.0.0.1:${port}/setting`,
       cookAFirstParty,
       revocableFirstParty,
       handleA,
+      limitCooks,
+      limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
       mailUrl: MAILPIT_URL,

@@ -271,6 +271,8 @@ describe("/v1/openapi.json", () => {
       "cannot_convert",
       "conflict",
       "session_expired",
+      "rate_limited",
+      "daily_limit",
       "sign_in_required",
       "sign_in_unavailable",
       "unavailable",

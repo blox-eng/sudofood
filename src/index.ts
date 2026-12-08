@@ -1,17 +1,23 @@
+import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { Hono } from "hono";
 import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
-import { gate } from "./mcp/access.ts";
-import { rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
-import { notFoundPage, pageError, webPages } from "./web/pages.ts";
+import { batchMessage, formAllowed, maxBatch, networkMessage, readAllowed } from "./limits.ts";
+import { gate, isCookCall } from "./mcp/access.ts";
+import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
+import { networkLimitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
 app.get("/health", (c) => c.json({ ok: true }));
+// Every web form, signed in or not: sign-in, consent, photo upload, report and suggest.
+app.on("POST", ["/auth/*", "/photos/*", "/forms/*"], async (c, next) =>
+  (await formAllowed(c.env, c.req.raw)) ? next() : networkLimitPage(c),
+);
 for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);
 app.route("/", api);
@@ -26,8 +32,19 @@ app.all("/mcp", async (c) => {
   }
 
   const messages = c.req.method === "POST" ? await rpcMessages(c.req.raw.clone()) : [];
+  if (messages.length > maxBatch) return rpcError(400, ErrorCode.InvalidRequest, batchMessage);
   const forward = await gate(c.req.raw, messages, c.env);
   if (forward instanceof Response) return forward;
+  // Every JSON-RPC message counts against the minute's reads, so a batch of N calls counts N: the
+  // address's without a checked sign-in, the cook's own with one, where only cook tools are free.
+  // A request with no message (closing a session) counts one.
+  const subject = forward.headers.get(subjectHeader);
+  const cookId = subject === null || subject === unverified ? undefined : subject;
+  const reads =
+    messages.length === 0 ? 1 : cookId === undefined ? messages.length : messages.filter((message) => !isCookCall(message)).length;
+  if (!(await readAllowed(c.env, c.req.raw, cookId, reads))) {
+    return rpcError(429, -32001, networkMessage);
+  }
 
   if (sessionId === undefined) {
     if (!startsSession(messages)) return startWithInitialize();

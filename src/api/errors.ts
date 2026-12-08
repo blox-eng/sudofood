@@ -16,6 +16,8 @@ const errorCodes = [
   "cannot_convert",
   "conflict",
   "session_expired",
+  "rate_limited",
+  "daily_limit",
   "sign_in_required",
   "sign_in_unavailable",
   "unavailable",
@@ -53,6 +55,14 @@ export const errorResponse = (description: string) => ({
 });
 
 export const serverErrorResponse = errorResponse("sudo.food failed to answer. Try again in a few minutes.");
+
+export const networkLimitResponse = errorResponse(
+  "Too many requests from this network address in the last minute without a sign-in. Try again in a minute.",
+);
+export const writeLimitResponses = {
+  429: errorResponse("The cook sent too many of these in the last hour. The message says how many, and when to try again."),
+  503: errorResponse("Sign-in or the database is unavailable, or sudo.food reached its daily limit on public writes."),
+};
 
 function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, message: string, headers: Record<string, string> = {}) {
   return c.json({ error: { code, message } }, status, headers);

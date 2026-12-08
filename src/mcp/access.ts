@@ -12,6 +12,8 @@ function calledRoute(message: unknown) {
   return toolRoutes.get(params.name);
 }
 
+export const isCookCall = (message: unknown) => calledRoute(message)?.["x-access"] === "cook";
+
 // Before the transport: a call to a cook tool, alone or in a batch, needs a good token from a live
 // session (getUser), read or write, and any token sent must be good. Answers the response to send, or the request to forward.
 export async function gate(request: Request, messages: unknown[], env: Env): Promise<Response | Request> {

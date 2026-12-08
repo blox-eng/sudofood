@@ -274,6 +274,17 @@ describe("picking a handle", () => {
     expect(html).toContain(`value="${handle.toUpperCase()}"`);
   });
 
+  it("stops handle changes past the day's limit in the account's words", async () => {
+    const { cookie } = await signInWithHandle();
+    const limit = fixture.limits.limit_handle_per_day!;
+    for (let i = 0; i < limit; i++) {
+      expect((await post("/auth/handle", { handle: `cook_${crypto.randomUUID().slice(0, 8)}`, next: "" }, { cookie })).status).toBe(303);
+    }
+    const res = await post("/auth/handle", { handle: `cook_${crypto.randomUUID().slice(0, 8)}`, next: "" }, { cookie });
+    expect(res.status).toBe(429);
+    expect(await res.text()).toContain("You&#39;ve reached today&#39;s limit for your account. Try again tomorrow.");
+  });
+
   it("asks for sign-in first", async () => {
     const res = await page("/auth/handle");
     expect(res.status).toBe(303);

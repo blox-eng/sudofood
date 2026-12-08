@@ -23,11 +23,12 @@ import {
   type Session,
   statusMessage,
 } from "../../domain/session.ts";
+import { writeRefusal } from "../../limits.ts";
 import { type CookDb, cookDb } from "../../store/db.ts";
 // Allowed to use the privileged client (see tests/privileged-guard.test.ts): cooks cannot write their
 // own sessions, so the Worker writes them for the verified cook alone.
 import { privileged } from "../../store/privileged.ts";
-import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
+import { ApiError, errorResponse, serverErrorResponse, strictQuery, writeLimitResponses } from "../errors.ts";
 import { page, pageQuery, pageSchema } from "../list.ts";
 import { scaled, stepSchema, unknownRecipe } from "./recipes.ts";
 
@@ -153,6 +154,7 @@ export const startCook = createRoute({
     404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
     409: errorResponse("The recipe is still a draft."),
     ...signIn,
+    ...writeLimitResponses,
   },
 });
 
@@ -327,6 +329,8 @@ function sessionWriter(env: Env, userId: string) {
       for (let attempt = 0; attempt < 5; attempt++) {
         const code = newCode(recipe.id, suffix);
         const res = await write("", "POST", { code, user_id: userId, recipe_id: recipe.id, serves, state: "cooking", step: 1 });
+        const refused = await writeRefusal(res);
+        if (refused) throw refused;
         if (res.status === 409 && ((await res.clone().json()) as { code?: string }).code === "23505") {
           await res.body?.cancel();
           continue;

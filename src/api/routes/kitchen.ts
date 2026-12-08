@@ -5,7 +5,7 @@ import { catalog } from "../../domain/catalog.ts";
 import { convert, parseQuantity } from "../../domain/convert.ts";
 import { debugDinner } from "../../domain/debug.ts";
 import { findStandards, standards } from "../../domain/standards.ts";
-import { ApiError, clip, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
+import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import { page, pageQuery, pageSchema } from "../list.ts";
 import { unknownRecipe } from "./recipes.ts";
 
@@ -94,6 +94,7 @@ export const getStandards = createRoute({
     },
     400: errorResponse("A query value is not valid, or the query has a key this operation does not take."),
     404: errorResponse("No standard covers that food. The message names the foods there are."),
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });
@@ -143,6 +144,7 @@ export const convertRoute = createRoute({
     },
     400: errorResponse("The body has neither text nor an amount and a unit, or a value is not valid."),
     422: errorResponse("The text can't be read, the unit is not known, or the ingredient's density is not known."),
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });
@@ -187,6 +189,7 @@ export const debugRoute = createRoute({
     },
     400: errorResponse("The symptom is missing or too long."),
     404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });

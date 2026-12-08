@@ -2,10 +2,11 @@ import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ApiEnv, Cook } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
 import { catalog } from "../../domain/catalog.ts";
+import { writeRefusal } from "../../limits.ts";
 import { strangerText, untrusted, untrustedTextSchema } from "../../mcp/untrusted.ts";
 import { photoLink } from "../../photos/link.ts";
 import { cookDb, publicDb } from "../../store/db.ts";
-import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable, writeLimitResponses } from "../errors.ts";
 import { keyOf, keyPage, pageQuery, pageSchema } from "../list.ts";
 import { load } from "./cooks.ts";
 import { unknownRecipe } from "./recipes.ts";
@@ -132,6 +133,7 @@ export const finishCook = createRoute({
     404: errorResponse("No cook of the signed-in cook's has that code."),
     409: errorResponse("The cook is not finished yet, or it is logged already."),
     ...signIn,
+    ...writeLimitResponses,
   },
 });
 
@@ -170,6 +172,7 @@ export const logCook = createRoute({
     404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
     409: errorResponse("The recipe is still a draft, or the cook has no handle yet."),
     ...signIn,
+    ...writeLimitResponses,
   },
 });
 
@@ -192,6 +195,7 @@ export const listCookLogs = createRoute({
     400: errorResponse("limit or cursor is not valid."),
     404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
     503: down,
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });
@@ -209,6 +213,7 @@ export const latestCooks = createRoute({
     ...listResponse("The newest logs, in pages."),
     400: errorResponse("limit or cursor is not valid."),
     503: down,
+    429: networkLimitResponse,
     500: serverErrorResponse,
   },
 });
@@ -272,6 +277,8 @@ async function writeLog(env: Env, cook: Cook, recipeId: string, input: LogInput,
       }),
     }),
   );
+  const refused = await writeRefusal(res);
+  if (refused) throw refused;
   if (res.status !== 409) return answer((await json<OwnRow[]>(res))[0]!, 201);
 
   const failure = (await res.json()) as { code?: string; message?: string };

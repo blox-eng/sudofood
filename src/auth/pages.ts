@@ -4,6 +4,7 @@
 import { Hono } from "hono";
 import knownAssistants from "../../data/assistant-hosts.json";
 import { readConfig } from "../config.ts";
+import { writeRefusal } from "../limits.ts";
 import { privileged } from "../store/privileged.ts";
 import { passesTurnstile } from "../turnstile.ts";
 import { html, type Markup, panel, renderPage } from "../web/layout.ts";
@@ -275,7 +276,9 @@ authPages.post("/auth/handle", async (c) => {
     headers: { "content-type": "application/json", prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ handle }),
   });
+  const refused = await writeRefusal(res);
   await res.body?.cancel();
+  if (refused) return handlePage(c, { handle: typed, next, message: refused.message, status: refused.status });
   if (res.status === 409) return handlePage(c, { handle: typed, next, message: words.taken, status: 400 });
   if (!res.ok) throw new Error(`profiles answered ${res.status}`);
   return c.redirect(next, 303);

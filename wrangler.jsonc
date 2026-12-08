@@ -13,15 +13,23 @@
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     // How long cook_next waits for the cook to answer a checkpoint form before it gives the question as text.
     "ELICIT_TIMEOUT_SECONDS": "300",
-    // Cook photos: the largest upload taken (5 MB), and the most uploads a day (Task 14 enforces it).
+    // Cook photos: the largest upload taken (5 MB), and the most photos added a day across all cooks.
     "PHOTO_MAX_BYTES": "5242880",
-    "UPLOADS_PER_DAY": "100",
+    "UPLOADS_PER_DAY": "300",
     // How long a photo upload may take to arrive before the Worker gives up on it.
     "UPLOAD_TIMEOUT_SECONDS": "60"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
   "secrets": { "required": ["AUTH_SECRET", "TURNSTILE_SECRET", "SUPABASE_SECRET_KEY"] },
+  // Per network address, in Cloudflare's 60-second windows (counted per Cloudflare location, kept in
+  // memory, never stored): anonymous reads over REST and MCP, and the web forms. Signed-in writes have
+  // hourly limits per cook in the database instead (private.settings), so cooks whose assistants share
+  // an address never share an allowance.
+  "ratelimits": [
+    { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+    { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
+  ],
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }]

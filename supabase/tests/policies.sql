@@ -382,7 +382,7 @@ insert into public.cook_logs (user_id, recipe_id, rating, created_at) values ('a
 insert into public.reports (log_id, reason) values ('10000000-0000-4000-8000-00000000000a', 'spam');
 insert into public.suggestions (user_id, issue_number) values ('b0000000-0000-4000-8000-00000000000b', 102);
 insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values ('doner-ffffff', 'b0000000-0000-4000-8000-00000000000b', 'doner', 2, 'cooking', 1);
-select is(public.count_public_writes_today() - (select n from before_count), 4, 'count_public_writes_today counts today''s logs, reports, suggestions and sessions');
+select is(public.count_public_writes_today() - (select n from before_count), 2, 'count_public_writes_today counts today''s logs and suggestions; reports and started cooks have pools of their own');
 select is((select count(*)::int from public.cook_logs where id = '10000000-0000-4000-8000-0000000000bb' and hidden), 1, 'the service role reads hidden logs');
 reset role;
 

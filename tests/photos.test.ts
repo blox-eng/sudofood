@@ -319,7 +319,15 @@ describe("the photo link", () => {
 
   it("keeps the log and the link when the storage write fails, and the same link works again", async () => {
     const { id, photo_link } = await newLog();
-    const failed = await upload(photo_link, png, "dinner.png", { overrides: { SUPABASE_SECRET_KEY: "sb_secret_wrong" } });
+    // Storage refuses the write; the database still answers.
+    const real = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.startsWith("/storage/v1/object/photos/") && init?.method === "POST") return new Response("down", { status: 500 });
+      return real(input, init);
+    });
+    const failed = await upload(photo_link, png, "dinner.png");
+    spy.mockRestore();
     expect(failed.status).toBe(503);
     expect(await failed.text()).toContain("Your cook log is fine. Try the same link again in a few minutes.");
     expect(await photoKey(id)).toBeNull();

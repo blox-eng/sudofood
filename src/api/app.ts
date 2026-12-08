@@ -1,6 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
 import { readConfig } from "../config.ts";
+import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
 import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
 import { addKitchenRoutes, kitchenRoutes } from "./routes/kitchen.ts";
@@ -12,6 +13,13 @@ import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 export const routes = [...recipeRoutes, ...kitchenRoutes, ...meRoutes, ...cookRoutes, ...logRoutes];
 
 const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook }), routes);
+// Public reads are limited per minute: per cook with a token that checks out, else per network
+// address (src/limits.ts). A cook's own routes have no per-minute limit: they need a live sign-in, and
+// their writes have the database's limits.
+for (const route of routes.filter((candidate) => candidate["x-access"] === "public")) {
+  app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
+}
+app.get("/v1/openapi.json", readLimit);
 export const api = addLogRoutes(addCookRoutes(addMeRoutes(addKitchenRoutes(addRecipeRoutes(app)))));
 
 api.onError(onError);
