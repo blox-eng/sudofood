@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.26.0",
   "scripts": {
     "check": "sh scripts/check.sh",
-    "gen": "node scripts/gen-catalog.ts --allow-empty",
+    "gen": "node scripts/gen-catalog.ts",
     "typecheck": "tsc --noEmit",
     "pretest": "node scripts/ensure-dist.mjs && pnpm gen",
     "test": "vitest run",

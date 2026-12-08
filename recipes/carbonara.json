@@ -1,0 +1,128 @@
+{
+  "id": "carbonara",
+  "title": "Tagliatelle Carbonara with Beef Sirloin and Asparagus",
+  "status": "published",
+  "base_servings": 2,
+  "main": "tagliatelle",
+  "level": "medium",
+  "total_minutes": 35,
+  "active_minutes": 35,
+  "verify_fields": ["base_servings", "main", "level", "times"],
+  "ingredients": [
+    { "id": "tagliatelle", "name": "Fresh tagliatelle (raw weight)", "tags": ["pasta", "tagliatelle"], "grams": 200, "part": "main" },
+    { "id": "beef-sirloin", "name": "Beef sirloin", "tags": ["beef", "sirloin"], "grams": 150, "part": "main" },
+    { "id": "pancetta", "name": "Pancetta", "tags": ["pancetta", "pork"], "grams": 70, "part": "main" },
+    { "id": "asparagus", "name": "Frozen asparagus spears, thawed", "tags": ["asparagus"], "grams": 120, "part": "main" },
+    { "id": "butter", "name": "Butter", "tags": ["butter"], "grams": 15, "part": "main" },
+    { "id": "olive-oil", "name": "Olive oil", "tags": ["oil"], "grams": 5, "part": "main" },
+    { "id": "salt", "name": "Salt", "tags": ["salt"], "grams": 10, "part": "main" },
+    { "id": "egg-yolks", "name": "Large egg yolks", "tags": ["eggs", "egg"], "grams": 36, "part": "sauce" },
+    { "id": "egg", "name": "Large whole egg", "tags": ["eggs", "egg"], "grams": 55, "part": "sauce" },
+    { "id": "parmigiano", "name": "Parmigiano Reggiano, finely grated", "tags": ["parmesan", "parmigiano", "cheese"], "grams": 60, "part": "sauce" },
+    { "id": "black-pepper", "name": "Freshly cracked black pepper", "tags": ["pepper"], "grams": 4, "part": "sauce" }
+  ],
+  "equipment": [
+    { "id": "grater", "name": "Fine grater", "icon": "grater" },
+    { "id": "bowl", "name": "Bowl and whisk", "icon": "bowl" },
+    { "id": "large-pan", "name": "Large pan", "icon": "pan" },
+    { "id": "slotted-spoon", "name": "Slotted spoon", "icon": "spoon" },
+    { "id": "pasta-pot", "name": "Pot for the pasta", "icon": "pot" },
+    { "id": "colander", "name": "Colander", "icon": "colander" }
+  ],
+  "steps": [
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Cut",
+      "text": "Trim the sirloin and cut it into small bite-size cubes or thin strips. Cut the pancetta into matchsticks. Cut the thawed asparagus into 2–3 cm pieces. Grate the Parmigiano finely.",
+      "uses": ["beef-sirloin", "pancetta", "asparagus", "parmigiano"]
+    },
+    {
+      "group": "preparation",
+      "part": "sauce",
+      "label": "Make the sauce base",
+      "text": "In a bowl, whisk the egg yolks, the whole egg, most of the Parmigiano (keep a little for finishing) and a generous amount of black pepper into a thick, paste-like sauce. Set it aside.",
+      "uses": ["egg-yolks", "egg", "parmigiano", "black-pepper"],
+      "done_when": "The sauce base is a thick paste."
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Render the pancetta",
+      "text": "In a large pan over medium heat, render the pancetta slowly until crisp and the fat has melted. Lift it out with a slotted spoon and set it aside.",
+      "uses": ["pancetta"],
+      "done_when": "The pancetta is crisp and its fat has melted."
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Sauté the asparagus",
+      "text": "Sauté the asparagus in the rendered fat until just tender and slightly caramelized. Set it aside with the pancetta.",
+      "uses": ["asparagus"],
+      "minutes": 3,
+      "done_when": "The asparagus is just tender and slightly caramelized."
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Sear the beef",
+      "text": "Raise the heat slightly and add the butter, plus a touch of oil if needed. Quickly sear the sirloin until just browned outside but still pink inside; it cooks a little more later. Season lightly with salt and pepper and set it aside with the pancetta and asparagus.",
+      "uses": ["butter", "olive-oil", "beef-sirloin", "salt", "black-pepper"],
+      "done_when": "Browned outside, still pink inside."
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Cook the pasta",
+      "text": "Bring water to a boil and salt it well, like the sea. Cook the tagliatelle for 2 minutes. Keep about a mug of the pasta water, then drain the pasta.",
+      "uses": ["tagliatelle", "salt"],
+      "minutes": 2
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Combine off the heat",
+      "text": "Return the hot pasta to the pan, off the heat, with the pancetta, asparagus and beef. Add the egg and cheese mixture and toss quickly. Splash in the hot pasta water a little at a time until creamy and glossy. The residual heat cooks the eggs into a sauce without scrambling them.",
+      "uses": ["tagliatelle", "pancetta", "asparagus", "beef-sirloin", "egg-yolks", "egg", "parmigiano"],
+      "done_when": "A silky, glossy sauce coats the pasta.",
+      "checkpoint": {
+        "question": "Is the sauce silky and coating the pasta?",
+        "answers": ["yes", "partly", "no"],
+        "fix": "Add another splash of hot pasta water and keep tossing, off the heat."
+      }
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Adjust and serve",
+      "text": "Taste and adjust with more black pepper and Parmigiano. Finish with a very light drizzle of olive oil or a shaving of cheese, if you like. Serve at once, while hot and creamy.",
+      "uses": ["black-pepper", "parmigiano", "olive-oil"]
+    }
+  ],
+  "failure_modes": [
+    {
+      "symptoms": ["eggs", "scrambled", "grainy", "curdled"],
+      "step": 7,
+      "cause": "The pan was still on the heat when the eggs went in.",
+      "fix": "Take the pan off the heat before adding the egg and cheese mixture; the residual heat is enough."
+    },
+    {
+      "symptoms": ["sauce", "clumpy", "thick", "dry"],
+      "step": 7,
+      "cause": "Too little pasta water went in.",
+      "fix": "Add the reserved hot pasta water a little at a time to keep the sauce loose."
+    },
+    {
+      "symptoms": ["asparagus", "mushy", "soft"],
+      "step": 4,
+      "cause": "The asparagus cooked too long.",
+      "fix": "Sauté it only 2–3 minutes, until just tender."
+    },
+    {
+      "symptoms": ["beef", "tough", "grey"],
+      "step": 5,
+      "cause": "The sirloin seared too long.",
+      "fix": "Sear it quickly, only until browned outside and still pink inside."
+    }
+  ]
+}

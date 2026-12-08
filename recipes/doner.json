@@ -1,0 +1,161 @@
+{
+  "id": "doner",
+  "title": "Homemade Doner",
+  "status": "published",
+  "base_servings": 6,
+  "main": "lamb",
+  "level": "easy",
+  "total_minutes": 1460,
+  "active_minutes": 70,
+  "cover": "recipes/photos/doner/cover.jpg",
+  "verify_fields": ["base_servings", "main", "level", "times"],
+  "ingredients": [
+    { "id": "lamb", "name": "Lamb meat, not too lean", "tags": ["lamb", "meat"], "grams": 500, "part": "main" },
+    {
+      "id": "beef",
+      "name": "Beef meat, not too lean",
+      "tags": ["beef", "meat"],
+      "grams": 500,
+      "part": "main",
+      "swaps": [{ "id": "beef-mince", "name": "Coarse beef mince, not too lean", "grams": 500, "note": "The recipe says large mince also works." }]
+    },
+    { "id": "white-onion", "name": "Large white onion", "tags": ["onion"], "grams": 250, "part": "main" },
+    { "id": "nutmeg", "name": "Nutmeg", "tags": ["nutmeg"], "grams": 2.5, "part": "main" },
+    { "id": "white-pepper", "name": "White pepper", "tags": ["pepper"], "grams": 7, "part": "main" },
+    { "id": "black-pepper", "name": "Black pepper", "tags": ["pepper"], "grams": 7, "part": "main" },
+    { "id": "salt", "name": "Salt", "tags": ["salt"], "grams": 36, "part": "main" },
+    { "id": "red-onion", "name": "Large red onion", "tags": ["onion"], "grams": 200, "part": "garnish" },
+    { "id": "vinegar", "name": "Vinegar", "tags": ["vinegar"], "grams": 15, "part": "garnish" },
+    { "id": "cucumber", "name": "Fresh cucumber", "tags": ["cucumber"], "grams": 300, "part": "garnish" },
+    { "id": "tomato", "name": "Fresh tomato", "tags": ["tomato"], "grams": 120, "part": "garnish" },
+    { "id": "flatbread", "name": "Flatbread", "tags": ["bread", "flatbread", "wrap"], "grams": 420, "part": "wrap" },
+    { "id": "greek-yogurt", "name": "Greek yogurt", "tags": ["yogurt"], "grams": 90, "part": "wrap" }
+  ],
+  "equipment": [
+    { "id": "grater", "name": "Grater", "icon": "grater" },
+    { "id": "knife", "name": "Sharp knife", "icon": "knife" },
+    { "id": "square-container", "name": "Square container that fits all the meat", "icon": "box" },
+    { "id": "freezer", "name": "Freezer", "icon": "snowflake" },
+    { "id": "cast-iron", "name": "Cast iron plate or pan", "icon": "pan" },
+    { "id": "parchment", "name": "Baking paper", "icon": "paper" }
+  ],
+  "steps": [
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Make the seasoning",
+      "text": "Grate the white onion and mix it with the nutmeg, white and black pepper and salt. Split the mixture into two equal portions.",
+      "uses": ["white-onion", "nutmeg", "white-pepper", "black-pepper", "salt"]
+    },
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Slice the meat",
+      "text": "Slice the lamb and beef into the thinnest possible slices, against the grain.",
+      "uses": ["lamb", "beef"],
+      "verify": true
+    },
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Season the meat",
+      "text": "Season the lamb and the beef separately, each with one portion of the onion and spice mix.",
+      "uses": ["lamb", "beef"],
+      "verify": true
+    },
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Layer the meat",
+      "text": "In a square container that fits all the meat, lay a layer of beef on the bottom, then cover it with lamb. Keep each layer thin, meat on meat, and use all the meat until the container is full.",
+      "uses": ["lamb", "beef"],
+      "verify": true
+    },
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Marinate",
+      "text": "Leave the container in the fridge overnight, or for at least 12 hours.",
+      "uses": ["lamb", "beef"],
+      "wait_hours": { "min": 12, "max": 24 }
+    },
+    {
+      "group": "preparation",
+      "part": "main",
+      "label": "Freeze",
+      "text": "Move the container to the freezer until the meat is frozen through. To keep it longer, take the block out, slice it into portions, vacuum-pack them and store them in the freezer.",
+      "uses": ["lamb", "beef"],
+      "done_when": "The block is frozen through.",
+      "wait_hours": { "min": 8, "max": 24 }
+    },
+    {
+      "group": "preparation",
+      "part": "garnish",
+      "label": "Pickle the onion",
+      "text": "Halve the red onion and slice it into thin half-moons. Put it in a bowl, season with salt, pour the vinegar on top, mix well and leave it to marinate.",
+      "uses": ["red-onion", "vinegar", "salt"]
+    },
+    {
+      "group": "preparation",
+      "part": "garnish",
+      "label": "Slice the vegetables",
+      "text": "Slice the cucumber and the tomato into thin rounds. Get the flatbread ready for toasting.",
+      "uses": ["cucumber", "tomato", "flatbread"]
+    },
+    {
+      "group": "integration",
+      "part": "main",
+      "label": "Sear the slices",
+      "text": "Take the frozen meat out of the freezer. Heat a cast iron plate or pan and put the block on a cutting board close to the heat. Cut thin slices straight onto the heat. Don't flip or move them: let them brown on one side for at least 5 minutes, until the side on the pan has a nice colour. Take them off and keep them warm. Repeat until all the meat is cooked.",
+      "uses": ["lamb", "beef"],
+      "minutes": 5,
+      "done_when": "The side on the pan has a nice brown colour.",
+      "checkpoint": {
+        "question": "Has the side on the pan browned?",
+        "answers": ["yes", "partly", "no"],
+        "fix": "Leave the slices longer without moving them, and let the pan get fully hot again before the next batch."
+      }
+    },
+    {
+      "group": "integration",
+      "part": "wrap",
+      "label": "Warm the bread",
+      "text": "Toast the flatbread in a hot pan for 30 seconds, or until warm.",
+      "uses": ["flatbread"]
+    },
+    {
+      "group": "integration",
+      "part": "wrap",
+      "label": "Fill the wrap",
+      "text": "Spread a spoon of Greek yogurt in the middle of the bread. Add a few slices of pickled onion, cucumber and tomato, then some of the cooked meat on top.",
+      "uses": ["greek-yogurt", "red-onion", "cucumber", "tomato", "lamb", "beef"]
+    },
+    {
+      "group": "integration",
+      "part": "wrap",
+      "label": "Roll and serve",
+      "text": "Roll the wrap up, pulling the filling back as you go, then close the sides and finish rolling. Roll it tightly in baking paper, closing the sides. Slice it in half and serve while it is still warm.",
+      "uses": ["flatbread"]
+    }
+  ],
+  "failure_modes": [
+    {
+      "symptoms": ["meat", "falls apart", "crumbly", "thick"],
+      "step": 6,
+      "cause": "The block was not frozen through, so it could not be sliced thin.",
+      "fix": "Freeze the meat until it is solid before slicing it onto the pan."
+    },
+    {
+      "symptoms": ["meat", "grey", "pale", "steamed"],
+      "step": 9,
+      "cause": "The pan was not hot enough, or the slices were moved before they browned.",
+      "fix": "Heat the cast iron fully and leave the slices at least 5 minutes without flipping."
+    },
+    {
+      "symptoms": ["wrap", "opens", "falls apart"],
+      "step": 12,
+      "cause": "The wrap was not rolled tightly enough.",
+      "fix": "Pull the filling back as you roll, close the sides, and roll it tightly in baking paper."
+    }
+  ]
+}

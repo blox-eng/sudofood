@@ -103,7 +103,7 @@ it("writes a module that the catalog reads", async () => {
 it("leaves the fixtures out of the real catalog", async () => {
   const out = join(tempDir(), "recipes.ts");
 
-  genCatalog(join(root, "recipes"), out, { allowEmpty: true });
+  genCatalog(join(root, "recipes"), out);
 
   const generated = await import(pathToFileURL(out).href);
   expect(generated.recipes.map((recipe: { id: string }) => recipe.id)).not.toContain("good-1");

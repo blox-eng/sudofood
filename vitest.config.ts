@@ -1,7 +1,12 @@
 import { cloudflareTest } from "@cloudflare/vitest-plugin";
 import { defineConfig } from "vitest/config";
 
-const nodeTests = ["tests/no-legacy.test.ts", "tests/recipe-schema.test.ts"];
+const nodeTests = [
+  "tests/no-legacy.test.ts",
+  "tests/photos-metadata.test.ts",
+  "tests/recipe-schema.test.ts",
+  "tests/recipes-content.test.ts",
+];
 
 export default defineConfig({
   test: {

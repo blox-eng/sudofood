@@ -4,8 +4,11 @@ const slug = z.string().regex(/^[a-z0-9]+(-[a-z0-9]+)*$/, "must be lowercase wor
 const text = z.string().min(1);
 const minutes = z.number().int().positive();
 
-function shape(published: boolean) {
-  const grams = published ? z.number().positive() : z.number().positive().optional();
+function shape<Published extends boolean>(published: Published) {
+  // Typed per status, so a draft's ingredients and swaps have an optional `grams` key.
+  const grams = (published ? z.number().positive() : z.number().positive().optional()) as Published extends true
+    ? z.ZodNumber
+    : z.ZodOptional<z.ZodNumber>;
 
   const swap = z.strictObject({
     id: slug,
@@ -75,7 +78,7 @@ function shape(published: boolean) {
   return z.strictObject({
     id: slug,
     title: text,
-    status: z.literal(published ? "published" : "draft"),
+    status: z.literal((published ? "published" : "draft") as Published extends true ? "published" : "draft"),
     base_servings: z.number().int().positive(),
     main: slug,
     level: z.enum(["easy", "medium", "hard"]),

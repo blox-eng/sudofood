@@ -2,11 +2,11 @@ import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { parseRecipe, type Recipe } from "../src/domain/recipe.ts";
 
-export function genCatalog(dir: string, out: string, { allowEmpty = false } = {}): void {
+export function genCatalog(dir: string, out: string): void {
   const files = readdirSync(dir)
     .filter((file) => file.endsWith(".json"))
     .sort();
-  if (files.length === 0 && !allowEmpty) throw new Error(`No recipes in ${dir}`);
+  if (files.length === 0) throw new Error(`No recipes in ${dir}`);
 
   const recipes: Recipe[] = [];
   const errors: string[] = [];
@@ -37,9 +37,7 @@ export function genCatalog(dir: string, out: string, { allowEmpty = false } = {}
 if (import.meta.main) {
   const root = join(import.meta.dirname, "..");
   try {
-    genCatalog(join(root, "recipes"), join(root, "src", "generated", "recipes.ts"), {
-      allowEmpty: process.argv.includes("--allow-empty"),
-    });
+    genCatalog(join(root, "recipes"), join(root, "src", "generated", "recipes.ts"));
   } catch (error) {
     console.error((error as Error).message);
     process.exit(1);
