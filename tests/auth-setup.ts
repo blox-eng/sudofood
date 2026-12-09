@@ -77,8 +77,8 @@ export type AuthFixture = {
   // A second cook that tests/api-attachments.test.ts uploads as, as an account takes 20 files a day.
   cookS: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts),
-  // backdates a stored file (tests/cron.test.ts), and sets a limit, answering its value before
-  // (tests/daily-pools.test.ts).
+  // backdates a stored file (tests/cron.test.ts), sets a limit, answering its value before, and
+  // answers the bytes downloaded from Storage today (tests/daily-pools.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
@@ -212,6 +212,8 @@ export default async function setup(project: TestProject) {
     where bucket_id = 'attachments' and name = :'name';`;
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
+  const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
+    where kind = 'download' and at >= private.since_midnight();`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
     const aged = /^\/objects\/((?:uploads|files)\/[0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
@@ -235,6 +237,14 @@ export default async function setup(project: TestProject) {
         });
         if (before.trim() === "") return res.writeHead(404).end();
         return res.writeHead(200, { "content-type": "text/plain" }).end(before.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    if (req.url === "/ledger/download" && req.method === "GET") {
+      try {
+        const total = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq"], { input: downloadedToday, encoding: "utf8" });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(total.trim());
       } catch {
         return res.writeHead(500).end();
       }

@@ -145,6 +145,40 @@ describe("the storage ceiling", () => {
   });
 });
 
+describe("the day's downloads from Storage", () => {
+  const resting = "Photos are resting until tomorrow; everything else works.";
+  const download = (id: string) => exports.default.fetch(`http://localhost/v1/attachments/${id}/content`);
+
+  it("downloads stop at the day's byte budget", async () => {
+    const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
+    expect(prepared.status).toBe(201);
+    expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
+    const { id } = prepared.body as { id: string };
+    expect((await call("PATCH", `/v1/attachments/${id}`, { status: "uploaded" })).status).toBe(200);
+    const cook = crypto.randomUUID();
+    expect((await call("PUT", `/v1/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await call("PATCH", `/v1/cooks/${cook}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+
+    const ledger = await fetch(`${fixture.setupUrl}/ledger/download`);
+    expect(ledger.status).toBe(200);
+    const today = Number(await ledger.text());
+    await lower("limit_download_bytes_per_day", String(today + jpeg.length));
+    const fetched = vi.spyOn(globalThis, "fetch");
+    const storageReads = () => fetched.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).includes("/storage/v1/s3/attachments/files/")).length;
+
+    const first = await download(id);
+    expect(first.status).toBe(200);
+    expect(new Uint8Array(await first.arrayBuffer()).length).toBe(jpeg.length);
+    expect((await download(id)).headers.get("x-cache")).toBe("hit");
+
+    expect(await caches.default.delete(`http://localhost/v1/attachments/${id}/content`)).toBe(true);
+    const refused = await download(id);
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ type: "https://sudo.food/problems/daily-limit", detail: resting });
+    expect(storageReads()).toBe(1);
+  });
+});
+
 describe("the photo link page", () => {
   const origin = "http://localhost:8787";
   // Cloudflare's documented dummy token, which the always-pass test secret takes.

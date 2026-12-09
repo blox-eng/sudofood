@@ -197,10 +197,25 @@ async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
 // alone: a new query string fetches nothing from Storage. A private file is read from Storage each time.
 const contentKey = (url: string, id: string) => new Request(new URL(`/v1/attachments/${id}/content`, url));
 
+const resting = "Photos are resting until tomorrow; everything else works.";
+
+// Counts a read from Storage against the day's byte budget (0022): false past it.
+async function withinBudget(env: Env, bytes: number): Promise<boolean> {
+  const res = await privileged(env, "/rpc/record_download", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ file_bytes: bytes }),
+  });
+  if (!res.ok) {
+    console.error("attachments: the database answered a download count", res.status, await res.text());
+    throw unavailable();
+  }
+  return (await res.json()) === true;
+}
+
 async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
-  const read = await reader(c);
   const shared = await readOne(db(c.env), id);
-  const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(read, id));
+  const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(await reader(c), id));
   if (row === undefined) throw noAttachment(id);
   if (row.status !== "uploaded") throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);
   const key = contentKey(c.req.url, id);
@@ -211,6 +226,10 @@ async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
       res.headers.set("x-cache", "hit");
       return res;
     }
+  }
+  if (!(await withinBudget(c.env, row.bytes ?? Number(c.env.PHOTO_MAX_BYTES)))) {
+    console.error("download budget: a download was refused; today's Storage reads are at limit_download_bytes_per_day in private.settings");
+    throw new ApiError(503, "daily-limit", resting);
   }
   const stored = await storageFetch(c.env, "GET", fileKey(id));
   if (!stored.ok) {
