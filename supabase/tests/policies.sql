@@ -3,7 +3,16 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(120);
+select plan(118);
+
+-- Test-only: the signed-in cook's writes of one kind since a time, read from the ledger (the
+-- function count_my_writes did this until migration 0011 dropped it; the database enforces limits).
+create function pg_temp.my_writes(write_kind text, since timestamptz) returns integer
+language sql stable security definer set search_path = '' as $$
+  select count(*)::integer from private.write_ledger l where l.user_id = auth.uid() and l.kind = write_kind and l.at >= since
+$$;
+grant execute on function pg_temp.my_writes(text, timestamptz) to authenticated;
+
 
 -- Fixtures (as the table owner): three cooks, A and B with handles, C without.
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -340,7 +349,7 @@ select throws_ok(
 );
 -- A's claim, which the count below sees (probe.leaks above, calling every function A may, claimed one too).
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select public.count_my_writes('suggestion', now() - interval '1 hour') as suggestions_before \gset
+select pg_temp.my_writes('suggestion', now() - interval '1 hour') as suggestions_before \gset
 select public.claim_suggestion() as claimed \gset
 reset role;
 select col_is_pk('public', 'suggestions', array['user_id', 'issue_number'], 'suggestions are keyed by cook and issue');
@@ -351,11 +360,11 @@ set local role service_role;
 select public.count_public_writes_today() as public_before \gset
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select public.count_my_writes('cook_log', now() - interval '1 hour') as logs_before \gset
-select public.count_my_writes('cook_session', now() - interval '1 hour') as sessions_before \gset
+select pg_temp.my_writes('cook_log', now() - interval '1 hour') as logs_before \gset
+select pg_temp.my_writes('cook_session', now() - interval '1 hour') as sessions_before \gset
 insert into public.cook_logs (recipe_id, rating, client_ref) values ('doner', 3, 'bulk-1'), ('doner', 3, 'bulk-2'), ('doner', 3, 'bulk-3');
 update public.cook_logs set deleted_at = now() where client_ref like 'bulk-%';
-select is(public.count_my_writes('cook_log', now() - interval '1 hour'), :logs_before + 3, 'soft-deleted logs still count');
+select is(pg_temp.my_writes('cook_log', now() - interval '1 hour'), :logs_before + 3, 'soft-deleted logs still count');
 select throws_ok($$ select 1 from private.write_ledger $$, '42501', null, 'a cook cannot read the ledger');
 select throws_ok($$ insert into private.write_ledger (user_id, kind) values (null, 'cook_log') $$, '42501', null, 'a cook cannot write the ledger');
 select throws_ok($$ delete from private.write_ledger $$, '42501', null, 'a cook cannot delete from the ledger');
@@ -366,8 +375,8 @@ delete from public.cook_logs where client_ref like 'bulk-%' and user_id = 'a0000
 delete from public.cook_sessions where code = 'salmon-dddddd';
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select is(public.count_my_writes('cook_log', now() - interval '1 hour'), :logs_before + 3, 'hard-deleted logs still count');
-select is(public.count_my_writes('cook_session', now() - interval '1 hour'), :sessions_before, 'a deleted session still counts');
+select is(pg_temp.my_writes('cook_log', now() - interval '1 hour'), :logs_before + 3, 'hard-deleted logs still count');
+select is(pg_temp.my_writes('cook_session', now() - interval '1 hour'), :sessions_before, 'a deleted session still counts');
 set local role service_role;
 select is(public.count_public_writes_today(), :public_before + 3, 'deleted rows still count against the daily cap');
 reset role;
@@ -379,18 +388,16 @@ insert into public.cook_logs (user_id, recipe_id, rating, created_at) values
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 -- A: fixture, 'again', 'too salty' and three bulk logs in the last hour; the 2-hour-old one is outside.
-select is(public.count_my_writes('cook_log', now() - interval '1 hour'), 6, 'count_my_writes counts A''s logs in the window');
-select is(public.count_my_writes('cook_log', now() - interval '3 hours'), 7, 'count_my_writes widens with the window');
-select is(public.count_my_writes('suggestion', now() - interval '1 hour'), :suggestions_before + 1, 'count_my_writes counts suggestions');
-select is(public.count_my_writes('cook_session', now() - interval '1 hour'), 2, 'count_my_writes counts sessions');
-select throws_ok($$ select public.count_my_writes('photo', now()) $$, '22023', null, 'an unknown kind is refused');
+select is(pg_temp.my_writes('cook_log', now() - interval '1 hour'), 6, 'the ledger counts A''s logs in the window');
+select is(pg_temp.my_writes('cook_log', now() - interval '3 hours'), 7, 'count_my_writes widens with the window');
+select is(pg_temp.my_writes('suggestion', now() - interval '1 hour'), :suggestions_before + 1, 'the ledger counts suggestions');
+select is(pg_temp.my_writes('cook_session', now() - interval '1 hour'), 2, 'the ledger counts sessions');
 select is_empty($$ select 1 from public.suggestions where user_id <> 'a0000000-0000-4000-8000-00000000000a' $$, 'A reads only A''s suggestions');
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
-select is(public.count_my_writes('cook_log', now() - interval '1 hour'), 2, 'a hidden log still counts against its cook');
+select is(pg_temp.my_writes('cook_log', now() - interval '1 hour'), 2, 'a hidden log still counts against its cook');
 reset role;
 
-select ok(has_function_privilege('authenticated', 'public.count_my_writes(text, timestamptz)', 'EXECUTE'), 'cooks can count their own writes');
-select ok(not has_function_privilege('anon', 'public.count_my_writes(text, timestamptz)', 'EXECUTE'), 'anon cannot count writes');
+select hasnt_function('public', 'count_my_writes', array['text', 'timestamp with time zone'], 'count_my_writes is gone: the database enforces write limits itself');
 select ok(has_function_privilege('service_role', 'public.count_public_writes_today()', 'EXECUTE'), 'the service role counts public writes');
 select ok(not has_function_privilege('authenticated', 'public.count_public_writes_today()', 'EXECUTE'), 'a cook cannot count public writes');
 select ok(not has_function_privilege('anon', 'public.count_public_writes_today()', 'EXECUTE'), 'anon cannot count public writes');

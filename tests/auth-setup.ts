@@ -217,9 +217,11 @@ export default async function setup(project: TestProject) {
       return done;
     });
   const ledger = (req: IncomingMessage, res: ServerResponse) =>
-    serve(req, res, ({ user_id }) => {
+    serve(req, res, ({ user_id, kind }) => {
       if (typeof user_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user_id)) return badRequest;
-      return { status: 200, json: { count: Number(psql(`select count(*) from private.write_ledger where user_id = '${user_id}'`).trim()) } };
+      if (kind !== undefined && (typeof kind !== "string" || !/^[a-z_]+$/.test(kind))) return badRequest;
+      const ofKind = kind === undefined ? "" : ` and kind = '${kind}'`;
+      return { status: 200, json: { count: Number(psql(`select count(*) from private.write_ledger where user_id = '${user_id}'${ofKind}`).trim()) } };
     });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;

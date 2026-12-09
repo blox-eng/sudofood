@@ -6,6 +6,15 @@ create extension if not exists pgtap with schema extensions;
 
 select plan(16);
 
+-- Test-only: the signed-in cook's writes of one kind since a time, read from the ledger (the
+-- function count_my_writes did this until migration 0011 dropped it; the database enforces limits).
+create function pg_temp.my_writes(write_kind text, since timestamptz) returns integer
+language sql stable security definer set search_path = '' as $$
+  select count(*)::integer from private.write_ledger l where l.user_id = auth.uid() and l.kind = write_kind and l.at >= since
+$$;
+grant execute on function pg_temp.my_writes(text, timestamptz) to authenticated;
+
+
 insert into auth.users (id, instance_id, aud, role, email) values
   ('e0000000-0000-4000-8000-00000000000e', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-e@example.test');
 insert into auth.sessions (id, user_id) values
@@ -31,7 +40,7 @@ select is(
   pg_get_function_result('public.claim_suggestion()'::regprocedure), 'void',
   'a claim answers nothing, so no ledger id tells a cook how many writes the site makes'
 );
-select is(public.count_my_writes('suggestion', now() - interval '1 hour'), 1, 'the claim counts at once');
+select is(pg_temp.my_writes('suggestion', now() - interval '1 hour'), 1, 'the claim counts at once');
 select lives_ok($$ select public.claim_suggestion() $$, 'a second claim in the hour');
 select throws_ok(
   $$ select public.claim_suggestion() $$,

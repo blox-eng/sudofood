@@ -48,19 +48,16 @@ const suggest = (token: string, sent: unknown) =>
     }),
   );
 const asCook = (token: string) => ({ apikey: fixture.publishableKey, authorization: `Bearer ${token}`, "content-type": "application/json" });
-// Straight at the database, as the cook: one claim, and the cook's suggestions in the last hour.
+// Straight at the database, as the cook: one claim; and the cook's suggestions in the write ledger.
 async function claim(token: string) {
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/claim_suggestion`, { method: "POST", headers: asCook(token), body: "{}" });
   expect(res.ok).toBe(true);
   await res.body?.cancel();
 }
 async function count(token: string): Promise<number> {
-  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/count_my_writes`, {
-    method: "POST",
-    headers: asCook(token),
-    body: JSON.stringify({ kind: "suggestion", since: new Date(Date.now() - 3_600_000).toISOString() }),
-  });
-  return (await res.json()) as number;
+  const { sub } = JSON.parse(atob(token.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))) as { sub: string };
+  const res = await fetch(fixture.ledgerUrl, { method: "POST", body: JSON.stringify({ user_id: sub, kind: "suggestion" }) });
+  return ((await res.json()) as { count: number }).count;
 }
 const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error;
 
