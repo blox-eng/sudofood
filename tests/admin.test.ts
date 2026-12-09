@@ -165,6 +165,19 @@ async function recipeBody(title: string): Promise<Record<string, unknown>> {
   return { ...carbonara, title };
 }
 
+// A recipe draft of cook R's, written with its own token straight through PostgREST, past the API.
+async function straightDraft(change: (body: Record<string, unknown>) => Promise<Record<string, unknown>>): Promise<string> {
+  const body = await change(await recipeBody(`Straight ${crypto.randomUUID().slice(0, 8)}`));
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_recipe_draft`, {
+    method: "POST",
+    headers: { apikey: fixture.publishableKey, authorization: `Bearer ${fixture.cookRFirstParty}`, "content-type": "application/json" },
+    body: JSON.stringify({ title: body.title, attachment_ids: [], body }),
+  });
+  const text = await res.text();
+  expect(res.status, text).toBe(200);
+  return JSON.parse(text) as string;
+}
+
 async function doneCook(): Promise<string> {
   const id = crypto.randomUUID();
   expect((await send(author, "PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
@@ -311,6 +324,21 @@ describe("the owner publishes drafts on /admin", () => {
     } finally {
       await rest(`/techniques?id=eq.${slug}`, { method: "DELETE" });
     }
+  });
+
+  it("refuses a draft written straight to PostgREST that breaks the target rule (422), and it stays a draft", async () => {
+    const id = await straightDraft(async (body) => ({
+      ...body,
+      steps: (body.steps as Record<string, unknown>[]).map((step, n) => {
+        if (n !== 4) return step;
+        const { target: _, ...rest } = step;
+        return rest;
+      }),
+    }));
+    const refused = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", id), slug: `straight-${crypto.randomUUID().slice(0, 8)}` }));
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("Step 5 (sear) heats beef and states no target");
+    expect(await (await rest(`/recipe_versions?select=status&recipe_id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
   });
 
   it("rejects a draft, which leaves /admin and takes no new version", async () => {

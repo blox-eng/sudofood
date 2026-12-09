@@ -5,6 +5,7 @@ import { privileged } from "../../store/privileged.ts";
 import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
 import { scaledIngredients } from "../../domain/resolve.ts";
 import { servingsMessage } from "../../domain/scale.ts";
+import { targetProblems } from "../../domain/standards.ts";
 import { type Capability, type Equipment, type Technique, type Version, versionSchema as versionJsonSchema } from "../../domain/version.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, strictQuery, unavailable } from "../errors.ts";
@@ -332,6 +333,20 @@ async function matcher(read: Read, signedIn: boolean) {
   return (version: Version) => (kitchen ? fit(version, kitchen, catalog) : { needs: needs(version, catalog) });
 }
 
+// The target rule (src/domain/standards.ts) over the techniques the reader sees. A technique it cannot
+// see counts as one that heats, so naming an unknown technique never skips the rule.
+export async function draftTargetProblems(read: Read, body: Version): Promise<string[]> {
+  const ids = [...new Set(body.steps.map((step) => step.technique))];
+  const rows = await readRows<{ id: string; heats: boolean }>(read, `/techniques?select=id,heats&id=in.(${ids.join(",")})`);
+  return targetProblems(body, (id) => rows.find((row) => row.id === id)?.heats ?? true);
+}
+
+async function checkRecipeDraft(read: Read, body: Record<string, unknown>) {
+  checkDraft(versionJsonSchema, body);
+  const unsafe = await draftTargetProblems(read, body as unknown as Version);
+  if (unsafe.length > 0) throw new ApiError(400, "bad-request", `The draft is not safe: ${unsafe.join(" ")}`);
+}
+
 type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
@@ -360,8 +375,8 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(createRecipe, async (c) => {
       const { attachment_ids = [], ...body } = c.req.valid("json");
-      checkDraft(versionJsonSchema, body);
       const write = db(c.env, c.get("cook").token);
+      await checkRecipeDraft(write, body);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
       if (!res.ok) throw await draftError(res, "a recipe draft");
       const id = (await res.json()) as string;
@@ -390,7 +405,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (newest === undefined) throw unavailable();
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
       const body = merged(newest.body, patch);
-      checkDraft(versionJsonSchema, body);
+      await checkRecipeDraft(write, body);
 
       // A draft version changes in place; after a published or rejected one comes the next version.
       const res =

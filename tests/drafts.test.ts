@@ -139,6 +139,36 @@ describe("drafts refuse what is not theirs", () => {
   });
 });
 
+describe("a draft is held to the target rule", () => {
+  // The carbonara's step 5 sears the beef to 55 °C, under the USDA 63 °C, and says why in its note.
+  const withSear = async (target: unknown) => {
+    const body = await recipeBody(`Unsafe sear ${crypto.randomUUID()}`);
+    const steps = (body.steps as Record<string, unknown>[]).map((step, n) => {
+      if (n !== 4) return step;
+      const { target: _, ...rest } = step;
+      return target === undefined ? rest : { ...rest, target };
+    });
+    return { ...body, steps };
+  };
+
+  it("refuses a heating step on a food with a safe core temperature that states no target (400, naming the step)", async () => {
+    const res = await send(author, "POST", "/v1/recipes", await withSear(undefined));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { detail: string }).detail).toContain("Step 5 (sear) heats beef and states no target");
+  });
+
+  it("refuses a target under the standard without a note, as a new draft and as a change", async () => {
+    const res = await send(author, "POST", "/v1/recipes", await withSear({ core_c: 50, rest_minutes: 0 }));
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { detail: string }).detail).toContain("Step 5 (sear) aims at 50 °C, under the USDA 63 °C for beef: say why in target.note.");
+
+    const draft = await sharedDraft();
+    const changed = await send(author, "PATCH", `/v1/recipes/${draft.recipe_id}`, { steps: (await withSear(undefined)).steps });
+    expect(changed.status).toBe(400);
+    expect(((await changed.json()) as { detail: string }).detail).toContain("Step 5 (sear)");
+  });
+});
+
 describe("drafts through MCP", () => {
   async function tool(name: string, args: Record<string, unknown>) {
     const { client } = await connect(author);

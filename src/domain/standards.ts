@@ -1,6 +1,6 @@
 import data from "../../data/standards.json";
 import { normalize } from "./text.ts";
-import type { Target } from "./version.ts";
+import type { Target, Version } from "./version.ts";
 
 export type Standard = (typeof data.standards)[number];
 
@@ -22,4 +22,28 @@ export function belowStandard(target: Target, tags: string[]): string | null {
   const hottest = standards.find((standard) => standard.names.some((name) => tags.includes(name)));
   if (!hottest || target.core_c >= hottest.core_c) return null;
   return `${target.note ?? `${target.core_c} °C`}, below the ${hottest.authority} ${hottest.core_c} °C`;
+}
+
+// The target rule every recipe meets, in the library, in a draft and at publish: the last step that
+// heats a food with a safe core temperature states the target the food must reach, and a target under
+// the standard says why in its note. One line per step that breaks it.
+export function targetProblems(version: Pick<Version, "ingredients" | "steps">, heats: (technique: string) => boolean): string[] {
+  const problems: string[] = [];
+  version.steps.forEach((step, n) => {
+    if (!heats(step.technique)) return;
+    const later = version.steps.slice(n + 1).filter((other) => heats(other.technique));
+    const tags = version.ingredients
+      .filter((ingredient) => step.ingredient_ids.includes(ingredient.id) && !later.some((other) => other.ingredient_ids.includes(ingredient.id)))
+      .flatMap((ingredient) => ingredient.tags);
+    const hottest = standards.find((standard) => standard.names.some((name) => tags.includes(name)));
+    if (!hottest) return;
+    const foods = [...new Set(tags.filter((tag) => standards.some((standard) => standard.names.includes(tag))))].join(", ");
+    const where = `Step ${n + 1} (${step.technique})`;
+    if (!step.target) {
+      problems.push(`${where} heats ${foods} and states no target: add the core temperature it must reach, at least ${hottest.core_c} °C (${hottest.authority}).`);
+    } else if (step.target.core_c < hottest.core_c && !step.target.note) {
+      problems.push(`${where} aims at ${step.target.core_c} °C, under the ${hottest.authority} ${hottest.core_c} °C for ${foods}: say why in target.note.`);
+    }
+  });
+  return problems;
 }

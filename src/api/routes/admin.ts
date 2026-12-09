@@ -3,8 +3,10 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { asciiLower, readAccessConfig } from "../../config.ts";
 import { writeRefusal } from "../../limits.ts";
+import { problems, type Version, versionSchema } from "../../domain/version.ts";
 import { privileged } from "../../store/privileged.ts";
-import { ApiError, unavailable } from "../errors.ts";
+import { ApiError, clip, unavailable } from "../errors.ts";
+import { draftTargetProblems } from "./recipes.ts";
 
 // One cached key set per team, for the isolate's life; jose refetches on an unknown key id.
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -73,12 +75,32 @@ export async function reports(env: Env): Promise<Report[]> {
   return rows(await privileged(env, `/reports?select=${select}&order=created_at.desc&limit=200`), "the reports");
 }
 
+type Named = { kind: Draft["kind"]; id: string; version: number; sha256: string };
+
+// What the API checks of a draft, checked again here: an author may write one straight through
+// PostgREST, which checks only what the database reads. The content the owner saw, by its hash; a
+// draft that changed since or is gone is the database's to answer.
+async function unpublishable(env: Env, draft: Named): Promise<string | undefined> {
+  if (draft.kind !== "recipe") return undefined;
+  const shown = (await drafts(env)).find(
+    (d) => d.kind === draft.kind && d.id === draft.id && (d.version ?? 0) === draft.version && d.sha256 === draft.sha256,
+  );
+  if (shown === undefined) return undefined;
+  const { body } = shown.content as { body: unknown };
+  const found = problems(versionSchema, body);
+  if (found.length > 0) return `The draft is not valid: ${found.slice(0, 5).map(clip).join("; ")}.`;
+  const unsafe = await draftTargetProblems((path) => privileged(env, path), body as Version);
+  return unsafe.length > 0 ? `The draft is not safe: ${unsafe.join(" ")}` : undefined;
+}
+
 // Publishes the draft whose content had the hash the owner saw, under the slug the owner chose.
-// undefined when it is published, else the database's reason and the status that answers it.
+// undefined when it is published, else the reason and the status that answers it.
 export async function publish(
   env: Env,
-  draft: { kind: Draft["kind"]; id: string; version: number; sha256: string; slug: string },
+  draft: Named & { slug: string },
 ): Promise<{ status: 404 | 409 | 422; message: string } | undefined> {
+  const refused = await unpublishable(env, draft);
+  if (refused !== undefined) return { status: 422, message: refused };
   const [fn, args] =
     draft.kind === "recipe"
       ? ["admin_publish_version", { recipe_id: draft.id, version: draft.version, expected_sha256: draft.sha256, slug: draft.slug }]

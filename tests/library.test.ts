@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import standardsData from "../data/standards.json";
 import { genLibrary, loadLibrary } from "../scripts/gen-library.ts";
-import { belowStandard, standards } from "../src/domain/standards.ts";
+import { belowStandard, targetProblems } from "../src/domain/standards.ts";
 import {
   capabilitySchema,
   equipmentSchema,
@@ -22,8 +22,6 @@ const recipe = (id: string) => {
 };
 const technique = (id: string) => library.techniques.find((t) => t.id === id);
 
-// Every food name a standard answers to ("beef", "pork", "egg", "salmon", ...).
-const kinds = new Set(standardsData.standards.flatMap((s) => s.names));
 
 describe("the starter library", () => {
   it("passes its schemas", () => {
@@ -91,20 +89,7 @@ describe("the starter library", () => {
   });
 
   it("states a target at the last step that heats a food with a safe core temperature", () => {
-    for (const r of library.recipes) {
-      r.body.steps.forEach((step, n) => {
-        const later = r.body.steps.slice(n + 1);
-        const finished = r.body.ingredients.filter(
-          (i) => step.ingredient_ids.includes(i.id) && !later.some((s) => s.ingredient_ids.includes(i.id)),
-        );
-        const tags = finished.flatMap((i) => i.tags).filter((tag) => kinds.has(tag));
-        if (tags.length === 0) return;
-        expect(step.target, `${r.id} step ${n + 1} heats ${tags.join(", ")}`).toBeDefined();
-        // A target under the standard says so in its own words.
-        const hottest = Math.max(...standards.filter((s) => s.names.some((name) => tags.includes(name))).map((s) => s.core_c));
-        if (step.target && step.target.core_c < hottest) expect(step.target.note, `${r.id} step ${n + 1}`).toBeTruthy();
-      });
-    }
+    for (const r of library.recipes) expect(targetProblems(r.body, (id) => technique(id)!.heats), r.id).toEqual([]);
   });
 
   it("lists every estimate in verify_fields: targets, roles, grams and minutes", () => {
@@ -173,6 +158,40 @@ describe("the starter library", () => {
     const eggs = recipe("carbonara").body.ingredients.filter((i) => i.tags.includes("egg"));
     expect(eggs.map((i) => i.min_grade)).toEqual(["free-range", "free-range"]);
     expect(technique("emulsify")?.grade_hints.egg).toMatch(/^Supermarket eggs: the sauce sets faster/);
+  });
+});
+
+describe("the target rule every recipe meets: the library, a draft and a publish", () => {
+  const heats = (id: string) => ["sear", "roast"].includes(id);
+  const chicken = { id: "thigh", name: "Chicken thigh", tags: ["chicken"], part: "main", role: "main" as const };
+  const step = (technique: string, target?: { core_c: number; rest_minutes: number; note?: string }) => ({
+    label: technique,
+    text: "x",
+    technique,
+    equipment_ids: [],
+    ingredient_ids: ["thigh"],
+    ...(target && { target }),
+  });
+  const body = (...steps: ReturnType<typeof step>[]) => ({ ingredients: [chicken], steps });
+
+  it("asks a target of a step that heats chicken and none follows", () => {
+    expect(targetProblems(body(step("sear")), heats)).toEqual([
+      "Step 1 (sear) heats chicken and states no target: add the core temperature it must reach, at least 74 °C (USDA).",
+    ]);
+  });
+
+  it("asks a note of a target under the standard", () => {
+    expect(targetProblems(body(step("sear", { core_c: 50, rest_minutes: 0 })), heats)).toEqual([
+      "Step 1 (sear) aims at 50 °C, under the USDA 74 °C for chicken: say why in target.note.",
+    ]);
+    expect(targetProblems(body(step("sear", { core_c: 50, rest_minutes: 0, note: "rare by choice" })), heats)).toEqual([]);
+    expect(targetProblems(body(step("sear", { core_c: 74, rest_minutes: 0 })), heats)).toEqual([]);
+  });
+
+  it("asks it only of the last step that heats the food, and never of a step that does not heat", () => {
+    expect(targetProblems(body(step("sear"), step("roast", { core_c: 74, rest_minutes: 0 })), heats)).toEqual([]);
+    expect(targetProblems(body(step("sear", { core_c: 74, rest_minutes: 0 }), step("marinate")), heats)).toEqual([]);
+    expect(targetProblems({ ingredients: [{ ...chicken, tags: ["parsnip"] }], steps: [step("sear")] }, heats)).toEqual([]);
   });
 });
 
