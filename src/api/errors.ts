@@ -2,7 +2,7 @@ import { z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { readConfig } from "../config.ts";
+import { readHosts } from "../config.ts";
 import { ConvertError } from "../domain/convert.ts";
 import { ServingsError } from "../domain/scale.ts";
 import { CookError } from "../domain/session.ts";
@@ -90,8 +90,7 @@ const cookStatus: Record<CookError["kind"], [ContentfulStatusCode, ErrorCode]> =
 };
 
 export function apiNotFound(c: Context<{ Bindings: Env }>) {
-  const origin = readConfig(c.env).publicOrigin;
-  return errorJson(c, 404, "not_found", `No API path '${clip(c.req.path)}'. See the operations at ${origin}/v1/openapi.json.`);
+  return errorJson(c, 404, "not_found", `No API path '${clip(c.req.path)}'. See the operations at ${readHosts(c.env).api}/openapi.json.`);
 }
 
 // Every field carries its own plain-words message, so the first issue is the answer.

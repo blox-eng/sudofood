@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite, headers } from "../scripts/build-site.ts";
+import { readHosts } from "../src/config.ts";
 import type { Recipe } from "../src/domain/recipe.ts";
 import { recipes } from "../src/generated/recipes.ts";
 
@@ -36,6 +37,9 @@ const hostile = {
   failure_modes: carbonara.failure_modes.map((mode) => ({ ...mode, cause: script, fix: plugin, symptoms: [attribute] })),
 } as Recipe;
 
+const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
+const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
+
 const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
     code.startsWith("#") ? String.fromCharCode(Number(code.slice(1))) : { lt: "<", gt: ">", quot: '"', amp: "&" }[code]!,
@@ -50,7 +54,7 @@ describe("a hostile recipe", () => {
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "sudofood-site-"));
-    await buildSite({ recipes: [hostile], docs: join(dir, "docs"), out: join(dir, "out"), cache: join(dir, "cache") });
+    await buildSite({ recipes: [hostile], hosts: local, docs: join(dir, "docs"), out: join(dir, "out"), cache: join(dir, "cache") });
     page = readFileSync(join(dir, "out", "recipes", "hostile", "index.html"), "utf8");
     cookbook = readFileSync(join(dir, "out", "recipes", "index.html"), "utf8");
   }, 300_000);
@@ -111,7 +115,7 @@ describe("the static pages' headers", () => {
   ])("refuse %s", (_, html, file, message) => {
     const dir = pageWith(html, file);
     try {
-      expect(() => headers(dir)).toThrow(message);
+      expect(() => headers(dir, local)).toThrow(message);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -125,7 +129,17 @@ describe("the static pages' headers", () => {
         '<img src="/photos/recipes/a/cover.jpg" alt="">',
     );
     try {
-      expect(headers(dir)).toContain("script-src 'self'");
+      expect(headers(dir, local)).toContain("script-src 'self'");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("let pages connect to the site, and to the API when it has a host of its own, and nowhere else", () => {
+    const dir = pageWith("<p>cook logs</p>");
+    try {
+      expect(headers(dir, local)).toContain("; connect-src 'self'; ");
+      expect(headers(dir, split)).toContain("; connect-src 'self' https://api.sudo.food; ");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

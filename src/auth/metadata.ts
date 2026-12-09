@@ -1,5 +1,5 @@
 import type { Context } from "hono";
-import { readAuthConfig, readConfig } from "../config.ts";
+import { readAuthConfig, readHosts } from "../config.ts";
 
 export const metadataPaths = ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"];
 
@@ -14,8 +14,9 @@ export function protectedResource(c: Context<{ Bindings: Env }>) {
   });
 }
 
-// RFC 6750 and the MCP authorization spec: the 401 that starts sign-in.
-export function challenge(env: { PUBLIC_ORIGIN?: string }, invalidToken: boolean): string {
-  const metadata = `${readConfig(env).publicOrigin}${metadataPaths[0]}`;
+// RFC 6750 and the MCP authorization spec: the 401 that starts sign-in, on REST too. It points at
+// the MCP host, the one host that serves the metadata.
+export function challenge(env: Env, invalidToken: boolean): string {
+  const metadata = `${new URL(readHosts(env).mcp).origin}${metadataPaths[0]}`;
   return `Bearer resource_metadata="${metadata}"${invalidToken ? ', error="invalid_token"' : ""}`;
 }

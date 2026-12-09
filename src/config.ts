@@ -1,22 +1,46 @@
 export type Config = { publicOrigin: string };
 
-export function readConfig(env: { PUBLIC_ORIGIN?: string }): Config {
-  const value = env.PUBLIC_ORIGIN;
-  if (!value) throw new Error("PUBLIC_ORIGIN is not set.");
-
+// http is for local runs only: localhost, and names under it such as api.localhost, which browsers
+// and the system resolver send to this machine.
+function readOrigin(name: string, value: string, example: string): string {
   const url = URL.parse(value);
-  const secure = url?.protocol === "https:" || (url?.protocol === "http:" && url.hostname === "localhost");
+  const local = url?.hostname === "localhost" || url?.hostname.endsWith(".localhost");
+  const secure = url?.protocol === "https:" || (url?.protocol === "http:" && local);
   if (!url || !secure || url.origin !== value) {
-    throw new Error(
-      `PUBLIC_ORIGIN must be an https origin, such as https://sudo.food (http only on localhost). Got '${value}'.`,
-    );
+    throw new Error(`${name} must be an https origin, such as ${example} (http only on localhost). Got '${value}'.`);
   }
+  return url.origin;
+}
 
-  return { publicOrigin: url.origin };
+export function readConfig(env: { PUBLIC_ORIGIN?: string }): Config {
+  if (!env.PUBLIC_ORIGIN) throw new Error("PUBLIC_ORIGIN is not set.");
+  return { publicOrigin: readOrigin("PUBLIC_ORIGIN", env.PUBLIC_ORIGIN, "https://sudo.food") };
+}
+
+export type Hosts = {
+  // The site and sign-in.
+  site: string;
+  // Where the REST API's paths start: <origin>/v1.
+  api: string;
+  // The MCP endpoint: also the resource every MCP and /v1 bearer token must name in `aud`.
+  mcp: string;
+};
+
+type HostEnv = { PUBLIC_ORIGIN?: string; API_URL?: string; MCP_URL?: string };
+
+// API_URL and MCP_URL give REST and MCP hosts of their own (REST under <API_URL>/v1, MCP at the root
+// of MCP_URL). Unset, both stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
+export function readHosts(env: HostEnv): Hosts {
+  const site = readConfig(env).publicOrigin;
+  const api = env.API_URL ? readOrigin("API_URL", env.API_URL, "https://api.sudo.food") : undefined;
+  const mcp = env.MCP_URL ? readOrigin("MCP_URL", env.MCP_URL, "https://mcp.sudo.food") : undefined;
+  const hosts = [site, api, mcp].filter((origin) => origin !== undefined);
+  if (new Set(hosts).size !== hosts.length) throw new Error("PUBLIC_ORIGIN, API_URL and MCP_URL must be three different hosts.");
+  return { site, api: `${api ?? site}/v1`, mcp: mcp ?? `${site}/mcp` };
 }
 
 export type AuthConfig = {
-  // The resource every MCP and /v1 bearer token must name in `aud`.
+  // The resource every MCP and /v1 bearer token must name in `aud`: the MCP endpoint.
   resource: string;
   // Supabase Auth: it issues the tokens (`iss`) and answers who a live session belongs to.
   issuer: string;
@@ -27,7 +51,7 @@ export type AuthConfig = {
   apiKey?: string;
 };
 
-type AuthEnv = { PUBLIC_ORIGIN?: string; SUPABASE_URL?: string; AUTH_JWKS_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string };
+type AuthEnv = HostEnv & { SUPABASE_URL?: string; AUTH_JWKS_URL?: string; SUPABASE_PUBLISHABLE_KEY?: string };
 
 function httpUrl(name: string, value: string | undefined): URL {
   if (!value) throw new Error(`${name} is not set.`);
@@ -37,11 +61,10 @@ function httpUrl(name: string, value: string | undefined): URL {
 }
 
 export function readAuthConfig(env: AuthEnv): AuthConfig {
-  const { publicOrigin } = readConfig(env);
   const supabase = httpUrl("SUPABASE_URL", env.SUPABASE_URL).origin;
   const issuer = `${supabase}/auth/v1`;
   return {
-    resource: `${publicOrigin}/mcp`,
+    resource: readHosts(env).mcp,
     issuer,
     jwksUrl: httpUrl("AUTH_JWKS_URL", env.AUTH_JWKS_URL).href,
     userUrl: `${issuer}/user`,

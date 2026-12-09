@@ -1,5 +1,6 @@
 // The site's one script: the scale control and the keys of a recipe page, and the cook logs that a
-// recipe page and the latest-cooks page load from /v1. Bundled by scripts/build-site.ts.
+// recipe page and the latest-cooks page load from the API (their data-logs address, on the API's own
+// host when it has one). Bundled by scripts/build-site.ts.
 import type { Recipe } from "../src/domain/recipe.ts";
 import { scale, servingsMessage } from "../src/domain/scale.ts";
 

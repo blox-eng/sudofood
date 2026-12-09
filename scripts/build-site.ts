@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
-import { readAuthConfig } from "../src/config.ts";
+import { type Hosts, readHosts } from "../src/config.ts";
 import type { Recipe } from "../src/domain/recipe.ts";
 import { scale } from "../src/domain/scale.ts";
 import { html, Markup } from "../src/web/layout.ts";
@@ -96,7 +96,7 @@ const meterWidth = 16;
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
-function recipePage(recipe: Recipe, icon: (name: string) => Markup): string {
+function recipePage(recipe: Recipe, icon: (name: string) => Markup, api: string): string {
   const scaled = scale(recipe, recipe.base_servings).ingredients;
   const main = recipe.ingredients.find((ingredient) => ingredient.id === recipe.main)!;
   const names = new Map(recipe.ingredients.map((ingredient) => [ingredient.id, ingredient.name]));
@@ -165,7 +165,7 @@ ${rows}
 </div>
 <section class="panel steps" aria-labelledby="steps-title"><h2 class="panel-title" id="steps-title">[3] steps</h2>${steps}</section>
 <details class="panel debug" id="debug"><summary class="panel-title">[d] debug it</summary>${modes.length ? html`<ul>${modes}</ul>` : html`<p>No failure modes written yet.</p>`}</details>
-<section class="panel" aria-labelledby="logs-title"><h2 class="panel-title" id="logs-title">[6] cook logs</h2><div class="logs" data-logs="/v1/recipes/${recipe.id}/logs?limit=20" data-empty="No cooks yet. Be the first: cook('${recipe.id}')." aria-live="polite">loading cook logs…</div></section>
+<section class="panel" aria-labelledby="logs-title"><h2 class="panel-title" id="logs-title">[6] cook logs</h2><div class="logs" data-logs="${api}/recipes/${recipe.id}/logs?limit=20" data-empty="No cooks yet. Be the first: cook('${recipe.id}')." aria-live="polite">loading cook logs…</div></section>
 <nav class="keys" aria-label="Keys"><button type="button" data-key="next"><b>⏎</b> next step</button><button type="button" data-key="scale"><b>s</b> scale</button><a href="#debug" data-key="debug"><b>d</b> debug my dinner</a><a href="/order-pizza"><b>q</b> order pizza</a><button type="button" data-key="toggle" aria-pressed="true">shortcut keys</button></nav>
 </div>`;
   return page(recipe.title, body);
@@ -182,23 +182,22 @@ function cookbook(list: Recipe[]): string {
   );
 }
 
-const latestCooks = page(
-  "Latest cooks",
-  html`<section class="panel" aria-labelledby="latest-title"><h1 class="panel-title" id="latest-title">[2] latest cooks</h1><div class="logs feed" data-logs="/v1/logs?limit=20" data-empty="No cooks yet. Be the first: cook('carbonara')." aria-live="polite">loading cook logs…</div></section>`,
-);
+const latestCooks = (api: string) =>
+  page(
+    "Latest cooks",
+    html`<section class="panel" aria-labelledby="latest-title"><h1 class="panel-title" id="latest-title">[2] latest cooks</h1><div class="logs feed" data-logs="${api}/logs?limit=20" data-empty="No cooks yet. Be the first: cook('carbonara')." aria-live="polite">loading cook logs…</div></section>`,
+  );
 
-// The landing page is site/overrides/home.html. Its MCP address comes from the Worker's own config,
-// the same value that sets the token audience.
-function home(): string {
-  const { vars } = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
-  const mcpUrl = readAuthConfig(vars as Record<string, string>).resource;
-  return `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(mcpUrl)}\n---\n`;
-}
+// Where the pages' script reads cook logs: the site's own /v1, or the API's host when it has one.
+const apiBase = (hosts: Hosts) => (new URL(hosts.api).origin === hosts.site ? "/v1" : hosts.api);
 
-function apiDocs(instructions: string, specPath: string): string {
+// The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts).
+const home = (hosts: Hosts) => `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\n---\n`;
+
+function apiDocs(instructions: string, specPath: string, hosts: Hosts): string {
   return page(
     "API docs",
-    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[3] api docs</h1><p>Assistants connect over MCP at <code>/mcp</code>. Everything else is the REST API under <code>/v1</code>, described by <a href="/v1/openapi.json">/v1/openapi.json</a>. Each MCP tool is one operation below, with the same words.</p></section>
+    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[3] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>. Everything else is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words.</p></section>
 <section class="panel instructions" aria-labelledby="instructions-title"><h2 class="panel-title" id="instructions-title">mcp instructions</h2><p>${instructions}</p></section>`,
     `\n[OAD(${specPath})]\n`,
   );
@@ -260,7 +259,7 @@ const isElement = (node: Node): node is DefaultTreeAdapterTypes.Element => "tagN
 // so attribute values are entity-decoded and escaped text is never mistaken for markup. A build
 // fails on any script but the theme's known inline ones and files under assets/, any event handler
 // attribute, any javascript: or data: URL, and any frame, object, embed, base or meta http-equiv.
-export function headers(dist: string): string {
+export function headers(dist: string, hosts: Hosts): string {
   const assets = join(dist, "assets") + sep;
   const hashes = new Set<string>();
   for (const file of documents(dist)) {
@@ -300,13 +299,14 @@ export function headers(dist: string): string {
     };
     visit(file.endsWith(".svg") ? parseFragment(text) : parse(text));
   }
+  const apiOrigin = new URL(hosts.api).origin;
   const csp = [
     "default-src 'none'",
     `script-src 'self' ${[...hashes].sort().join(" ")}`,
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
-    "connect-src 'self'",
+    `connect-src 'self'${apiOrigin === hosts.site ? "" : ` ${apiOrigin}`}`,
     "base-uri 'none'",
     "form-action 'self'",
     "frame-ancestors 'none'",
@@ -315,26 +315,27 @@ export function headers(dist: string): string {
 }
 
 // Where a build reads its recipes and writes its files: the real ones by default, temporary ones in tests.
-export type SiteBuild = { recipes: Recipe[]; docs: string; out: string; cache: string };
+export type SiteBuild = { recipes: Recipe[]; hosts: Hosts; docs: string; out: string; cache: string };
 
-export async function buildSite({ recipes, docs, out, cache }: SiteBuild): Promise<void> {
+export async function buildSite({ recipes, hosts, docs, out, cache }: SiteBuild): Promise<void> {
   const bin = mkdocs();
   const icon = iconReader();
   const published = recipes.filter((recipe) => recipe.status === "published");
+  const api = apiBase(hosts);
 
   rmSync(docs, { recursive: true, force: true });
   mkdirSync(join(docs, "recipes"), { recursive: true });
   mkdirSync(join(docs, "cooks"));
   mkdirSync(join(docs, "docs"));
-  writeFileSync(join(docs, "index.md"), home());
+  writeFileSync(join(docs, "index.md"), home(hosts));
   writeFileSync(join(docs, "recipes", "index.md"), cookbook(published));
-  for (const recipe of published) writeFileSync(join(docs, "recipes", `${recipe.id}.md`), recipePage(recipe, icon));
-  writeFileSync(join(docs, "cooks", "index.md"), latestCooks);
+  for (const recipe of published) writeFileSync(join(docs, "recipes", `${recipe.id}.md`), recipePage(recipe, icon, api));
+  writeFileSync(join(docs, "cooks", "index.md"), latestCooks(api));
 
   const { spec, instructions } = await fromWorker();
   mkdirSync(cache, { recursive: true });
   writeFileSync(join(cache, "openapi.json"), JSON.stringify(spec, null, 2));
-  writeFileSync(join(docs, "docs", "index.md"), apiDocs(instructions, join(cache, "openapi.json")));
+  writeFileSync(join(docs, "docs", "index.md"), apiDocs(instructions, join(cache, "openapi.json"), hosts));
 
   await build({
     entryPoints: { site: join(site, "script.ts"), hero: join(site, "hero.ts") },
@@ -356,11 +357,14 @@ export async function buildSite({ recipes, docs, out, cache }: SiteBuild): Promi
   for (const file of ["404.html", "sitemap.xml", "sitemap.xml.gz"]) rmSync(join(out, file), { force: true });
   // The API links recipe photos as <origin>/photos/recipes/<id>/<file>.
   cpSync(join(root, "recipes", "photos"), join(out, "photos", "recipes"), { recursive: true });
-  writeFileSync(join(out, "_headers"), headers(out));
+  writeFileSync(join(out, "_headers"), headers(out, hosts));
 }
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const { recipes } = await import("../src/generated/recipes.ts");
-  await buildSite({ recipes, docs: join(site, "docs"), out: join(root, "dist"), cache: join(site, ".cache") });
+  // The Worker's own addresses, from wrangler.jsonc: the copy box, the API docs and the CSP use them.
+  const { vars } = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
+  const hosts = readHosts(vars as Record<string, string>);
+  await buildSite({ recipes, hosts, docs: join(site, "docs"), out: join(root, "dist"), cache: join(site, ".cache") });
   console.log(`site built: ${recipes.filter((recipe) => recipe.status === "published").length} recipes in dist/`);
 }

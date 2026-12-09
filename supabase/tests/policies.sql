@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(119);
+select plan(120);
 
 -- Fixtures (as the table owner): three cooks, A and B with handles, C without.
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -261,6 +261,17 @@ select is(
   )) -> 'claims' ->> 'aud',
   'https://resource.example.test/mcp',
   'a client_id beside the claims also counts as an OAuth client'
+);
+-- MCP on a host of its own (Task 20a): the resource is the bare origin, taken as it is set.
+update private.settings set value = 'https://mcp.sudo.food' where key = 'mcp_resource';
+select is(
+  private.custom_access_token_hook(jsonb_build_object(
+    'user_id', 'a0000000-0000-4000-8000-00000000000a',
+    'client_id', 'client-1',
+    'claims', jsonb_build_object('aud', 'authenticated', 'role', 'authenticated', 'sub', 'a0000000-0000-4000-8000-00000000000a')
+  )) -> 'claims' ->> 'aud',
+  'https://mcp.sudo.food',
+  'an OAuth client''s token names the MCP host itself when MCP has its own host'
 );
 select is(
   private.custom_access_token_hook(jsonb_build_object(

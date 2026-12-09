@@ -3,9 +3,15 @@
   "name": "sudofood",
   "main": "src/index.ts",
   "compatibility_date": "2026-12-03",
-  "assets": { "directory": "./dist" },
+  // The Worker runs first on every request, so the API and MCP hosts never serve the site's files; the
+  // site host serves them through the ASSETS binding (src/index.ts). Every page view is a Worker request.
+  "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     "PUBLIC_ORIGIN": "http://localhost:8787",
+    // Optional: hosts of their own for REST and MCP (src/config.ts readHosts), set at go-live with the
+    // custom domains: "API_URL": "https://api.sudo.food" (REST under /v1) and "MCP_URL": "https://mcp.sudo.food"
+    // (MCP at the root; also the token audience, so private.settings mcp_resource must match it).
+    // Unset, REST and MCP stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
     // The local Supabase stack (`pnpm db:start`). Its auth issues the tokens; the JWKS checks them.
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",

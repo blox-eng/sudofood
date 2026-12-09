@@ -1,0 +1,69 @@
+import { expect } from "@playwright/test";
+import { assistantToken, deleteCooks } from "./cook.ts";
+import { test } from "./hosts.ts";
+
+// The Worker behind wrangler dev, static assets included, on hosts of its own for REST and MCP: what
+// tests/hosts.test.ts checks on the Worker alone, here with the asset layer in front of it.
+test.beforeEach(({ hosts }) => test.skip(new URL(hosts.api).origin === hosts.site, "needs REST and MCP on hosts of their own"));
+test.afterAll(deleteCooks);
+
+const initialize = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "e2e", version: "1" } },
+};
+const rpc = (url: string, headers: Record<string, string> = {}) =>
+  fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify(initialize),
+  });
+
+const isPage = (res: Response, body: string) => /text\/html/.test(res.headers.get("content-type") ?? "") || /<html|<!doctype/i.test(body);
+
+test("MCP answers at the root of its host", { tag: "@hosts" }, async ({ hosts }) => {
+  const res = await rpc(hosts.mcp);
+
+  expect(res.status).toBe(200);
+  expect(res.headers.get("mcp-session-id")).toBeTruthy();
+  await res.body?.cancel();
+});
+
+test("a token for another address is refused there, with the MCP host's challenge", { tag: "@hosts" }, async ({ hosts }) => {
+  const res = await rpc(hosts.mcp, { authorization: `Bearer ${await assistantToken(`${hosts.site}/mcp`)}` });
+
+  expect(res.status).toBe(401);
+  expect(res.headers.get("www-authenticate")).toBe(
+    `Bearer resource_metadata="${new URL(hosts.mcp).origin}/.well-known/oauth-protected-resource", error="invalid_token"`,
+  );
+  expect(res.headers.get("mcp-session-id")).toBeNull();
+});
+
+test("a cook's token for the MCP host opens a session", { tag: "@hosts" }, async ({ hosts }) => {
+  const res = await rpc(hosts.mcp, { authorization: `Bearer ${await assistantToken(hosts.mcp)}` });
+
+  expect(res.status).toBe(200);
+  expect(res.headers.get("mcp-session-id")).toBeTruthy();
+  await res.body?.cancel();
+});
+
+test("the API and MCP hosts never serve the site's pages", { tag: "@hosts" }, async ({ hosts }) => {
+  const api = new URL(hosts.api).origin;
+  const mcp = new URL(hosts.mcp).origin;
+  for (const url of [`${mcp}/`, `${api}/`, `${api}/recipes/`, `${mcp}/recipes/`, `${api}/assets/site.js`, `${mcp}/cooks/`]) {
+    const res = await fetch(url);
+    const body = await res.text();
+    expect(isPage(res, body), url).toBe(false);
+    if (url.endsWith("/recipes/") || url.endsWith(".js")) expect(res.status, url).toBe(404);
+  }
+});
+
+test("the site host serves its pages, each with the site's CSP", { tag: "@hosts" }, async ({ hosts }) => {
+  for (const path of ["/", "/recipes/", "/recipes/carbonara/", "/cooks/", "/docs/"]) {
+    const res = await fetch(`${hosts.site}${path}`);
+    expect(res.status, path).toBe(200);
+    expect(isPage(res, await res.text()), path).toBe(true);
+    expect(res.headers.get("content-security-policy"), path).toContain(`connect-src 'self' ${new URL(hosts.api).origin};`);
+  }
+});

@@ -1,5 +1,17 @@
 # Go-live runbook
 
+## Hosts
+
+One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST on `api.sudo.food/v1`, MCP at the root of `mcp.sudo.food`.
+
+1. Add the Worker custom domains `sudo.food`, `api.sudo.food` and `mcp.sudo.food`.
+2. Set the Worker's vars `PUBLIC_ORIGIN=https://sudo.food`, `API_URL=https://api.sudo.food` and `MCP_URL=https://mcp.sudo.food`, and build the site with the same values, so the copy box, the API docs and the CSP name these hosts.
+3. In the same step, set the token audience in the hosted database to `MCP_URL`, exactly (no trailing slash):
+   `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
+   Tokens issued for the old address are refused from then on; an assistant that holds one signs in again.
+
+Check: `https://mcp.sudo.food/.well-known/oauth-protected-resource` names `"resource": "https://mcp.sudo.food"`; `https://sudo.food/v1/recipes` answers 308 to `https://api.sudo.food/v1/recipes`; `https://api.sudo.food/v1/recipes` answers 200.
+
 ## Free limits
 
 sudo.food runs on free plans only. This section lists each free limit, what happens at the limit, and where to watch it.
@@ -9,8 +21,7 @@ Do a check of each item once a week after go-live, and after each spike in traff
 
 Source: <https://developers.cloudflare.com/workers/platform/limits/>.
 
-- **Requests:** 100,000 a day for the account. Only requests that start the Worker count: the API, MCP, the sign-in pages and the photo routes. At the limit, Cloudflare refuses these requests until 00:00 UTC.
-  Static pages and files in `dist/` do not count. Requests to static assets are free and have no limit, because `wrangler.jsonc` sets `assets` and does not set `run_worker_first`.
+- **Requests:** 100,000 a day for the account. Every request counts: the API, MCP, the sign-in pages, the photo routes, and every page and file of the site, because `wrangler.jsonc` sets `run_worker_first` so the API and MCP hosts never serve the site's files. A page view is one request for the page and one for each of its files (script, styles, fonts, photos) that the browser does not hold in its cache. At the limit, Cloudflare refuses all of them, the site included, until 00:00 UTC.
   Source: <https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/>.
   Watch: Cloudflare dashboard, **Workers & Pages**, **Overview**. The usage panel shows the requests of the day.
 - **CPU time:** 10 ms for each request. A request that uses more fails.

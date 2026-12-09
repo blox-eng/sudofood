@@ -25,6 +25,8 @@ export type AuthFixture = {
   // A cook whose handle reads like an instruction to an assistant (tests/logs.test.ts).
   cookC: string;
   handleC: string;
+  // Cook C's session again, for the MCP resource of a deploy with its own MCP host (tests/hosts.test.ts).
+  cookCMcpHost: string;
   revocable: string;
   // More sessions of cook A's, for tests that revoke one: an MCP token and its first-party token.
   lateSessions: { token: string; firstParty: string }[];
@@ -123,11 +125,11 @@ export default async function setup(project: TestProject) {
   // What the access-token hook issues to an OAuth client: the same claims with aud = the MCP resource.
   // The stored key says key_ops ["verify"]; importing it to sign needs those dropped.
   const signingOnly = ({ key_ops, use, ext, ...key }: JWK) => key;
-  async function forResource(firstParty: string): Promise<string> {
+  async function forResource(firstParty: string, audience = resource): Promise<string> {
     const { kid, alg } = decodeProtectedHeader(firstParty);
     const jwk = stackKeys.find((key) => key.kid === kid);
     if (!jwk || !alg) throw new Error(otherKey);
-    return new SignJWT({ ...decodeJwt(firstParty), aud: resource })
+    return new SignJWT({ ...decodeJwt(firstParty), aud: audience })
       .setProtectedHeader({ alg, kid, typ: "JWT" })
       .sign(await importJWK(signingOnly(jwk), alg));
   }
@@ -288,6 +290,7 @@ export default async function setup(project: TestProject) {
       cookB: await forResource(cookBFirstParty),
       cookC: await forResource(cookCFirstParty),
       handleC,
+      cookCMcpHost: await forResource(cookCFirstParty, "https://mcp.sudo.food"),
       revocable: await forResource(revocableFirstParty),
       lateSessions: await Promise.all(lateFirstParty.map(async (firstParty) => ({ token: await forResource(firstParty), firstParty }))),
       ageUrl: `http://127.0.0.1:${port}/age`,
@@ -314,7 +317,7 @@ export default async function setup(project: TestProject) {
       suggestCookFirstParty,
       suggestHandle,
       fullCook: await forResource(fullFirstParty),
-      spareCooks: await Promise.all(spareFirstParty.map(forResource)),
+      spareCooks: await Promise.all(spareFirstParty.map((firstParty) => forResource(firstParty))),
       sweepCook: await forResource(sweepFirstParty),
       access: {
         teamDomain: `http://127.0.0.1:${port}`,

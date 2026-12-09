@@ -1,9 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
-import { decodeJwt, decodeProtectedHeader, importJWK, type JWK, SignJWT } from "jose";
+import { expect, type Page } from "@playwright/test";
+import type { Hosts } from "../src/config.ts";
+import { assistantToken, call, deleteCooks } from "./cook.ts";
+import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const document: {
@@ -11,55 +11,15 @@ declare const document: {
   fonts: { check(font: string): boolean; ready: Promise<unknown>; [Symbol.iterator](): Iterator<{ family: string; status: string }> };
 };
 
-const origin = "http://localhost:8787";
+const origin = local.site;
 const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
 
-const stack = JSON.parse(
-  execFileSync("node_modules/.bin/supabase", ["status", "-o", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
-) as { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string };
-const authUrl = `${stack.API_URL}/auth/v1`;
-const admin = { apikey: stack.SECRET_KEY, authorization: `Bearer ${stack.SERVICE_ROLE_KEY}`, "content-type": "application/json" };
-const cookIds: string[] = [];
+test.afterAll(deleteCooks);
 
-async function call(url: string, init: RequestInit = {}): Promise<any> {
-  const res = await fetch(url, init);
-  const text = await res.text();
-  if (!res.ok) throw new Error(`${init.method ?? "GET"} ${url} answered ${res.status}: ${text}`);
-  return text ? JSON.parse(text) : undefined;
-}
-
-// A signed-in cook with a handle, holding the token an assistant gets: the stack's session, re-signed
-// with aud = the MCP resource, as the access-token hook issues it (tests/auth-setup.ts does the same).
-async function assistantToken(): Promise<string> {
-  const email = `site-${randomBytes(4).toString("hex")}@example.test`;
-  const user = await call(`${authUrl}/admin/users`, { method: "POST", headers: admin, body: JSON.stringify({ email, email_confirm: true }) });
-  cookIds.push(user.id);
-  const link = await call(`${authUrl}/admin/generate_link`, { method: "POST", headers: admin, body: JSON.stringify({ type: "magiclink", email }) });
-  const session = await call(`${authUrl}/verify`, {
-    method: "POST",
-    headers: { apikey: stack.PUBLISHABLE_KEY, "content-type": "application/json" },
-    body: JSON.stringify({ type: "magiclink", token_hash: link.hashed_token }),
-  });
-  await call(`${stack.API_URL}/rest/v1/profiles`, {
-    method: "POST",
-    headers: { apikey: stack.PUBLISHABLE_KEY, authorization: `Bearer ${session.access_token}`, "content-type": "application/json" },
-    body: JSON.stringify({ handle: `site_${randomBytes(3).toString("hex")}` }),
-  });
-  const { kid, alg } = decodeProtectedHeader(session.access_token);
-  const { key_ops, use, ext, ...jwk } = (JSON.parse(readFileSync("supabase/signing_keys.json", "utf8")) as JWK[]).find((key) => key.kid === kid)!;
-  return new SignJWT({ ...decodeJwt(session.access_token), aud: `${origin}/mcp` })
-    .setProtectedHeader({ alg: alg!, kid: kid!, typ: "JWT" })
-    .sign(await importJWK(jwk, alg));
-}
-
-test.afterAll(async () => {
-  for (const id of cookIds) await fetch(`${authUrl}/admin/users/${id}`, { method: "DELETE", headers: admin });
-});
-
-// Every page: no script, style or font refused by the CSP, nothing fetched from another origin, and
-// no serious accessibility issue.
+// Every page: no script, style or font refused by the CSP, nothing fetched from anywhere but the site
+// and its API, and no serious accessibility issue.
 const seen = new WeakSet<Page>();
-async function open(page: Page, path: string) {
+async function open(page: Page, path: string, hosts: Hosts = local) {
   if (!seen.has(page)) {
     seen.add(page);
     const problems: string[] = [];
@@ -67,7 +27,8 @@ async function open(page: Page, path: string) {
     page.on("console", (message) => message.type() === "error" && !message.text().startsWith("Failed to load resource") && problems.push(message.text()));
     page.on("response", (response) => response.status() >= 400 && response.request().resourceType() !== "document" && problems.push(`${response.status()} ${response.url()}`));
     page.on("pageerror", (error) => problems.push(error.message));
-    page.on("request", (request) => !request.url().startsWith(origin) && !request.url().startsWith("data:") && problems.push(request.url()));
+    const allowed = [`${hosts.site}/`, `${hosts.api}/`, "data:"];
+    page.on("request", (request) => !allowed.some((start) => request.url().startsWith(start)) && problems.push(request.url()));
     (page as Page & { problems?: string[] }).problems = problems;
   }
   const res = await page.goto(path);
@@ -190,12 +151,12 @@ test("the scale control's weights for porchetta x2 equal the API's for 16 servin
   await expect(page.getByRole("status")).toHaveText("Servings must be between 1 and 100.");
 });
 
-test("a log created through the API appears on the carbonara page and in the feed on reload", async ({ page }) => {
-  await open(page, "/recipes/carbonara/");
+test("a log created through the API appears on the carbonara page and in the feed on reload", { tag: "@hosts" }, async ({ page, hosts }) => {
+  await open(page, "/recipes/carbonara/", hosts);
   await expect(page.locator(".logs")).not.toContainText("loading");
   const notes = `site test ${randomBytes(4).toString("hex")} <b>not bold</b>`;
-  const token = await assistantToken();
-  const log = await call(`${origin}/v1/logs`, {
+  const token = await assistantToken(hosts.mcp);
+  const log = await call(`${hosts.api}/logs`, {
     method: "POST",
     headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     body: JSON.stringify({ recipe_id: "carbonara", rating: 4, notes }),
@@ -207,14 +168,14 @@ test("a log created through the API appears on the carbonara page and in the fee
   await expect(entry.locator("b")).toHaveCount(0);
   await expect(entry.getByRole("link")).toHaveAttribute("href", `/cooks/${log.id}`);
 
-  await open(page, "/cooks/");
+  await open(page, "/cooks/", hosts);
   await expect(page.locator(".logs li", { hasText: notes })).toBeVisible();
   await clean(page);
 });
 
-test("the feed's empty state asks for the first cook", async ({ page }) => {
-  await page.route("**/v1/logs?*", (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
-  await open(page, "/cooks/");
+test("the feed's empty state asks for the first cook", { tag: "@hosts" }, async ({ page, hosts }) => {
+  await page.route(`${hosts.api}/logs?*`, (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
+  await open(page, "/cooks/", hosts);
   await expect(page.locator(".logs")).toHaveText("No cooks yet. Be the first: cook('carbonara').");
 });
 

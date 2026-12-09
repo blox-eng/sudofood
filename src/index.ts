@@ -1,9 +1,11 @@
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
-import { Hono } from "hono";
+import { type Context, Hono } from "hono";
+import { cors } from "hono/cors";
 import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
+import { readHosts } from "./config.ts";
 import { batchMessage, formAllowed, maxBatch, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { privileged, privilegedStorage } from "./store/privileged.ts";
@@ -12,18 +14,8 @@ import { networkLimitPage, notFoundPage, pageError, webPages } from "./web/pages
 
 export { McpSession } from "./mcp/session-do.ts";
 
-const app = new Hono<{ Bindings: Env }>();
-
-app.get("/health", (c) => c.json({ ok: true }));
-// Every web form, signed in or not: sign-in, consent, photo upload, report and suggest.
-app.on("POST", ["/auth/*", "/photos/*", "/forms/*"], async (c, next) =>
-  (await formAllowed(c.env, c.req.raw)) ? next() : networkLimitPage(c),
-);
-for (const path of metadataPaths) app.get(path, protectedResource);
-app.route("/", authPages);
-app.route("/", api);
-app.route("/", webPages);
-app.all("/mcp", async (c) => {
+// The MCP endpoint: /mcp on the site, or the root of a host of its own.
+async function mcpEndpoint(c: Context<{ Bindings: Env }>): Promise<Response> {
   const sessions = c.env.MCP_SESSION;
   const sessionId = c.req.header("mcp-session-id");
   // Server-to-client event streams would hold a Durable Object open while the assistant idles;
@@ -59,9 +51,57 @@ app.all("/mcp", async (c) => {
     return sessionNotFound();
   }
   return sessions.get(id).fetch(forward);
+}
+
+const app = new Hono<{ Bindings: Env }>();
+
+const apiPath = /^\/v1(\/|$)/;
+
+// One Worker answers on up to three hosts (src/config.ts readHosts). With hosts of their own, REST
+// answers only on its host, MCP only on its own, and the site sends /v1 and /mcp on with a 308, which
+// keeps the method and is never handled here. Only the site serves the site's files. A host the Worker
+// does not know is the site. Paths are matched as the router sees them, percent-decoded, so an encoded
+// /v1 cannot slip past.
+app.use(async (c, next) => {
+  const hosts = readHosts(c.env);
+  const api = new URL(hosts.api).origin;
+  const mcp = new URL(hosts.mcp);
+  const { origin, pathname, search } = new URL(c.req.url);
+  const path = c.req.path;
+  const ownApiHost = api !== hosts.site;
+  const ownMcpHost = mcp.origin !== hosts.site;
+
+  if (ownMcpHost && origin === mcp.origin) {
+    if (path === "/") return mcpEndpoint(c);
+    if (path === metadataPaths[0] && c.req.method === "GET") return protectedResource(c);
+    return c.text(`Not found. Assistants connect to ${mcp.href}`, 404);
+  }
+  if (ownApiHost && origin === api) return apiPath.test(path) ? next() : apiNotFound(c);
+  if (ownApiHost && apiPath.test(path)) return c.redirect(`${api}${pathname}${search}`, 308);
+  if (ownMcpHost && path === "/mcp") return c.redirect(mcp.href, 308);
+  // The metadata names the MCP host's resource, so only that host serves it.
+  if (ownMcpHost && metadataPaths.includes(path)) return notFoundPage(c);
+  // The site's built files come first, as they would with no Worker in front of them.
+  if (c.req.method === "GET" || c.req.method === "HEAD") {
+    const asset = await c.env.ASSETS.fetch(c.req.raw);
+    if (asset.status !== 404) return asset;
+  }
+  return next();
 });
+// The site's script reads cook logs from the API host: GET only, never with credentials.
+app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
+app.get("/health", (c) => c.json({ ok: true }));
+// Every web form, signed in or not: sign-in, consent, photo upload, report and suggest.
+app.on("POST", ["/auth/*", "/photos/*", "/forms/*"], async (c, next) =>
+  (await formAllowed(c.env, c.req.raw)) ? next() : networkLimitPage(c),
+);
+for (const path of metadataPaths) app.get(path, protectedResource);
+app.route("/", authPages);
+app.route("/", api);
+app.route("/", webPages);
+app.all("/mcp", mcpEndpoint);
 app.onError(pageError);
-app.notFound((c) => (/^\/v1(\/|$)/.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
+app.notFound((c) => (apiPath.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
 // The daily cron. Its one query keeps the free Supabase project from pausing; the same call prunes the
 // wrong-code counter and names stored photos that no cook log points at, which storage then removes.

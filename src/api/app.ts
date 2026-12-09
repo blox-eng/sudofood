@@ -1,6 +1,6 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
-import { readConfig } from "../config.ts";
+import { readHosts } from "../config.ts";
 import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
 import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
@@ -35,5 +35,5 @@ export const openApiInfo = {
 api.doc31("/v1/openapi.json", (c) => ({
   openapi: "3.1.0",
   info: openApiInfo,
-  servers: [{ url: readConfig(c.env).publicOrigin }],
+  servers: [{ url: new URL(readHosts(c.env).api).origin }],
 }));

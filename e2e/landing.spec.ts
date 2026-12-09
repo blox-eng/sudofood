@@ -1,24 +1,24 @@
 import AxeBuilder from "@axe-core/playwright";
-import { expect, type Page, test } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
+import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const document: any;
 declare const window: any;
 declare const getComputedStyle: (element: any) => { transform: string; animationName: string };
 
-const origin = "http://localhost:8787";
-const mcp = `${origin}/mcp`;
+const mcp = local.mcp;
 const dishes = ["burger", "steak", "pizza", "spaghetti"];
 
 // The landing page: no script error, nothing refused, failed or fetched from another origin. Checked once
 // it loads, so a test that fails later names the request or error behind it; the caller can check again.
-async function open(page: Page): Promise<string[]> {
+async function open(page: Page, site = local.site): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("response", (response) => response.status() >= 400 && problems.push(`${response.status()} ${response.url()}`));
   page.on("requestfailed", (request) => problems.push(`${request.failure()?.errorText ?? "failed"} ${request.url()}`));
-  page.on("request", (request) => !request.url().startsWith(origin) && !request.url().startsWith("data:") && problems.push(request.url()));
+  page.on("request", (request) => !request.url().startsWith(`${site}/`) && !request.url().startsWith("data:") && problems.push(request.url()));
   await page.goto("/");
   expect(problems, "the landing page loaded with problems").toEqual([]);
   return problems;
@@ -97,13 +97,13 @@ test("the generic instruction names the MCP address for any other assistant", as
   await expect(page.locator(".generic")).toContainText(`Add ${mcp} as a remote MCP server, then sign in when your assistant asks.`);
 });
 
-test("the copy button copies the MCP address", async ({ page, context }) => {
+test("the copy button copies the MCP address", { tag: "@hosts" }, async ({ page, context, hosts }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await open(page);
-  await expect(page.locator(".mcp code")).toHaveText(mcp);
+  await open(page, hosts.site);
+  await expect(page.locator(".mcp code")).toHaveText(hosts.mcp);
   await page.locator(".mcp").getByRole("button", { name: "Copy" }).click();
   await expect(page.locator(".mcp [role=status]")).toHaveText("Copied");
-  expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(mcp);
+  expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(hosts.mcp);
 });
 
 // A live region announces a change; the same text set twice is no change.

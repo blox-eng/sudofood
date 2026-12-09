@@ -1,0 +1,258 @@
+import { env } from "cloudflare:workers";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
+import { importJWK, SignJWT, type JWTPayload } from "jose";
+import { describe, expect, inject, it } from "vitest";
+import worker from "../src/index.ts";
+
+// The Worker as it runs at go-live: the site on sudo.food, REST on api.sudo.food, MCP on mcp.sudo.food.
+const fixture = inject("auth");
+const site = "https://sudo.food";
+const apiHost = "https://api.sudo.food";
+const mcpHost = "https://mcp.sudo.food";
+const split = { PUBLIC_ORIGIN: site, API_URL: apiHost, MCP_URL: mcpHost };
+const challenge = `Bearer resource_metadata="${mcpHost}/.well-known/oauth-protected-resource"`;
+
+const at = (url: string, init?: RequestInit) => worker.fetch(new Request(url, init), { ...env, ...split });
+
+const initialize = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+};
+const rpc = (url: string, headers: Record<string, string> = {}) =>
+  at(url, {
+    method: "POST",
+    headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers },
+    body: JSON.stringify(initialize),
+  });
+
+async function mint(claims: JWTPayload): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = { sub: crypto.randomUUID(), role: "authenticated", session_id: crypto.randomUUID() };
+  return new SignJWT({ ...payload, iss: fixture.issuer, aud: mcpHost, iat: now, exp: now + 600, ...claims })
+    .setProtectedHeader({ alg: "ES256", kid: fixture.testKey.kid!, typ: "JWT" })
+    .sign(await importJWK(fixture.testKey, "ES256"));
+}
+
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+
+async function expectRefused(res: Response) {
+  expect(res.status).toBe(401);
+  expect(res.headers.get("www-authenticate")).toBe(`${challenge}, error="invalid_token"`);
+  expect(res.headers.get("mcp-session-id")).toBeNull();
+}
+
+describe("each host answers for its own part", () => {
+  it("serves REST at api.sudo.food/v1", async () => {
+    const res = await at(`${apiHost}/v1/recipes?limit=1`);
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { items: unknown[] }).items).toHaveLength(1);
+  });
+
+  it("serves MCP at the root of mcp.sudo.food", async () => {
+    const transport = new StreamableHTTPClientTransport(new URL(mcpHost), {
+      fetch: async (input, init) => at(String(input), init),
+    });
+    const client = new Client({ name: "test", version: "1" }, { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
+    await client.connect(transport);
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((tool) => tool.name)).toContain("find_recipes");
+    } finally {
+      await client.close();
+    }
+  });
+
+  it("names https://mcp.sudo.food as the protected resource, on the MCP host", async () => {
+    const res = await at(`${mcpHost}/.well-known/oauth-protected-resource`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      resource: mcpHost,
+      authorization_servers: [fixture.issuer],
+      bearer_methods_supported: ["header"],
+      resource_name: "sudo.food",
+    });
+  });
+
+  it("points the sign-in challenge at the MCP host's metadata", async () => {
+    const res = await at(`${apiHost}/v1/me`);
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(challenge);
+  });
+});
+
+describe("the site host never handles REST or MCP", () => {
+  it.each([
+    ["/v1/recipes?limit=1", `${apiHost}/v1/recipes?limit=1`],
+    ["/v1", `${apiHost}/v1`],
+    ["/%761/recipes", `${apiHost}/%761/recipes`],
+    ["/mcp", `${mcpHost}/`],
+  ])("sends GET %s on with a 308", async (path, location) => {
+    const res = await at(`${site}${path}`);
+
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe(location);
+  });
+
+  it.each(["/V1/recipes", "/v1%2Frecipes", "/v1/%2e%2e/mcp", "/MCP"])("does not serve %s, another spelling of a REST or MCP path", async (path) => {
+    const res = await rpc(`${site}${path}`);
+
+    expect(res.status).not.toBe(200);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+  });
+
+  it("answers a POST to /mcp with a 308 and no session", async () => {
+    const res = await rpc(`${site}/mcp`);
+
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe(`${mcpHost}/`);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+    expect(await res.text()).toBe("");
+  });
+
+  it("answers a cook's POST to /v1 with a 308 and writes nothing", async () => {
+    const cook = bearer(fixture.cookCMcpHost);
+    const open = async () => ((await (await at(`${apiHost}/v1/cooks`, { headers: cook })).json()) as { items: unknown[] }).items.length;
+    const before = await open();
+
+    const res = await at(`${site}/v1/cooks`, {
+      method: "POST",
+      headers: { ...cook, "content-type": "application/json" },
+      body: JSON.stringify({ recipe: "carbonara", serves: 2 }),
+    });
+
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe(`${apiHost}/v1/cooks`);
+    expect(await res.text()).toBe("");
+    expect(await open()).toBe(before);
+  });
+
+  it("serves no protected-resource metadata, which would name another host's resource", async () => {
+    for (const path of ["/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"]) {
+      const res = await at(`${site}${path}`);
+      expect(res.status, path).toBe(404);
+      expect(await res.text(), path).not.toContain(mcpHost);
+    }
+  });
+});
+
+describe("a host the Worker does not expect", () => {
+  it("is never handled as REST or MCP", async () => {
+    for (const path of ["/v1/recipes", "/mcp"]) {
+      const res = await at(`https://evil.example${path}`);
+      expect(res.status, path).toBe(308);
+    }
+    const post = await rpc("https://evil.example/mcp");
+    expect(post.status).toBe(308);
+    expect(post.headers.get("mcp-session-id")).toBeNull();
+  });
+
+  it("does not reach MCP at its root", async () => {
+    const res = await rpc("https://evil.example/");
+    expect(res.status).toBe(404);
+    expect(res.headers.get("mcp-session-id")).toBeNull();
+  });
+});
+
+describe("the API and MCP hosts answer only for themselves", () => {
+  it.each([
+    [`${mcpHost}/v1/recipes`],
+    [`${mcpHost}/mcp`],
+    [`${mcpHost}/auth/sign-in`],
+    [`${mcpHost}/cooks/x`],
+    [`${mcpHost}/.well-known/oauth-protected-resource/mcp`],
+    [`${apiHost}/`],
+    [`${apiHost}/mcp`],
+    [`${apiHost}/auth/sign-in`],
+    [`${apiHost}/.well-known/oauth-protected-resource`],
+  ])("%s is not found", async (url) => {
+    const res = await at(url);
+    expect(res.status).toBe(404);
+  });
+
+  it("does not open an MCP session on the API host", async () => {
+    for (const url of [`${apiHost}/`, `${apiHost}/mcp`]) {
+      const res = await rpc(url);
+      expect(res.status, url).toBe(404);
+      expect(res.headers.get("mcp-session-id"), url).toBeNull();
+    }
+  });
+});
+
+describe("tokens on the MCP host", () => {
+  it("refuses a token for the old audience https://sudo.food/mcp", async () => {
+    await expectRefused(await rpc(mcpHost, bearer(await mint({ aud: `${site}/mcp` }))));
+    await expectRefused(await at(`${apiHost}/v1/me`, { headers: bearer(await mint({ aud: `${site}/mcp` })) }));
+  });
+
+  it("refuses a token minted for the site or the API host, at MCP and at REST", async () => {
+    for (const aud of [site, apiHost, `${apiHost}/v1`, `${mcpHost}/`]) {
+      await expectRefused(await rpc(mcpHost, bearer(await mint({ aud }))));
+      await expectRefused(await at(`${apiHost}/v1/me`, { headers: bearer(await mint({ aud })) }));
+    }
+  });
+
+  it("takes a cook's token for https://mcp.sudo.food, at MCP and at REST", async () => {
+    const res = await rpc(mcpHost, bearer(fixture.cookCMcpHost));
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+
+    const me = await at(`${apiHost}/v1/me`, { headers: bearer(fixture.cookCMcpHost) });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toEqual({ handle: fixture.handleC });
+  });
+});
+
+describe("CORS on the API host", () => {
+  const preflight = (origin: string, method = "GET", headers = "") =>
+    at(`${apiHost}/v1/logs`, {
+      method: "OPTIONS",
+      headers: { origin, "access-control-request-method": method, ...(headers ? { "access-control-request-headers": headers } : {}) },
+    });
+
+  it("lets the site read, with no credentials", async () => {
+    const res = await at(`${apiHost}/v1/logs?limit=1`, { headers: { origin: site } });
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBe(site);
+    expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+    expect(res.headers.get("vary")).toMatch(/origin/i);
+  });
+
+  it("gives a foreign origin no Access-Control-Allow-Origin", async () => {
+    for (const origin of ["https://evil.example", "https://sudo.food.evil.example", "null", apiHost, mcpHost]) {
+      const res = await at(`${apiHost}/v1/logs?limit=1`, { headers: { origin } });
+      expect(res.headers.get("access-control-allow-origin"), origin).toBeNull();
+      expect(res.headers.get("access-control-allow-credentials"), origin).toBeNull();
+    }
+  });
+
+  it("answers the site's preflight for GET only, with no credentials and no extra headers", async () => {
+    const res = await preflight(site, "GET", "authorization, content-type");
+
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-origin")).toBe(site);
+    expect(res.headers.get("access-control-allow-methods")).toBe("GET");
+    expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+    expect(res.headers.get("access-control-allow-headers") ?? "").not.toMatch(/authorization|content-type/i);
+  });
+
+  it("gives a foreign preflight no Access-Control-Allow-Origin", async () => {
+    const res = await preflight("https://evil.example", "POST", "authorization");
+
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+    expect(res.headers.get("access-control-allow-credentials")).toBeNull();
+  });
+
+  it("never answers with a wildcard origin", async () => {
+    for (const res of [await preflight(site), await at(`${apiHost}/v1/recipes`, { headers: { origin: site } }), await at(`${apiHost}/v1/recipes`)]) {
+      expect(res.headers.get("access-control-allow-origin")).not.toBe("*");
+    }
+  });
+});
