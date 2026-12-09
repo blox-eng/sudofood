@@ -293,6 +293,18 @@ describe("the photo link page", () => {
     expect(await filesOfJ()).toHaveLength(before.length + 1);
   });
 
+  it("spends every older link of the cook when a newer one adds a photo (410)", async () => {
+    const cook = await started();
+    const older = await pathOf(cook, Date.now() - 60 * 60 * 1000);
+    expect((await send(await pathOf(cook), { photo: jpeg, token: dummyToken })).status).toBe(200);
+
+    for (const res of [await send(older, { photo: png, token: dummyToken }), await call(older)]) {
+      expect(res.status).toBe(410);
+      expect(await res.text()).toContain(words.used);
+    }
+    expect(await attachmentIds(cook)).toHaveLength(1);
+  });
+
   it("is not spent by a refused photo, and removes the pending file the refusal left", async () => {
     const cook = await started();
     const path = await pathOf(cook);

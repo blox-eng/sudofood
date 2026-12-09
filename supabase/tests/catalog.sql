@@ -1,9 +1,10 @@
--- The catalog: recipes with versions, techniques and equipment. Anyone reads every row; an author
--- edits only their own drafts; only the service role publishes; a published version never changes.
+-- The catalog: recipes with versions, techniques and equipment. Anyone reads the published rows, and
+-- an author their own drafts too; an author edits only their own drafts; only the service role
+-- publishes, and only what names published techniques and equipment; a published version never changes.
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(76);
+select plan(86);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -30,7 +31,7 @@ create function probe.body(title text) returns jsonb language sql immutable as $
     ),
     'steps', jsonb_build_array(
       jsonb_build_object('technique', 'boil', 'equipment_ids', jsonb_build_array('pot'), 'ingredient_ids', jsonb_build_array('pasta'), 'done_when', 'al dente'),
-      jsonb_build_object('technique', 'emulsify', 'equipment_ids', jsonb_build_array('pan', 'pot'), 'ingredient_ids', jsonb_build_array('egg'), 'done_when', 'glossy')
+      jsonb_build_object('technique', 'emulsify', 'equipment_ids', jsonb_build_array('frying-pan', 'pot'), 'ingredient_ids', jsonb_build_array('egg'), 'done_when', 'glossy')
     )
   )
 $$;
@@ -206,15 +207,42 @@ select is(
   'Pgtap draft', 'and A''s draft version is unchanged'
 );
 
--- Hostile: a draft is readable by its id, and never in the current recipes.
+-- Hostile: nobody lists another author's drafts straight from PostgREST with the public key; the
+-- Worker reads a draft by its exact id ("visible by link").
 set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
 select results_eq(
-  $$ select r.status, v.status from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = 'pgtap-draft' $$,
-  $$ values ('draft', 'draft') $$,
-  'anon reads a draft by its id, marked draft'
+  $$ select (select count(*)::int from public.recipes where status <> 'published'),
+       (select count(*)::int from public.recipe_versions where status <> 'published'),
+       (select count(*)::int from public.techniques where status <> 'published'),
+       (select count(*)::int from public.equipment where status <> 'published') $$,
+  $$ values (0, 0, 0, 0) $$,
+  'anon lists no draft recipe, version, technique or equipment'
 );
 select is_empty($$ select 1 from public.recipes_current where id = 'pgtap-draft' $$, 'the current recipes hold no draft');
+reset role;
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select results_eq(
+  $$ select (select count(*)::int from public.recipes where status <> 'published'),
+       (select count(*)::int from public.recipe_versions where status <> 'published'),
+       (select count(*)::int from public.techniques where status <> 'published'),
+       (select count(*)::int from public.equipment where status <> 'published') $$,
+  $$ values (0, 0, 0, 0) $$,
+  'another cook lists none of A''s drafts'
+);
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select results_eq(
+  $$ select r.id, r.status, v.status from public.recipes r join public.recipe_versions v on v.recipe_id = r.id
+     where r.status <> 'published' order by r.id, v.version $$,
+  $$ values ('pgtap-banned', 'rejected', 'published'), ('pgtap-draft', 'draft', 'draft') $$,
+  'the author lists their own drafts and rejected recipes'
+);
+select results_eq(
+  $$ select id from public.techniques where status <> 'published' $$,
+  $$ values ('pgtap-sear') $$,
+  'and their own draft technique'
+);
 reset role;
 
 -- The author edits their draft.
@@ -256,7 +284,7 @@ select is(
 select results_eq(
   $$ select total_minutes, level, main, ingredient_tags, technique_ids, equipment_ids
      from public.recipe_versions where recipe_id = 'pgtap-draft' $$,
-  $$ values (25, 'easy', 'pasta', array['egg', 'pasta', 'wheat'], array['boil', 'emulsify'], array['pan', 'pot']) $$,
+  $$ values (25, 'easy', 'pasta', array['egg', 'pasta', 'wheat'], array['boil', 'emulsify'], array['frying-pan', 'pot']) $$,
   'the generated columns hold the body''s values'
 );
 select ok(
@@ -370,7 +398,40 @@ insert into probe.reviewed
   select 'dutch-oven', encode(sha256(convert_to(jsonb_build_object('name', name, 'capability_ids', capability_ids,
     'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
   from public.equipment where name = 'Dutch oven';
+-- Hostile: A's recipe names the draft technique and equipment by their draft ids, and so does a
+-- version that was published before this check existed.
+insert into public.recipes (id, title, author_id) values
+  ('pgtap-braised', 'Pgtap braised', 'a0000000-0000-4000-8000-00000000000a'),
+  ('pgtap-frozen', 'Pgtap frozen', null);
+insert into public.recipe_versions (recipe_id, version, status, body)
+  select v.recipe, 1, v.state, jsonb_set(jsonb_set(probe.body(v.title), '{steps,1,technique}', to_jsonb(t.id)),
+    '{steps,1,equipment_ids}', jsonb_build_array('pot', e.id))
+  from (values ('pgtap-braised', 'Pgtap braised', 'draft'), ('pgtap-frozen', 'Pgtap frozen', 'published')) v(recipe, title, state),
+    public.techniques t, public.equipment e
+  where t.name = 'Braise' and e.name = 'Dutch oven';
+insert into probe.reviewed values ('braised', probe.version_sha256('pgtap-braised', 1));
+reset request.jwt.claims;
 set local role service_role;
+select throws_ok(
+  $$ select private.publish_version('pgtap-braised', 1, (select sha256 from probe.reviewed where recipe = 'braised'), 'pgtap-braised') $$,
+  'PT422', null,
+  'a recipe that names a draft technique or equipment is not published'
+);
+select throws_ok(
+  $$ select private.publish_version('pgtap-race', 2, '0', 'pgtap-race') $$,
+  'PT404', null,
+  'and a missing version is not either'
+);
+reset role;
+insert into public.recipe_versions (recipe_id, version, body) values
+  ('pgtap-race', 2, jsonb_set(probe.body('Pgtap race 2'), '{steps,0,technique}', '"no-such-technique"'));
+insert into probe.reviewed values ('race-2', probe.version_sha256('pgtap-race', 2));
+set local role service_role;
+select throws_ok(
+  $$ select private.publish_version('pgtap-race', 2, (select sha256 from probe.reviewed where recipe = 'race-2'), 'pgtap-race') $$,
+  'PT422', 'The recipe names techniques or equipment that are not published: no-such-technique. Publish them first.',
+  'a recipe that names a technique the catalog does not hold is not published'
+);
 select throws_ok(
   $$ select private.publish_technique((select id from public.techniques where name = 'Braise'), repeat('0', 64), 'pgtap-braise') $$,
   'PT409', 'The draft changed after it was reviewed. Review it again.',
@@ -392,6 +453,31 @@ select results_eq(
   $$ values ('published', 'published') $$,
   'both are published'
 );
+select results_eq(
+  $$ select body #>> '{steps,1,technique}', body #> '{steps,1,equipment_ids}', technique_ids, equipment_ids
+     from public.recipe_versions where recipe_id = 'pgtap-braised' $$,
+  $$ values ('pgtap-braise', '["pot", "pgtap-dutch-oven"]'::jsonb, array['boil', 'pgtap-braise'], array['pgtap-dutch-oven', 'pot']) $$,
+  'a draft version that named their draft ids names their slugs'
+);
+select ok(
+  (select body #>> '{steps,1,technique}' like 'draft-%' and body #>> '{steps,1,equipment_ids,1}' like 'draft-%'
+   from public.recipe_versions where recipe_id = 'pgtap-frozen'),
+  'a published version keeps its body'
+);
+set local role service_role;
+select throws_ok(
+  $$ select private.publish_version('pgtap-braised', 1, (select sha256 from probe.reviewed where recipe = 'braised'), 'pgtap-braised') $$,
+  'PT409', 'The draft changed after it was reviewed. Review it again.',
+  'the rewritten draft is reviewed again'
+);
+reset role;
+update probe.reviewed set sha256 = probe.version_sha256('pgtap-braised', 1) where recipe = 'braised';
+set local role service_role;
+select is(
+  private.publish_version('pgtap-braised', 1, (select sha256 from probe.reviewed where recipe = 'braised'), 'pgtap-braised'),
+  'pgtap-braised', 'and, reviewed again, it is published'
+);
+reset role;
 
 -- Hostile: a rejected recipe stays rejected when a version of it is published.
 insert into public.recipe_versions (recipe_id, version, status, body) values

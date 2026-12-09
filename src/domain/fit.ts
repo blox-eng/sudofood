@@ -14,7 +14,7 @@ export type Catalog = {
   ingredients: Ingredient[];
 };
 
-export type Missing = { capability: string; ask: string } | { technique: string; reason: string };
+export type Missing = { capability: string; ask: string } | { technique: string; reason: string } | { equipment: string; reason: string };
 
 export type Swap = { step: number; from: string[]; to: string[]; reason: string };
 
@@ -22,11 +22,22 @@ export type Match = { equipment_ids: string[][]; notes: string[][]; swaps: Swap[
 
 export type Fit = { fit: "fits" } | { fit: "swaps"; swaps: Swap[] } | { fit: "missing"; missing: Missing[] };
 
-const byId = <T extends { id: string }>(items: T[], id: string, what: string): T => {
-  const found = items.find((item) => item.id === id);
-  if (!found) throw new Error(`The catalog has no ${what} ${id}.`);
-  return found;
-};
+// The techniques and equipment a recipe names that the catalog does not hold. Only published rows
+// reach a catalog, so one bad recipe is missing them and never breaks a list or another cook.
+export function unknownIds(version: Version, catalog: Catalog): Missing[] {
+  const techniques = new Set(version.steps.map((step) => step.technique));
+  const equipment = new Set(version.steps.flatMap((step) => step.equipment_ids));
+  return [
+    ...[...techniques]
+      .filter((id) => !catalog.techniques.some((t) => t.id === id))
+      .map((id) => ({ technique: id, reason: `names a technique sudo.food does not publish: ${id}` })),
+    ...[...equipment]
+      .filter((id) => !catalog.equipment.some((e) => e.id === id))
+      .map((id) => ({ equipment: id, reason: `names equipment sudo.food does not publish: ${id}` })),
+  ];
+}
+
+const askOf = (catalog: Catalog, capability: string) => catalog.capabilities.find((c) => c.id === capability)?.ask ?? capability;
 
 // What the kitchen holds: what it lists, and the basics every kitchen has (a pot, a knife).
 export function holds(kitchen: Kitchen, catalog: Catalog): string[] {
@@ -39,7 +50,7 @@ const givesOf = (catalog: Catalog) => (id: string) => catalog.equipment.find((e)
 // What a step needs: its technique's needs, and a core reading when the step has a target and the
 // recipe lists equipment that reads the core for it.
 export function stepNeeds(step: Version["steps"][number], catalog: Catalog): string[] {
-  const needs = byId(catalog.techniques, step.technique, "technique").needs;
+  const needs = catalog.techniques.find((t) => t.id === step.technique)?.needs ?? [];
   const reads = step.target !== undefined && step.equipment_ids.some((id) => givesOf(catalog)(id).includes("core-reading"));
   return reads && !needs.includes("core-reading") ? [...needs, "core-reading"] : needs;
 }
@@ -50,13 +61,14 @@ export function stepNeeds(step: Version["steps"][number], catalog: Catalog): str
 export function match(version: Version, kitchen: Kitchen, catalog: Catalog): Match {
   const held = holds(kitchen, catalog);
   const gives = givesOf(catalog);
-  const result: Match = { equipment_ids: [], notes: [], swaps: [], missing: [] };
+  const result: Match = { equipment_ids: [], notes: [], swaps: [], missing: unknownIds(version, catalog) };
+  if (result.missing.length > 0) return result;
   const lack = (missing: Missing) => {
     if (!result.missing.some((m) => JSON.stringify(m) === JSON.stringify(missing))) result.missing.push(missing);
   };
 
   version.steps.forEach((step, n) => {
-    const technique = byId(catalog.techniques, step.technique, "technique");
+    const technique = catalog.techniques.find((t) => t.id === step.technique)!;
     if (kitchen.avoided_technique_ids.includes(technique.id)) {
       lack({ technique: technique.id, reason: `uses a technique you avoid: ${technique.name}` });
     }
@@ -76,13 +88,13 @@ export function match(version: Version, kitchen: Kitchen, catalog: Catalog): Mat
       added.push(best);
       open = open.filter((c) => !gives(best).includes(c));
     }
-    for (const capability of open) lack({ capability, ask: byId(catalog.capabilities, capability, "capability").ask });
+    for (const capability of open) lack({ capability, ask: askOf(catalog, capability) });
     result.equipment_ids.push([...kept, ...added]);
     result.notes.push(
-      optional.map((id) => `Not in your kitchen, and not needed: ${byId(catalog.equipment, id, "equipment").name}.`),
+      optional.map((id) => `Not in your kitchen, and not needed: ${catalog.equipment.find((e) => e.id === id)!.name}.`),
     );
     if (open.length === 0 && added.length > 0) {
-      const names = added.map((id) => byId(catalog.equipment, id, "equipment").name.toLowerCase());
+      const names = added.map((id) => catalog.equipment.find((e) => e.id === id)!.name.toLowerCase());
       result.swaps.push({
         step: n,
         from: step.equipment_ids.filter((id) => !kept.includes(id) && !optional.includes(id)),
@@ -97,7 +109,7 @@ export function match(version: Version, kitchen: Kitchen, catalog: Catalog): Mat
 // Without a kitchen: every capability the recipe's steps need, in step order.
 export function needs(version: Version, catalog: Catalog): { capability: string; ask: string }[] {
   const ids = new Set(version.steps.flatMap((step) => stepNeeds(step, catalog)));
-  return [...ids].map((id) => ({ capability: id, ask: byId(catalog.capabilities, id, "capability").ask }));
+  return [...ids].map((id) => ({ capability: id, ask: askOf(catalog, id) }));
 }
 
 export function fit(version: Version, kitchen: Kitchen, catalog: Catalog): Fit {

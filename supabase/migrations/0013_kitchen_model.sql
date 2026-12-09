@@ -4,12 +4,12 @@ alter role anon set statement_timeout = '2s';
 alter role authenticated set statement_timeout = '2s';
 notify pgrst, 'reload config';
 
--- The catalog. Anyone reads every row: a draft is visible to whoever has its id, and the lists add
--- status=published themselves. An author creates and edits their own rows while they are drafts, and
--- the server names them draft-<uuid>, so no author takes a name in the shared namespace. The owner
--- publishes through private.publish_version, publish_technique and publish_equipment, which take the
--- hash of the content the owner reviewed and the slug that replaces the draft id. A published recipe
--- version never changes.
+-- The catalog. Anyone reads the published rows, and an author their own drafts too; the Worker reads
+-- a draft by its exact id for whoever has the id, never in a list. An author creates and edits their
+-- own rows while they are drafts, and the server names them draft-<uuid>, so no author takes a name
+-- in the shared namespace. The owner publishes through private.publish_version, publish_technique and
+-- publish_equipment, which take the hash of the content the owner reviewed and the slug that replaces
+-- the draft id. A published recipe version never changes.
 
 create function private.touch()
 returns trigger
@@ -366,10 +366,15 @@ grant insert (recipe_id, version, body), update (body) on public.recipe_versions
 
 create policy "everyone reads" on public.capabilities for select to anon, authenticated using (true);
 create policy "everyone reads" on public.ingredients for select to anon, authenticated using (true);
-create policy "everyone reads" on public.equipment for select to anon, authenticated using (true);
-create policy "everyone reads" on public.techniques for select to anon, authenticated using (true);
-create policy "everyone reads" on public.recipes for select to anon, authenticated using (true);
-create policy "everyone reads" on public.recipe_versions for select to anon, authenticated using (true);
+create policy "published or own" on public.equipment for select to anon, authenticated
+  using (status = 'published' or author_id = (select auth.uid()));
+create policy "published or own" on public.techniques for select to anon, authenticated
+  using (status = 'published' or author_id = (select auth.uid()));
+create policy "published or own" on public.recipes for select to anon, authenticated
+  using (status = 'published' or author_id = (select auth.uid()));
+create policy "published or own" on public.recipe_versions for select to anon, authenticated
+  using (status = 'published' or exists (
+    select 1 from public.recipes r where r.id = recipe_id and r.author_id = (select auth.uid())));
 
 create policy "own drafts: create" on public.equipment for insert to authenticated
   with check (author_id = (select auth.uid()) and status = 'draft');
@@ -519,6 +524,7 @@ as $$
 declare
   recipe public.recipes;
   draft public.recipe_versions;
+  unpublished text;
 begin
   select * into recipe from public.recipes r where r.id = publish_version.recipe_id for update;
   select * into draft from public.recipe_versions v
@@ -527,6 +533,18 @@ begin
     raise exception 'No draft version % of %.', version, recipe_id using errcode = 'PT404';
   end if;
   perform private.check_review(private.version_content(recipe, draft), expected_sha256);
+  -- A published recipe names only published techniques and equipment, so every cook can resolve it.
+  select string_agg(n.id, ', ' order by n.id) into unpublished from (
+    select t.id from unnest(draft.technique_ids) t(id)
+    where not exists (select 1 from public.techniques p where p.id = t.id and p.status = 'published')
+    union
+    select e.id from unnest(draft.equipment_ids) e(id)
+    where not exists (select 1 from public.equipment p where p.id = e.id and p.status = 'published')
+  ) n;
+  if unpublished is not null then
+    raise exception 'The recipe names techniques or equipment that are not published: %. Publish them first.', unpublished
+      using errcode = 'PT422';
+  end if;
   if recipe.id like 'draft-%' then
     perform private.check_slug('public.recipes', slug);
     update public.recipes r set id = slug where r.id = recipe.id;
@@ -554,6 +572,12 @@ begin
   perform private.check_review(private.technique_content(draft), expected_sha256);
   perform private.check_slug('public.techniques', slug);
   update public.techniques t set id = slug, status = 'published' where t.id = draft.id;
+  -- The draft versions that name the draft id name the slug instead; the owner reviews them again.
+  update public.recipe_versions v
+  set body = jsonb_set(v.body, '{steps}', (
+    select jsonb_agg(case when s ->> 'technique' = draft.id then jsonb_set(s, '{technique}', to_jsonb(slug)) else s end order by n)
+    from jsonb_array_elements(v.body -> 'steps') with ordinality x(s, n)))
+  where v.status = 'draft' and v.technique_ids @> array[draft.id];
   return slug;
 end $$;
 
@@ -573,6 +597,13 @@ begin
   perform private.check_review(private.equipment_content(draft), expected_sha256);
   perform private.check_slug('public.equipment', slug);
   update public.equipment e set id = slug, status = 'published' where e.id = draft.id;
+  update public.recipe_versions v
+  set body = jsonb_set(v.body, '{steps}', (
+    select jsonb_agg(case when s -> 'equipment_ids' ? draft.id then jsonb_set(s, '{equipment_ids}', (
+        select jsonb_agg(case when e = draft.id then slug else e end order by k)
+        from jsonb_array_elements_text(s -> 'equipment_ids') with ordinality y(e, k))) else s end order by n)
+    from jsonb_array_elements(v.body -> 'steps') with ordinality x(s, n)))
+  where v.status = 'draft' and v.equipment_ids @> array[draft.id];
   return slug;
 end $$;
 

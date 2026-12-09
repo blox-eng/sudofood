@@ -4,6 +4,7 @@ import { readConfig } from "../../config.ts";
 import { convert, parseQuantity } from "../../domain/convert.ts";
 import { failureModes, type Observed, type StatedTechnique } from "../../domain/debug.ts";
 import { standards } from "../../domain/standards.ts";
+import { privileged } from "../../store/privileged.ts";
 import { errorResponse, networkLimitResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
@@ -158,11 +159,15 @@ export function addReferenceRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(listFailureModes, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      const { recipe, row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
-      // A draft's step may name anything; only an id can name a technique.
+      const { recipe, row } = await currentVersion(c.env, read, id, readConfig(c.env).publicOrigin);
+      // A draft's step may name anything; only an id can name a technique. A draft technique is read
+      // by the exact id the recipe names, as a draft is by its link.
       const ids = [...new Set(row.body.steps.map((step) => step.technique))].filter((technique) => slug.test(technique));
       const [techniques, observed] = await Promise.all([
-        readRows<StatedTechnique>(read, `/techniques?select=id,failure_modes,verify,status&id=in.(${ids.join(",")})&status=in.(published,draft)`),
+        readRows<StatedTechnique>(
+          (path) => privileged(c.env, path),
+          `/techniques?select=id,failure_modes,verify,status&id=in.(${ids.join(",")})&status=in.(published,draft)`,
+        ),
         readRows<Observed>(read, `/rpc/observed_failure_modes?recipe=${id}`),
       ]);
       const modes = failureModes(row.body, recipe.status === "draft", techniques, observed);

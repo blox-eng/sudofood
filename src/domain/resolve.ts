@@ -1,4 +1,4 @@
-import { type Catalog, fit, type Kitchen, match, type Missing, type Swap } from "./fit.ts";
+import { type Catalog, fit, type Kitchen, match, type Missing, type Swap, unknownIds } from "./fit.ts";
 import { check } from "./safety.ts";
 import { scale } from "./scale.ts";
 import type { Version } from "./version.ts";
@@ -24,9 +24,8 @@ export function resolve(
 ): { ok: true; cook: Cook } | Refusal {
   const ingredients = scaledIngredients(version, servings);
   const matched = kitchen ? match(version, kitchen, catalog) : null;
-  if (kitchen && matched && matched.missing.length > 0) {
-    return { ok: false, missing: matched.missing, alternatives: alternatives(version, kitchen, catalog) };
-  }
+  const missing = matched?.missing ?? unknownIds(version, catalog);
+  if (missing.length > 0) return { ok: false, missing, alternatives: kitchen ? alternatives(version, kitchen, catalog) : [] };
 
   const { base_servings: _, ...body } = version;
   const cook: Cook = {

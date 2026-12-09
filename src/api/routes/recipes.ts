@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
 import { db } from "../../store/db.ts";
+import { privileged } from "../../store/privileged.ts";
 import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
 import { scaledIngredients } from "../../domain/resolve.ts";
 import { servingsMessage } from "../../domain/scale.ts";
@@ -60,7 +61,11 @@ const versions: FieldList = {
 };
 
 const capabilityAsk = z.object({ capability: z.string(), ask: z.string().openapi({ description: "What to tell the cook they lack." }) });
-export const missing = z.union([capabilityAsk, z.object({ technique: z.string(), reason: z.string() })]);
+export const missing = z.union([
+  capabilityAsk,
+  z.object({ technique: z.string(), reason: z.string() }),
+  z.object({ equipment: z.string(), reason: z.string() }),
+]);
 export const swap = z.object({
   step: z.int().openapi({ description: "The step's index, from 0." }),
   from: z.array(z.string()),
@@ -291,20 +296,24 @@ const versionColumns = "recipe_id,version,status,created_at,body";
 
 type RecipeRow = { id: string; status: "published" | "draft"; current_version: number | null; attachment_ids: string[] };
 
-async function findRecipe(read: Read, id: string, origin: string): Promise<RecipeRow> {
+// A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
+// so the service key reads a recipe's rows by its exact id, and never a list.
+const byLink = (env: Env): Read => (path) => privileged(env, path);
+
+async function findRecipe(env: Env, read: Read, id: string, origin: string): Promise<RecipeRow> {
   const rows = slug.test(id)
-    ? await readRows<RecipeRow>(read, `/recipes?select=id,status,current_version,attachment_ids&id=eq.${id}&status=in.(published,draft)`)
+    ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,status,current_version,attachment_ids&id=eq.${id}&status=in.(published,draft)`)
     : [];
   if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, `See all recipes at ${origin}/recipes/.`);
   return rows[0];
 }
 
 // A published recipe's current version, or a draft's newest.
-export async function currentVersion(read: Read, id: string, origin: string) {
-  const recipe = await findRecipe(read, id, origin);
+export async function currentVersion(env: Env, read: Read, id: string, origin: string) {
+  const recipe = await findRecipe(env, read, id, origin);
   const which = recipe.current_version === null ? "order=version.desc&limit=1" : `version=eq.${recipe.current_version}`;
   const [row] = await readRows<{ version: number; body: Version }>(
-    read,
+    byLink(env),
     `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
   );
   if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
@@ -342,13 +351,13 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getRecipe, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      const { recipe, row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
+      const { recipe, row } = await currentVersion(c.env, read, id, readConfig(c.env).publicOrigin);
       const { servings = row.body.base_servings, expand } = c.req.valid("query");
       const ingredients = scaledIngredients(row.body, servings);
       const body = { ...row.body, id, status: recipe.status, version: row.version, servings, ingredients, attachment_ids: recipe.attachment_ids };
       c.header("etag", await etagOf(body));
       if (expand === undefined) return c.json(body, 200);
-      return c.json({ ...body, attachments: await expandAttachments(c.env, read, recipe.attachment_ids) }, 200);
+      return c.json({ ...body, attachments: await expandAttachments(c.env, byLink(c.env), recipe.attachment_ids) }, 200);
     })
     .openapi(createRecipe, async (c) => {
       const { attachment_ids = [], ...body } = c.req.valid("json");
@@ -417,7 +426,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      await findRecipe(read, id, readConfig(c.env).publicOrigin);
+      await findRecipe(c.env, read, id, readConfig(c.env).publicOrigin);
       const page = await readList<z.infer<typeof versionSchema>>(read, "recipe_versions", c.req.valid("query"), versions, {
         select: "recipe_id,version,status,title:body->>title,created_at",
         recipe_id: `eq.${id}`,
@@ -428,9 +437,9 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getRecipeVersion, async (c) => {
       const read = await reader(c);
       const { id, version } = c.req.valid("param");
-      await findRecipe(read, id, readConfig(c.env).publicOrigin);
+      await findRecipe(c.env, read, id, readConfig(c.env).publicOrigin);
       const [row] = await readRows<z.infer<typeof versionBodySchema>>(
-        read,
+        byLink(c.env),
         `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
       );
       if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);

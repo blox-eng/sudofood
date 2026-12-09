@@ -6,6 +6,7 @@ import { closest } from "../../domain/text.ts";
 import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
 import { db } from "../../store/db.ts";
+import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
@@ -55,10 +56,14 @@ export function missingDetail(noun: string, id: string, near: string[], otherwis
   return `No ${noun} '${clip(id)}'. Did you mean ${options}?`;
 }
 
-// A published or draft row by id: a draft is readable by anyone who has its id.
-async function readOne<Row>(read: Read, table: string, select: string, noun: string, id: string): Promise<Row> {
+// A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
+// so the service key reads one row by its exact id, and never a list.
+const byLink = (env: Env): Read => (path) => privileged(env, path);
+
+// A published or draft row by its id.
+async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, id: string): Promise<Row> {
   const rows = slug.test(id)
-    ? await readRows<Row>(read, `/${table}?select=${select}&id=eq.${id}&status=in.(published,draft)`)
+    ? await readRows<Row>(byLink(env), `/${table}?select=${select}&id=eq.${id}&status=in.(published,draft)`)
     : [];
   if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /v1/${table}.`);
   return rows[0];
@@ -428,11 +433,10 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getTechnique, async (c) => {
-      const read = await reader(c);
-      const row = await readOne<z.infer<typeof techniqueSchema>>(read, "techniques", techniqueColumns, "technique", c.req.valid("param").id);
+      const row = await readOne<z.infer<typeof techniqueSchema>>(c.env, await reader(c), "techniques", techniqueColumns, "technique", c.req.valid("param").id);
       c.header("etag", await etagOf(row));
       if (c.req.valid("query").expand === undefined) return c.json(row, 200);
-      return c.json({ ...row, attachments: await expandAttachments(c.env, read, row.attachment_ids) }, 200);
+      return c.json({ ...row, attachments: await expandAttachments(c.env, byLink(c.env), row.attachment_ids) }, 200);
     })
     .openapi(createTechnique, async (c) => {
       const draft = { ...defaults, ...c.req.valid("json") };
@@ -485,11 +489,10 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getEquipment, async (c) => {
-      const read = await reader(c);
-      const row = await readOne<z.infer<typeof equipmentSchema>>(read, "equipment", equipmentColumns, "equipment", c.req.valid("param").id);
+      const row = await readOne<z.infer<typeof equipmentSchema>>(c.env, await reader(c), "equipment", equipmentColumns, "equipment", c.req.valid("param").id);
       c.header("etag", await etagOf(row));
       if (c.req.valid("query").expand === undefined) return c.json(row, 200);
-      return c.json({ ...row, attachments: await expandAttachments(c.env, read, row.attachment_ids) }, 200);
+      return c.json({ ...row, attachments: await expandAttachments(c.env, byLink(c.env), row.attachment_ids) }, 200);
     })
     .openapi(listCapabilities, async (c) => {
       const page = await readList<z.infer<typeof capabilitySchema>>(await reader(c), "capabilities", c.req.valid("query"), capabilities, {

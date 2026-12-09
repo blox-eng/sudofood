@@ -443,7 +443,7 @@ function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalo
   }
   const others = asks.filter((m) => m.capability !== "core-reading").map((m) => m.ask);
   if (others.length > 0) sentences.push(`${subject()} needs ${and(others)}, which your kitchen lacks.`);
-  for (const m of refusal.missing) if ("technique" in m) sentences.push(`${subject()} ${m.reason}.`);
+  for (const m of refusal.missing) if ("reason" in m) sentences.push(`${subject()} ${m.reason}.`);
 
   const add = asks.length === 0 ? "" : `Add ${asks.length === 1 ? "one" : "them"} with ${and(asks.map((m) => `'I have ${m.ask}'`))}`;
   const ids = refusal.alternatives.map((a) => a.id).join(", ");

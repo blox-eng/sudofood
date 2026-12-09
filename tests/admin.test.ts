@@ -323,6 +323,88 @@ describe("the owner publishes drafts on /admin", () => {
   });
 });
 
+describe("a published recipe names only published techniques and equipment", () => {
+  // Cook N sends a technique; cook L's recipe uses it by its draft id. Cook N's kitchen (an oven and a
+  // cast-iron pan) cooks the carbonara.
+  const other = fixture.cookN;
+  const otherId = JSON.parse(atob(other.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub as string;
+  const tslug = `fold-${crypto.randomUUID().slice(0, 8)}`;
+  const rslug = `folded-${crypto.randomUUID().slice(0, 8)}`;
+  const title = `Folded carbonara ${crypto.randomUUID().slice(0, 8)}`;
+
+  afterAll(async () => {
+    await rest(`/cooks?user_id=eq.${otherId}`, { method: "DELETE" });
+    const published = (await (await rest(`/recipe_versions?select=status&recipe_id=eq.${rslug}&status=eq.published`)).json()) as unknown[];
+    if (published.length > 0) await unpublishRecipe(rslug, [1]);
+    await rest(`/techniques?id=eq.${tslug}`, { method: "DELETE" });
+  });
+
+  it("refuses the recipe while its technique is a draft (422), and publishes it once the technique is published and the recipe reviewed again", async () => {
+    const tech = (await (await send(other, "POST", "/v1/techniques", { name: "Gentle fold", principle: "Fold slowly.", heats: false })).json()) as { id: string };
+    const body = await recipeBody(title);
+    const steps = (body.steps as { technique: string }[]).map((step, n) => (n === 0 ? { ...step, technique: tech.id } : step));
+    const created = await send(author, "POST", "/v1/recipes", { ...body, steps });
+    expect(created.status).toBe(201);
+    const recipe = (await created.json()) as { recipe_id: string };
+
+    const early = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", recipe.recipe_id), slug: rslug }));
+    expect(early.status).toBe(422);
+    expect(await early.text()).toContain(`The recipe names techniques or equipment that are not published: ${tech.id}. Publish them first.`);
+
+    const reviewed = formFor(await adminPage(), "/admin/publish", recipe.recipe_id);
+    expect((await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", tech.id), slug: tslug }))).status).toBe(303);
+    const [draft] = (await (await rest(`/recipe_versions?select=body&recipe_id=eq.${recipe.recipe_id}`)).json()) as { body: { steps: { technique: string }[] } }[];
+    expect(draft!.body.steps[0]!.technique).toBe(tslug);
+
+    const stale = await call("/admin/publish", await asOwnerForm({ ...reviewed, slug: rslug }));
+    expect(stale.status).toBe(409);
+    const published = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", recipe.recipe_id), slug: rslug }));
+    expect(published.status).toBe(303);
+  });
+
+  it("makes only that recipe unfit when its technique leaves the catalog: the lists and the carbonara still answer", async () => {
+    expect((await rest(`/techniques?id=eq.${tslug}`, { method: "PATCH", body: JSON.stringify({ status: "rejected" }) })).ok).toBe(true);
+    expect((await send(other, "PUT", "/v1/kitchens/me", { equipment_ids: ["oven", "cast-iron-pan"] })).status).toBe(200);
+
+    const anyone = await call("/v1/recipes?limit=100");
+    expect(anyone.status).toBe(200);
+    expect(((await anyone.json()) as { items: { id: string }[] }).items.map((item) => item.id)).toContain(rslug);
+    const mine = await call("/v1/recipes?limit=100", { headers: { authorization: `Bearer ${other}` } });
+    expect(mine.status).toBe(200);
+    const items = ((await mine.json()) as { items: { id: string; fit: string; missing?: unknown[] }[] }).items;
+    expect(items.find((item) => item.id === rslug)).toMatchObject({
+      fit: "missing",
+      missing: [{ technique: tslug, reason: `names a technique sudo.food does not publish: ${tslug}` }],
+    });
+    expect(items.find((item) => item.id === "carbonara")).toMatchObject({ fit: "fits" });
+
+    expect((await send(other, "PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    const refused = await send(other, "PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: rslug, servings: 2 });
+    expect(refused.status).toBe(422);
+    expect(((await refused.json()) as { detail: string }).detail).toContain(`names a technique sudo.food does not publish: ${tslug}.`);
+  });
+});
+
+describe("the owner reads a draft's words as text", () => {
+  it("escapes a draft that closes the page's <pre>, and the page runs only its own scripts", async () => {
+    const hostile = "</pre><img src=x onerror=alert(1)>";
+    const created = await send(fixture.cookN, "POST", "/v1/techniques", { name: "Hostile principle", principle: hostile });
+    expect(created.status).toBe(201);
+    const { id } = (await created.json()) as { id: string };
+    try {
+      const res = await call("/admin", { headers: await asOwner() });
+      const page = await res.text();
+      expect(page).toContain(id);
+      expect(page).toContain("&lt;/pre&gt;&lt;img src=x onerror=alert(1)&gt;");
+      expect(page).not.toContain("<img");
+      const scripts = res.headers.get("content-security-policy")!.split("; ").find((d) => d.startsWith("script-src"));
+      expect(scripts).toMatch(/^script-src 'nonce-[A-Za-z0-9+/]+=*'$/);
+    } finally {
+      await rest(`/techniques?id=eq.${id}`, { method: "DELETE" });
+    }
+  });
+});
+
 describe("reports reach the owner, who hides or deletes the cook", () => {
   it("lists reported cooks after the drafts, hides one at once, deletes another, and keeps the report of a deleted cook", async () => {
     const hidden = await doneCook();

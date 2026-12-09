@@ -164,3 +164,61 @@ describe("drafts through MCP", () => {
     }
   });
 });
+
+describe("a draft reads by its id alone", () => {
+  const anyone = (path: string) => call(path);
+  const listed = async (path: string, init: RequestInit = {}) => ((await (await call(path, init)).json()) as { items: { id: string }[] }).items;
+
+  it("reads a recipe or technique draft by its id for anyone, marked draft, and lists it nowhere", async () => {
+    const draft = await sharedDraft();
+    const tech = (await (await send(author, "POST", "/v1/techniques", technique(`By link ${crypto.randomUUID()}`))).json()) as { id: string };
+    for (const init of [{}, as(fixture.cookB)]) {
+      for (const path of [`/v1/recipes/${draft.recipe_id}`, `/v1/recipes/${draft.recipe_id}/versions/1`, `/v1/techniques/${tech.id}`]) {
+        const res = await call(path, init);
+        expect(res.status, path).toBe(200);
+        expect(((await res.json()) as { status: string }).status, path).toBe("draft");
+      }
+      expect(await listed("/v1/recipes?filter=status:draft", init)).toEqual([]);
+      expect(await listed("/v1/techniques?filter=status:draft", init)).toEqual([]);
+      expect((await listed("/v1/techniques", init)).map((t) => t.id)).not.toContain(tech.id);
+    }
+    expect((await anyone(`/v1/recipes/${draft.recipe_id}/versions`)).status).toBe(200);
+  });
+
+  it("is not listed straight from PostgREST with the public key", async () => {
+    const draft = await sharedDraft();
+    const publicKey = { apikey: fixture.publishableKey };
+    for (const path of ["/recipes?status=eq.draft&select=id", "/recipe_versions?status=eq.draft&select=recipe_id", "/techniques?status=eq.draft&select=id", "/equipment?status=eq.draft&select=id"]) {
+      const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, { headers: publicKey });
+      expect(await res.json(), path).toEqual([]);
+    }
+    const own = await fetch(`${env.SUPABASE_URL}/rest/v1/recipes?status=eq.draft&select=id`, { headers: { ...publicKey, authorization: `Bearer ${fixture.cookKFirstParty}` } });
+    expect(((await own.json()) as { id: string }[]).map((r) => r.id)).toContain(draft.recipe_id);
+  });
+});
+
+describe("the daily draft limit", () => {
+  it("refuses the eleventh draft write of a day (429), and writes nothing", async () => {
+    const name = `Limit ${crypto.randomUUID()}`;
+    for (let n = 1; n <= 10; n++) expect((await send(fixture.cookM, "POST", "/v1/techniques", technique(`${name} ${n}`))).status).toBe(201);
+    const res = await send(fixture.cookM, "POST", "/v1/techniques", technique(`${name} 11`));
+    expect(res.status).toBe(429);
+    expect(await res.json()).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
+    expect(await (await rest(`/techniques?select=id&name=eq.${encodeURIComponent(`${name} 11`)}`)).json()).toEqual([]);
+  });
+});
+
+describe("reports through MCP", () => {
+  it("reports a done cook once; the second report answers that it is reported already", async () => {
+    const cook = crypto.randomUUID();
+    expect((await send(author, "PUT", `/v1/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await send(author, "PATCH", `/v1/cooks/${cook}`, { status: "done" })).status).toBe(200);
+    const { client } = await connect(fixture.cookM);
+    const first: any = await client.callTool({ name: "report_cook", arguments: { id: cook, reason: "Spam in the notes." } });
+    expect(first.isError, first.content[0].text).toBeFalsy();
+    const second: any = await client.callTool({ name: "report_cook", arguments: { id: cook, reason: "Again." } });
+    expect(second.isError).toBe(true);
+    expect(second.content[0].text).toBe("You reported this cook already. The owner reads every report.");
+    expect(await (await rest(`/reports?select=reason&cook_id=eq.${cook}`)).json()).toEqual([{ reason: "Spam in the notes." }]);
+  });
+});

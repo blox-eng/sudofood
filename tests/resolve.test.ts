@@ -231,3 +231,27 @@ describe("the test kitchen: an oven and a cast-iron pan, no grill, no thermomete
     expect(fit(recipe("carbonara"), home, catalog)).toEqual({ fit: "fits" });
   });
 });
+
+describe("an id the published catalog does not hold", () => {
+  const home = kitchen(["oven", "cast-iron-pan"]);
+  const broken = structuredClone(recipe("carbonara"));
+  broken.steps[0]!.technique = "draft-0b7f6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80";
+  broken.steps[1]!.equipment_ids.push("no-such-pan");
+  const unknown = [
+    { technique: "draft-0b7f6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80", reason: "names a technique sudo.food does not publish: draft-0b7f6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80" },
+    { equipment: "no-such-pan", reason: "names equipment sudo.food does not publish: no-such-pan" },
+  ];
+
+  it("makes that recipe missing it, in a kitchen and without one, and never throws", () => {
+    expect(fit(broken, home, catalog)).toEqual({ fit: "missing", missing: unknown });
+    expect(resolve(broken, home, 2, catalog)).toMatchObject({ ok: false, missing: unknown });
+    expect(resolve(broken, null, 2, catalog)).toEqual({ ok: false, missing: unknown, alternatives: [] });
+    expect(() => needs(broken, catalog)).not.toThrow();
+  });
+
+  it("leaves every other recipe's cook as it was", () => {
+    const withBroken = { ...catalog, recipes: [...catalog.recipes, { id: "broken", status: "published" as const, body: broken }] };
+    expect(resolve(recipe("porchetta"), home, 8, withBroken)).toEqual(resolve(recipe("porchetta"), home, 8, catalog));
+    expect(resolve(recipe("carbonara"), home, 2, withBroken).ok).toBe(true);
+  });
+});
