@@ -122,8 +122,8 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
 
 type Problem = { type?: string; detail?: string; missing?: unknown };
 
-// A server error reads as the down words, except the daily limit, whose words say when to come back,
-// and a 501, whose words say what is not built yet.
+// A server error reads as the down words, except the daily limit and the storage ceiling, whose words
+// say when to come back, and a 501, whose words say what is not built yet.
 async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
   const text = await res.text();
   let problem: Problem | undefined;
@@ -132,7 +132,8 @@ async function readProblem(res: Response): Promise<{ message: string; problem?: 
   } catch {
     problem = undefined;
   }
-  if (res.status >= 500 && res.status !== 501 && problem?.type !== problemType("daily-limit")) return { message: downMessage };
+  const ownWords = [problemType("daily-limit"), problemType("storage-full")];
+  if (res.status >= 500 && res.status !== 501 && !ownWords.includes(problem?.type ?? "")) return { message: downMessage };
   return { message: problem?.detail ?? text, problem };
 }
 

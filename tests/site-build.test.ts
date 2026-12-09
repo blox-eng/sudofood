@@ -46,6 +46,10 @@ describe("the built site", () => {
   it("says at /docs/data that contributions are open data and that no personal data is a condition of use", () => {
     const page = decode(readFileSync(join(out, "docs", "data", "index.html"), "utf8"));
     expect(page).toContain("Contributions are open data");
+    expect(page).toContain("Done public cooks and their observations are open data");
+    expect(page).toContain("A draft is visible by link only until the owner publishes it");
+    expect(page).toContain("A cook in progress is private");
+    expect(page).not.toContain("published for everyone");
     expect(page).toContain("Open Database License (ODbL) v1.0");
     expect(page).toContain("Database Contents License (DbCL) v1.0");
     expect(page).toContain("Photos are CC BY-SA 4.0");

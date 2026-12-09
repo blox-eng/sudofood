@@ -69,8 +69,11 @@ export type AuthFixture = {
   cookO: string;
   // A cook with a handle that only tests/mcp-cook.test.ts starts cooks and uploads as.
   cookP: string;
-  // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts), and
-  // backdates a stored file (tests/cron.test.ts).
+  // A cook with a handle that only tests/daily-pools.test.ts writes as, while it fills each pool.
+  cookQ: string;
+  // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts),
+  // backdates a stored file (tests/cron.test.ts), and sets a limit, answering its value before
+  // (tests/daily-pools.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
@@ -123,7 +126,7 @@ export function seedEnv({ API_URL, SECRET_KEY, S3_PROTOCOL_ACCESS_KEY_ID, S3_PRO
   };
 }
 
-export const seedLibraryPhotos = (env: ReturnType<typeof seedEnv>) =>
+export const seedLibraryPhotos = (env: ReturnType<typeof seedEnv> & { LIBRARY_PHOTOS?: string }) =>
   execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env }, stdio: "inherit" });
 
 export default async function setup(project: TestProject) {
@@ -202,6 +205,8 @@ export default async function setup(project: TestProject) {
   // Storage stamps an object when it lands; the cron test backdates one through the database.
   const backdate = `update storage.objects set created_at = now() - make_interval(mins => :'minutes'::int)
     where bucket_id = 'attachments' and name = :'name';`;
+  const setLimit = `update private.settings s set value = :'value' from private.settings before
+    where s.key = :'key' and before.key = s.key returning before.value;`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
     const aged = /^\/objects\/((?:uploads|files)\/[0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
@@ -212,6 +217,19 @@ export default async function setup(project: TestProject) {
           stdio: ["pipe", "ignore", "inherit"],
         });
         return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const limit = /^\/settings\/(limit_[a-z_]+)\/([0-9]{1,10})$/.exec(req.url ?? "");
+    if (limit && req.method === "POST") {
+      try {
+        const before = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `key=${limit[1]}`, "-v", `value=${limit[2]}`], {
+          input: setLimit,
+          encoding: "utf8",
+        });
+        if (before.trim() === "") return res.writeHead(404).end();
+        return res.writeHead(200, { "content-type": "text/plain" }).end(before.trim());
       } catch {
         return res.writeHead(500).end();
       }
@@ -292,6 +310,7 @@ export default async function setup(project: TestProject) {
     const cookN = await withHandle(`cook-n-${randomBytes(2).toString("hex")}`);
     const cookO = await withHandle(`cook-o-${randomBytes(2).toString("hex")}`);
     const cookP = await withHandle(`cook-p-${randomBytes(2).toString("hex")}`);
+    const cookQ = await withHandle(`cook-q-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -325,6 +344,7 @@ export default async function setup(project: TestProject) {
       cookN,
       cookO,
       cookP,
+      cookQ,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,

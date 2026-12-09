@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(49);
+select plan(47);
 
 -- Fixtures (as the table owner): three cooks, A and B with handles, C without.
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -204,9 +204,7 @@ select throws_ok($$ select public.upkeep(40) $$, '42501', null, 'a cook cannot r
 reset role;
 
 select hasnt_function('public', 'count_my_writes', array['text', 'timestamp with time zone'], 'count_my_writes is gone: the database enforces write limits itself');
-select ok(has_function_privilege('service_role', 'public.count_public_writes_today()', 'EXECUTE'), 'the service role counts public writes');
-select ok(not has_function_privilege('authenticated', 'public.count_public_writes_today()', 'EXECUTE'), 'a cook cannot count public writes');
-select ok(not has_function_privilege('anon', 'public.count_public_writes_today()', 'EXECUTE'), 'anon cannot count public writes');
+select hasnt_function('public', 'count_public_writes_today', 'count_public_writes_today is gone: each pool counts its own kind');
 
 select * from finish();
 rollback;

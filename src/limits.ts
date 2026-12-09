@@ -1,5 +1,6 @@
-// Rate limits. Writes: hourly and daily per cook, and daily pools for everyone, all enforced by the
-// database (migration 0007, limits in private.settings), which this file turns into answers.
+// Rate limits. Writes: hourly and daily per cook, daily pools for everyone and a storage ceiling, all
+// enforced by the database (migrations 0007 and 0018, limits in private.settings), which this file
+// turns into answers.
 // Reads, pages, their files and web forms: per minute with Cloudflare's rate-limit bindings
 // (wrangler.jsonc), keyed by the cook with a checked sign-in, else by the network address.
 import type { MiddlewareHandler } from "hono";
@@ -46,15 +47,19 @@ export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
   return next();
 };
 
-// The database's refusal of a write, as PostgREST answers it (a PTxxx error): the cook's own limits,
-// in the database's words, or a daily pool for everyone.
+// The database's refusal of a write, as PostgREST answers it (a PTxxx error): the cook's own limits
+// and the storage ceiling, in the database's words, or a daily pool for everyone.
 export async function writeRefusal(res: Response): Promise<ApiError | undefined> {
-  if (res.status !== 429 && res.status !== 503) return undefined;
+  if (res.status !== 429 && res.status !== 503 && res.status !== 507) return undefined;
   const { code, message } = (await res
     .clone()
     .json()
     .catch(() => ({}))) as { code?: string; message?: string };
   if (code === "PT429" && message) return new ApiError(429, "rate-limited", message);
+  if (code === "PT507" && message) {
+    console.error("storage ceiling: an upload was refused; stored files are over limit_storage_bytes in private.settings");
+    return new ApiError(507, "storage-full", message);
+  }
   if (code !== "PT503") return undefined;
   console.error("daily cap: a public write was refused; a daily pool in private.settings is reached");
   return new ApiError(503, "daily-limit", breatherMessage);

@@ -80,8 +80,9 @@ export const prepareAttachmentUpload = createRoute({
     400: errorResponse("The body is not a file to prepare."),
     415: errorResponse("The body is not JSON."),
     422: errorResponse("The file is not a photo, or it is over 5 MB."),
-    429: errorResponse("You uploaded too many files in the last hour. The detail says when to try again."),
+    429: errorResponse("You uploaded too many files in the last hour or today. The detail says when to try again."),
     ...signedInResponses,
+    507: errorResponse("sudo.food has no room for more photos right now. Try again in a few days."),
   },
 });
 

@@ -86,7 +86,7 @@ function dataDoc(): string {
     "Data licence",
     html`<section class="panel" aria-labelledby="data-title"><h1 class="panel-title" id="data-title">data licence</h1>
 <p>Using sudo.food is free. Anyone reads every published recipe, technique, piece of equipment and public cook through the API, with no account.</p>
-<p>Contributions are open data. The cooks, observations, drafts and prices seen that people add are published for everyone, under the same licences as the rest of the data.</p>
+<p>Contributions are open data. Done public cooks and their observations are open data, as are the prices seen that people add, under the same licences as the rest of the data. A draft is visible by link only until the owner publishes it. A cook in progress is private.</p>
 <p>The database is under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) v1.0</a>, and its individual contents under the <a href="https://opendatacommons.org/licenses/dbcl/1-0/">Database Contents License (DbCL) v1.0</a>, as Open Food Facts and OpenStreetMap do. Photos are CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0/">Attribution-ShareAlike 4.0</a>). Credit "sudo.food contributors" and link <a href="/docs/data/">this page</a>.</p>
 </section>
 <section class="panel" aria-labelledby="personal-title"><h2 class="panel-title" id="personal-title">personal data</h2>

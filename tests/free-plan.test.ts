@@ -1,3 +1,4 @@
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { experimental_readRawConfig } from "wrangler";
@@ -40,8 +41,6 @@ function missingCaps({ vars }: Vars): string[] {
   const problems: string[] = [];
   const photoMax = Number(vars?.PHOTO_MAX_BYTES);
   if (!(photoMax > 0 && photoMax <= fiveMegabytes)) problems.push("PHOTO_MAX_BYTES must be set and at most 5 MB");
-  const uploads = Number(vars?.UPLOADS_PER_DAY);
-  if (!(Number.isInteger(uploads) && uploads > 0)) problems.push("UPLOADS_PER_DAY must be set");
   return problems;
 }
 
@@ -56,7 +55,7 @@ function paidOrMissing(config: Config): string[] {
 
 const good: Config = {
   migrations: [{ new_classes: [] }],
-  vars: { PHOTO_MAX_BYTES: String(fiveMegabytes), UPLOADS_PER_DAY: "300" },
+  vars: { PHOTO_MAX_BYTES: String(fiveMegabytes) },
   triggers: { crons: ["17 * * * *"] },
 };
 
@@ -86,16 +85,90 @@ describe("the free-plan guard", () => {
     ["Workers for Platforms", { ...good, dispatch_namespaces: [{ binding: "DISPATCH", namespace: "cooks" }] }],
     ["Logpush", { ...good, logpush: true }],
     ["a photo cap above 5 MB", { ...good, vars: { ...good.vars, PHOTO_MAX_BYTES: String(fiveMegabytes + 1) } }],
-    ["no photo cap", { ...good, vars: { UPLOADS_PER_DAY: "300" } }],
-    ["no daily upload cap", { ...good, vars: { PHOTO_MAX_BYTES: String(fiveMegabytes) } }],
+    ["no photo cap", { ...good, vars: {} }],
     ["no cron", { ...good, triggers: { crons: [] } }],
     ["a CPU limit", { ...good, limits: { cpu_ms: 50 } }],
     ["Tail Workers", { ...good, tail_consumers: [{ service: "tail" }] }],
     ["Logpush in an environment", { ...good, env: { production: { ...freeEnv, logpush: true } } }],
     ["the unbound usage model in an environment", { ...good, env: { production: { ...freeEnv, usage_model: "unbound" } } }],
     ["a CPU limit in an environment", { ...good, env: { production: { ...freeEnv, limits: { cpu_ms: 50 } } } }],
-    ["an environment without the photo cap", { ...good, env: { production: { vars: { UPLOADS_PER_DAY: "300" } } } }],
+    ["an environment without the photo cap", { ...good, env: { production: { vars: {} } } }],
   ])("fails on %s", (_, config) => {
     expect(paidOrMissing(config)).toHaveLength(1);
+  });
+});
+
+// The database's daily backstops (the 2026-12-08 ruling): a pool for everyone per kind of write, an
+// account's files a day, and a ceiling on stored bytes under the Free plan's 1 GB of Storage. A
+// hosted project runs with its migrations' settings rows; supabase/seed.sql is local only.
+const freeStorageBytes = 1024 * 1024 * 1024;
+const backstops = [
+  "limit_cooks_per_day",
+  "limit_observations_per_day",
+  "limit_attachments_per_day",
+  "limit_drafts_per_day",
+  "limit_signed_in_reports_per_day",
+  "limit_reports_per_day",
+  "limit_attachment_per_day",
+  "limit_storage_bytes",
+];
+
+// The settings rows the migrations leave, in order: a row each insert names, less each key a delete names.
+function migrationSettings(migrations: string[]): Record<string, number> {
+  const settings: Record<string, number> = {};
+  const statement = /delete from private\.settings where key (?:=|in) ([^;]+);|\(\s*'(limit_[a-z_]+)',\s*'([0-9]+)'\s*\)/g;
+  for (const sql of migrations) {
+    for (const [, deleted, key, value] of sql.matchAll(statement)) {
+      if (deleted) for (const [, name] of deleted.matchAll(/'([a-z_]+)'/g)) delete settings[name!];
+      else settings[key!] ??= Number(value);
+    }
+  }
+  return settings;
+}
+
+function missingBackstops(settings: Record<string, number>): string[] {
+  const problems = backstops.filter((key) => !(Number.isInteger(settings[key]) && settings[key]! > 0)).map((key) => `${key} must be set`);
+  if (settings.limit_storage_bytes! >= freeStorageBytes) problems.push("limit_storage_bytes must be under the Free plan's 1 GB of Storage");
+  return problems;
+}
+
+const migrationsDir = join(import.meta.dirname, "..", "supabase", "migrations");
+const migrations = readdirSync(migrationsDir)
+  .filter((name) => name.endsWith(".sql"))
+  .sort()
+  .map((name) => readFileSync(join(migrationsDir, name), "utf8"));
+
+describe("the database's daily backstops", () => {
+  const settings = migrationSettings(migrations);
+
+  it("are set by the migrations, with the planned numbers", () => {
+    expect(missingBackstops(settings)).toEqual([]);
+    expect(Object.fromEntries(backstops.map((key) => [key, settings[key]]))).toEqual({
+      limit_cooks_per_day: 2000,
+      limit_observations_per_day: 20000,
+      limit_attachments_per_day: 200,
+      limit_drafts_per_day: 200,
+      limit_signed_in_reports_per_day: 500,
+      limit_reports_per_day: 300,
+      limit_attachment_per_day: 60,
+      limit_storage_bytes: 800 * 1024 * 1024,
+    });
+  });
+
+  it("keep no pool of the 2026-12-08 writes", () => {
+    for (const key of ["limit_public_writes_per_day", "limit_account_writes_per_day", "limit_photo_per_day"]) expect(settings).not.toHaveProperty(key);
+  });
+
+  it.each(backstops)("fails without %s", (key) => {
+    const { [key]: _, ...without } = settings;
+    expect(missingBackstops(without)).toHaveLength(1);
+  });
+
+  it("fails on a storage ceiling at the Free plan's 1 GB", () => {
+    expect(missingBackstops({ ...settings, limit_storage_bytes: freeStorageBytes })).toHaveLength(1);
+  });
+
+  it("reads a later migration's delete over an earlier insert", () => {
+    expect(migrationSettings(["insert into private.settings (key, value) values ('limit_x_per_day', '5');", "delete from private.settings where key in ('limit_x_per_day');"])).toEqual({});
   });
 });

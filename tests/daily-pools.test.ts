@@ -1,0 +1,130 @@
+import { env, exports } from "cloudflare:workers";
+import { decodeJwt } from "jose";
+import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import { jpeg } from "./fixtures/images.ts";
+import { connect } from "./mcp-client.ts";
+
+// Each test sets a limit to 0 through the setup server and restores it, so this file runs alone,
+// after every other Workers test (vitest.config.ts).
+const fixture = inject("auth");
+const cookQ = decodeJwt(fixture.cookQ).sub!;
+const breather = "sudo.food is taking a breather. Try again tomorrow.";
+const storageFull = "sudo.food has no room for more photos right now. Try again in a few days.";
+
+async function call(method: string, path: string, body?: unknown) {
+  const res = await exports.default.fetch(`http://localhost${path}`, {
+    method,
+    headers: { authorization: `Bearer ${fixture.cookQ}`, ...(body !== undefined && { "content-type": "application/json" }) },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  return { status: res.status, type: res.headers.get("content-type"), body: (await res.json()) as any };
+}
+
+const setLimit = async (key: string, value: string) => {
+  const res = await fetch(`${fixture.setupUrl}/settings/${key}/${value}`, { method: "POST" });
+  expect(res.status, key).toBe(200);
+  return res.text();
+};
+
+const restore: [string, string][] = [];
+async function lower(key: string, value = "0") {
+  restore.push([key, await setLimit(key, value)]);
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const [key, value] of restore.splice(0).reverse()) await setLimit(key, value);
+});
+
+afterAll(async () => {
+  for (const table of ["cooks", "attachments"]) {
+    await fetch(`${env.SUPABASE_URL}/rest/v1/${table}?user_id=eq.${cookQ}`, { method: "DELETE", headers: { apikey: env.SUPABASE_SECRET_KEY } });
+  }
+});
+
+async function doneCook() {
+  const id = crypto.randomUUID();
+  expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+  expect((await call("PATCH", `/v1/cooks/${id}`, { status: "done", rating: 4 })).status).toBe(200);
+  return id;
+}
+
+function expectDailyLimit(res: { status: number; type: string | null; body: any }) {
+  expect(res.status).toBe(503);
+  expect(res.type).toContain("application/problem+json");
+  expect(res.body).toMatchObject({ type: "https://sudo.food/problems/daily-limit", detail: breather });
+}
+
+describe("the daily pools for everyone", () => {
+  it("refuse a cook past the day's pool of cooks", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_cooks_per_day");
+    expectDailyLimit(await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 }));
+  });
+
+  it("refuse an observation past the day's pool of observations", async () => {
+    const id = crypto.randomUUID();
+    expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_observations_per_day");
+    expectDailyLimit(await call("PUT", `/v1/cooks/${id}/observations/obs-1`, { step: 1, answer: "yes" }));
+  });
+
+  it("refuse a file past the day's pool of files", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_attachments_per_day");
+    expectDailyLimit(await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 }));
+  });
+
+  it("refuse a draft past the day's pool of drafts", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_drafts_per_day");
+    expectDailyLimit(await call("POST", "/v1/techniques", { name: `Pool ${crypto.randomUUID()}`, principle: "x", heats: true, failure_modes: [] }));
+  });
+
+  it("refuse a signed-in report past the day's pool of signed-in reports", async () => {
+    const id = await doneCook();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_signed_in_reports_per_day");
+    expectDailyLimit(await call("POST", `/v1/cooks/${id}/reports`, { reason: "spam" }));
+  });
+
+  it("show MCP's daily-limit words, not the down words", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_cooks_per_day");
+    const { client } = await connect(fixture.cookQ);
+    const result: any = await client.callTool({ name: "put_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(breather);
+  });
+});
+
+describe("an account's files for the day", () => {
+  it("refuse a file past the account's daily cap", async () => {
+    await lower("limit_attachment_per_day");
+    const res = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 });
+    expect(res.status).toBe(429);
+    expect(res.body).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
+  });
+});
+
+describe("the storage ceiling", () => {
+  it("refuses to prepare an upload once the stored files are over it", async () => {
+    const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
+    expect(prepared.status).toBe(201);
+    expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
+    expect((await call("PATCH", `/v1/attachments/${prepared.body.id}`, { status: "uploaded" })).status).toBe(200);
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_storage_bytes", String(jpeg.length - 1));
+    const res = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 });
+    expect(res.status).toBe(507);
+    expect(res.type).toContain("application/problem+json");
+    expect(res.body).toMatchObject({ type: "https://sudo.food/problems/storage-full", detail: storageFull });
+    expect(logged.mock.calls.flat().join(" ")).toContain("storage");
+
+    const { client } = await connect(fixture.cookQ);
+    const result: any = await client.callTool({ name: "prepare_attachment_upload", arguments: { content_type: "image/jpeg", bytes: 2000 } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(storageFull);
+  });
+});

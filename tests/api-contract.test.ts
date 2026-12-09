@@ -7,15 +7,18 @@ type Schema = { properties?: Record<string, Schema>; enum?: unknown[]; const?: u
 type Parameter = { name: string; in: string; schema?: unknown };
 type Operation = {
   operationId: string;
-  parameters?: Parameter[];
+  parameters?: (Parameter | { $ref: string })[];
   requestBody?: unknown;
   responses: Record<string, { content?: Record<string, { schema?: unknown }> }>;
 };
-type Doc = { paths: Record<string, Record<string, Operation>>; components?: { schemas?: Record<string, unknown> } };
+type Doc = { paths: Record<string, Record<string, Operation>>; components?: Record<string, Record<string, unknown>> };
 
 const incident = "The 2026-12-08 API had /cooks/{code}/next. Use resources and standard methods.";
 const verbs = ["start", "finish", "next", "answer", "convert", "debug", "confirm", "upload", "search", "publish"];
 const listParameters = ["filter", "sort", "limit", "next"];
+// Singleton resources, each named by its parent rather than an id: the caller's kitchen and a cook's
+// shopping list.
+const singletons = ["/v1/kitchens/me", "/v1/cooks/{id}/shopping-list"];
 
 // Every property named status in a schema, at any depth.
 function statuses(schema: unknown, at: string, found: [string, Schema][] = []): [string, Schema][] {
@@ -34,37 +37,46 @@ function statuses(schema: unknown, at: string, found: [string, Schema][] = []): 
 const takesPublished = (schema: Schema) =>
   schema.enum ? schema.enum.includes("published") : schema.const === undefined ? true : schema.const === "published";
 
-// One schema with its allOf parts merged in, as a client reads it.
+// One schema with its allOf, anyOf and oneOf parts merged in: a list in any of them is a list.
 function flatten(schema: Schema): Schema {
-  const parts = [schema, ...((schema.allOf as Schema[] | undefined) ?? []).map(flatten)];
+  const parts = [schema, ...["allOf", "anyOf", "oneOf"].flatMap((key) => ((schema[key] as Schema[] | undefined) ?? []).map(flatten))];
   return { type: parts.find((part) => part.type !== undefined)?.type, properties: Object.assign({}, ...parts.map((part) => part.properties ?? {})) };
 }
 
 const isArray = (schema: Schema) => [schema.type].flat().includes("array");
+
+const isJson = (mediaType: string) => mediaType.split(";")[0]!.trim().toLowerCase() === "application/json";
+
+// A path's words: split at separators and inside camelCase, so /nextStep holds next.
+const words = (path: string) => path.split(/[/\-:._]/).flatMap((segment) => segment.split(/(?<=[a-z0-9])(?=[A-Z])/));
 
 // Every way an OpenAPI document breaks the REST contract, one line each.
 function checkContract(doc: Doc): string[] {
   const resolve = (value: unknown): unknown => {
     if (value === null || typeof value !== "object") return value;
     const ref = (value as { $ref?: string }).$ref;
-    if (ref) return resolve(doc.components?.schemas?.[ref.split("/").at(-1)!]);
+    if (ref) return resolve(ref.slice(2).split("/").reduce<unknown>((node, key) => (node as Record<string, unknown> | undefined)?.[key], doc));
     return Array.isArray(value) ? value.map(resolve) : Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, resolve(inner)]));
   };
   const failures: string[] = [];
   for (const [path, methods] of Object.entries(doc.paths)) {
-    for (const word of path.split(/[/\-:._]/)) {
+    for (const word of words(path)) {
       if (verbs.includes(word.toLowerCase())) failures.push(`${path}: '${word}' is a verb`);
     }
     for (const [method, operation] of Object.entries(methods)) {
       const at = `${method.toUpperCase()} ${path} (${operation.operationId})`;
-      const parameters = operation.parameters ?? [];
+      const parameters = (operation.parameters ?? []).map(resolve) as Parameter[];
 
-      const answer = resolve(operation.responses["200"]?.content?.["application/json"]?.schema) as Schema | undefined;
-      if (method === "get" && answer !== undefined) {
+      const answers = Object.entries(operation.responses)
+        .filter(([status]) => status.startsWith("2"))
+        .flatMap(([, response]) => Object.entries(response.content ?? {}).filter(([type]) => isJson(type)))
+        .map(([, content]) => resolve(content.schema) as Schema | undefined);
+      for (const answer of method === "get" ? answers : []) {
+        if (answer === undefined) continue;
         const ok = flatten(answer);
         const properties = ok.properties ?? {};
-        // One resource (get_*, or a path that ends in its id) may hold arrays; anything else that answers one is a list.
-        const one = operation.operationId.startsWith("get_") || path.endsWith("}");
+        // One resource, a read whose path ends in its id or a singleton, may hold arrays; anything else that answers one is a list.
+        const one = path.endsWith("}") || singletons.includes(path);
         if (isArray(ok)) failures.push(`${at}: a list answers a bare array, not {items, next}`);
         else if (properties.items !== undefined || (!one && Object.values(properties).some(isArray))) {
           const shape = Object.keys(properties).sort().join(", ");
@@ -111,6 +123,8 @@ describe("the REST contract", () => {
   });
 
   it("fails on a verb, a bare list, a list without its parameters, a plain error, a PATCH without If-Match and a published status", () => {
+    // Also: a verb in a camelCase word, parameters behind $refs, a list under anyOf or oneOf, a list
+    // in any 2xx JSON answer (with a charset too), and a list read whose operation id starts with get_.
     expect(checkContract(bad as Doc)).toEqual([
       "/v1/cooks/{code}/next: 'next' is a verb",
       "GET /v1/tags (list_tags): a list answers a bare array, not {items, next}",
@@ -128,6 +142,13 @@ describe("the REST contract", () => {
       "GET /v1/notes (list_notes): 404 is not application/problem+json",
       "PATCH /v1/notes/{id} (update_note): a change lacks If-Match and 412",
       "PATCH /v1/notes/{id} (update_note): update_note.status takes published",
+      "/v1/cooks/{id}/nextStep: 'next' is a verb",
+      "POST /v1/boards (create_board): query status takes published",
+      "GET /v1/shelves (list_shelves): a list answers a bare array, not {items, next}",
+      "GET /v1/racks (list_racks): a list answers {items, total}, not {items, next}",
+      "GET /v1/bins (list_bins): a list answers {bins}, not {items, next}",
+      "GET /v1/drawers (get_drawers): a list answers {drawers}, not {items, next}",
+      "GET /v1/drawers (get_drawers): a list lacks filter, sort, limit, next",
     ]);
   });
 });

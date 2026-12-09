@@ -662,6 +662,27 @@ describe("the account page", () => {
     expect(await (await page("/auth/account", cookie)).text()).toContain("No kitchen saved yet.");
   });
 
+  it("refuses a kitchen form from another origin, with another cook's token, or with another form's token", async () => {
+    const { cookie } = await signInWithHandle();
+    const html = await (await page("/auth/account", cookie)).text();
+    const fromElsewhere = await post("/auth/account/kitchen", kitchenForm(html, ["oven"], []), { cookie, from: "https://evil.example" });
+    expect(fromElsewhere.status).toBe(403);
+
+    const other = await signInWithHandle();
+    const othersPage = await (await page("/auth/account", other.cookie)).text();
+    expect(csrfOf(othersPage)).not.toBe(csrfOf(html));
+    const othersToken = await post("/auth/account/kitchen", kitchenForm(othersPage, ["oven"], [], updatedAt(html)), { cookie });
+    expect(othersToken.status).toBe(403);
+
+    const client = await assistant("Kitchen Bystander");
+    const consent = await (await page(`/auth/consent?authorization_id=${await client.authorize()}`, cookie)).text();
+    expect(csrfOf(consent)).not.toBe("");
+    const consentToken = await post("/auth/account/kitchen", [["csrf", csrfOf(consent)], ["updated_at", updatedAt(html)], ["equipment_ids", "oven"]], { cookie });
+    expect(consentToken.status).toBe(403);
+
+    expect(await (await page("/auth/account", cookie)).text()).toContain("No kitchen saved yet.");
+  });
+
   it("asks for sign-in first", async () => {
     const res = await page("/auth/account");
     expect(res.status).toBe(303);

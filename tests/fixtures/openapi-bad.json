@@ -136,9 +136,150 @@
           "200": { "description": "The note.", "content": { "application/json": { "schema": { "type": "object" } } } }
         }
       }
+    },
+    "/v1/cooks/{id}/nextStep": {
+      "post": {
+        "operationId": "advance_cook",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The next step.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/boards": {
+      "get": {
+        "operationId": "list_boards",
+        "parameters": [
+          { "$ref": "#/components/parameters/Filter" },
+          { "$ref": "#/components/parameters/Sort" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Next" }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of boards.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "items": { "type": "array", "items": { "type": "object" } }, "next": { "type": "string" } }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "create_board",
+        "parameters": [{ "$ref": "#/components/parameters/Status" }],
+        "responses": {
+          "201": { "description": "The board.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/boards/{id}": {
+      "patch": {
+        "operationId": "update_board",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "$ref": "#/components/parameters/IfMatch" }
+        ],
+        "responses": {
+          "200": { "description": "The board.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "412": { "description": "Changed.", "content": { "application/problem+json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/shelves": {
+      "get": {
+        "operationId": "list_shelves",
+        "responses": {
+          "200": {
+            "description": "Every shelf.",
+            "content": { "application/json; charset=utf-8": { "schema": { "type": "array", "items": { "type": "object" } } } }
+          }
+        }
+      }
+    },
+    "/v1/racks": {
+      "get": {
+        "operationId": "list_racks",
+        "parameters": [
+          { "$ref": "#/components/parameters/Filter" },
+          { "$ref": "#/components/parameters/Sort" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Next" }
+        ],
+        "responses": {
+          "206": {
+            "description": "Part of the racks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "object",
+                      "properties": { "items": { "type": "array", "items": { "type": "object" } }, "total": { "type": "integer" } }
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/bins": {
+      "get": {
+        "operationId": "list_bins",
+        "parameters": [
+          { "$ref": "#/components/parameters/Filter" },
+          { "$ref": "#/components/parameters/Sort" },
+          { "$ref": "#/components/parameters/Limit" },
+          { "$ref": "#/components/parameters/Next" }
+        ],
+        "responses": {
+          "200": {
+            "description": "The bins, or none.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    { "type": "object", "properties": { "bins": { "type": "array", "items": { "type": "object" } } } },
+                    { "type": "null" }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/drawers": {
+      "get": {
+        "operationId": "get_drawers",
+        "responses": {
+          "200": {
+            "description": "Every drawer.",
+            "content": {
+              "application/json": {
+                "schema": { "type": "object", "properties": { "drawers": { "type": "array", "items": { "type": "object" } } } }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
+    "parameters": {
+      "Filter": { "name": "filter", "in": "query", "schema": { "type": "string" } },
+      "Sort": { "name": "sort", "in": "query", "schema": { "type": "string" } },
+      "Limit": { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+      "Next": { "name": "next", "in": "query", "schema": { "type": "string" } },
+      "Status": { "name": "status", "in": "query", "schema": { "type": "string" } },
+      "IfMatch": { "name": "If-Match", "in": "header", "required": true, "schema": { "type": "string" } }
+    },
     "schemas": {
       "NotePage": {
         "type": "object",

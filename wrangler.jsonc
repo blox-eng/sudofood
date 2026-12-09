@@ -20,9 +20,9 @@
     // the other widget's tokens the Worker checks with TURNSTILE_SECRET.
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     "TURNSTILE_SIGNIN_SITE_KEY": "1x00000000000000000000BB",
-    // Cook photos: the largest upload taken (5 MB), and the most photos added a day across all cooks.
+    // Cook photos: the largest upload taken (5 MB). The daily pools and the storage ceiling are the
+    // database's (supabase/migrations/0018_daily_backstops.sql).
     "PHOTO_MAX_BYTES": "5242880",
-    "UPLOADS_PER_DAY": "300",
     "SUPABASE_S3_REGION": "local",
     "ATTACHMENT_DOWNLOAD_SECONDS": "300",
     // How long update_cook_step waits for the cook to answer a checkpoint form before it gives the
@@ -88,7 +88,6 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
-        "UPLOADS_PER_DAY": "300",
         "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1",
         "ATTACHMENT_DOWNLOAD_SECONDS": "300",
         "ELICIT_TIMEOUT_SECONDS": "50"

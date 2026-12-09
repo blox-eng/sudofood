@@ -1,9 +1,11 @@
 // scripts/seed-library-photos.ts, as the deploy runs it after the migrations: twice, so a second
 // deploy adds no file and no link.
-import { readdirSync } from "node:fs";
+import { cpSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { seedEnv, seedLibraryPhotos } from "./auth-setup.ts";
+import { jpeg } from "./fixtures/images.ts";
 
 const photos = join("library", "photos");
 const library = readdirSync(join("library", "recipes")).map((file) => file.replace(/\.json$/, ""));
@@ -12,11 +14,16 @@ const photoCount = (recipe: string) => readdirSync(join(photos, recipe)).length;
 const env = seedEnv();
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
 
-async function rows<T>(path: string): Promise<T[]> {
-  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, { headers: service });
+async function rows<T>(path: string, init: RequestInit = {}): Promise<T[]> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+    ...init,
+    headers: { ...service, "content-type": "application/json", prefer: "return=representation" },
+  });
   expect(res.status, await res.clone().text()).toBe(200);
   return (await res.json()) as T[];
 }
+
+const linkedTo = async (recipe: string) => (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&id=eq.${recipe}`))[0]!.attachment_ids;
 
 describe("the library's photos", () => {
   beforeAll(() => {
@@ -44,5 +51,37 @@ describe("the library's photos", () => {
       expect(file).toMatchObject({ status: "uploaded", content_type: "image/jpeg", storage_key: expect.stringMatching(/^files\//) });
       expect(file.bytes).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("a seed run after a photo changed or a seed was killed", () => {
+  it("uploads a changed photo at the same path as a new file, which replaces the old one's link", async () => {
+    seedLibraryPhotos(env);
+    const before = await linkedTo("doner");
+    expect(before).toHaveLength(1);
+
+    const changed = mkdtempSync(join(tmpdir(), "sudofood-photos-"));
+    cpSync(join(photos, "doner"), join(changed, "doner"), { recursive: true });
+    writeFileSync(join(changed, "doner", "cover.jpg"), jpeg);
+    try {
+      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: changed });
+      const after = await linkedTo("doner");
+      expect(after).toHaveLength(1);
+      expect(after[0]).not.toBe(before[0]);
+      const [file] = await rows<{ status: string; bytes: number }>(`/attachments?select=status,bytes&id=eq.${after[0]}`);
+      expect(file).toMatchObject({ status: "uploaded", bytes: expect.any(Number) });
+      expect(await rows(`/attachments?select=id&id=eq.${before[0]}`)).toEqual([]);
+    } finally {
+      seedLibraryPhotos(env);
+    }
+    expect(await linkedTo("doner")).toEqual(before);
+  });
+
+  it("reclaims a photo a killed seed left confirming", async () => {
+    const [cover] = await linkedTo("calamari");
+    await rows(`/attachments?id=eq.${cover}&select=id`, { method: "PATCH", body: JSON.stringify({ status: "confirming" }) });
+    seedLibraryPhotos(env);
+    expect(await rows(`/attachments?select=status&id=eq.${cover}`)).toEqual([{ status: "uploaded" }]);
+    expect(await linkedTo("calamari")).toEqual([cover]);
   });
 });

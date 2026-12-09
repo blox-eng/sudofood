@@ -28,6 +28,10 @@ const publishingTests = ["tests/admin.test.ts"];
 // two seeds at once would race for the same file.
 const seedingTests = ["tests/library-photos.test.ts"];
 
+// The files that set a daily pool for everyone to 0 and restore it: last, alone, so no other test's
+// write meets the empty pool.
+const poolTests = ["tests/daily-pools.test.ts"];
+
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
@@ -83,11 +87,12 @@ export default defineConfig({
       {
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
-      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests, ...seedingTests]),
+      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests, ...seedingTests, ...poolTests]),
       workers("publishing", publishingTests, [], 1),
       {
         test: { name: "seeding", include: seedingTests, environment: "node", sequence: { groupOrder: 2 }, ...timeouts },
       },
+      workers("pools", poolTests, [], 3),
     ],
   },
 });
