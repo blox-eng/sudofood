@@ -61,7 +61,7 @@ It was missing these permissions, so their values come from the dashboard:
    - `SUPABASE_ACCESS_TOKEN`: a token scoped to this project, for the deploy's captcha check only. The check reads the auth config. **Project settings: Read and write** and **Auth config: Read only** are enough; that is what the owner granted.
    - `SUPABASE_PROJECT_REF`: the project ref, for the captcha check.
    - `SUPABASE_DB_URL`: the **Session pooler** connection string, with the database password in it (dashboard, **Connect**, **Session pooler**: port `5432`, user `postgres.<ref>`). The db push uses it, and no token: the Supabase CLI refuses a project-scoped token for `--remote=<ref>`. GitHub's runners have no IPv6, and the direct host `db.<ref>.supabase.co` has only IPv6, so use the pooler, not the direct URL. URL-encode each special character of the password (`@` is `%40`, `#` is `%23`, `/` is `%2F`, `:` is `%3A`).
-   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them.
+   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them. Step 10 adds three more, once Supabase has made them.
 
 ### 3. Remove what the old GitHub App left
 
@@ -105,7 +105,7 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
    JSON
    ```
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `10485760`.
-6. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it never leaves the Worker.
+6. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
    Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses a placeholder.
    Check: the page lists the key, and its endpoint is `https://$REF.supabase.co/storage/v1/s3` (or `https://$REF.storage.supabase.co/storage/v1/s3`). The Worker signs addresses for `<SUPABASE_URL>/storage/v1/s3`.
 
@@ -207,6 +207,16 @@ done
 - `OWNER_EMAIL`: the owner's own address, as Access gives it.
 Check: `pnpm exec wrangler secret list --env production` shows the eight names.
 
+The deploy uploads the starter library's photos after the migrations (`pnpm seed:photos`, `scripts/seed-library-photos.ts`) with three of them. Add those to the GitHub environment `production` too, with the same values:
+
+```sh
+for name in SUPABASE_SECRET_KEY SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
+  gh secret set "$name" --env production --repo "$ORG/sudofood"
+done
+```
+
+Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names: the five of step 2 and these three.
+
 ### 11. Cloudflare: the zone's rate-limiting rule
 
 The free plan has one rate-limiting rule. It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
@@ -225,7 +235,7 @@ Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s 
    - `TURNSTILE_SITE_KEY`: the `sudofood-forms` widget's site key.
    - `TURNSTILE_SIGNIN_SITE_KEY`: the `sudofood-signin` widget's site key.
    Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
-2. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, builds the site, checks Supabase's captcha, applies the migrations and deploys the Worker to the three custom domains of `env.production.routes`.
+2. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, builds the site, checks Supabase's captcha, applies the migrations, uploads the library's photos and deploys the Worker to the three custom domains of `env.production.routes`.
    Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')` ends with success.
 3. Check the hosts:
    - `curl -s https://mcp.sudo.food/.well-known/oauth-protected-resource | jq -r .resource` shows `https://mcp.sudo.food`.

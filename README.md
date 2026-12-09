@@ -29,4 +29,4 @@ pnpm db:stop    # stop the stack
 
 ## Licences
 
-Code: MIT (`LICENSE`). Recipes: CC BY-SA 4.0 (`library/LICENSE`).
+Code: MIT (`LICENSE`). Data, the starter library and every contribution: ODbL 1.0 for the database and DbCL 1.0 for its contents; photos CC BY-SA 4.0 (`LICENSE-DATA`, `library/LICENSE`, and https://sudo.food/docs/data/).

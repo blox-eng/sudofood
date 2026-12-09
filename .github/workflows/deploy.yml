@@ -16,7 +16,7 @@ jobs:
   deploy:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # The five secrets are environment secrets of `production`, which only `main` may use.
+    # The eight secrets are environment secrets of `production`, which only `main` may use.
     environment: production
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -53,6 +53,15 @@ jobs:
         run: pnpm exec supabase db push --remote="$SUPABASE_DB_URL" --yes
         env:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+      # The starter library's photos, uploaded through the API's own confirm and linked to their
+      # recipes. A photo already uploaded and linked is left as it is.
+      - name: Upload the library's photos
+        run: pnpm seed:photos
+        env:
+          CLOUDFLARE_ENV: production
+          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}
+          SUPABASE_S3_ACCESS_KEY_ID: ${{ secrets.SUPABASE_S3_ACCESS_KEY_ID }}
+          SUPABASE_S3_SECRET_ACCESS_KEY: ${{ secrets.SUPABASE_S3_SECRET_ACCESS_KEY }}
       - name: Deploy the Worker and the site
         run: pnpm exec wrangler deploy
         env:

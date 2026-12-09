@@ -1,5 +1,5 @@
 // Builds the marketing site into dist/: writes site/docs/ (the landing page, the API docs from the
-// OpenAPI spec and the filter guide), bundles the hero script, runs MkDocs Material in a venv of its
+// OpenAPI spec, the filter guide and the data licence), bundles the hero script, runs MkDocs Material in a venv of its
 // own, then adds the static pages' headers.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -77,6 +77,20 @@ function filtersDoc(hosts: Hosts): string {
 </section>
 <section class="panel" aria-labelledby="errors-title"><h2 class="panel-title" id="errors-title">when a filter fails</h2>
 <p>A filter that is not valid answers 400 with a problem that names the place, counted from 0: <code>The filter \`total_minutes:[* TO\` is not valid Lucene: missing \`]\` at position 19.</code> A field the list does not filter on answers 400 with the fields it does. A filter that runs over 2 seconds stops and answers 422. Drafts and hidden cooks never match a stranger's filter: the list is only shorter.</p>
+</section>`,
+  );
+}
+
+function dataDoc(): string {
+  return page(
+    "Data licence",
+    html`<section class="panel" aria-labelledby="data-title"><h1 class="panel-title" id="data-title">data licence</h1>
+<p>Using sudo.food is free. Anyone reads every published recipe, technique, piece of equipment and public cook through the API, with no account.</p>
+<p>Contributions are open data. The cooks, observations, drafts and prices seen that people add are published for everyone, under the same licences as the rest of the data.</p>
+<p>The database is under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) v1.0</a>, and its individual contents under the <a href="https://opendatacommons.org/licenses/dbcl/1-0/">Database Contents License (DbCL) v1.0</a>, as Open Food Facts and OpenStreetMap do. Photos are CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0/">Attribution-ShareAlike 4.0</a>). Credit "sudo.food contributors" and link <a href="/docs/data/">this page</a>.</p>
+</section>
+<section class="panel" aria-labelledby="personal-title"><h2 class="panel-title" id="personal-title">personal data</h2>
+<p>No personal data is a condition of use. Reading needs no account. An account needs an email address, which stays private. Your handle is public, your kitchen is yours alone, and a location sent for a shopping list is used for that request and never stored.</p>
 </section>`,
   );
 }
@@ -224,6 +238,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   mkdirSync(join(docs, "docs"), { recursive: true });
   writeFileSync(join(docs, "index.md"), home(hosts));
   writeFileSync(join(docs, "docs", "filters.md"), filtersDoc(hosts));
+  writeFileSync(join(docs, "docs", "data.md"), dataDoc());
 
   const { spec, instructions } = await fromWorker();
   mkdirSync(cache, { recursive: true });

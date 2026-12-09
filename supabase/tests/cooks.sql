@@ -128,7 +128,7 @@ select throws_ok(
   '42501', null, 'a cook cannot mark a file uploaded'
 );
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select is((select count(*)::int from public.attachments), 3, 'A reads all of their files');
+select is((select count(*)::int from public.attachments where id::text like 'a1%'), 3, 'A reads all of their files');
 reset role;
 
 -- Hostile: the 21st cook started in an hour is refused. The Worker starts cooks with the service key,

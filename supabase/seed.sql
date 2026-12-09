@@ -4,11 +4,8 @@ insert into private.settings (key, value) values ('mcp_resource', 'http://localh
 -- Local limits (hosted projects keep migration 0007's), high enough for the test suite's writes;
 -- tests/signin.test.ts reads limit_handle_per_day and goes one past.
 insert into private.settings (key, value) values
-  ('limit_cook_log_per_hour', '50'),
-  ('limit_suggestion_per_hour', '50'),
   ('limit_account_writes_per_day', '80'),
   ('limit_photo_per_day', '20'),
-  ('limit_log_edit_per_day', '1000'),
   ('limit_handle_per_day', '50'),
   ('limit_reports_per_day', '1000000'),
   ('limit_public_writes_per_day', '1000000')

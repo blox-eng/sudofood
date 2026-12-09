@@ -113,8 +113,25 @@ async function call(url: string, init: RequestInit): Promise<any> {
   return text ? JSON.parse(text) : undefined;
 }
 
+// The local stack's address and the keys scripts/seed-library-photos.ts takes from its environment.
+export function seedEnv({ API_URL, SECRET_KEY, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = stack()) {
+  return {
+    SUPABASE_URL: API_URL,
+    SUPABASE_SECRET_KEY: SECRET_KEY,
+    SUPABASE_S3_ACCESS_KEY_ID: S3_PROTOCOL_ACCESS_KEY_ID,
+    SUPABASE_S3_SECRET_ACCESS_KEY: S3_PROTOCOL_ACCESS_KEY_SECRET,
+  };
+}
+
+export const seedLibraryPhotos = (env: ReturnType<typeof seedEnv>) =>
+  execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env }, stdio: "inherit" });
+
 export default async function setup(project: TestProject) {
-  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = stack();
+  // The library's photos, as the deploy uploads them after the migrations. One project uploads
+  // them, so two runs never race for the same file.
+  const local = stack();
+  if (project.name === "workers") seedLibraryPhotos(seedEnv(local));
+  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = local;
   const auth = `${API_URL}/auth/v1`;
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
   const userIds: string[] = [];

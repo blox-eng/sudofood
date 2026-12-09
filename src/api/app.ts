@@ -86,6 +86,11 @@ export const openApiInfo = {
   title: "sudo.food",
   version: "1",
   description: "Recipes in grams that scale, step by step, for cooks and their assistants.",
+  "x-data-license": {
+    database: { name: "ODbL-1.0", url: "https://opendatacommons.org/licenses/odbl/1-0/" },
+    contents: { name: "DbCL-1.0", url: "https://opendatacommons.org/licenses/dbcl/1-0/" },
+    photos: { name: "CC-BY-SA-4.0", url: "https://creativecommons.org/licenses/by-sa/4.0/" },
+  },
 };
 
 api.doc31("/v1/openapi.json", (c) => ({

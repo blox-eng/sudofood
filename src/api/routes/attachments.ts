@@ -179,9 +179,12 @@ async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
   return row;
 }
 
+// An attachment's owner as a filter: a user, or null for the starter library's files, which belong to no user.
+const ownedBy = (userId: string | null) => (userId === null ? "user_id=is.null" : `user_id=eq.${userId}`);
+
 // The caller's own attachment, through the service key filtered to the caller: user_id is never selected.
-async function own(env: Env, id: string, userId: string): Promise<Row | undefined> {
-  const res = await privileged(env, `/attachments?select=${columns}&id=eq.${id}&user_id=eq.${userId}`);
+async function own(env: Env, id: string, userId: string | null): Promise<Row | undefined> {
+  const res = await privileged(env, `/attachments?select=${columns}&id=eq.${id}&${ownedBy(userId)}`);
   if (!res.ok) {
     console.error("attachments: the database answered an owner read", res.status, await res.text());
     throw unavailable();
@@ -195,8 +198,8 @@ const maxSide = 8000;
 const maxPixels = 40_000_000;
 
 // Moves the caller's attachment from one status to another, only while it still has the first.
-async function moveStatus(env: Env, id: string, userId: string, from: Row["status"], to: Record<string, unknown>): Promise<Row | undefined> {
-  const res = await privileged(env, `/attachments?id=eq.${id}&user_id=eq.${userId}&status=eq.${from}&select=${columns}`, {
+async function moveStatus(env: Env, id: string, userId: string | null, from: Row["status"], to: Record<string, unknown>): Promise<Row | undefined> {
+  const res = await privileged(env, `/attachments?id=eq.${id}&${ownedBy(userId)}&status=eq.${from}&select=${columns}`, {
     method: "PATCH",
     headers: { prefer: "return=representation", "content-type": "application/json" },
     body: JSON.stringify(to),
@@ -238,7 +241,7 @@ async function checkedUpload(env: Env, id: string): Promise<Photo> {
 // that claims the pending attachment is the only one that writes files/<id>; another answers with
 // the stored file once it is uploaded, or 409 while the claim runs. A refused or failed confirm
 // leaves the attachment pending.
-export async function confirmUpload(env: Env, before: Row, userId: string): Promise<Attachment> {
+export async function confirmUpload(env: Env, before: Row, userId: string | null): Promise<Attachment> {
   const { id } = before;
   if (before.status === "uploaded") return addressed(env, before);
   if ((await moveStatus(env, id, userId, "pending", { status: "confirming" })) === undefined) {

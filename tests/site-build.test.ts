@@ -42,6 +42,16 @@ describe("the built site", () => {
       expect(page).toContain(`href="${local.api}${path}?filter=${encodeURIComponent(filter!)}"`);
     }
   });
+
+  it("says at /docs/data that contributions are open data and that no personal data is a condition of use", () => {
+    const page = decode(readFileSync(join(out, "docs", "data", "index.html"), "utf8"));
+    expect(page).toContain("Contributions are open data");
+    expect(page).toContain("Open Database License (ODbL) v1.0");
+    expect(page).toContain("Database Contents License (DbCL) v1.0");
+    expect(page).toContain("Photos are CC BY-SA 4.0");
+    expect(page).toContain("No personal data is a condition of use");
+    expect(page).toContain('href="/docs/data/"');
+  });
 });
 
 describe("the static pages' headers", () => {

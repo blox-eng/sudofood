@@ -17,11 +17,16 @@ const nodeTests = [
   "tests/list.test.ts",
   "tests/library.test.ts",
   "tests/resolve.test.ts",
+  "tests/licence.test.ts",
 ];
 
 // The files that publish drafts. Others read the published catalog as the starter library, so these
 // run after them, alone.
 const publishingTests = ["tests/admin.test.ts"];
+
+// The photo seed's own runs, after the Workers tests: tests/auth-setup.ts seeds once for those, and
+// two seeds at once would race for the same file.
+const seedingTests = ["tests/library-photos.test.ts"];
 
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
@@ -78,8 +83,11 @@ export default defineConfig({
       {
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
-      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests]),
+      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests, ...seedingTests]),
       workers("publishing", publishingTests, [], 1),
+      {
+        test: { name: "seeding", include: seedingTests, environment: "node", sequence: { groupOrder: 2 }, ...timeouts },
+      },
     ],
   },
 });

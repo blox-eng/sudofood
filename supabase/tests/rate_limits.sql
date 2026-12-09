@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(8);
+select plan(12);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('d1000000-0000-4000-8000-00000000000d', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-d1@example.test');
@@ -13,7 +13,7 @@ insert into public.profiles (user_id, handle) values
   ('d1000000-0000-4000-8000-00000000000d', 'pgtap_d1');
 
 select is(
-  (select count(*)::int from private.settings where key like 'limit_%'), 13, 'the limits live in private.settings'
+  (select count(*)::int from private.settings where key like 'limit_%'), 10, 'the limits live in private.settings'
 );
 -- The 2026-12-08 cook sessions are gone, and so is their limit.
 select is(
@@ -22,6 +22,24 @@ select is(
 select throws_ok(
   $$ insert into private.write_ledger (user_id, kind) values ('d1000000-0000-4000-8000-00000000000d', 'cook_session') $$,
   '23514', null, 'the ledger takes no cook session write'
+);
+-- The 2026-12-08 cook logs, their edits and suggestions are gone too, and so are their limits.
+select is(
+  (select count(*)::int from private.settings
+   where key in ('limit_cook_log_per_hour', 'limit_suggestion_per_hour', 'limit_log_edit_per_day')),
+  0, 'no cook log, log edit or suggestion limit is left'
+);
+select throws_ok(
+  $$ insert into private.write_ledger (user_id, kind) values ('d1000000-0000-4000-8000-00000000000d', 'cook_log') $$,
+  '23514', null, 'the ledger takes no cook log write'
+);
+select throws_ok(
+  $$ insert into private.write_ledger (user_id, kind) values ('d1000000-0000-4000-8000-00000000000d', 'log_edit') $$,
+  '23514', null, 'the ledger takes no log edit'
+);
+select throws_ok(
+  $$ insert into private.write_ledger (user_id, kind) values ('d1000000-0000-4000-8000-00000000000d', 'suggestion') $$,
+  '23514', null, 'the ledger takes no suggestion'
 );
 
 update private.settings set value = '1' where key = 'limit_handle_per_day';

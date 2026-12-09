@@ -123,6 +123,19 @@ describe("get_recipe", () => {
     expect(body.servings).toBe(body.base_servings);
   });
 
+  // tests/auth-setup.ts uploads the library's photos with scripts/seed-library-photos.ts, as the deploy does.
+  it("shows the library's photos with expand=attachments, each with a download_url", async () => {
+    const { status, body } = await get("/v1/recipes/porchetta?expand=attachments");
+    expect(status).toBe(200);
+    expect(body.attachments.length).toBeGreaterThan(0);
+    expect(body.attachments.map((file: { id: string }) => file.id)).toEqual(body.attachment_ids);
+    const [cover] = body.attachments;
+    expect(cover).toMatchObject({ status: "uploaded", content_type: "image/jpeg", download_url: expect.any(String) });
+    const download = await fetch(cover.download_url);
+    expect(download.status).toBe(200);
+    expect(new Uint8Array(await download.arrayBuffer()).slice(0, 2)).toEqual(Uint8Array.from([0xff, 0xd8]));
+  });
+
   it("returns a draft to anyone with its id, marked draft", async () => {
     const { status, body } = await get("/v1/recipes/smash-burger");
     expect(status).toBe(200);
