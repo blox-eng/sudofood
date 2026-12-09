@@ -77,12 +77,15 @@ subject = "Your sudo.food code"
 content_path = "./supabase/templates/code.html"
 
 # Supabase Auth's own limits: mails per hour for the project (Resend's free plan sends 100 a day), and
-# code checks and sign-ins per 5 minutes per address. The hosted project carries the same values
-# (docs/runbooks/go-live.md). Mails count only with custom SMTP, so local runs never reach that one.
+# code checks and sign-ins per 5 minutes per address. The Worker calls Supabase itself, so every cook
+# signing in through it shares one address here: these stay at Supabase's defaults, and the Worker's
+# per-address FORM_LIMIT, Turnstile and wrong-code counter guard each cook. The hosted project carries
+# the same values (docs/runbooks/go-live.md). Mails count only with custom SMTP, so local runs never
+# reach that one.
 [auth.rate_limit]
 email_sent = 10
-token_verifications = 15
-sign_in_sign_ups = 15
+token_verifications = 30
+sign_in_sign_ups = 30
 
 # Supabase checks the cook's Turnstile token itself, so a call straight to /otp needs one too. The
 # Worker passes the token through and does not check it first: a token passes only once. Locally the

@@ -104,14 +104,15 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
     "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template,
     "hook_custom_access_token_enabled": true,
     "hook_custom_access_token_uri": "pg-functions://postgres/private/custom_access_token_hook",
-    "rate_limit_verify": 15, "rate_limit_otp": 15}
+    "rate_limit_verify": 30, "rate_limit_otp": 30}
    JSON
    ```
    - The redirect allow-list holds the callbacks of `data/assistant-hosts.json` (Claude and ChatGPT). Read that file again first. If it changed, use its addresses.
    - The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
    - `--fail-with-body` makes a refused PATCH exit with an error and print Supabase's answer. If it does, stop: none of the settings above were saved.
    - The mail limit is not here: Supabase changes it only once custom SMTP is on, so step 8.5 sets it.
-   - The rate limits: 15 code checks and 15 code requests in 5 minutes for each address. The local stack does not apply them, so this is their only test.
+   - The rate limits: 30 code checks and 30 code requests in 5 minutes, Supabase's defaults. Supabase counts them for each address, but the Worker calls Supabase itself, so all cooks who sign in through `sudo.food` share one count. A busy hour must fit in it, so do not lower them. The guards for each cook are the Worker's: `FORM_LIMIT` for each address, the Turnstile widget and the counter of wrong codes. The local stack does not apply these limits, so this step is their only test.
+   - Supabase can count each cook's own address instead (**Enable IP address forwarding**, header `Sb-Forwarded-For`), but only on calls made with the secret key, and Supabase skips its captcha on those calls. Leave it off.
    Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_verify, rate_limit_otp}'` shows each value above. `... | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`.
 2. The access-token hook points at a function in the schema `private`. If the API or the dashboard refuses a function outside `public`, do not move it to `public`, because the API exposes `public`. Instead, add a migration with a wrapper `public.custom_access_token_hook` that calls the `private` one, revoke it from `anon`, `authenticated` and `public`, and grant it to `supabase_auth_admin` only. Then point the hook at the wrapper.
    Check: in step 13, a token that an assistant gets carries `"aud": "https://mcp.sudo.food"`. Without the hook, it carries `"authenticated"` and the Worker refuses it.

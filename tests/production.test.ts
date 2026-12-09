@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -88,5 +88,19 @@ describe("a production build", () => {
     const left = Object.keys(vars).filter((name) => isPlaceholder(vars[name]!));
     if (left.length > 0) expect(() => siteVars(path, "production")).toThrow(`placeholders: ${left.join(", ")}.`);
     else expect(siteVars(path, "production")).toEqual(vars);
+  });
+});
+
+describe("Supabase Auth's sign-in limits", () => {
+  // The Worker calls /otp and /verify itself, so these per-address limits count every cook signing in through it together.
+  it("allow at least Supabase's defaults, locally and in the go-live runbook", () => {
+    const root = join(import.meta.dirname, "..");
+    const config = readFileSync(join(root, "supabase", "config.toml"), "utf8");
+    const runbook = readFileSync(join(root, "docs", "runbooks", "go-live.md"), "utf8");
+    for (const [local, hosted] of [["token_verifications", "rate_limit_verify"], ["sign_in_sign_ups", "rate_limit_otp"]] as const) {
+      const value = Number(new RegExp(`^${local} = (\\d+)$`, "m").exec(config)?.[1]);
+      expect(value, local).toBeGreaterThanOrEqual(30);
+      expect(Number(new RegExp(`"${hosted}": (\\d+)`).exec(runbook)?.[1]), hosted).toBe(value);
+    }
   });
 });
