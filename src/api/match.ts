@@ -38,7 +38,7 @@ function leaf(condition: Condition & { kind: "leaf" }, item: Record<string, unkn
     case "cs":
       return Array.isArray(actual) && actual.includes(value);
     case "ilike":
-      return likeRegex(value).test(String(actual));
+      return like(value, String(actual));
     case "eq":
       return compare(type, actual, value) === 0;
     case "gt":
@@ -59,19 +59,50 @@ function compare(type: string, actual: unknown, value: string): number {
   return left === value ? 0 : left < value ? -1 : 1;
 }
 
-function likeRegex(pattern: string): RegExp {
-  let source = "";
-  for (let at = 0; at < pattern.length; at++) {
-    const char = pattern[at]!;
-    if (char === "\\" && at + 1 < pattern.length) source += escapeRegex(pattern[++at]!);
-    else if (char === "%") source += ".*";
-    else if (char === "_") source += ".";
-    else source += escapeRegex(char);
+const anyRun = Symbol("%");
+const anyOne = Symbol("_");
+type Token = string | typeof anyRun | typeof anyOne;
+
+function tokens(pattern: string): Token[] {
+  const chars = Array.from(pattern);
+  const out: Token[] = [];
+  for (let at = 0; at < chars.length; at++) {
+    const char = chars[at]!;
+    if (char === "\\" && at + 1 < chars.length) out.push(chars[++at]!.toLowerCase());
+    else if (char === "%") out.push(anyRun);
+    else if (char === "_") out.push(anyOne);
+    else out.push(char.toLowerCase());
   }
-  return new RegExp(`^${source}$`, "isu");
+  return out;
 }
 
-const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+// ilike without backtracking: a `%` keeps only its latest restart point, so the work is at most
+// the text's length times the pattern's, whatever the pattern.
+function like(pattern: string, text: string): boolean {
+  const wanted = tokens(pattern);
+  const chars = Array.from(text, (char) => char.toLowerCase());
+  let at = 0;
+  let next = 0;
+  let star = -1;
+  let resume = 0;
+  while (at < chars.length) {
+    const token = wanted[next];
+    if (token === anyOne || token === chars[at]) {
+      next++;
+      at++;
+    } else if (token === anyRun) {
+      star = next++;
+      resume = at;
+    } else if (star >= 0) {
+      next = star + 1;
+      at = ++resume;
+    } else {
+      return false;
+    }
+  }
+  while (wanted[next] === anyRun) next++;
+  return next === wanted.length;
+}
 
 const words = (text: string): string[] => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 

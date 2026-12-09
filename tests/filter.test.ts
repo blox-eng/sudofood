@@ -87,6 +87,8 @@ describe("a hostile filter", () => {
     ["total_minutes:1;select", "`total_minutes` takes a number, not `1;select`."],
     ["total_minutes:[1 TO x]", "`total_minutes` takes a number, not `x`."],
     ["created_at:>soon", "`created_at` takes a date such as 2026-01-31 or 2026-01-31T18:00:00Z, not `soon`."],
+    ["created_at:2026-02-31", "`created_at` takes a date such as 2026-01-31 or 2026-01-31T18:00:00Z, not `2026-02-31`."],
+    ['created_at:>"2026-04-31T10:00:00Z"', "`created_at` takes a date such as 2026-01-31 or 2026-01-31T18:00:00Z, not `2026-04-31T10:00:00Z`."],
     ["author_id:abc", "`author_id` takes an id such as 0b3c1f8e-5d6a-4c2b-9e7f-1a2b3c4d5e6f, not `abc`."],
     ["verified:yes", "`verified` takes true or false, not `yes`."],
     ["title:>a", "`title` takes no range or comparison: only numbers and dates do."],
@@ -140,6 +142,16 @@ describe("a filter compiles to PostgREST", () => {
   });
 });
 
+describe("a hostile wildcard in memory", () => {
+  it("finishes in under 50 ms and matches nothing", () => {
+    const items = [{ id: "a", name: "a".repeat(1_000), symptoms: null, minutes: null }];
+    const started = performance.now();
+    const kept = match(parse("name:*a*a*a*a*a*a*a*a*a*a*b"), failureModes, items);
+    expect(performance.now() - started).toBeLessThan(50);
+    expect(kept).toEqual([]);
+  });
+});
+
 describe("a filter runs in memory", () => {
   const modes = [
     { id: "chewy-skin", name: "Chewy skin", symptoms: ["chewy", "pale"], minutes: 10 },
@@ -169,6 +181,12 @@ describe("a filter runs in memory", () => {
     ["*", ["chewy-skin", "dry-flesh", "raw-core"]],
   ])("`%s` keeps %j", (filter, kept) => {
     expect(ids(filter)).toEqual(kept);
+  });
+
+  it("reads a `*` inside a phrase as compile does: any one character", () => {
+    expect(logic('name:"a*b"', failureModes)).toBe('(name.ilike."a_b")');
+    const named = ["a*b", "a-b", "ab", "a**b"].map((name, at) => ({ id: String(at), name }));
+    expect(match(parse('name:"a*b"'), failureModes, named).map((item) => item.name)).toEqual(["a*b", "a-b"]);
   });
 
   it("refuses what compile refuses", () => {

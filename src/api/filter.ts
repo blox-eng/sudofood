@@ -99,7 +99,7 @@ function fieldCondition(list: FieldList, name: string, value: Leaf | null): Cond
   if (value.kind === "term" && value.value === "*") return leaf(field, "is", "null", true);
   switch (field.type) {
     case "text":
-      return leaf(field, "ilike", value.kind === "term" ? pattern(value.value) : likeEscape(value.value));
+      return leaf(field, "ilike", value.kind === "term" ? pattern(value.value) : phrasePattern(value.value));
     case "array":
       if (/[{}]/.test(value.value)) {
         throw invalid(`\`${name}\` takes a value without { or }, not \`${clip(value.value)}\`.`);
@@ -123,7 +123,7 @@ function checked(name: string, field: Field, value: string): string {
       if (!number.test(value)) throw refuse("a number");
       return value;
     case "date":
-      if (!date.test(value) || Number.isNaN(Date.parse(value))) {
+      if (!date.test(value) || Number.isNaN(Date.parse(value)) || !realDay(value)) {
         throw refuse("a date such as 2026-01-31 or 2026-01-31T18:00:00Z");
       }
       return value;
@@ -138,14 +138,21 @@ function checked(name: string, field: Field, value: string): string {
   }
 }
 
+// Date.parse rolls 2026-02-31 over to March, so the day must exist as written.
+function realDay(value: string): boolean {
+  const [year, month, day] = value.slice(0, 10).split("-").map(Number) as [number, number, number];
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  return parsed.getUTCFullYear() === year && parsed.getUTCMonth() === month - 1 && parsed.getUTCDate() === day;
+}
+
 const likeEscape = (value: string) => value.replace(/[\\%_]/g, "\\$&");
 
 // A term's `*` and `?` are wildcards; every other character, a backslash included, is literal.
 const pattern = (value: string) => likeEscape(value).replaceAll("*", "%").replaceAll("?", "_");
 
-// PostgREST turns every `*` of an ilike value into `%`, so a literal `*` can only be matched as
-// any one character.
-const postgrestLike = (value: string) => value.replaceAll("*", "_");
+// PostgREST turns every `*` of an ilike value into `%`, so a phrase's literal `*` can only be
+// matched as any one character, in the database and in memory alike.
+const phrasePattern = (value: string) => likeEscape(value).replaceAll("*", "_");
 
 const quote = (value: string) => `"${value.replace(/[\\"]/g, "\\$&")}"`;
 
@@ -157,6 +164,6 @@ function render(condition: Condition): string {
   const not = condition.not ? "not." : "";
   if (op === "is" || type === "number") return `${column}.${not}${op}.${value}`;
   if (op === "cs") return `${column}.${not}cs.{${quote(value)}}`;
-  if (op === "ilike") return `${column}.${not}ilike.${quote(postgrestLike(value))}`;
+  if (op === "ilike") return `${column}.${not}ilike.${quote(value)}`;
   return `${column}.${not}${op}.${quote(value)}`;
 }
