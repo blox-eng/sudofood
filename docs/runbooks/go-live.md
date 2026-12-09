@@ -7,10 +7,16 @@ Do a check of each item once a week after go-live, and after each spike in traff
 
 ### Cloudflare Workers Free
 
-- **Requests:** 100,000 a day for the account. Static pages, the API and MCP count. At the limit, Cloudflare refuses requests until 00:00 UTC.
+Source: <https://developers.cloudflare.com/workers/platform/limits/>.
+
+- **Requests:** 100,000 a day for the account. Only requests that start the Worker count: the API, MCP, the sign-in pages and the photo routes. At the limit, Cloudflare refuses these requests until 00:00 UTC.
+  Static pages and files in `dist/` do not count. Requests to static assets are free and have no limit, because `wrangler.jsonc` sets `assets` and does not set `run_worker_first`.
+  Source: <https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/>.
   Watch: Cloudflare dashboard, **Workers & Pages**, **Overview**. The usage panel shows the requests of the day.
 - **CPU time:** 10 ms for each request. A request that uses more fails.
   Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. Use `wrangler tail` to see the CPU time of one route.
+- **Subrequests:** 50 for each request. A `fetch` to Supabase, GitHub or Turnstile is one subrequest. A request that tries more fails.
+  The route with the most is `POST /v1/suggestions`. It uses at most 7: the sign-in keys, the session check, the handle, the claim, the GitHub token, the issue and the record. The daily cron uses 2.
 - **Rate-limit bindings:** `READ_LIMIT` and `FORM_LIMIT` in `wrangler.jsonc`. Cloudflare does not say which plans include them.
   Check: after the first deploy, send 121 reads in one minute from one address. The last read gets HTTP 429.
   One address at the read limit can use the 100,000 requests of the day. Watch the requests panel for this.
@@ -20,18 +26,35 @@ Do a check of each item once a week after go-live, and after each spike in traff
 
 ### Cloudflare Durable Objects (SQLite) Free
 
+Source: <https://developers.cloudflare.com/durable-objects/platform/pricing/>.
+Each limit below is for the account. The daily limits start again at 00:00 UTC.
+At a limit, each operation of that type fails with an error. MCP stops. The REST API and the site continue to work.
+
 - **Requests:** 100,000 a day. Each MCP request uses one or more.
-  At the limit, MCP stops. The REST API and the site continue to work.
-- **Storage:** 5 GB for the account.
+- **Duration:** 13,000 GB-s a day. An MCP session uses duration while its object is active in memory.
+- **Rows read:** 5,000,000 a day.
+- **Rows written:** 100,000 a day.
+- **Storage:** 5 GB in total. This is a cap, not a monthly allowance. (The 1 GB figure on some pages is for the key-value backend on the paid plan. It does not apply to SQLite objects on the free plan.)
   Watch: **Workers & Pages**, **Durable Objects**, **McpSession**, **Metrics**.
 
 ### Supabase Free
 
-- **Database:** 500 MB. At the limit, the database goes into read-only mode.
+Source: <https://supabase.com/docs/guides/platform/billing-faq>.
+Over a quota, Supabase sends a mail to the billing address and starts a grace period. If usage stays over the quota after the grace period, Supabase applies a Fair Use restriction to the whole organisation. API requests then get HTTP 402. Supabase can also pause projects or make databases read-only.
+The restriction stops at the start of the next billing cycle. A second time over a quota gets no new grace period.
+
+- **Database:** 500 MB. This is a billing quota, measured as the average daily size in the billing period. Over the quota, the Fair Use restriction above applies (HTTP 402), not read-only mode.
+  Read-only mode is a different limit: it starts when the disk is about 95% full. The free disk is 2 GB.
+  Source: <https://supabase.com/docs/guides/platform/database-size>.
   Watch: Supabase dashboard, the organisation's **Usage** page, **Database size**.
 - **Storage:** 1 GB. Cook photos use it. At 300 photos of 5 MB a day, a flood fills it in about one day.
   Watch: the organisation's **Usage** page, **Storage size**. Look at the **photos** bucket in **Storage** too.
   The daily cron removes photos that no cook log points at. It removes at most `PHOTOS_SWEPT_PER_RUN` photos in one run.
+- **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
+  Each photo view goes from Storage through the Worker, so each view is egress. At 5 MB a photo, about 1,000 photo views use the 5 GB. Egress is the likelier photo limit, not storage.
+  Over the quota, the Fair Use restriction above applies.
+  Source: <https://supabase.com/docs/guides/platform/manage-your-usage/egress>.
+  Watch: the organisation's **Usage** page, **Total Egress**. Put the pointer on a day to see the egress of each service.
 - **Pause:** Supabase pauses a free project after 7 days with no activity.
   The daily cron sends one query to the database, so the project stays active.
   Watch: the project's status on the Supabase dashboard. A failed cron run is the first sign.
