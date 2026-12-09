@@ -19,6 +19,7 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
   if (c.req.header("authorization") !== undefined) {
     await next();
     c.header("cache-control", "private, no-store");
+    c.header("vary", "Authorization");
     return;
   }
   const key = new Request(c.req.url);
@@ -31,6 +32,7 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
   await next();
   if (!c.res.ok) return;
   c.header("cache-control", "public, max-age=60");
+  c.header("vary", "Authorization");
   if (c.res.status === 200) await caches.default.put(key, c.res.clone());
 };
 

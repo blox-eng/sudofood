@@ -110,6 +110,13 @@ describe("the cook saves and edits their kitchen", () => {
     expect(blind).toMatchObject({ status: 200, body: { avoided_technique_ids: ["deep-fry"], equipment_ids: ["oven", "cast-iron-pan", "meat-thermometer"] } });
   });
 
+  it("saves each id once, however often it is sent", async () => {
+    const twice = { equipment_ids: ["oven", "oven", "pot", "oven"], avoided_technique_ids: ["sear", "sear"] };
+    expect(await asB("PUT", twice)).toMatchObject({ status: 200, body: { equipment_ids: ["oven", "pot"], avoided_technique_ids: ["sear"] } });
+    expect(await asB("PATCH", twice)).toMatchObject({ status: 200, body: { equipment_ids: ["oven", "pot"], avoided_technique_ids: ["sear"] } });
+    await forgetB();
+  });
+
   it("refuses a pantry grade its ingredient does not have, and a body that is not JSON", async () => {
     expect(await asB("PUT", { pantry: [{ ingredient_id: "egg", grade: "golden" }] })).toMatchObject({
       status: 400,

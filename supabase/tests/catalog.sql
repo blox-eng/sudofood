@@ -3,16 +3,18 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(62);
+select plan(64);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
   ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-b@example.test'),
-  ('c0000000-0000-4000-8000-00000000000c', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-c@example.test');
+  ('c0000000-0000-4000-8000-00000000000c', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-c@example.test'),
+  ('d0000000-0000-4000-8000-00000000000d', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-d@example.test');
 insert into auth.sessions (id, user_id) values
   ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a'),
   ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b'),
-  ('c5000000-0000-4000-8000-00000000000c', 'c0000000-0000-4000-8000-00000000000c');
+  ('c5000000-0000-4000-8000-00000000000c', 'c0000000-0000-4000-8000-00000000000c'),
+  ('d5000000-0000-4000-8000-00000000000d', 'd0000000-0000-4000-8000-00000000000d');
 
 create schema probe;
 create function probe.body(title text) returns jsonb language sql immutable as $$
@@ -43,6 +45,27 @@ create table probe.reviewed (recipe text primary key, sha256 text not null);
 grant usage on schema probe to anon, authenticated, service_role;
 grant execute on function probe.body(text) to anon, authenticated, service_role;
 grant select on probe.reviewed to service_role;
+
+-- The writers check a body themselves. These run before any write as the table owner, which would
+-- leave the body check's plan cached in this session and hide a missing grant.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"d0000000-0000-4000-8000-00000000000d","role":"authenticated","session_id":"d5000000-0000-4000-8000-00000000000d"}';
+insert into public.recipes (title) values ('Pgtap first write');
+select lives_ok(
+  $$ insert into public.recipe_versions (recipe_id, version, body)
+     select id, 1, probe.body('Pgtap first write') from public.recipes where title = 'Pgtap first write' $$,
+  'an author adds a draft version'
+);
+reset role;
+set local role service_role;
+insert into public.recipes (title) values ('Pgtap service write');
+select lives_ok(
+  $$ insert into public.recipe_versions (recipe_id, version, body)
+     select id, 1, probe.body('Pgtap service write') from public.recipes where title = 'Pgtap service write' $$,
+  'the service role adds a draft version'
+);
+reset role;
+reset request.jwt.claims;
 
 -- The starter library (migration 0014): five recipes published, the smash burger a draft, and every
 -- capability, piece of equipment and technique flagged as not yet verified.

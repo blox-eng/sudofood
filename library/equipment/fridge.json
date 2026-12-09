@@ -2,5 +2,6 @@
   "id": "fridge",
   "name": "Fridge",
   "capability_ids": [],
+  "basic": true,
   "verify": true
 }

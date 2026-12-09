@@ -2,5 +2,6 @@
   "id": "colander",
   "name": "Colander",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

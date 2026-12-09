@@ -2,5 +2,6 @@
   "id": "butchers-twine",
   "name": "Butcher's twine",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

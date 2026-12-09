@@ -165,8 +165,9 @@ export const techniqueSchema: Schema = {
 export const equipmentSchema: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "name", "capability_ids", "verify"],
-  properties: { id: slug, name: plain, capability_ids: slugs, verify: { type: "boolean" } },
+  required: ["id", "name", "capability_ids", "basic", "verify"],
+  // basic: every kitchen has it, so a kitchen holds it without listing it.
+  properties: { id: slug, name: plain, capability_ids: slugs, basic: { type: "boolean" }, verify: { type: "boolean" } },
 };
 
 export const capabilitySchema: Schema = {
@@ -249,6 +250,6 @@ export type Technique = {
   verify: boolean;
 };
 
-export type Equipment = { id: string; name: string; capability_ids: string[]; verify: boolean };
+export type Equipment = { id: string; name: string; capability_ids: string[]; basic: boolean; verify: boolean };
 export type Capability = { id: string; name: string; ask: string; verify: boolean };
 export type Ingredient = { id: string; name: string; tags: string[]; grade_scale: string[] };

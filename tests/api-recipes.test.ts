@@ -29,6 +29,15 @@ async function kitchens(init: RequestInit & { query?: string }) {
 }
 const cookA = decodeJwt(fixture.cookA).sub!;
 
+async function service(path: string, init: RequestInit) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+    ...init,
+    headers: { apikey: fixture.secretKey, "content-type": "application/json", prefer: "return=representation" },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+  return res;
+}
+
 describe("list_recipes", () => {
   it("returns only the recipes of 40 minutes or less with eggs", async () => {
     expect(await ids("total_minutes:[* TO 40] AND ingredients.tags:egg")).toEqual(["carbonara"]);
@@ -78,6 +87,8 @@ describe("list_recipes", () => {
       expect(byId.carbonara).toMatchObject({ fit: "fits" });
       expect(byId.salmon).toMatchObject({ fit: "swaps", swaps: [{ step: 5, from: ["grill"], to: ["cast-iron-pan"] }] });
       expect(byId.porchetta).toMatchObject({ fit: "missing", missing: [{ capability: "core-reading", ask: "a meat thermometer" }] });
+      expect(byId.doner).toMatchObject({ fit: "missing", missing: [{ capability: "core-reading", ask: "a meat thermometer" }] });
+      expect(byId.calamari).toMatchObject({ fit: "swaps", swaps: [{ step: 5, from: ["deep-pan"], to: ["pot"] }, { step: 7 }] });
       for (const item of body.items) expect(item).not.toHaveProperty("needs");
     });
   });
@@ -116,6 +127,21 @@ describe("get_recipe", () => {
     const { status, body } = await get("/v1/recipes/smash-burger");
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: "smash-burger", status: "draft", version: 1, title: "Smash Burger" });
+  });
+
+  it("reads a draft as the draft it is, whatever its body says about itself", async () => {
+    const created = await service("/recipes", { method: "POST", body: JSON.stringify({ title: "Impostor" }) });
+    const { id } = ((await created.json()) as { id: string }[])[0]!;
+    try {
+      const carbonara = (await get("/v1/recipes/carbonara/versions/1")).body.body;
+      const lies = { id: "carbonara", status: "published", version: 42, servings: 99 };
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara, ...lies } }) });
+      const { status, body } = await get(`/v1/recipes/${id}?servings=4`);
+      expect(status).toBe(200);
+      expect(body).toMatchObject({ id, status: "draft", version: 1, servings: 4 });
+    } finally {
+      await service(`/recipes?id=eq.${id}`, { method: "DELETE" });
+    }
   });
 
   it("answers an unknown recipe with the ids it may mean", async () => {

@@ -7,5 +7,6 @@
     "dry-heat",
     "high-dry-heat"
   ],
+  "basic": false,
   "verify": true
 }

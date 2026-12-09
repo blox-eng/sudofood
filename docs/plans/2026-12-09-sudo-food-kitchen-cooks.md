@@ -589,6 +589,15 @@ Surface: an agent's tools, uploads
   - `src/api/errors.ts`: a body that is not JSON (the 415 of `@hono/zod-openapi`'s media-type gate) answers `415 unsupported-media-type` instead of a 500. The first write route made this reachable.
   - `tests/mcp-parity.test.ts`: a header parameter (`If-Match`) is not a tool input, so the parity check compares path, query and body names only.
   - `etagOf` hashes the JSON the response sends; `get_recipe`, `get_recipe_version`, `get_technique` and `get_equipment` send it.
+- Fix after Task 11 (its check, before Task 12):
+  - `get_recipe` sets `id`, `status`, `version` and `servings` after the version body, so a draft body that names them still reads as the draft it is.
+  - `techniques` and `equipment` lists take `status` (a stranger's `status:draft` gets an empty list, answer 11). `capabilities` and `ingredients` have no drafts: each gains a generated `status` column that is always `published`, so `status:draft` gets an empty list there too. All four gain a generated `search` tsvector (techniques: name and principle; capabilities: name and ask; equipment and ingredients: name; 0013), so a bare word searches them (answer 10).
+  - Without a kitchen, `needs` reads each step's `stepNeeds`, so a step with a target and a thermometer lists `core-reading`.
+  - Every `/v1` catalog read answers `Vary: Authorization`, anonymous or signed in.
+  - A kitchen saves each equipment and avoided technique id once, however often it is sent.
+  - The writers run `private.recipe_body_problem` (granted to `authenticated` and `service_role`): an author's or the service role's version insert failed with 42501. pgTAP missed it, because the fixtures wrote first as the table owner and PL/pgSQL kept that plan for the session; the new checks write first.
+  - Basics: equipment gains `basic` (0013, the schema, the library, the generator; only the owner sets it). The pot, the knife, the bowl, the fridge and the freezer are basic, and `resolve`, `fit` and `safety.check` count a basic as held (`holds` in `src/domain/fit.ts`) when the kitchen does not list it. This settles the open point of the Task 9 check: boil steps keep the pot with no "not needed" note. The pot gives `deep-oil`, so every kitchen can deep-fry: in the test kitchen the calamari now fits with swaps (deep-pan to pot on steps 5 and 7), and an empty kitchen's porchetta refusal now offers the calamari as its one alternative (answer 13 said none; the data gives this one).
+  - The doner's seared slices (ground meat, 72 °C) list the meat thermometer, and its text says to read the thickest slice, both in `verify_fields`; 0014 is regenerated. The test kitchen now refuses the doner for `core-reading`; the porchetta's alternatives stay carbonara then salmon.
 
 ## Cold read
 

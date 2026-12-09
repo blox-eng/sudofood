@@ -166,6 +166,15 @@ async function checkIds(read: Read, kitchen: KitchenFields): Promise<void> {
   }
 }
 
+// An id sent twice is held once.
+function once<Fields extends KitchenFields>(kitchen: Fields): Fields {
+  return {
+    ...kitchen,
+    ...(kitchen.equipment_ids && { equipment_ids: [...new Set(kitchen.equipment_ids)] }),
+    ...(kitchen.avoided_technique_ids && { avoided_technique_ids: [...new Set(kitchen.avoided_technique_ids)] }),
+  };
+}
+
 async function written(res: Response): Promise<KitchenRow[]> {
   if (!res.ok) {
     console.error("kitchens: the database answered", res.status, await res.text());
@@ -195,7 +204,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(putKitchen, async (c) => {
       const { read } = own(c);
-      const kitchen = c.req.valid("json");
+      const kitchen = once(c.req.valid("json"));
       await checkIds(read, kitchen);
       const [row] = await written(
         await read(`/kitchens?on_conflict=user_id&select=${columns}`, {
@@ -209,7 +218,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(updateKitchen, async (c) => {
       const { read, userId } = own(c);
-      const patch = c.req.valid("json");
+      const patch = once(c.req.valid("json"));
       const wanted = c.req.valid("header")["if-match"];
       await checkIds(read, patch);
       const before = await current(read, userId);

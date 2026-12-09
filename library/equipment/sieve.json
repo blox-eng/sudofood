@@ -2,5 +2,6 @@
   "id": "sieve",
   "name": "Fine sieve",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

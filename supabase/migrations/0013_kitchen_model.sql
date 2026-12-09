@@ -29,7 +29,10 @@ create table public.capabilities (
   -- What the cook says they lack, such as "a meat thermometer".
   ask text not null check (char_length(ask) between 1 and 200),
   -- Not yet checked by the owner; only the owner clears it.
-  verify boolean not null default true
+  verify boolean not null default true,
+  -- Only the owner writes capabilities, so each is published; a filter on drafts finds none.
+  status text generated always as ('published') stored,
+  search tsvector generated always as (to_tsvector('pg_catalog.english'::regconfig, name || ' ' || ask)) stored
 );
 
 create table public.ingredients (
@@ -37,7 +40,9 @@ create table public.ingredients (
   name text not null check (char_length(name) between 1 and 200),
   tags text[] not null default '{}',
   -- Grades from lowest to highest.
-  grade_scale text[] not null default '{}'
+  grade_scale text[] not null default '{}',
+  status text generated always as ('published') stored,
+  search tsvector generated always as (to_tsvector('pg_catalog.english'::regconfig, name)) stored
 );
 
 create table public.equipment (
@@ -46,10 +51,13 @@ create table public.equipment (
   capability_ids text[] not null default '{}' check (cardinality(capability_ids) <= 50),
   attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
   verify boolean not null default true,
+  -- Every kitchen has it (a pot, a knife), so a kitchen holds it without listing it. Only the owner sets it.
+  basic boolean not null default false,
   status text not null default 'draft' check (status in ('draft', 'published', 'rejected')),
   author_id uuid default auth.uid() references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  search tsvector generated always as (to_tsvector('pg_catalog.english'::regconfig, name)) stored,
   constraint equipment_size check (pg_column_size(equipment.*) <= 65536)
 );
 
@@ -83,8 +91,12 @@ create table public.techniques (
   author_id uuid default auth.uid() references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  search tsvector generated always as (to_tsvector('pg_catalog.english'::regconfig, name || ' ' || principle)) stored,
   constraint techniques_size check (pg_column_size(techniques.*) <= 65536)
 );
+
+create index techniques_search_idx on public.techniques using gin (search);
+create index equipment_search_idx on public.equipment using gin (search);
 
 create table public.recipes (
   id text primary key default 'draft-' || gen_random_uuid() check (id ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
@@ -269,8 +281,8 @@ revoke all on function private.failure_symptoms(jsonb), private.recipe_body_prob
   private.recipe_equipment_ids(jsonb), private.recipe_search(jsonb), private.check_recipe_body(),
   private.keep_published_version(), private.publish_only_through_functions(), private.publish_recipe()
   from public, anon, authenticated;
--- The writers compute the generated columns, so they run these.
-grant execute on function private.failure_symptoms(jsonb), private.recipe_ingredient_tags(jsonb),
+-- The writers check a body and compute the generated columns, so they run these.
+grant execute on function private.recipe_body_problem(jsonb), private.failure_symptoms(jsonb), private.recipe_ingredient_tags(jsonb),
   private.recipe_technique_ids(jsonb), private.recipe_equipment_ids(jsonb), private.recipe_search(jsonb)
   to authenticated, service_role;
 

@@ -4,5 +4,6 @@
   "capability_ids": [
     "deep-oil"
   ],
+  "basic": true,
   "verify": true
 }

@@ -207,7 +207,7 @@ async function matcher(read: Read, signedIn: boolean) {
   const [kitchens, techniques, equipment, capabilities] = await Promise.all([
     signedIn ? readRows<Kitchen>(read, "/kitchens?select=equipment_ids,pantry,avoided_technique_ids") : [],
     readRows<Technique>(read, "/techniques?select=id,name,needs&status=eq.published"),
-    readRows<Equipment>(read, "/equipment?select=id,name,capability_ids&status=eq.published"),
+    readRows<Equipment>(read, "/equipment?select=id,name,capability_ids,basic&status=eq.published"),
     readRows<Capability>(read, "/capabilities?select=id,ask"),
   ]);
   const catalog: Catalog = { recipes: [], ingredients: [], techniques, equipment, capabilities };
@@ -242,7 +242,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
       const servings = c.req.valid("query").servings ?? row.body.base_servings;
       const ingredients = scaledIngredients(row.body, servings);
-      const body = { id, status: recipe.status, version: row.version, servings, ...row.body, ingredients };
+      const body = { ...row.body, id, status: recipe.status, version: row.version, servings, ingredients };
       c.header("etag", await etagOf(body));
       return c.json(body, 200);
     })

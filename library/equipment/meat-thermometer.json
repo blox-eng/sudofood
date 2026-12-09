@@ -4,5 +4,6 @@
   "capability_ids": [
     "core-reading"
   ],
+  "basic": false,
   "verify": true
 }

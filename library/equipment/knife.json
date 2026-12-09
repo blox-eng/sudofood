@@ -2,5 +2,6 @@
   "id": "knife",
   "name": "Sharp knife",
   "capability_ids": [],
+  "basic": true,
   "verify": true
 }

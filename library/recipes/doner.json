@@ -43,6 +43,8 @@
     "/steps/8/parameters",
     "/steps/8/target",
     "/steps/8/minutes",
+    "/steps/8/equipment_ids",
+    "/steps/8/text",
     "/steps/9/parameters"
   ],
   "ingredients": [
@@ -284,14 +286,15 @@
     {
       "part": "main",
       "label": "Sear the slices",
-      "text": "Take the frozen meat out of the freezer. Heat a cast iron plate or pan and put the block on a cutting board close to the heat. Cut thin slices straight onto the heat. Don't flip or move them: let them brown on one side for at least 5 minutes, until the side on the pan has a nice colour. Take them off and keep them warm. Repeat until all the meat is cooked.",
+      "text": "Take the frozen meat out of the freezer. Heat a cast iron plate or pan and put the block on a cutting board close to the heat. Cut thin slices straight onto the heat. Don't flip or move them: let them brown on one side for at least 5 minutes, until the side on the pan has a nice colour. Check the thickest slice with the meat thermometer: it is done at 72 °C. Take them off and keep them warm. Repeat until all the meat is cooked.",
       "technique": "sear",
       "parameters": {
         "heat": "high"
       },
       "equipment_ids": [
         "cast-iron-pan",
-        "knife"
+        "knife",
+        "meat-thermometer"
       ],
       "ingredient_ids": [
         "lamb",

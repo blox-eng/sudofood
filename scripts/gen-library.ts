@@ -103,8 +103,8 @@ export function genLibrary(dir: string): string {
   }
   for (const e of library.equipment) {
     lines.push(
-      `insert into public.equipment (id, name, capability_ids, verify, status) values (${text(e.id)}, ${text(e.name)}, ` +
-        `${texts(e.capability_ids)}, ${e.verify}, 'published') on conflict do nothing;`,
+      `insert into public.equipment (id, name, capability_ids, basic, verify, status) values (${text(e.id)}, ${text(e.name)}, ` +
+        `${texts(e.capability_ids)}, ${e.basic}, ${e.verify}, 'published') on conflict do nothing;`,
     );
   }
   for (const t of library.techniques) {

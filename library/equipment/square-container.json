@@ -2,5 +2,6 @@
   "id": "square-container",
   "name": "Square container",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
-import { fit, type Kitchen } from "../src/domain/fit.ts";
+import { fit, type Kitchen, needs } from "../src/domain/fit.ts";
 import { resolve } from "../src/domain/resolve.ts";
 import { ServingsError } from "../src/domain/scale.ts";
 import { check } from "../src/domain/safety.ts";
@@ -111,18 +111,18 @@ describe("the test kitchen: an oven and a cast-iron pan, no grill, no thermomete
 
   it("puts a recipe with the same main ingredient first", () => {
     const pork = structuredClone(recipe("porchetta"));
-    pork.main = recipe("doner").main;
+    pork.main = recipe("salmon").main;
     const result = resolve(pork, home, 8, catalog);
     expect(result.ok).toBe(false);
-    if (!result.ok) expect(result.alternatives.map((a) => a.id)).toEqual(["doner", "carbonara"]);
+    if (!result.ok) expect(result.alternatives.map((a) => a.id)).toEqual(["salmon", "carbonara"]);
   });
 
-  it("refuses the porchetta in an empty kitchen with what it lacks and nothing to offer", () => {
+  it("refuses the porchetta in an empty kitchen with what it lacks, and offers only what the basics cook", () => {
     const result = resolve(recipe("porchetta"), kitchen([]), 8, catalog);
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.missing).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
-    expect(result.alternatives).toEqual([]);
+    expect(result.alternatives).toEqual([{ id: "calamari", title: recipe("calamari").title, total_minutes: 280 }]);
   });
 
   it("swaps the salmon's grill for the cast-iron pan, saying why", () => {
@@ -169,10 +169,18 @@ describe("the test kitchen: an oven and a cast-iron pan, no grill, no thermomete
     expect(result.cook.steps).toEqual(recipe("carbonara").steps);
   });
 
-  it("refuses a doner whose seared slices are read with a thermometer the kitchen lacks", () => {
-    const doner = structuredClone(recipe("doner"));
+  it("names the core reading a step relies on among the needs, without a kitchen", () => {
+    const carbonara = structuredClone(recipe("carbonara"));
+    expect(needs(carbonara, catalog)).not.toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
+    carbonara.steps[carbonara.steps.findIndex((s) => s.technique === "sear")]!.equipment_ids.push("meat-thermometer");
+    expect(needs(carbonara, catalog)).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
+  });
+
+  it("refuses the doner, whose seared slices are read with a thermometer, in a kitchen without one", () => {
+    const doner = recipe("doner");
     const sear = doner.steps.findIndex((s) => s.target !== undefined);
-    doner.steps[sear]!.equipment_ids.push("meat-thermometer");
+    expect(doner.steps[sear]?.equipment_ids).toContain("meat-thermometer");
+    expect(doner.verify_fields).toContain(`/steps/${sear}/equipment_ids`);
     const thermometer = [{ capability: "core-reading", ask: "a meat thermometer" }];
     expect(resolve(doner, home, 6, catalog)).toMatchObject({ ok: false, missing: thermometer });
     expect(fit(doner, home, catalog)).toEqual({ fit: "missing", missing: thermometer });
@@ -192,9 +200,26 @@ describe("the test kitchen: an oven and a cast-iron pan, no grill, no thermomete
     expect(result.cook.steps[5]?.equipment_ids).toEqual(["deep-pan", "wire-rack"]);
     expect(result.cook.steps[5]?.notes).toEqual(["Not in your kitchen, and not needed: Oven."]);
     expect(result.cook.swaps).toEqual([]);
-    const deepOil = [{ capability: "deep-oil", ask: "a deep pan or a fryer" }];
-    expect(fit(calamari, home, catalog)).toEqual({ fit: "missing", missing: deepOil });
-    expect(fit(calamari, kitchen([]), catalog)).toEqual({ fit: "missing", missing: deepOil });
+  });
+
+  it("holds the basics every kitchen has without listing them", () => {
+    expect(library.equipment.filter((e) => e.basic).map((e) => e.id)).toEqual(["bowl", "freezer", "fridge", "knife", "pot"]);
+
+    const carbonara = resolve(recipe("carbonara"), home, 2, catalog);
+    if (!carbonara.ok) throw new Error(JSON.stringify(carbonara));
+    const boil = recipe("carbonara").steps.findIndex((s) => s.technique === "boil");
+    expect(carbonara.cook.steps[boil]?.equipment_ids).toEqual(["pot", "colander"]);
+    expect(carbonara.cook.steps[boil]?.notes).toBeUndefined();
+
+    const deepFry = { from: ["deep-pan"], to: ["pot"], reason: expect.stringContaining("deep-oil") };
+    for (const where of [home, kitchen([])]) {
+      expect(fit(recipe("calamari"), where, catalog)).toEqual({ fit: "swaps", swaps: [{ step: 5, ...deepFry }, { step: 7, ...deepFry }] });
+    }
+
+    const basicThermometer = { ...catalog, equipment: catalog.equipment.map((e) => (e.id === "meat-thermometer" ? { ...e, basic: true } : e)) };
+    const porchetta = resolve(recipe("porchetta"), home, 8, basicThermometer);
+    if (!porchetta.ok) throw new Error(JSON.stringify(porchetta));
+    expect(() => check(recipe("porchetta"), porchetta.cook, home, basicThermometer)).not.toThrow();
   });
 
   it("sorts the recipes into fits, swaps and missing", () => {

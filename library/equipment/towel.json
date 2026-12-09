@@ -2,5 +2,6 @@
   "id": "towel",
   "name": "Kitchen towel",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

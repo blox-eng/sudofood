@@ -218,7 +218,7 @@ describe("the library migration", () => {
     const lines = genLibrary(join(root, "library")).split("\n");
     const row = (table: string, id: string) => lines.find((line) => line.startsWith(`insert into public.${table} (`) && line.includes(`values ('${id}', `));
     for (const c of library.capabilities) expect(row("capabilities", c.id), c.id).toMatch(new RegExp(`^insert into public\\.capabilities \\(id, name, ask, verify\\) .*, ${c.verify}\\) on conflict`));
-    for (const e of library.equipment) expect(row("equipment", e.id), e.id).toMatch(new RegExp(`\\(id, name, capability_ids, verify, status\\) .*, ${e.verify}, 'published'\\)`));
+    for (const e of library.equipment) expect(row("equipment", e.id), e.id).toMatch(new RegExp(`\\(id, name, capability_ids, basic, verify, status\\) .*, ${e.basic}, ${e.verify}, 'published'\\)`));
     for (const t of library.techniques) expect(row("techniques", t.id), t.id).toMatch(new RegExp(`, verify, status\\) .*, ${t.verify}, 'published'\\)`));
   });
 });

@@ -2,5 +2,6 @@
   "id": "mandoline",
   "name": "Mandoline or truffle slicer",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

@@ -91,7 +91,33 @@ describe("capabilities and ingredients", () => {
   });
 });
 
+describe("every catalog list", () => {
+  const lists = [
+    { list: "techniques", word: "sear", id: "sear" },
+    { list: "equipment", word: "thermometer", id: "meat-thermometer" },
+    { list: "capabilities", word: "core", id: "core-reading" },
+    { list: "ingredients", word: "potato", id: "potato" },
+  ];
+
+  it.each(lists)("answers a stranger's filter on drafts of $list with an empty list", async ({ list }) => {
+    expect(await get(`/v1/${list}?filter=status:draft`)).toMatchObject({ status: 200, body: { items: [], next: "" } });
+  });
+
+  it.each(lists)("finds $id in $list by a bare word of its name", async ({ list, word, id }) => {
+    const { status, body } = await get(`/v1/${list}?filter=${word}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(idsOf(body)).toContain(id);
+  });
+});
+
 describe("the edge cache", () => {
+  it("tells caches that a read depends on its sign-in", async () => {
+    expect((await get("/v1/techniques?filter=id:roast")).headers.get("vary")).toMatch(/authorization/i);
+    expect((await get("/v1/techniques?filter=id:roast", { authorization: `Bearer ${fixture.cookA}` })).headers.get("vary")).toMatch(
+      /authorization/i,
+    );
+  });
+
   const signedIn = { authorization: `Bearer ${fixture.cookA}` };
   const names = (body: any) => body.items.map((item: { name: string }) => item.name);
 

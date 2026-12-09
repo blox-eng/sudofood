@@ -105,6 +105,7 @@ const equipmentSchema = z
     name: z.string(),
     status: z.enum(["published", "draft"]),
     capability_ids: z.array(z.string()),
+    basic: z.boolean().openapi({ description: "true: every kitchen has it, so a kitchen holds it without listing it." }),
     verify: z.boolean().openapi({ description: "true: not yet checked by the owner." }),
     created_at: z.string(),
     updated_at: z.string(),
@@ -131,9 +132,11 @@ const ingredientSchema = z
 
 const techniques: FieldList = {
   noun: "techniques",
+  search: "search",
   fields: {
     id: { column: "id", type: "enum" },
     name: { column: "name", type: "text", sort: true },
+    status: { column: "status", type: "enum" },
     needs: { column: "needs", type: "array" },
     heats: { column: "heats", type: "boolean" },
     symptom: { column: "symptoms", type: "array" },
@@ -144,9 +147,12 @@ const techniques: FieldList = {
 
 const equipment: FieldList = {
   noun: "equipment",
+  search: "search",
   fields: {
     id: { column: "id", type: "enum" },
     name: { column: "name", type: "text", sort: true },
+    status: { column: "status", type: "enum" },
+    basic: { column: "basic", type: "boolean" },
     capability_ids: { column: "capability_ids", type: "array" },
     created_at: { column: "created_at", type: "date", sort: true },
     updated_at: { column: "updated_at", type: "date", sort: true },
@@ -155,20 +161,27 @@ const equipment: FieldList = {
 
 const capabilities: FieldList = {
   noun: "capabilities",
-  fields: { id: { column: "id", type: "enum" }, name: { column: "name", type: "text", sort: true } },
+  search: "search",
+  fields: {
+    id: { column: "id", type: "enum" },
+    name: { column: "name", type: "text", sort: true },
+    status: { column: "status", type: "enum" },
+  },
 };
 
 const ingredients: FieldList = {
   noun: "ingredients",
+  search: "search",
   fields: {
     id: { column: "id", type: "enum" },
     name: { column: "name", type: "text", sort: true },
+    status: { column: "status", type: "enum" },
     tags: { column: "tags", type: "array" },
   },
 };
 
 const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,verify,created_at,updated_at";
-const equipmentColumns = "id,name,status,capability_ids,verify,created_at,updated_at";
+const equipmentColumns = "id,name,status,capability_ids,basic,verify,created_at,updated_at";
 
 const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
 

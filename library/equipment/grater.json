@@ -2,5 +2,6 @@
   "id": "grater",
   "name": "Grater",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }

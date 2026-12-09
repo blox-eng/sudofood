@@ -2,5 +2,6 @@
   "id": "spatula",
   "name": "Stiff spatula",
   "capability_ids": [],
+  "basic": false,
   "verify": true
 }
