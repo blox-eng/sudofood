@@ -703,6 +703,8 @@ create table public.cooks (
   hidden boolean not null default false,
   attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
   retry_of uuid references public.cooks (id) on delete set null,
+  -- The expiry of the newest photo link that added a photo: that link and every older one are spent.
+  photo_link_spent_until timestamptz,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
   search tsvector generated always as

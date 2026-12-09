@@ -312,7 +312,8 @@ export const getPhotoLink = createRoute({
   operationId: "get_photo_link",
   summary: "Get a cook's photo link",
   description:
-    "Returns a private web page address, good for 24 hours, where the cook adds a photo of this cook from their phone or computer. " +
+    "Returns a private web page address where the cook adds one photo of this cook from their phone or computer. " +
+    "It works for 24 hours or one photo, whichever comes first, even after the cook signs out. " +
     "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). Needs a sudo.food sign-in.",
   request: { params: z.object({ id: cookId }) },
   responses: {
@@ -598,7 +599,12 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");
-      if (!(await ownCook(c.env, id, c.get("cook").userId))) throw noCook(id);
+      const res = await privileged(c.env, `/cooks?id=eq.${id}&user_id=eq.${c.get("cook").userId}&hidden=is.false&select=id`);
+      if (!res.ok) {
+        console.error("cooks: the database answered a photo link read", res.status, await res.text());
+        throw unavailable();
+      }
+      if (((await res.json()) as unknown[]).length === 0) throw noCook(id);
       return c.json(await photoLink(c.env, id), 200);
     });
 }

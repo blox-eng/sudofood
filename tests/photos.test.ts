@@ -157,6 +157,7 @@ const dummyToken = "XXXX.DUMMY.TOKEN.XXXX";
 const words = {
   expired: "This photo link expired. Ask your assistant for a new one.",
   person: "Confirm you&#39;re a person, then send again.",
+  used: "This photo link was already used. Ask your assistant for a new one.",
 };
 
 const call = (path: string, init: RequestInit = {}, overrides: Partial<Env> = {}) =>
@@ -256,6 +257,53 @@ describe("the photo link page", () => {
 
     expect((await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookB}` } })).status).toBe(404);
     expect((await call(`/v1/cooks/${cook}/photo-link`)).status).toBe(401);
+  });
+
+  it("adds nothing to a cook the owner hid, and get_photo_link answers 404 for it", async () => {
+    const cook = await started();
+    const path = await pathOf(cook);
+    const before = await filesOfJ();
+    const hide = await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?id=eq.${cook}`, {
+      method: "PATCH",
+      headers: { ...service, "content-type": "application/json" },
+      body: JSON.stringify({ hidden: true }),
+    });
+    expect(hide.ok).toBe(true);
+
+    for (const res of [await call(path), await send(path, { photo: jpeg, token: dummyToken })]) {
+      expect(res.status).toBe(410);
+      expect(await res.text()).toContain(words.expired);
+    }
+    expect(await attachmentIds(cook)).toEqual([]);
+    expect(await filesOfJ()).toEqual(before);
+    expect((await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } })).status).toBe(404);
+  });
+
+  it("adds one photo per link: a second upload answers 410 and adds nothing", async () => {
+    const cook = await started();
+    const path = await pathOf(cook);
+    const before = await filesOfJ();
+    expect((await send(path, { photo: jpeg, token: dummyToken })).status).toBe(200);
+
+    for (const res of [await send(path, { photo: png, token: dummyToken }), await call(path)]) {
+      expect(res.status).toBe(410);
+      expect(await res.text()).toContain(words.used);
+    }
+    expect(await attachmentIds(cook)).toHaveLength(1);
+    expect(await filesOfJ()).toHaveLength(before.length + 1);
+  });
+
+  it("is not spent by a refused photo, and removes the pending file the refusal left", async () => {
+    const cook = await started();
+    const path = await pathOf(cook);
+    const before = await filesOfJ();
+    expect((await send(path, { photo: new TextEncoder().encode("not a photo"), token: dummyToken })).status).toBe(422);
+    expect(await filesOfJ()).toEqual(before);
+
+    expect((await send(path, { photo: jpeg, token: dummyToken })).status).toBe(200);
+    const added = (await filesOfJ()).filter((file) => !before.some((old) => old.id === file.id));
+    expect(added).toEqual([{ id: expect.any(String), status: "uploaded" }]);
+    expect(await attachmentIds(cook)).toEqual([added[0]!.id]);
   });
 
   it("leaves the old /photos/<key> path answering 404", async () => {

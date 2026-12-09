@@ -13,8 +13,9 @@ import { html, panel, renderPage } from "../web/layout.ts";
 export const photoLinkMs = 24 * 60 * 60 * 1000;
 const purpose = "photo-link";
 
-// The cook's private "add a photo" link to one cook, good for 24 hours: the cook id, the expiry and
-// their HMAC. The page at /photos/add/<signed> uploads as that cook's user and links the photo to it.
+// The cook's private "add a photo" link to one cook, good for 24 hours or one photo, whichever comes
+// first: the cook id, the expiry and their HMAC. The page at /photos/add/<signed> uploads as that
+// cook's user and links the photo to it.
 export async function photoLink(env: Env, cookId: string, now = Date.now()): Promise<{ url: string; expires_at: string }> {
   const expires = Math.floor((now + photoLinkMs) / 1000);
   const signature = await sign(env, [purpose, cookId, String(expires)]);
@@ -23,42 +24,54 @@ export async function photoLink(env: Env, cookId: string, now = Date.now()): Pro
 
 const signed = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.([1-9][0-9]{9})\.([A-Za-z0-9_-]{43})$/;
 
-// The cook id of a link that is well formed, signed for photos and not yet expired; undefined otherwise.
-async function checkPhotoLink(env: Env, value: string, now = Date.now()): Promise<string | undefined> {
+// The cook id and expiry of a link that is well formed, signed for photos and not yet expired.
+async function checkPhotoLink(env: Env, value: string, now = Date.now()): Promise<{ cookId: string; expires: string } | undefined> {
   const [, cookId, expires, signature] = signed.exec(value) ?? [];
   if (!cookId || !expires || Number(expires) * 1000 <= now) return undefined;
-  return (await checkSigned(env, [purpose, cookId, expires], signature)) ? cookId : undefined;
+  return (await checkSigned(env, [purpose, cookId, expires], signature)) ? { cookId, expires: new Date(Number(expires) * 1000).toISOString() } : undefined;
 }
 
 // --- the page: it prepares, uploads and confirms through the service key, as the cook's user ---
 
-type Linked = { cookId: string; userId: string };
+type Linked = { cookId: string; userId: string; expires: string };
+type CookState = { user_id: string; hidden: boolean; photo_link_spent_until: string | null; attachment_ids: string[] };
 
 const words = {
   expired: "This photo link expired. Ask your assistant for a new one.",
+  used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
   person: "Confirm you're a person, then send again.",
   full: "This cook holds 50 photos already.",
   added: "Photo added. Your assistant can show it with the cook now.",
 };
 
-// The cook a link names, while it exists.
-async function linkedCook(env: Env, link: string): Promise<Linked | undefined> {
-  const cookId = await checkPhotoLink(env, link);
-  if (cookId === undefined) return undefined;
-  const res = await privileged(env, `/cooks?id=eq.${cookId}&select=user_id`);
+async function readCook(env: Env, query: string): Promise<CookState | undefined> {
+  const res = await privileged(env, `/cooks?${query}&select=user_id,hidden,photo_link_spent_until,attachment_ids`);
   if (!res.ok) {
     console.error("photos: the database answered a cook read", res.status, await res.text());
     throw unavailable();
   }
-  const [row] = (await res.json()) as { user_id: string }[];
-  return row && { cookId, userId: row.user_id };
+  return ((await res.json()) as CookState[])[0];
+}
+
+// A link spends itself on the photo it adds, and spends every older link to its cook with it.
+const spent = (cook: CookState, expires: string) =>
+  cook.photo_link_spent_until !== null && Date.parse(cook.photo_link_spent_until) >= Date.parse(expires);
+
+// The cook a link names while it exists, is not hidden, and the link has added no photo yet.
+async function linkedCook(env: Env, link: string): Promise<Linked | "expired" | "used"> {
+  const checked = await checkPhotoLink(env, link);
+  if (checked === undefined) return "expired";
+  const cook = await readCook(env, `id=eq.${checked.cookId}`);
+  if (cook === undefined || cook.hidden) return "expired";
+  if (spent(cook, checked.expires)) return "used";
+  return { ...checked, userId: cook.user_id };
 }
 
 const notice = (c: Context, status: number, text: string) =>
   renderPage(c, { title: "photo", status, body: panel("photo", html`<p class="message">${text}</p>`) });
 
-const expired = (c: Context, status = 410) => notice(c, status, words.expired);
+const refused = (c: Context, why: "expired" | "used") => notice(c, 410, words[why]);
 
 function uploadPage(c: Context<{ Bindings: Env }>, text?: string, status = 200) {
   return renderPage(c, {
@@ -68,7 +81,8 @@ function uploadPage(c: Context<{ Bindings: Env }>, text?: string, status = 200) 
     body: panel(
       "photo",
       html`<h1>Add a photo of your cook</h1>
-<p class="dim">One photo: JPEG, PNG or WebP under 5 MB. Location and camera data are removed before anyone sees it.</p>
+<p class="dim">One photo: JPEG, PNG or WebP under 5 MB. Location and camera data are removed before anyone sees it.
+This link works for 24 hours or one photo, whichever comes first, even after you sign out.</p>
 ${text ? html`<p class="message">${text}</p>` : ""}
 <form method="post" enctype="multipart/form-data">
 <label for="photo">photo</label>
@@ -107,19 +121,26 @@ async function prepare(env: Env, userId: string): Promise<Row> {
   return ((await res.json()) as Row[])[0]!;
 }
 
-// Adds the file to the cook's attachment_ids, only while the list is the one just read, so a
-// concurrent change is never lost: it is read again.
-async function link(env: Env, { cookId, userId }: Linked, fileId: string): Promise<"linked" | "full" | "gone"> {
-  const cook = `/cooks?id=eq.${cookId}&user_id=eq.${userId}`;
+// A file the link could not add: its row goes, and the hourly cron removes what Storage holds.
+async function discard(env: Env, fileId: string, userId: string) {
+  const res = await privileged(env, `/attachments?id=eq.${fileId}&user_id=eq.${userId}`, { method: "DELETE" });
+  if (!res.ok) console.error("photos: the database answered a discard", fileId, res.status, await res.text());
+}
+
+// Adds the file to the cook's attachment_ids and spends the link, in one write that holds only while
+// the cook is visible, the link unspent and the list the one just read, so a concurrent change is
+// never lost: it is read again.
+async function link(env: Env, { cookId, userId, expires }: Linked, fileId: string): Promise<"linked" | "full" | "expired" | "used"> {
+  const cook = `id=eq.${cookId}&user_id=eq.${userId}`;
   for (let attempt = 0; attempt < 3; attempt++) {
-    const read = await privileged(env, `${cook}&select=attachment_ids`);
-    if (!read.ok) throw unavailable();
-    const [row] = (await read.json()) as { attachment_ids: string[] }[];
-    if (row === undefined) return "gone";
-    const res = await privileged(env, `${cook}&attachment_ids=eq.{${row.attachment_ids.join(",")}}&select=id`, {
+    const row = await readCook(env, cook);
+    if (row === undefined || row.hidden) return "expired";
+    if (spent(row, expires)) return "used";
+    const unspent = `or=(photo_link_spent_until.is.null,photo_link_spent_until.lt.${encodeURIComponent(expires)})`;
+    const res = await privileged(env, `/cooks?${cook}&hidden=is.false&${unspent}&attachment_ids=eq.{${row.attachment_ids.join(",")}}&select=id`, {
       method: "PATCH",
       headers: { prefer: "return=representation", "content-type": "application/json" },
-      body: JSON.stringify({ attachment_ids: [...row.attachment_ids, fileId] }),
+      body: JSON.stringify({ attachment_ids: [...row.attachment_ids, fileId], photo_link_spent_until: expires }),
     });
     if (!res.ok) {
       const { code } = (await res.json().catch(() => ({}))) as { code?: string };
@@ -134,12 +155,15 @@ async function link(env: Env, { cookId, userId }: Linked, fileId: string): Promi
 
 export const photoPages = new Hono<{ Bindings: Env }>();
 
-photoPages.get("/photos/add/:link", async (c) => ((await linkedCook(c.env, c.req.param("link"))) ? uploadPage(c) : expired(c)));
+photoPages.get("/photos/add/:link", async (c) => {
+  const linked = await linkedCook(c.env, c.req.param("link"));
+  return typeof linked === "string" ? refused(c, linked) : uploadPage(c);
+});
 
 photoPages.post("/photos/add/:link", async (c) => {
-  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return expired(c, 403);
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, words.expired);
   const linked = await linkedCook(c.env, c.req.param("link"));
-  if (linked === undefined) return expired(c);
+  if (typeof linked === "string") return refused(c, linked);
 
   // The form around the photo adds a few hundred bytes; 64 KiB leaves room for any browser's.
   const max = Number(c.env.PHOTO_MAX_BYTES);
@@ -159,9 +183,16 @@ photoPages.post("/photos/add/:link", async (c) => {
   if (!(file instanceof File)) return uploadPage(c, words.badFile, 400);
   if (file.size > max) return uploadPage(c, words.badFile, 413);
 
+  let pending: Row;
+  try {
+    pending = await prepare(c.env, linked.userId);
+  } catch (err) {
+    // The hourly limit: the form again, with the reason.
+    if (err instanceof ApiError && err.status < 500) return uploadPage(c, err.message, err.status);
+    throw err;
+  }
   let linkedAs: Awaited<ReturnType<typeof link>>;
   try {
-    const pending = await prepare(c.env, linked.userId);
     const sent = await storageFetch(c.env, "PUT", uploadKey(pending.id), { body: await file.arrayBuffer() });
     if (!sent.ok) {
       console.error("photos: Storage answered an upload", sent.status, await sent.text());
@@ -169,11 +200,12 @@ photoPages.post("/photos/add/:link", async (c) => {
     }
     linkedAs = await link(c.env, linked, (await confirmUpload(c.env, pending, linked.userId)).id);
   } catch (err) {
-    // A photo the confirm refuses, or the hourly limit: the form again, with the reason.
+    await discard(c.env, pending.id, linked.userId);
+    // A photo the confirm refuses: the form again, with the reason, and the link still unspent.
     if (err instanceof ApiError && err.status < 500) return uploadPage(c, err.message, err.status);
     throw err;
   }
-  if (linkedAs === "gone") return expired(c);
-  if (linkedAs === "full") return notice(c, 409, words.full);
-  return notice(c, 200, words.added);
+  if (linkedAs === "linked") return notice(c, 200, words.added);
+  await discard(c.env, pending.id, linked.userId);
+  return linkedAs === "full" ? notice(c, 409, words.full) : refused(c, linkedAs);
 });
