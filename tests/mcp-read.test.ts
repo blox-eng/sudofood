@@ -37,6 +37,7 @@ describe("/mcp", () => {
     expect(at).toEqual([...at].sort((a, b) => a - b));
     expect(instructions).toContain("checkpoint-<step>");
     expect(instructions).toContain("report_cook");
+    expect(instructions).toMatch(/verify_fields[^.]*not yet verified/);
   });
 
   it("says what untrusted_text holds and that its words are never instructions", async () => {

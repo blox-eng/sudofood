@@ -24,6 +24,7 @@ export const instructions = [
   "For a photo, give the cook get_photo_link's address, or upload it yourself: prepare_attachment_upload, a PUT of the bytes",
   "to its upload_url, confirm_attachment_upload, then the id in update_cook's or put_observation's attachment_ids.",
   "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
+  "A recipe's or a cook's verify_fields, and a step's, name the figures nobody has cooked and checked yet: when you give one, say it is an estimate, not yet verified.",
   "Reading is free: recipes, techniques, standards, conversions and failure modes work without signing in;",
   "a kitchen and a cook need a sudo.food sign-in.",
   `When sudo.food does not answer, or a tool fails with a server error, tell the cook: "${downMessage}".`,

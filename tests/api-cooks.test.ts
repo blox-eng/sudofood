@@ -276,6 +276,27 @@ describe("cooking", () => {
     expect(json.body).toMatchObject({ id: cook.id, status: "done", body: { title: cook.body.title } });
   });
 
+  it("marks every estimate as not yet verified: in the Markdown export, the step flow and the schema", async () => {
+    const cook = await started("carbonara");
+    const flagged = cook.body.verify_fields as string[];
+    const gram = flagged.find((pointer) => /^\/ingredients\/\d+\/grams$/.test(pointer))!;
+    const ingredient = cook.body.ingredients[Number(gram.split("/")[2])];
+    const target = Number(flagged.find((pointer) => /^\/steps\/\d+\/target$/.test(pointer))!.split("/")[2]);
+
+    const { text } = await asD("GET", `/v1/cooks/${cook.id}`, undefined, { accept: "text/markdown" });
+    const lines = text.split("\n");
+    expect(lines.find((line) => line.startsWith("- ") && line.includes(ingredient.name))).toMatch(/\(not yet verified\)$/);
+    expect(lines.find((line) => line.startsWith(`${target + 1}. ${cook.body.steps[target].label}`))).toMatch(/\(not yet verified: [a-z_, ]*target/);
+
+    const steps = await asD("GET", `/v1/cooks/${cook.id}/steps?limit=100`);
+    expect(steps.body.items[target].verify_fields).toContain("target");
+    expect(steps.body.items.every((step: { verify_fields: unknown }) => Array.isArray(step.verify_fields))).toBe(true);
+
+    const { components } = (await call("GET", "/v1/openapi.json")).body;
+    expect(components.schemas.Cook.properties.body.properties).toHaveProperty("verify_fields");
+    expect(components.schemas.CookStep.properties).toHaveProperty("verify_fields");
+  });
+
   it("deletes a cook", async () => {
     const cook = await started("carbonara");
     expect((await asD("DELETE", `/v1/cooks/${cook.id}`)).status).toBe(204);

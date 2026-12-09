@@ -62,6 +62,10 @@ const stepSchema = z
     ingredient_ids: z.array(z.string()),
     state: stepState,
     notes: z.array(z.string()).optional().openapi({ description: "What to know about this step in this kitchen." }),
+    verify_fields: z
+      .array(z.string())
+      .optional()
+      .openapi({ description: "In list_cook_steps: this step's fields that are estimates nobody has cooked and checked yet, such as target or minutes. Say so." }),
   })
   .openapi("CookStep");
 
@@ -91,6 +95,9 @@ const cookSchema = z
         steps: z.array(stepSchema),
         swaps: z.array(swap),
         notes: z.array(z.string()).openapi({ description: "What the cook should read before starting." }),
+        verify_fields: z.array(z.string()).openapi({
+          description: "JSON pointers into body to the figures that are estimates nobody has cooked and checked yet, such as /ingredients/0/grams. Say they are not yet verified.",
+        }),
       })
       .openapi({ description: "The recipe resolved for the kitchen: its own copy of the steps and the weights, and every swap with its reason." }),
   })
@@ -539,8 +546,12 @@ function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalo
 
 const grams = (value: number | undefined) => (value === undefined ? "" : `${forDisplay(value)} g `);
 
+// The fields of one step or ingredient that verify_fields flags, such as ["target", "minutes"].
+const flagged = (verify: string[], prefix: string) => verify.filter((pointer) => pointer.startsWith(prefix)).map((pointer) => pointer.slice(prefix.length));
+
 function markdown(cook: CookRow): string {
   const { body } = cook;
+  const estimate = (fields: string[]) => (fields.length === 0 ? "" : ` (not yet verified: ${fields.join(", ")})`);
   const lines = [
     `# ${body.title}`,
     "",
@@ -549,12 +560,16 @@ function markdown(cook: CookRow): string {
     "",
     "## Ingredients",
     "",
-    ...body.ingredients.map((ingredient) => `- ${grams(ingredient.grams)}${String(ingredient.name ?? ingredient.id)}`),
+    ...body.ingredients.map(
+      (ingredient, n) =>
+        `- ${grams(ingredient.grams)}${String(ingredient.name ?? ingredient.id)}` +
+        (ingredient.grams !== undefined && body.verify_fields.includes(`/ingredients/${n}/grams`) ? " (not yet verified)" : ""),
+    ),
     "",
     "## Steps",
     "",
     ...body.steps.flatMap((step, n) => [
-      `${n + 1}. ${step.label}${step.state === "done" ? " (done)" : ""}`,
+      `${n + 1}. ${step.label}${step.state === "done" ? " (done)" : ""}${estimate(flagged(body.verify_fields, `/steps/${n}/`))}`,
       `   ${step.text}`,
       ...(step.notes ?? []).map((note) => `   ${note}`),
     ]),
@@ -677,7 +692,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(listCookSteps, async (c) => {
       const { cook } = await readCook(c, c.req.valid("param").id);
-      const items = cook.body.steps.map((step, n) => ({ n: n + 1, ...step }));
+      const items = cook.body.steps.map((step, n) => ({ n: n + 1, ...step, verify_fields: flagged(cook.body.verify_fields, `/steps/${n}/`) }));
       return c.json(listItems(items, c.req.valid("query"), steps), 200);
     })
     .openapi(updateCookStep, async (c) => {
