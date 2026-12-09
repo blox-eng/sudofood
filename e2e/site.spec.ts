@@ -281,7 +281,7 @@ test("pages fit a 360 px phone", async ({ page }) => {
   }
 });
 
-test("every internal link on every built page and Worker page answers 200", async ({ request }) => {
+test("every internal link and src on every built page and Worker page answers 200", async ({ request }) => {
   const token = await assistantToken(local.mcp);
   const log = await call(`${local.api}/logs`, {
     method: "POST",
@@ -299,8 +299,8 @@ test("every internal link on every built page and Worker page answers 200", asyn
     const res = await request.get(path);
     if (res.status() !== (meantToMiss.has(path) ? 404 : 200)) broken.push(`${res.status()} ${path}`);
     if (!(res.headers()["content-type"] ?? "").includes("text/html")) continue;
-    for (const [, href] of (await res.text()).matchAll(/\bhref="([^"]*)"/g)) {
-      const url = new URL(href!.replaceAll("&amp;", "&"), res.url());
+    for (const [, link] of (await res.text()).matchAll(/\b(?:href|src)="([^"]*)"/g)) {
+      const url = new URL(link!.replaceAll("&amp;", "&"), res.url());
       if (url.origin !== origin) continue;
       const target = `${url.pathname}${url.search}`;
       if (!seenPaths.has(target)) {
@@ -312,6 +312,8 @@ test("every internal link on every built page and Worker page answers 200", asyn
   expect(broken).toEqual([]);
   // The crawl reached the cookbook's recipes and the log's report form, so the links above were followed.
   for (const path of [...published.map((id) => `/recipes/${id}/`), `/forms/report/${log.id}`]) expect(seenPaths, path).toContain(path);
+  // Scripts and photos were followed too, through their src.
+  for (const path of ["/assets/site.js", "/photos/recipes/porchetta/cover.jpg"]) expect(seenPaths, path).toContain(path);
 });
 
 test("the cookbook links to the suggest form, which asks a visitor to sign in first", async ({ page }) => {
