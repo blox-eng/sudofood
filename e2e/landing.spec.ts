@@ -10,14 +10,17 @@ const origin = "http://localhost:8787";
 const mcp = `${origin}/mcp`;
 const dishes = ["burger", "steak", "pizza", "spaghetti"];
 
-// The landing page: no script error, nothing refused or fetched from another origin.
+// The landing page: no script error, nothing refused, failed or fetched from another origin. Checked once
+// it loads, so a test that fails later names the request or error behind it; the caller can check again.
 async function open(page: Page): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
   page.on("pageerror", (error) => problems.push(error.message));
   page.on("response", (response) => response.status() >= 400 && problems.push(`${response.status()} ${response.url()}`));
+  page.on("requestfailed", (request) => problems.push(`${request.failure()?.errorText ?? "failed"} ${request.url()}`));
   page.on("request", (request) => !request.url().startsWith(origin) && !request.url().startsWith("data:") && problems.push(request.url()));
   await page.goto("/");
+  expect(problems, "the landing page loaded with problems").toEqual([]);
   return problems;
 }
 
