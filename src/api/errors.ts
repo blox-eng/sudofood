@@ -73,7 +73,7 @@ function problemJson(
   extra: Record<string, unknown> = {},
   headers: Record<string, string> = {},
 ) {
-  const body = { type: problemType(slug), title: problemTitle(slug), status, detail, ...extra };
+  const body = { ...extra, type: problemType(slug), title: problemTitle(slug), status, detail };
   return c.body(JSON.stringify(body), status, { ...headers, "content-type": "application/problem+json" });
 }
 
