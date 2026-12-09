@@ -14,7 +14,6 @@ language sql stable security definer set search_path = '' as $$
 $$;
 grant execute on function pg_temp.my_writes(text, timestamptz) to authenticated;
 
-
 insert into auth.users (id, instance_id, aud, role, email) values
   ('e0000000-0000-4000-8000-00000000000e', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-e@example.test');
 insert into auth.sessions (id, user_id) values

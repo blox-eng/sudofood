@@ -13,7 +13,6 @@ language sql stable security definer set search_path = '' as $$
 $$;
 grant execute on function pg_temp.my_writes(text, timestamptz) to authenticated;
 
-
 -- Fixtures (as the table owner): three cooks, A and B with handles, C without.
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -389,7 +388,7 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 -- A: fixture, 'again', 'too salty' and three bulk logs in the last hour; the 2-hour-old one is outside.
 select is(pg_temp.my_writes('cook_log', now() - interval '1 hour'), 6, 'the ledger counts A''s logs in the window');
-select is(pg_temp.my_writes('cook_log', now() - interval '3 hours'), 7, 'count_my_writes widens with the window');
+select is(pg_temp.my_writes('cook_log', now() - interval '3 hours'), 7, 'the ledger widens with the window');
 select is(pg_temp.my_writes('suggestion', now() - interval '1 hour'), :suggestions_before + 1, 'the ledger counts suggestions');
 select is(pg_temp.my_writes('cook_session', now() - interval '1 hour'), 2, 'the ledger counts sessions');
 select is_empty($$ select 1 from public.suggestions where user_id <> 'a0000000-0000-4000-8000-00000000000a' $$, 'A reads only A''s suggestions');
