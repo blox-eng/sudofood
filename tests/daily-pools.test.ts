@@ -144,3 +144,33 @@ describe("the storage ceiling", () => {
     });
   });
 });
+
+describe("the photo link page", () => {
+  const origin = "http://localhost:8787";
+  // Cloudflare's documented dummy token, which the always-pass test secret takes.
+  const dummyToken = "XXXX.DUMMY.TOKEN.XXXX";
+
+  async function sendPhoto(): Promise<Response> {
+    const id = crypto.randomUUID();
+    expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    const { url } = (await call("GET", `/v1/cooks/${id}/photo-link`)).body as { url: string };
+    const form = new FormData();
+    form.set("photo", new File([jpeg], "plate.jpg", { type: "image/jpeg" }));
+    form.set("cf-turnstile-response", dummyToken);
+    return exports.default.fetch(new Request(`${origin}${new URL(url).pathname}`, { method: "POST", headers: { origin }, body: form }));
+  }
+
+  it.each([
+    ["limit_attachments_per_day", 503, breather],
+    ["limit_storage_bytes", 507, storageFull],
+    ["limit_attachment_per_day", 429, "You&#39;ve reached today&#39;s limit for your account. Try again tomorrow."],
+  ] as const)("shows the form again with the reason when %s is spent, keeping the status", async (key, status, reason) => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower(key);
+    const res = await sendPhoto();
+    const page = await res.text();
+    expect(res.status).toBe(status);
+    expect(page).toContain(reason);
+    expect(page).toContain('<form method="post" enctype="multipart/form-data">');
+  });
+});

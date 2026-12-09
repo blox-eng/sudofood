@@ -153,6 +153,11 @@ async function link(env: Env, { cookId, userId, expires }: Linked, fileId: strin
   throw unavailable();
 }
 
+// A refusal the cook can act on, as opposed to sudo.food failing: any 4xx, the day's pool (503) and
+// the storage ceiling (507).
+const isRefusal = (err: unknown): err is ApiError =>
+  err instanceof ApiError && (err.status < 500 || err.slug === "daily-limit" || err.slug === "storage-full");
+
 export const photoPages = new Hono<{ Bindings: Env }>();
 
 photoPages.get("/photos/add/:link", async (c) => {
@@ -187,8 +192,8 @@ photoPages.post("/photos/add/:link", async (c) => {
   try {
     pending = await prepare(c.env, linked.userId, file.size);
   } catch (err) {
-    // The hourly limit: the form again, with the reason.
-    if (err instanceof ApiError && err.status < 500) return uploadPage(c, err.message, err.status);
+    // A limit (the cook's own, the day's pool, the storage ceiling): the form again, with the reason.
+    if (isRefusal(err)) return uploadPage(c, err.message, err.status);
     throw err;
   }
   let linkedAs: Awaited<ReturnType<typeof link>>;
@@ -202,7 +207,7 @@ photoPages.post("/photos/add/:link", async (c) => {
   } catch (err) {
     await discard(c.env, pending.id, linked.userId);
     // A photo the confirm refuses: the form again, with the reason, and the link still unspent.
-    if (err instanceof ApiError && err.status < 500) return uploadPage(c, err.message, err.status);
+    if (isRefusal(err)) return uploadPage(c, err.message, err.status);
     throw err;
   }
   if (linkedAs === "linked") return notice(c, 200, words.added);
