@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
+import { unstable_readConfig } from "wrangler";
+import { isPlaceholder } from "../src/config.ts";
 
 type Env = { env?: Record<string, unknown> };
 type Step = Env & { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
@@ -441,4 +443,14 @@ describe("deploy.yml's photo seed step", () => {
     expect(out).not.toContain("ran pnpm");
     expect(out).toContain("::warning::Photos aren't switched on");
   });
+
+  // The real seed, with production's vars: it must stop before it reaches Storage or the database.
+  const region = unstable_readConfig({ config: "wrangler.jsonc", env: "production" }).vars.SUPABASE_S3_REGION as string;
+  it.skipIf(!isPlaceholder(region))("the photo step warns while the region is a placeholder", () => {
+    const out = execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", seed.run!], {
+      env: { ...process.env, CLOUDFLARE_ENV: "production", SUPABASE_SECRET_KEY: "", SUPABASE_S3_ACCESS_KEY_ID: "id", SUPABASE_S3_SECRET_ACCESS_KEY: "secret" },
+      encoding: "utf8",
+    });
+    expect(out).toContain("::warning::Photos aren't switched on");
+  }, 60_000);
 });

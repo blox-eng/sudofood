@@ -17,14 +17,20 @@ import { confirmUpload } from "../src/api/routes/attachments.ts";
 import { columns, type Row } from "../src/api/attachment.ts";
 import { storageFetch, uploadKey } from "../src/storage.ts";
 import { privileged } from "../src/store/privileged.ts";
+import { photosReady } from "../src/config.ts";
 
 const photos = process.env.LIBRARY_PHOTOS ?? join("library", "photos");
 const secrets = ["SUPABASE_SECRET_KEY", "SUPABASE_S3_ACCESS_KEY_ID", "SUPABASE_S3_SECRET_ACCESS_KEY"];
 
 const vars = unstable_readConfig({ config: "wrangler.jsonc", env: process.env.CLOUDFLARE_ENV }).vars as Record<string, string>;
+const env = { ...vars, ...Object.fromEntries(secrets.map((name) => [name, process.env[name]])) } as unknown as Env;
+// The Worker's own check: a deploy before photos are switched on warns and goes on.
+if (!photosReady(env)) {
+  console.log("::warning::Photos aren't switched on: the Storage S3 key or its region is not set, so the library's photos wait. See docs/runbooks/go-live.md, Switch photos on.");
+  process.exit(0);
+}
 const missing = secrets.filter((name) => !process.env[name]);
 if (missing.length > 0) throw new Error(`Set ${missing.join(", ")} to upload the library's photos.`);
-const env = { ...vars, ...Object.fromEntries(secrets.map((name) => [name, process.env[name]])) } as unknown as Env;
 
 // A UUID (version 5 layout) from the photo's place in the library and its bytes.
 function idOf(place: string, bytes: Buffer): string {

@@ -55,7 +55,8 @@ jobs:
           SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       # The starter library's photos, uploaded through the API's own confirm and linked to their
       # recipes. A photo already uploaded and linked is left as it is. Photos may be switched on after
-      # go-live: until both S3 secrets are set, this warns and the deploy goes on.
+      # go-live: until both S3 secrets are set, this warns and the deploy goes on; until the region in
+      # wrangler.jsonc is set too, the seed itself warns (photosReady) and the deploy goes on.
       - name: Upload the library's photos
         run: |
           if [ -n "$SUPABASE_S3_ACCESS_KEY_ID" ] && [ -n "$SUPABASE_S3_SECRET_ACCESS_KEY" ]; then
