@@ -3,6 +3,7 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { readAuthConfig, readConfig } from "../config.ts";
+import { cookDb } from "../store/db.ts";
 import { SignInUnavailable, TokenRefused, verifyToken } from "./verify.ts";
 
 export type PageEnv = { Bindings: Env };
@@ -28,16 +29,6 @@ export function auth(env: Env, path: string, init: { method?: string; token?: st
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
   });
-}
-
-// PostgREST with the cook's token, so row-level security applies.
-export function rest(env: Env, path: string, token: string, init: RequestInit = {}): Promise<Response> {
-  const { restUrl, apiKey } = readAuthConfig(env);
-  const headers = new Headers(init.headers);
-  headers.set("authorization", `Bearer ${token}`);
-  headers.set("accept", "application/json");
-  if (apiKey) headers.set("apikey", apiKey);
-  return fetch(`${restUrl}${path}`, { ...init, headers });
 }
 
 // The cook a page request comes from, by the session cookie's signature alone, with no call to
@@ -99,7 +90,7 @@ export async function currentSession(c: PageContext): Promise<Session | null> {
 }
 
 export async function handleOf(env: Env, session: Session): Promise<string | null> {
-  const res = await rest(env, "/profiles?select=handle", session.token);
+  const res = await cookDb(env, session.token)("/profiles?select=handle");
   if (!res.ok) throw new Error(`profiles answered ${res.status}`);
   const rows = (await res.json()) as { handle: string }[];
   return rows[0]?.handle ?? null;
