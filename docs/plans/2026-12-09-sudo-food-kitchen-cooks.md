@@ -523,6 +523,10 @@ Surface: an agent's tools, uploads
 - Task 5, settings: `PHOTOS_SWEPT_PER_RUN` and `UPLOAD_TIMEOUT_SECONDS` went with the sweep and the upload page. `PHOTO_MAX_BYTES` and `UPLOADS_PER_DAY` stay, as `tests/free-plan.test.ts` requires them; `src/photos/link.ts` and `src/mcp/untrusted.ts` stay unused until Tasks 16 and 13, as the file map says.
 - Task 5, `upkeep`: the migration replaces `upkeep(max_photos)` with `upkeep()`, which prunes the wrong-code counter, so the cron's one query still keeps the project awake. `enforce_write_limit` loses its branch for cook logs. `tests/setup-server.test.ts` and the setup server's backdating routes went, since no test uses them.
 - Task 5, `tests/problems.test.ts`: the sign-in-required case uses `GET /v1/me` without a token, as no signed-in write is left.
+- Task 6, the body check: a `BEFORE` trigger, not a `CHECK` constraint, because Postgres computes generated columns before it runs a constraint, so a body such as `"total_minutes": "soon"` would fail on the cast with 22P02 instead of the check's 23514 and its text. The check covers only what the database reads (answer 4).
+- Task 6, generated columns: they call immutable functions in `private`, which the writers (`authenticated`, `service_role`) must be allowed to run; anon writes nothing.
+- Task 6, `recipes_current.title` is the current version's `body.title`; `recipes.title` is the working title an author sets on a draft. A trigger on `recipe_versions` keeps `recipes.status` and `current_version` as answer 16 says.
+- Task 6, writes need a live session, as migration 0003 asks of every table a cook writes; reads do not, since anon reads the same rows.
 
 ## Cold read
 
