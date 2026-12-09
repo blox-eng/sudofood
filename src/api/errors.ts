@@ -33,6 +33,10 @@ export const downMessage =
 // The database did not answer, or answered with an error the request cannot fix.
 export const unavailable = () => new ApiError(503, "unavailable", downMessage);
 
+// Before Storage's S3 key is set (src/config.ts, photosReady).
+export const photosMessage = "Photos aren't switched on yet. Everything else works.";
+export const photosNotReady = () => new ApiError(503, "photos-not-ready", photosMessage);
+
 export const problemSchema = z
   .looseObject({
     type: z.url(),

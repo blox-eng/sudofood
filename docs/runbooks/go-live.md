@@ -61,7 +61,7 @@ It was missing these permissions, so their values come from the dashboard:
    - `SUPABASE_ACCESS_TOKEN`: a token scoped to this project, for the deploy's captcha check only. The check reads the auth config. **Project settings: Read and write** and **Auth config: Read only** are enough; that is what the owner granted.
    - `SUPABASE_PROJECT_REF`: the project ref, for the captcha check.
    - `SUPABASE_DB_URL`: the **Session pooler** connection string, with the database password in it (dashboard, **Connect**, **Session pooler**: port `5432`, user `postgres.<ref>`). The db push uses it, and no token: the Supabase CLI refuses a project-scoped token for `--remote=<ref>`. GitHub's runners have no IPv6, and the direct host `db.<ref>.supabase.co` has only IPv6, so use the pooler, not the direct URL. URL-encode each special character of the password (`@` is `%40`, `#` is `%23`, `/` is `%2F`, `:` is `%3A`).
-   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them. Step 10 adds three more, once Supabase has made them.
+   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them. Step 10 adds one more, and "Switch photos on" two more, once Supabase has made them.
 
 ### 3. Remove what the old GitHub App left
 
@@ -105,8 +105,8 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
    JSON
    ```
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `5242880`.
-6. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
-   Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses a placeholder.
+6. Photos can wait: sudo.food goes live without this step, and photos answer `503 photos-not-ready` ("Photos aren't switched on yet. Everything else works.") until "Switch photos on" below is done. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
+   Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses every other placeholder; this one only warns, and photos stay off while it is there.
    Check: the page lists the key, and its endpoint is `https://$REF.supabase.co/storage/v1/s3` (or `https://$REF.storage.supabase.co/storage/v1/s3`). The Worker signs addresses for `<SUPABASE_URL>/storage/v1/s3`.
 
 ### 7. Supabase: Auth
@@ -191,10 +191,10 @@ Check: send a mail to `hello@sudo.food`. It arrives in the owner's inbox.
 
 ### 10. Cloudflare: Worker secrets, before the first deploy
 
-`secrets.required` in `wrangler.jsonc` stops a deploy that has no value for a secret. Set all eight first. Each command asks for the value.
+`secrets.required` in `wrangler.jsonc` stops a deploy that has no value for a secret. Set these six first. Each command asks for the value. The two Storage S3 keys are not required: they come with "Switch photos on" below.
 
 ```sh
-for name in AUTH_SECRET TURNSTILE_SECRET SUPABASE_SECRET_KEY SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY ACCESS_TEAM_DOMAIN ACCESS_AUD OWNER_EMAIL; do
+for name in AUTH_SECRET TURNSTILE_SECRET SUPABASE_SECRET_KEY ACCESS_TEAM_DOMAIN ACCESS_AUD OWNER_EMAIL; do
   pnpm exec wrangler secret put "$name" --env production
 done
 ```
@@ -202,20 +202,17 @@ done
 - `AUTH_SECRET`: 32 random bytes. Make it with `openssl rand -base64 32`.
 - `TURNSTILE_SECRET`: the `sudofood-forms` widget's secret. Never the `sudofood-signin` one.
 - `SUPABASE_SECRET_KEY`: the project's secret key.
-- `SUPABASE_S3_ACCESS_KEY_ID`, `SUPABASE_S3_SECRET_ACCESS_KEY`: the Storage S3 access key of step 6 in "Supabase" above. The Worker signs every upload and download address with it.
 - `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`: from step 5.
 - `OWNER_EMAIL`: the owner's own address, as Access gives it.
-Check: `pnpm exec wrangler secret list --env production` shows the eight names.
+Check: `pnpm exec wrangler secret list --env production` shows the six names.
 
-The deploy uploads the starter library's photos after the migrations (`pnpm seed:photos`, `scripts/seed-library-photos.ts`) with three of them. Add those to the GitHub environment `production` too, with the same values:
+The deploy uploads the starter library's photos after the migrations (`pnpm seed:photos`, `scripts/seed-library-photos.ts`) once photos are switched on. Add `SUPABASE_SECRET_KEY` to the GitHub environment `production` too, with the same value:
 
 ```sh
-for name in SUPABASE_SECRET_KEY SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
-  gh secret set "$name" --env production --repo "$ORG/sudofood"
-done
+gh secret set SUPABASE_SECRET_KEY --env production --repo "$ORG/sudofood"
 ```
 
-Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names: the five of step 2 and these three.
+Check: `gh secret list --env production --repo "$ORG/sudofood"` shows six names: the five of step 2 and this one. Until the two S3 keys are added there, the deploy's photo step prints a warning and the deploy goes on.
 
 ### 11. Cloudflare: the zone's rate-limiting rule
 
@@ -235,7 +232,7 @@ Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s 
    - `TURNSTILE_SITE_KEY`: the `sudofood-forms` widget's site key.
    - `TURNSTILE_SIGNIN_SITE_KEY`: the `sudofood-signin` widget's site key.
    Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
-2. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, builds the site, checks Supabase's captcha, applies the migrations, uploads the library's photos and deploys the Worker to the three custom domains of `env.production.routes`.
+2. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, builds the site, checks Supabase's captcha, applies the migrations, uploads the library's photos once photos are switched on (until then it warns) and deploys the Worker to the three custom domains of `env.production.routes`.
    Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')` ends with success.
 3. Check the hosts:
    - `curl -s https://mcp.sudo.food/.well-known/oauth-protected-resource | jq -r .resource` shows `https://mcp.sudo.food`.
@@ -243,6 +240,29 @@ Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s 
    - `curl -s -o /dev/null -w '%{http_code}\n' https://api.sudo.food/v1/recipes` shows `200`.
    - `https://api.sudo.food/` and `https://mcp.sudo.food/` show no site page.
    - `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/` shows `200`, over HTTPS.
+
+### Switch photos on (after go-live)
+
+Until this is done, every photo operation (prepare, confirm, delete and download a file, the photo link and its page, MCP's upload and download tools) answers `503 photos-not-ready`, `expand=attachments` gives each file's id with no download address, and everything else works.
+
+1. Do step 6 of "Supabase" above: the S3 connection, the access key and the region.
+2. Put the region in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder, in a pull request. Do not merge it yet.
+3. Add the two keys as Worker secrets:
+   ```sh
+   for name in SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
+     pnpm exec wrangler secret put "$name" --env production
+   done
+   ```
+   Check: `pnpm exec wrangler secret list --env production` shows eight names.
+4. Add the same two keys as secrets of the GitHub environment `production`, with the same values:
+   ```sh
+   for name in SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
+     gh secret set "$name" --env production --repo "$ORG/sudofood"
+   done
+   ```
+   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names.
+5. Merge the pull request of step 2. The deploy runs again, uploads the library's photos and deploys the Worker with the region. To re-run a deploy without a change: `gh run rerun --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')`.
+   Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/v1/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
 
 ### 13. The done-when checks
 

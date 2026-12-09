@@ -95,3 +95,11 @@ export function readAccessConfig(env: AccessEnv): AccessConfig {
   if (!env.OWNER_EMAIL) throw new Error("OWNER_EMAIL is not set.");
   return { issuer: team.origin, certsUrl: `${team.origin}/cdn-cgi/access/certs`, audience: env.ACCESS_AUD, ownerEmail: asciiLower(env.OWNER_EMAIL) };
 }
+
+// A value wrangler.jsonc leaves for go-live to fill in (docs/runbooks/go-live.md).
+export const isPlaceholder = (value: string) => value.startsWith("GO-LIVE");
+
+// Photos go live after the rest: until Storage's S3 key and its region are set, every file operation
+// answers 503 photos-not-ready, and everything else works.
+export const photosReady = (env: Pick<Env, "SUPABASE_S3_ACCESS_KEY_ID" | "SUPABASE_S3_SECRET_ACCESS_KEY" | "SUPABASE_S3_REGION">) =>
+  Boolean(env.SUPABASE_S3_ACCESS_KEY_ID && env.SUPABASE_S3_SECRET_ACCESS_KEY) && !isPlaceholder(env.SUPABASE_S3_REGION);

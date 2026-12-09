@@ -1,9 +1,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
 import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
-import { readHosts } from "../config.ts";
+import { photosReady, readHosts } from "../config.ts";
 import { readLimit } from "../limits.ts";
-import { onError, validationHook } from "./errors.ts";
+import { onError, photosNotReady, validationHook } from "./errors.ts";
 import { addAttachmentRoutes, attachmentRoutes } from "./routes/attachments.ts";
 import { addCatalogRoutes, catalogRoutes } from "./routes/catalog.ts";
 import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
@@ -66,6 +66,15 @@ app.use(async (c, next) => {
   await next();
   c.header("x-content-type-options", "nosniff");
 });
+// Before the sign-in check, so the answer is the same for everyone (src/config.ts, photosReady).
+const photoOperations = new Set(["prepare_attachment_upload", "confirm_attachment_upload", "delete_attachment", "get_attachment_content", "get_photo_link"]);
+const photosGate: MiddlewareHandler<ApiEnv> = async (c, next) => {
+  if (!photosReady(c.env)) throw photosNotReady();
+  await next();
+};
+for (const route of routes.filter((candidate) => photoOperations.has(candidate.operationId))) {
+  app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), photosGate);
+}
 addCookAccess(app, routes);
 // Public reads are limited per minute: per cook with a token that checks out, else per network
 // address (src/limits.ts). A cook's own routes have no per-minute limit: they need a live sign-in, and

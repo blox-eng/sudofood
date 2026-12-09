@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { readHosts } from "../config.ts";
+import { photosReady, readHosts } from "../config.ts";
 import { ApiError } from "./errors.ts";
 import { type Read, readRows } from "./routes/catalog.ts";
 
@@ -20,7 +20,9 @@ export const attachmentSchema = z
     download_url: z
       .string()
       .nullable()
-      .openapi({ description: "The file's address on the API (get_attachment_content); null until it is uploaded. A private file needs your sign-in." }),
+      .openapi({
+        description: "The file's address on the API (get_attachment_content); null until it is uploaded, and while photos are not switched on. A private file needs your sign-in.",
+      }),
   })
   .openapi("Attachment");
 
@@ -53,7 +55,7 @@ export async function attachmentRefusal(res: Response): Promise<ApiError | undef
 export const contentUrl = (env: Env, id: string) => `${readHosts(env).api}/attachments/${id}/content`;
 
 export function addressed(env: Env, row: Row): Attachment {
-  return { ...row, download_url: row.status === "uploaded" ? contentUrl(env, row.id) : null };
+  return { ...row, download_url: row.status === "uploaded" && photosReady(env) ? contentUrl(env, row.id) : null };
 }
 
 // The uploaded files among ids that the caller may read, in the order of ids.

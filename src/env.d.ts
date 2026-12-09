@@ -1,0 +1,13 @@
+// Secrets wrangler.jsonc does not require, so `wrangler types` leaves them out: Storage's S3 key may be
+// set after go-live (src/config.ts, photosReady).
+interface Env {
+  SUPABASE_S3_ACCESS_KEY_ID?: string;
+  SUPABASE_S3_SECRET_ACCESS_KEY?: string;
+}
+
+declare namespace Cloudflare {
+  interface Env {
+    SUPABASE_S3_ACCESS_KEY_ID?: string;
+    SUPABASE_S3_SECRET_ACCESS_KEY?: string;
+  }
+}

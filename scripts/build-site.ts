@@ -10,7 +10,7 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
-import { type Hosts, readHosts } from "../src/config.ts";
+import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
 import { html, type Markup } from "../src/web/layout.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
@@ -215,16 +215,21 @@ export function headers(dist: string, hosts: Hosts): string {
   return `/*\n  Content-Security-Policy: ${csp}\n  Referrer-Policy: same-origin\n  X-Content-Type-Options: nosniff\n`;
 }
 
-// A value wrangler.jsonc leaves for go-live to fill in (docs/runbooks/go-live.md).
-export const isPlaceholder = (value: string) => value.startsWith("GO-LIVE");
+const photosRegion = "SUPABASE_S3_REGION";
 
 // The Worker's vars as wrangler reads them for one environment (CLOUDFLARE_ENV; none is the local
 // Worker). The copy box, the API docs and the CSP name their hosts, so a build stops while a
-// go-live placeholder is left, and the deploy after it never runs.
+// go-live placeholder is left, and the deploy after it never runs. The photos' region alone may wait:
+// photos stay off until it is set.
 export function siteVars(config: string, env: string | undefined): Record<string, string> {
   const vars = unstable_readConfig({ config, env }).vars as Record<string, string>;
+  const where = env ? `env.${env}` : "vars";
   const left = Object.keys(vars).filter((name) => isPlaceholder(vars[name]!));
-  if (left.length > 0) throw new Error(`${env ? `env.${env}` : "vars"} still holds go-live placeholders: ${left.join(", ")}.`);
+  if (left.includes(photosRegion)) {
+    console.warn(`${where} still holds the go-live placeholder of ${photosRegion}: photos stay off until it is set (docs/runbooks/go-live.md, Switch photos on).`);
+  }
+  const blocking = left.filter((name) => name !== photosRegion);
+  if (blocking.length > 0) throw new Error(`${where} still holds go-live placeholders: ${blocking.join(", ")}.`);
   return vars;
 }
 

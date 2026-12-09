@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -407,5 +410,35 @@ describe("the workflows", () => {
 
   it("deploy.yml deploys only from main, after pnpm check", () => {
     expect(deployProblems(read("deploy.yml"))).toEqual([]);
+  });
+});
+
+// Photos may be switched on after go-live: the seed runs once both S3 secrets are set, and until then the
+// step warns and the deploy goes on. A stand-in pnpm on PATH says what the step ran.
+describe("deploy.yml's photo seed step", () => {
+  const seed = steps(parse(read("deploy.yml")) as Workflow).find((step) => step.run?.includes("pnpm seed:photos"))!;
+
+  function run(keys: { SUPABASE_S3_ACCESS_KEY_ID?: string; SUPABASE_S3_SECRET_ACCESS_KEY?: string }): string {
+    const bin = mkdtempSync(join(tmpdir(), "sudofood-seed-"));
+    try {
+      writeFileSync(join(bin, "pnpm"), '#!/bin/sh\necho "ran pnpm $*"\n', { mode: 0o755 });
+      // GitHub runs a step's script with bash -e -o pipefail; a secret that is not set arrives empty.
+      return execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", seed.run!], {
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SUPABASE_S3_ACCESS_KEY_ID: "", SUPABASE_S3_SECRET_ACCESS_KEY: "", ...keys },
+        encoding: "utf8",
+      });
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
+    }
+  }
+
+  it("uploads the library's photos when both S3 secrets are set", () => {
+    expect(run({ SUPABASE_S3_ACCESS_KEY_ID: "id", SUPABASE_S3_SECRET_ACCESS_KEY: "secret" })).toContain("ran pnpm seed:photos");
+  });
+
+  it.each([{}, { SUPABASE_S3_ACCESS_KEY_ID: "id" }, { SUPABASE_S3_SECRET_ACCESS_KEY: "secret" }])("warns and goes on without both: %o", (keys) => {
+    const out = run(keys);
+    expect(out).not.toContain("ran pnpm");
+    expect(out).toContain("::warning::Photos aren't switched on");
   });
 });

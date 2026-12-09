@@ -5,7 +5,7 @@ import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
-import { readHosts } from "./config.ts";
+import { photosReady, readHosts } from "./config.ts";
 import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { photoPages } from "./photos/link.ts";
@@ -139,6 +139,8 @@ async function upkeep(env: Env): Promise<void> {
     body: JSON.stringify({ max_files: filesPerRun }),
   });
   if (!res.ok) throw new Error(`the database answered ${res.status}: ${await res.text()}`);
+  // Before photos are switched on, Storage holds nothing the Worker could delete.
+  if (!photosReady(env)) return;
   for (const { key } of (await res.json()) as { key: string }[]) {
     const removed = await storageFetch(env, "DELETE", key);
     if (!removed.ok && removed.status !== 404) throw new Error(`Storage answered ${removed.status} to deleting ${key}`);

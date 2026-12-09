@@ -1,9 +1,9 @@
 import { type Context, Hono } from "hono";
 import { columns, type Row } from "../api/attachment.ts";
-import { ApiError, unavailable } from "../api/errors.ts";
+import { ApiError, photosMessage, unavailable } from "../api/errors.ts";
 import { confirmUpload } from "../api/routes/attachments.ts";
 import { checkSigned, sign } from "../auth/session.ts";
-import { readConfig } from "../config.ts";
+import { photosReady, readConfig } from "../config.ts";
 import { writeRefusal } from "../limits.ts";
 import { storageFetch, uploadKey } from "../storage.ts";
 import { privileged } from "../store/privileged.ts";
@@ -159,6 +159,11 @@ const isRefusal = (err: unknown): err is ApiError =>
   err instanceof ApiError && (err.status < 500 || err.slug === "daily-limit" || err.slug === "storage-full");
 
 export const photoPages = new Hono<{ Bindings: Env }>();
+
+photoPages.use("/photos/add/:link", async (c, next) => {
+  if (!photosReady(c.env)) return notice(c, 503, photosMessage);
+  await next();
+});
 
 photoPages.get("/photos/add/:link", async (c) => {
   const linked = await linkedCook(c.env, c.req.param("link"));

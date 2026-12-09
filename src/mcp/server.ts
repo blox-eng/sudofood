@@ -3,8 +3,8 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import { type CallToolResult, type ElicitResult, ErrorCode, type RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { api, routes } from "../api/app.ts";
-import { downMessage, problemType } from "../api/errors.ts";
-import { readConfig } from "../config.ts";
+import { downMessage, photosMessage, problemType } from "../api/errors.ts";
+import { photosReady, readConfig } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { untrusted } from "./untrusted.ts";
 
@@ -123,8 +123,8 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
 
 type Problem = { type?: string; detail?: string; missing?: unknown };
 
-// A server error reads as the down words, except the daily limit and the storage ceiling, whose words
-// say when to come back, and a 501, whose words say what is not built yet.
+// A server error reads as the down words, except the daily limit, the storage ceiling and photos not
+// switched on yet, whose words say when to come back, and a 501, whose words say what is not built yet.
 async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
   const text = await res.text();
   let problem: Problem | undefined;
@@ -133,7 +133,7 @@ async function readProblem(res: Response): Promise<{ message: string; problem?: 
   } catch {
     problem = undefined;
   }
-  const ownWords = [problemType("daily-limit"), problemType("storage-full")];
+  const ownWords = [problemType("daily-limit"), problemType("storage-full"), problemType("photos-not-ready")];
   if (res.status >= 500 && res.status !== 501 && !ownWords.includes(problem?.type ?? "")) return { message: downMessage };
   return { message: problem?.detail ?? text, problem };
 }
@@ -156,6 +156,7 @@ type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 const toolRoute = (operationId: string) => toolRoutes.find((candidate) => candidate.operationId === operationId)!;
 
 async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<CallToolResult> {
+  if (!photosReady(env)) return toolError(photosMessage);
   const res = await callRoute(toolRoute("get_attachment"), args, env, caller);
   if (!res.ok) return errorResult(res);
   const { download_url } = (await res.json()) as { download_url: string | null };

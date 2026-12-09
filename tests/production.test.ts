@@ -1,10 +1,10 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { unstable_readConfig } from "wrangler";
-import { isPlaceholder, siteVars } from "../scripts/build-site.ts";
-import { readHosts } from "../src/config.ts";
+import { siteVars } from "../scripts/build-site.ts";
+import { isPlaceholder, readHosts } from "../src/config.ts";
 
 // wrangler.jsonc's env.production: what `wrangler deploy` and `pnpm build:site` read with CLOUDFLARE_ENV=production.
 const path = join(import.meta.dirname, "..", "wrangler.jsonc");
@@ -43,13 +43,12 @@ describe("env.production", () => {
     expect(production.migrations).toEqual(local.migrations);
   });
 
-  it("requires the secrets the Worker uses, and no GitHub App", () => {
+  // The Storage S3 key may come after go-live: until it is set, photos answer 503 photos-not-ready.
+  it("requires the secrets the Worker cannot start without, and no GitHub App", () => {
     expect(production.secrets?.required).toEqual([
       "AUTH_SECRET",
       "TURNSTILE_SECRET",
       "SUPABASE_SECRET_KEY",
-      "SUPABASE_S3_ACCESS_KEY_ID",
-      "SUPABASE_S3_SECRET_ACCESS_KEY",
       "ACCESS_TEAM_DOMAIN",
       "ACCESS_AUD",
       "OWNER_EMAIL",
@@ -69,7 +68,7 @@ describe("env.production", () => {
 });
 
 describe("a production build", () => {
-  const configWith = (supabase: string) => {
+  const configWith = (supabase: string, more: Record<string, string> = {}) => {
     const dir = mkdtempSync(join(tmpdir(), "sudofood-env-"));
     const file = join(dir, "wrangler.jsonc");
     writeFileSync(
@@ -79,7 +78,7 @@ describe("a production build", () => {
         main: "src/index.ts",
         compatibility_date: "2026-12-03",
         vars: { PUBLIC_ORIGIN: "http://localhost:8787" },
-        env: { production: { vars: { PUBLIC_ORIGIN: "https://sudo.food", SUPABASE_URL: supabase } } },
+        env: { production: { vars: { PUBLIC_ORIGIN: "https://sudo.food", SUPABASE_URL: supabase, ...more } } },
       }),
     );
     return { dir, file };
@@ -104,8 +103,23 @@ describe("a production build", () => {
     }
   });
 
-  it("of the real wrangler.jsonc fails while any placeholder is left", () => {
-    const left = Object.keys(vars).filter((name) => isPlaceholder(vars[name]!));
+  it("warns, and builds, while only the photos' region waits for its value", () => {
+    const region = "GO-LIVE: the Supabase project's region, such as eu-central-1";
+    const { dir, file } = configWith("https://abc.supabase.co", { SUPABASE_S3_REGION: region });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(siteVars(file, "production")).toEqual({ PUBLIC_ORIGIN: "https://sudo.food", SUPABASE_URL: "https://abc.supabase.co", SUPABASE_S3_REGION: region });
+      expect(warn).toHaveBeenCalledWith(
+        "env.production still holds the go-live placeholder of SUPABASE_S3_REGION: photos stay off until it is set (docs/runbooks/go-live.md, Switch photos on).",
+      );
+    } finally {
+      warn.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("of the real wrangler.jsonc fails while any placeholder but the photos' region is left", () => {
+    const left = Object.keys(vars).filter((name) => name !== "SUPABASE_S3_REGION" && isPlaceholder(vars[name]!));
     if (left.length > 0) expect(() => siteVars(path, "production")).toThrow(`placeholders: ${left.join(", ")}.`);
     else expect(siteVars(path, "production")).toEqual(vars);
   });
@@ -121,6 +135,16 @@ describe("Supabase Auth's sign-in limits", () => {
       const value = Number(new RegExp(`^${local} = (\\d+)$`, "m").exec(config)?.[1]);
       expect(value, local).toBeGreaterThanOrEqual(30);
       expect(Number(new RegExp(`"${hosted}": (\\d+)`).exec(runbook)?.[1]), hosted).toBe(value);
+    }
+  });
+});
+
+describe("the go-live runbook", () => {
+  it("says how to switch photos on after go-live: three secrets, then the deploy again", () => {
+    const runbook = readFileSync(join(import.meta.dirname, "..", "docs", "runbooks", "go-live.md"), "utf8");
+    const section = runbook.split("### Switch photos on")[1]?.split("\n### ")[0] ?? "";
+    for (const words of ["SUPABASE_S3_REGION", "wrangler secret put", "gh secret set", "SUPABASE_S3_ACCESS_KEY_ID", "SUPABASE_S3_SECRET_ACCESS_KEY", "uploads the library's photos"]) {
+      expect(section, words).toContain(words);
     }
   });
 });
