@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(31);
+select plan(66);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -98,7 +98,7 @@ select is_empty(
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select results_eq(
-  $$ select id from public.attachments order by id $$,
+  $$ select id from public.attachments where id::text like 'a1%' order by id $$,
   $$ values ('a1000000-0000-4000-8000-000000000002'::uuid) $$,
   'B reads only the file of A''s done cook'
 );
@@ -188,6 +188,188 @@ select throws_ok(
 select lives_ok(
   $$ insert into public.reports (cook_id, reason) values ('c1000000-0000-4000-8000-000000000002', 'spam') $$,
   'a done, public cook is reported'
+);
+reset role;
+
+-- Hostile: a cook links only files they uploaded and the Worker confirmed; nobody reads another
+-- cook's file by linking it.
+insert into public.attachments (id, user_id, status) values
+  ('b1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
+  ('b1000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pending');
+insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
+  ('c2000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'done'),
+  ('c2000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'abandoned');
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select throws_ok(
+  $$ update public.cooks set attachment_ids = '{a1000000-0000-4000-8000-000000000001}' where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'PT403', 'Attach only files you uploaded.',
+  'B cannot link A''s file to B''s done cook'
+);
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step, attachment_ids)
+     values ('c2000000-0000-4000-8000-000000000001', 'obs-steal', 1, '{a1000000-0000-4000-8000-000000000001}') $$,
+  'PT403', 'Attach only files you uploaded.',
+  'nor to an observation'
+);
+select throws_ok(
+  $$ update public.cooks set attachment_ids = '{b1000000-0000-4000-8000-000000000002}' where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'PT409', 'A file is attached once its upload is confirmed.',
+  'B cannot link a file still pending'
+);
+select lives_ok(
+  $$ update public.cooks set attachment_ids = '{b1000000-0000-4000-8000-000000000001}' where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'B links their own uploaded file'
+);
+reset role;
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select is_empty($$ select 1 from public.attachments where id = 'a1000000-0000-4000-8000-000000000001' $$, 'anon still cannot read A''s file');
+reset role;
+
+-- Hostile: a cook that left cooking never cooks again; a done cook still takes a rating and notes.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select throws_ok(
+  $$ update public.cooks set status = 'cooking' where id = 'c2000000-0000-4000-8000-000000000002' $$,
+  'PT409', 'A cook that is no longer cooking keeps its status and steps.',
+  'an abandoned cook does not go back to cooking'
+);
+select throws_ok(
+  $$ update public.cooks set status = 'cooking' where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'PT409', 'A cook that is no longer cooking keeps its status and steps.',
+  'nor does a done cook'
+);
+select throws_ok(
+  $$ update public.cooks set current_step = 5 where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'PT409', 'A cook that is no longer cooking keeps its status and steps.',
+  'a done cook keeps its steps'
+);
+select lives_ok(
+  $$ update public.cooks set rating = 4, notes = 'Crisp skin.' where id = 'c2000000-0000-4000-8000-000000000001' $$,
+  'a done cook takes a rating and notes'
+);
+select lives_ok(
+  $$ insert into public.cooks (id, recipe_id, version, servings, body)
+     values ('c2000000-0000-4000-8000-000000000003', 'pgtap-salmon', 1, 2, '{"steps": []}'),
+            ('c2000000-0000-4000-8000-000000000004', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
+  'B starts two cooks'
+);
+select lives_ok(
+  $$ update public.cooks set status = 'done' where id = 'c2000000-0000-4000-8000-000000000003' $$,
+  'a cooking cook is done'
+);
+select lives_ok(
+  $$ update public.cooks set status = 'abandoned' where id = 'c2000000-0000-4000-8000-000000000004' $$,
+  'a cooking cook is abandoned'
+);
+
+-- Hostile: a retry names one of the cook's own cooks, so it reveals no other cook.
+select throws_ok(
+  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c1000000-0000-4000-8000-000000000001') $$,
+  '42501', null, 'B cannot retry A''s cook'
+);
+select throws_ok(
+  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c9000000-0000-4000-8000-000000000009') $$,
+  '42501', null, 'nor a cook that does not exist, with the same answer'
+);
+select lives_ok(
+  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c2000000-0000-4000-8000-000000000004') $$,
+  'B retries their own cook'
+);
+reset role;
+
+-- Hostile: a hidden cook takes no observation, not even from its owner.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step) values ('c1000000-0000-4000-8000-000000000003', 'obs-hidden', 1) $$,
+  '42501', null, 'a hidden cook takes no observation'
+);
+
+-- Hostile: nobody reads the account behind a cook or a file, so cooks do not link across handles.
+select throws_ok($$ select user_id from public.cooks $$, '42501', null, 'A cannot read cooks.user_id');
+select throws_ok($$ select user_id from public.attachments $$, '42501', null, 'nor attachments.user_id');
+select results_eq(
+  $$ select id, status from public.cooks where id = 'c1000000-0000-4000-8000-000000000001' $$,
+  $$ values ('c1000000-0000-4000-8000-000000000001'::uuid, 'cooking') $$,
+  'A still reads their own cook while it cooks'
+);
+reset role;
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select throws_ok($$ select user_id from public.cooks $$, '42501', null, 'anon cannot read cooks.user_id');
+select throws_ok($$ select user_id from public.attachments $$, '42501', null, 'nor attachments.user_id');
+reset role;
+
+-- Hostile: TRUNCATE skips row triggers, so no API role runs it; a draft version starts no cook, not
+-- even for the service role.
+set local role service_role;
+set local request.jwt.claims to '{"role":"service_role"}';
+select throws_ok($$ truncate public.kitchens $$, '42501', null, 'the service role cannot truncate kitchens');
+select throws_ok($$ truncate public.cooks cascade $$, '42501', null, 'nor cooks');
+select throws_ok($$ truncate public.observations $$, '42501', null, 'nor observations');
+select throws_ok($$ truncate public.attachments $$, '42501', null, 'nor attachments');
+select throws_ok($$ truncate public.reports $$, '42501', null, 'nor reports');
+select throws_ok(
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
+     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 2, 2, '{"steps": []}') $$,
+  '42501', 'A cook starts from a published version.',
+  'the service role cannot start a cook from a draft version'
+);
+reset role;
+
+-- Hostile: each signed-in reporter has their own daily pool and reports a cook once, so one account
+-- cannot drain the pool the web form shares.
+insert into public.cooks (id, user_id, recipe_id, version, servings, body, status)
+  select ('c3000000-0000-4000-8000-0000000000' || lpad(g::text, 2, '0'))::uuid, 'a0000000-0000-4000-8000-00000000000a',
+    'pgtap-salmon', 1, 2, '{"steps": []}', 'done'
+  from generate_series(1, 11) g;
+-- The shared pool takes two today: the web form's report above, and one more.
+update private.settings set value = '2' where key = 'limit_reports_per_day';
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select throws_ok(
+  $$ insert into public.reports (cook_id, reason, user_id)
+     values ('c3000000-0000-4000-8000-000000000001', 'spam', 'a0000000-0000-4000-8000-00000000000a') $$,
+  '42501', null, 'a reporter does not choose whose report it is'
+);
+select lives_ok(
+  $$ insert into public.reports (cook_id, reason) values ('c3000000-0000-4000-8000-000000000001', 'spam') $$,
+  'B reports a cook'
+);
+select throws_ok(
+  $$ insert into public.reports (cook_id, reason) values ('c3000000-0000-4000-8000-000000000001', 'spam again') $$,
+  '23505', null, 'B reports a cook once'
+);
+select lives_ok(
+  $$ insert into public.reports (cook_id, reason)
+     select ('c3000000-0000-4000-8000-0000000000' || lpad(g::text, 2, '0'))::uuid, 'spam' from generate_series(2, 10) g $$,
+  'B sends ten reports in a day, past the shared pool'
+);
+select throws_ok(
+  $$ insert into public.reports (cook_id, reason) values ('c3000000-0000-4000-8000-000000000011', 'spam') $$,
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'the eleventh report of the day is refused'
+);
+reset role;
+select is(
+  (select count(*)::int from public.reports where user_id = 'b0000000-0000-4000-8000-00000000000b'), 10,
+  'B''s reports carry B''s account'
+);
+set local role service_role;
+set local request.jwt.claims to '{"role":"service_role"}';
+select lives_ok(
+  $$ insert into public.reports (cook_id, reason) values ('c3000000-0000-4000-8000-000000000011', 'spam') $$,
+  'the web form still reports after B''s ten'
+);
+select throws_ok(
+  $$ insert into public.reports (cook_id, reason) values ('c3000000-0000-4000-8000-000000000010', 'spam') $$,
+  'PT503', 'sudo.food is taking a breather. Try again tomorrow.',
+  'and the shared pool counts the web form''s reports alone'
 );
 reset role;
 

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(52);
+select plan(59);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -254,6 +254,18 @@ select throws_ok(
 );
 select throws_ok(
   $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap-') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.',
+  'a slug ending in a hyphen is refused'
+);
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap--race') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.',
+  'a slug with two hyphens in a row is refused'
+);
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
        (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap-live') $$,
   'PT409', 'The slug pgtap-live is in use.',
   'a slug in use is refused'
@@ -351,6 +363,40 @@ select throws_ok(
 );
 reset role;
 reset request.jwt.claims;
+
+-- Hostile: an author links only files they uploaded and the Worker confirmed, so a draft never
+-- makes another cook's file readable.
+insert into public.attachments (id, user_id, status) values
+  ('a1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-00000000000a', 'uploaded'),
+  ('b1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
+  ('b1000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pending');
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select throws_ok(
+  $$ insert into public.recipes (title, attachment_ids) values ('Pgtap steal', '{a1000000-0000-4000-8000-000000000001}') $$,
+  'PT403', 'Attach only files you uploaded.',
+  'B cannot link A''s file to a draft recipe'
+);
+select throws_ok(
+  $$ insert into public.techniques (name, principle, attachment_ids) values ('Steal', 'x', '{a1000000-0000-4000-8000-000000000001}') $$,
+  'PT403', 'Attach only files you uploaded.',
+  'nor to a technique'
+);
+select throws_ok(
+  $$ insert into public.equipment (name, attachment_ids) values ('Steal', '{a1000000-0000-4000-8000-000000000001}') $$,
+  'PT403', 'Attach only files you uploaded.',
+  'nor to equipment'
+);
+select throws_ok(
+  $$ insert into public.recipes (title, attachment_ids) values ('Pgtap pending', '{b1000000-0000-4000-8000-000000000002}') $$,
+  'PT409', 'A file is attached once its upload is confirmed.',
+  'B cannot link a file still pending'
+);
+reset role;
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select is_empty($$ select 1 from public.attachments where id = 'a1000000-0000-4000-8000-000000000001' $$, 'anon cannot read A''s file');
+reset role;
 
 -- Techniques: the symptoms of every failure mode are one filterable list.
 update public.techniques set failure_modes = '[{"id": "grey", "symptoms": ["grey", "steamed"]}, {"id": "burnt", "symptoms": ["bitter"]}]'

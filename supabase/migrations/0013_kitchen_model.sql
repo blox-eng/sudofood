@@ -405,7 +405,8 @@ as $$
 declare
   taken boolean;
 begin
-  if slug is null or slug !~ '^[a-z0-9][a-z0-9-]{1,62}$' or slug like 'draft-%' then
+  if slug is null or slug !~ '^[a-z0-9]+(-[a-z0-9]+)*$' or char_length(slug) not between 2 and 63
+     or slug like 'draft-%' then
     raise exception 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.'
       using errcode = 'PT422';
   end if;
@@ -505,6 +506,9 @@ insert into private.settings (key, value) values
   ('limit_attachment_per_hour', '30')
 on conflict (key) do nothing;
 
+-- A signed-in reporter's own daily pool; the shared pool of 0007 is left to the web form.
+insert into private.settings (key, value) values ('limit_report_per_day', '10') on conflict (key) do nothing;
+
 alter table private.write_ledger drop constraint write_ledger_kind_check;
 alter table private.write_ledger add constraint write_ledger_kind_check
   check (kind in ('cook_log', 'cook_session', 'report', 'suggestion', 'photo', 'log_edit', 'handle', 'draft',
@@ -512,8 +516,8 @@ alter table private.write_ledger add constraint write_ledger_kind_check
 
 -- 0007's refusal, with drafts in the daily pools of the account's own, and cooks, observations and
 -- files in hourly pools.
--- Why one more write of this kind by this cook (none for a report) is refused, or nulls when it is not.
--- PT503 is a pool for everyone; PT429 is the cook's own.
+-- Why one more write of this kind by this cook (none for a report from the web form) is refused, or
+-- nulls when it is not. PT503 is a pool for everyone; PT429 is the cook's own.
 create or replace function private.write_refusal(cook uuid, write_kind text, out code text, out message text)
 language plpgsql
 stable
@@ -527,8 +531,9 @@ declare
   oldest timestamptz;
   minutes integer;
 begin
-  if write_kind = 'report' then
-    if (select count(*) from private.write_ledger l where l.kind = 'report' and l.at >= private.since_midnight())
+  if write_kind = 'report' and cook is null then
+    if (select count(*) from private.write_ledger l
+        where l.kind = 'report' and l.user_id is null and l.at >= private.since_midnight())
        >= private.setting('limit_reports_per_day') then
       code := 'PT503';
       message := breather;
@@ -536,7 +541,7 @@ begin
     return;
   end if;
 
-  if write_kind in ('log_edit', 'handle', 'draft') then
+  if write_kind in ('log_edit', 'handle', 'draft', 'report') then
     if (select count(*) from private.write_ledger l
         where l.user_id = cook and l.kind = write_kind and l.at >= private.since_midnight())
        >= private.setting('limit_' || write_kind || '_per_day') then
@@ -692,8 +697,11 @@ create table public.attachments (
 create table public.reports (
   id uuid primary key default gen_random_uuid(),
   cook_id uuid not null references public.cooks (id) on delete cascade,
+  -- The signed-in reporter; null for the web form.
+  user_id uuid default auth.uid() references auth.users (id) on delete set null,
   reason text not null check (char_length(reason) between 1 and 1000),
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  unique (cook_id, user_id)
 );
 
 -- A cook is shown under the handle its cook had when it started.
@@ -725,12 +733,96 @@ begin
   return new;
 end $$;
 
-revoke all on function private.stamp_cook_handle(), private.check_report() from public, anon, authenticated;
+-- Every role: a cook starts from a published version only.
+create function private.check_cook_version()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if not exists (select 1 from public.recipe_versions v
+                 where v.recipe_id = new.recipe_id and v.version = new.version and v.status = 'published') then
+    raise exception 'A cook starts from a published version.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+
+-- A cook's owner moves it from cooking to done or abandoned, and no further; once it left cooking,
+-- only its rating, notes and files change. The service role is not held to this.
+create function private.keep_cook_flow()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  if current_user = 'authenticated' and old.status <> 'cooking'
+     and (new.status, new.body, new.current_step) is distinct from (old.status, old.body, old.current_step) then
+    raise exception 'A cook that is no longer cooking keeps its status and steps.' using errcode = 'PT409';
+  end if;
+  return new;
+end $$;
+
+-- A signed-in user links only files they uploaded and the Worker confirmed: a link makes a file as
+-- readable as the entity that lists it. Ids already listed stay. The service role is not held to this.
+create function private.check_attachment_ids()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  added uuid[] := new.attachment_ids;
+begin
+  if auth.uid() is null then
+    return new;
+  end if;
+  if tg_op = 'UPDATE' then
+    added := array(select unnest(new.attachment_ids) except select unnest(old.attachment_ids));
+  end if;
+  if exists (select 1 from unnest(added) a(id)
+             where not exists (select 1 from public.attachments f where f.id = a.id and f.user_id = auth.uid())) then
+    raise exception 'Attach only files you uploaded.' using errcode = 'PT403';
+  end if;
+  if exists (select 1 from public.attachments f where f.id = any (added) and f.status <> 'uploaded') then
+    raise exception 'A file is attached once its upload is confirmed.' using errcode = 'PT409';
+  end if;
+  return new;
+end $$;
+
+-- Whether the signed-in user owns the cook. The policies ask this here, since no API role reads
+-- cooks.user_id.
+create function private.owns_cook(cook uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.cooks c where c.id = cook and c.user_id = (select auth.uid()))
+$$;
+
+revoke all on function private.stamp_cook_handle(), private.check_report(), private.check_cook_version(),
+  private.keep_cook_flow(), private.check_attachment_ids(), private.owns_cook(uuid) from public, anon, authenticated;
+grant execute on function private.owns_cook(uuid) to authenticated;
 
 create trigger stamp_handle before insert on public.cooks
   for each row execute function private.stamp_cook_handle();
 create trigger check_cook before insert on public.reports
   for each row execute function private.check_report();
+create trigger check_version before insert on public.cooks
+  for each row execute function private.check_cook_version();
+create trigger keep_flow before update on public.cooks
+  for each row execute function private.keep_cook_flow();
+create trigger check_attachments before insert or update of attachment_ids on public.cooks
+  for each row execute function private.check_attachment_ids();
+create trigger check_attachments before insert or update of attachment_ids on public.observations
+  for each row execute function private.check_attachment_ids();
+create trigger check_attachments before insert or update of attachment_ids on public.recipes
+  for each row execute function private.check_attachment_ids();
+create trigger check_attachments before insert or update of attachment_ids on public.techniques
+  for each row execute function private.check_attachment_ids();
+create trigger check_attachments before insert or update of attachment_ids on public.equipment
+  for each row execute function private.check_attachment_ids();
 create trigger touch before update on public.kitchens
   for each row execute function private.touch();
 create trigger touch before update on public.cooks
@@ -741,7 +833,8 @@ create trigger enforce_write_limit before insert on public.observations
   for each row execute function private.enforce_write_limit('observation');
 create trigger enforce_write_limit before insert on public.attachments
   for each row execute function private.enforce_write_limit('attachment');
--- Reports come from the web form too, without an account: one pool for everyone (0007).
+-- A signed-in reporter counts against their own pool; the web form, without an account, against
+-- one pool for everyone (0007).
 create trigger enforce_write_limit before insert on public.reports
   for each row execute function private.enforce_write_limit('report');
 
@@ -753,7 +846,15 @@ alter table public.reports enable row level security;
 
 grant select, delete, insert (equipment_ids, pantry, avoided_technique_ids),
   update (equipment_ids, pantry, avoided_technique_ids) on public.kitchens to authenticated;
-grant select on public.cooks, public.observations, public.attachments to anon, authenticated;
+-- No API role reads the account behind a cook or a file, so a person's cooks do not link across
+-- handle changes.
+grant select on public.observations to anon, authenticated;
+grant select (id, handle, recipe_id, version, servings, body, current_step, status, rating, notes, hidden,
+  attachment_ids, retry_of, created_at, updated_at) on public.cooks to anon, authenticated;
+grant select (id, status, content_type, bytes, storage_key, created_at) on public.attachments to anon, authenticated;
+-- TRUNCATE skips row triggers, so no API role may run it.
+revoke truncate on public.kitchens, public.cooks, public.observations, public.attachments, public.reports
+  from anon, authenticated, service_role;
 grant delete, insert (id, recipe_id, version, servings, body, retry_of, attachment_ids),
   update (body, current_step, status, rating, notes, attachment_ids) on public.cooks to authenticated;
 grant insert (cook_id, id, step, answer, actual, failure_mode_id, note, attachment_ids)
@@ -766,23 +867,22 @@ create policy "own kitchen" on public.kitchens for all to authenticated
 
 create policy "own or public" on public.cooks for select to anon, authenticated
   using (user_id = (select auth.uid()) or (status = 'done' and not hidden));
--- A cook starts from a published version only.
+-- A retry names one of the cook's own cooks.
 create policy "own cooks: start" on public.cooks for insert to authenticated
-  with check (user_id = (select auth.uid()) and exists (
-    select 1 from public.recipe_versions v
-    where v.recipe_id = cooks.recipe_id and v.version = cooks.version and v.status = 'published'));
+  with check (user_id = (select auth.uid()) and (retry_of is null or private.owns_cook(retry_of)));
 create policy "own cooks: edit" on public.cooks for update to authenticated
   using (user_id = (select auth.uid()) and not hidden) with check (user_id = (select auth.uid()));
 create policy "own cooks: delete" on public.cooks for delete to authenticated
   using (user_id = (select auth.uid()));
 
--- An observation is as readable as its cook, and is written only while its cook is cooking or done.
+-- An observation is as readable as its cook, and is written only while its cook is cooking or done,
+-- and not hidden.
 create policy "with its cook" on public.observations for select to anon, authenticated
   using (exists (select 1 from public.cooks c where c.id = cook_id));
 create policy "own cooks: record" on public.observations for insert to authenticated
-  with check (exists (
+  with check (private.owns_cook(cook_id) and exists (
     select 1 from public.cooks c
-    where c.id = cook_id and c.user_id = (select auth.uid()) and c.status in ('cooking', 'done')));
+    where c.id = cook_id and c.status in ('cooking', 'done') and not c.hidden));
 
 -- A file is readable by its owner, and by anyone who can read an entity that lists it.
 create policy "own or linked" on public.attachments for select to anon, authenticated
