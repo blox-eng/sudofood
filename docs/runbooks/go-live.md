@@ -84,7 +84,7 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
    `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
    Check: `select value from private.settings where key = 'mcp_resource';` shows `https://mcp.sudo.food`. Tokens for another audience are refused from then on.
 5. Create the private bucket `photos`: 5 MiB, JPEG, PNG and WebP only. `supabase/config.toml` makes it for local runs only.
-   `curl -s -X POST "https://$REF.supabase.co/storage/v1/bucket" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"id":"photos","name":"photos","public":false,"file_size_limit":5242880,"allowed_mime_types":["image/jpeg","image/png","image/webp"]}'`
+   `curl -sS --fail-with-body -X POST "https://$REF.supabase.co/storage/v1/bucket" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"id":"photos","name":"photos","public":false,"file_size_limit":5242880,"allowed_mime_types":["image/jpeg","image/png","image/webp"]}'`
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/photos" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit, allowed_mime_types}'` shows `false`, `5242880` and the three types.
 
 ### 7. Supabase: Auth
@@ -94,7 +94,7 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
 1. Send the settings:
    ```sh
    template=$(jq -Rs . supabase/templates/code.html)
-   curl -s -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+   curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
      -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<JSON
    {"site_url": "https://sudo.food",
     "uri_allow_list": "https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*",
@@ -104,17 +104,19 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
     "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template,
     "hook_custom_access_token_enabled": true,
     "hook_custom_access_token_uri": "pg-functions://postgres/private/custom_access_token_hook",
-    "rate_limit_email_sent": 10, "rate_limit_verify": 15, "rate_limit_otp": 15}
+    "rate_limit_verify": 15, "rate_limit_otp": 15}
    JSON
    ```
    - The redirect allow-list holds the callbacks of `data/assistant-hosts.json` (Claude and ChatGPT). Read that file again first. If it changed, use its addresses.
    - The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
-   - The rate limits: 10 mails an hour for the project (Resend's free plan sends 100 a day), and 15 code checks and 15 code requests in 5 minutes for each address. The local stack does not apply them, so this is their only test.
-   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_email_sent, rate_limit_verify, rate_limit_otp}'` shows each value above. `... | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`.
+   - `--fail-with-body` makes a refused PATCH exit with an error and print Supabase's answer. If it does, stop: none of the settings above were saved.
+   - The mail limit is not here: Supabase changes it only once custom SMTP is on, so step 8.5 sets it.
+   - The rate limits: 15 code checks and 15 code requests in 5 minutes for each address. The local stack does not apply them, so this is their only test.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_verify, rate_limit_otp}'` shows each value above. `... | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`.
 2. The access-token hook points at a function in the schema `private`. If the API or the dashboard refuses a function outside `public`, do not move it to `public`, because the API exposes `public`. Instead, add a migration with a wrapper `public.custom_access_token_hook` that calls the `private` one, revoke it from `anon`, `authenticated` and `public`, and grant it to `supabase_auth_admin` only. Then point the hook at the wrapper.
    Check: in step 13, a token that an assistant gets carries `"aud": "https://mcp.sudo.food"`. Without the hook, it carries `"authenticated"` and the Worker refuses it.
 3. Turn on Supabase's captcha with the **sign-in** Turnstile widget's secret (step 4). Its tokens go only to Supabase; the Worker never sees this secret.
-   `curl -s -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"security_captcha_enabled":true,"security_captcha_provider":"turnstile","security_captcha_secret":"<the sudofood-signin secret>"}'`
+   `curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"security_captcha_enabled":true,"security_captcha_provider":"turnstile","security_captcha_secret":"<the sudofood-signin secret>"}'`
    Check: `SUPABASE_PROJECT_REF=$REF SUPABASE_ACCESS_TOKEN=$SUPABASE_ACCESS_TOKEN node scripts/check-captcha.ts` shows `Supabase Auth checks sign-in tokens with Turnstile.` The deploy runs the same check and stops while captcha is off.
    Check: a code request with no token is refused.
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false}' | jq -r .error_code` shows `captcha_failed`.
@@ -123,8 +125,9 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    - **Passkeys** (WebAuthn): on. Relying party ID `sudo.food`, display name `sudo.food`, origin `https://sudo.food`.
    Check: on `https://sudo.food/auth/account` after step 12, **Add a passkey** adds a passkey, and **Sign in with a passkey** signs in.
 5. In the dashboard, open **Authentication**, **OAuth Server**. Turn on the OAuth 2.1 server. Turn on **Dynamic client registration**. Set the authorization path to `/auth/consent`.
-   Check: `curl -s "https://$REF.supabase.co/.well-known/oauth-authorization-server/auth/v1" | jq '{authorization_endpoint, registration_endpoint}'` shows an authorization address that ends in `/auth/consent` on `https://sudo.food`, and a registration address.
-6. Compare the hosted settings with `supabase/config.toml`, section by section: `[auth]`, `[auth.email]`, `[auth.rate_limit]`, `[auth.captcha]`, `[auth.passkey]`, `[auth.webauthn]`, `[auth.oauth_server]`, `[auth.hook.custom_access_token]` and the bucket. Only these may differ: the addresses (`localhost` becomes `sudo.food`), the captcha secret and the signing key.
+   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/oauth-authorization-server" | jq '{authorization_endpoint, registration_endpoint}'` shows `https://$REF.supabase.co/auth/v1/oauth/authorize` and `https://$REF.supabase.co/auth/v1/oauth/clients/register`. The metadata names Supabase's own authorize address; the consent path is only where that address sends the cook next.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{oauth_server_enabled, oauth_server_allow_dynamic_registration, oauth_server_authorization_path}'` shows `true`, `true` and `/auth/consent`. Step 13.3 then sees the redirect to `https://sudo.food/auth/consent` itself.
+6. Compare the hosted settings with `supabase/config.toml`, section by section: `[auth]`, `[auth.email]`, `[auth.rate_limit]`, `[auth.captcha]`, `[auth.passkey]`, `[auth.webauthn]`, `[auth.oauth_server]`, `[auth.hook.custom_access_token]` and the bucket. Compare `email_sent` after step 8.5, which sets it. Only these may differ: the addresses (`localhost` becomes `sudo.food`), the captcha secret and the signing key.
    Check: write "hosted settings: match, checked on <date>" in the pull request of the first deploy.
 
 ### 8. Resend
@@ -135,6 +138,9 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
 3. Make an API key with **Sending access** for `sudo.food` only.
 4. In Supabase, open **Authentication**, **Emails**, **SMTP Settings**. Turn on custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password the API key, sender `sudo.food <code@sudo.food>`.
    Check: sign in on `https://sudo.food/auth/sign-in` after step 12. A mail with a 6-digit code arrives from `code@sudo.food`.
+5. Now that custom SMTP is on, set the mail limit: 10 mails an hour for the project (Resend's free plan sends 100 a day).
+   `curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"rate_limit_email_sent":10}'`
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq .rate_limit_email_sent` shows `10`.
 
 ### 9. Cloudflare: Email Routing
 
@@ -168,7 +174,7 @@ In **Security**, **WAF**, **Rate limiting rules**, add one rule:
 - Expression: `(http.host in {"sudo.food" "api.sudo.food" "mcp.sudo.food"})`.
 - Counting characteristic: IP. Period: 10 seconds. Requests: 40. Action: **Block**, for 10 seconds.
 One page view loads up to about 20 files, and a browser keeps most of them, so 40 in 10 seconds does not stop a cook. One address at this rate can still send about 350,000 requests a day, so watch the requests panel ("Free limits").
-Check: `for i in $(seq 45); do curl -s -o /dev/null -w '%{http_code} ' https://sudo.food/health; done` shows `429` at the end.
+Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s -o /dev/null -w '%{http_code} ' https://sudo.food/health; done` shows `429` at the end.
 
 ### 12. The first deploy
 
