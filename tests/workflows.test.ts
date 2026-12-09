@@ -7,7 +7,7 @@ type Step = Env & { name?: string; run?: string; uses?: string; with?: Record<st
 type Job = Env & { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; "continue-on-error"?: unknown };
 type Workflow = Env & { on?: unknown; permissions?: unknown; concurrency?: unknown; jobs?: Record<string, Job> };
 
-const deploySecrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "SUPABASE_ACCESS_TOKEN", "SUPABASE_DB_PASSWORD", "SUPABASE_PROJECT_REF"];
+const deploySecrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "SUPABASE_ACCESS_TOKEN", "SUPABASE_DB_URL", "SUPABASE_PROJECT_REF"];
 
 // An action pinned to a full commit SHA, with the release it is in as a comment: `uses: owner/repo@<sha> # v1.2.3`.
 // The parsed `uses` is checked, so flow style (`- { uses: ... }`) cannot slip past; the comment only exists in the text.
@@ -109,9 +109,14 @@ function deployProblems(text: string): string[] {
   // The steps that reach a hosted service, and the only ones a secret may reach.
   const targets = (job?.steps ?? []).filter((step) => order.slice(2).some((command) => step.run?.includes(command)));
   const push = targets.find((step) => step.run?.includes("supabase db push"));
-  if (push && (!/--remote=\S/.test(push.run!) || push.run!.includes("--include-seed"))) {
-    problems.push("the db push must name its project with --remote=<ref> and never --include-seed");
+  // The session pooler URL names one database, and needs no access token: GitHub's runners have no IPv6 for the direct host.
+  const targetFlags = push?.run?.match(/--(?:remote|linked|local|db-url)\b/g) ?? [];
+  if (push && (!push.run!.includes('--remote="$SUPABASE_DB_URL"') || targetFlags.length !== 1 || push.run!.includes("--include-seed"))) {
+    problems.push('the db push must name its database with --remote="$SUPABASE_DB_URL" alone, and never --include-seed');
   }
+  const pushSecrets = Object.entries(push?.env ?? {}).filter(([, value]) => /\bsecrets\b/.test(String(value)));
+  const urlOnlyInPush = [...text.matchAll(/secrets\.SUPABASE_DB_URL\b/g)].length === 1 && push?.env?.SUPABASE_DB_URL === "${{ secrets.SUPABASE_DB_URL }}";
+  if (!urlOnlyInPush || pushSecrets.length !== 1) problems.push("SUPABASE_DB_URL belongs in the db push step's env alone");
   if (targets.some((step) => step.if !== undefined)) problems.push("the captcha check, the db push and the Worker deploy take no if:");
   for (const item of [...jobs, ...steps(workflow)]) {
     if (item["continue-on-error"] !== undefined && item["continue-on-error"] !== false) problems.push("continue-on-error lets a failed deploy step pass");
@@ -153,11 +158,9 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
-      - run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
+      - run: pnpm exec supabase db push --remote="$SUPABASE_DB_URL" --yes
         env:
-          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: \${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_URL: \${{ secrets.SUPABASE_DB_URL }}
       - run: pnpm exec wrangler deploy
         env:
           CLOUDFLARE_ENV: production
@@ -262,10 +265,23 @@ describe("the workflow guard refuses", () => {
   });
 
   it("a db push that can reach another database or writes the seed", () => {
-    const message = "the db push must name its project with --remote=<ref> and never --include-seed";
-    expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF" ', ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF"', "--remote"))).toContain(message);
+    const message = 'the db push must name its database with --remote="$SUPABASE_DB_URL" alone, and never --include-seed';
+    const remote = '--remote="$SUPABASE_DB_URL"';
+    expect(deployProblems(goodDeploy.replace(`${remote} `, ""))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(remote, "--remote"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(remote, '--remote="$SUPABASE_PROJECT_REF"'))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(remote, "--remote=abcdefghijklmnopqrst"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(remote, `${remote} --linked`))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(remote, `${remote} --remote=other`))).toContain(message);
     expect(deployProblems(goodDeploy.replace("--yes", "--yes --include-seed"))).toContain(message);
+  });
+  it("the database URL anywhere but the db push, or the db push with another secret", () => {
+    const message = "SUPABASE_DB_URL belongs in the db push step's env alone";
+    const url = "          SUPABASE_DB_URL: \${{ secrets.SUPABASE_DB_URL }}\n";
+    expect(deployProblems(goodDeploy.replace(url, ""))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("          CLOUDFLARE_ACCOUNT_ID:", `${url}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("          SUPABASE_PROJECT_REF:", `${url}          SUPABASE_PROJECT_REF:`))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(url, `${url}          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}\n`))).toContain(message);
   });
 
   it("a site build or a Worker deploy that does not select production", () => {

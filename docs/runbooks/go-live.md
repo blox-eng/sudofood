@@ -12,7 +12,7 @@ Some commands use these shell variables. Set them first, in your own shell only.
 ```sh
 ORG=<the owner's GitHub organisation>
 REF=<the Supabase project ref>
-SUPABASE_ACCESS_TOKEN=<a Supabase personal access token of the owner>   # for the Management API
+SUPABASE_ACCESS_TOKEN=<a Supabase access token, scoped to this project>   # for the Management API
 SECRET_KEY=<the Supabase project's secret key, sb_secret_...>
 ```
 
@@ -43,8 +43,12 @@ SECRET_KEY=<the Supabase project's secret key, sb_secret_...>
    `gh api -X POST "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -f name=main`
    Check: `gh api "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -q '.branch_policies[].name'` shows only `main`.
 2. Add the five secrets as environment secrets, not repository secrets. Each command asks for the value.
-   `for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do gh secret set "$name" --env production --repo "$ORG/sudofood"; done`
-   The Cloudflare token needs these permissions only: Workers Scripts Edit, Workers Routes Edit and Zone Read for `sudo.food`, and Account Settings Read.
+   `for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF SUPABASE_DB_URL; do gh secret set "$name" --env production --repo "$ORG/sudofood"; done`
+   - `CLOUDFLARE_API_TOKEN`: these permissions only: Workers Scripts Edit, Workers Routes Edit and Zone Read for `sudo.food`, and Account Settings Read.
+   - `CLOUDFLARE_ACCOUNT_ID`: the account that holds the zone `sudo.food`.
+   - `SUPABASE_ACCESS_TOKEN`: a token scoped to this project, for the deploy's captcha check only. The check reads the auth config. **Project settings: Read and write** and **Auth config: Read only** are enough; that is what the owner granted.
+   - `SUPABASE_PROJECT_REF`: the project ref, for the captcha check.
+   - `SUPABASE_DB_URL`: the **Session pooler** connection string, with the database password in it (dashboard, **Connect**, **Session pooler**: port `5432`, user `postgres.<ref>`). The db push uses it, and no token: the Supabase CLI refuses a project-scoped token for `--remote=<ref>`. GitHub's runners have no IPv6, and the direct host `db.<ref>.supabase.co` has only IPv6, so use the pooler, not the direct URL. URL-encode each special character of the password (`@` is `%40`, `#` is `%23`, `/` is `%2F`, `:` is `%3A`).
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them.
 
 ### 3. GitHub: the App `sudofood-bot`

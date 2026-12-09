@@ -47,12 +47,12 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+      # The session pooler URL: the CLI refuses a project-scoped token for --remote=<ref>, and the
+      # runners have no IPv6 for the direct host db.<ref>.supabase.co.
       - name: Apply migrations to the hosted database
-        run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
+        run: pnpm exec supabase db push --remote="$SUPABASE_DB_URL" --yes
         env:
-          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
       - name: Deploy the Worker and the site
         run: pnpm exec wrangler deploy
         env:
