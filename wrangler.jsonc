@@ -8,10 +8,8 @@
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     "PUBLIC_ORIGIN": "http://localhost:8787",
-    // Optional: hosts of their own for REST and MCP (src/config.ts readHosts), set at go-live with the
-    // custom domains: "API_URL": "https://api.sudo.food" (REST under /v1) and "MCP_URL": "https://mcp.sudo.food"
-    // (MCP at the root; also the token audience, so private.settings mcp_resource must match it).
-    // Unset, REST and MCP stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
+    // Optional: API_URL and MCP_URL give REST and MCP hosts of their own (src/config.ts readHosts), as
+    // env.production does. Unset, as here, REST and MCP stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
     // The local Supabase stack (`pnpm db:start`). Its auth issues the tokens; the JWKS checks them.
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
@@ -63,5 +61,56 @@
   "triggers": { "crons": ["17 4 * * *"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }]
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }],
+  // The deploy: `wrangler deploy` and `pnpm build:site` with CLOUDFLARE_ENV=production (deploy.yml).
+  // Everything above is local. An environment inherits the name, assets, cron and migrations, but not
+  // vars, rate limits, Durable Object bindings or required secrets, so those are repeated here. The name
+  // is kept, so the Durable Objects stay one namespace. A "GO-LIVE: ..." value is filled in at go-live
+  // (docs/runbooks/go-live.md); a production build refuses to run while one is left.
+  "env": {
+    "production": {
+      "name": "sudofood",
+      "workers_dev": false,
+      "preview_urls": false,
+      "routes": [
+        { "pattern": "sudo.food", "custom_domain": true },
+        { "pattern": "api.sudo.food", "custom_domain": true },
+        { "pattern": "mcp.sudo.food", "custom_domain": true }
+      ],
+      "vars": {
+        "PUBLIC_ORIGIN": "https://sudo.food",
+        "API_URL": "https://api.sudo.food",
+        "MCP_URL": "https://mcp.sudo.food",
+        "SUPABASE_URL": "GO-LIVE: the Supabase project URL, https://<project-ref>.supabase.co",
+        "AUTH_JWKS_URL": "GO-LIVE: https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json",
+        "SUPABASE_PUBLISHABLE_KEY": "GO-LIVE: the Supabase project's publishable key (sb_publishable_...)",
+        "TURNSTILE_SITE_KEY": "GO-LIVE: the live Turnstile widget's site key",
+        "ELICIT_TIMEOUT_SECONDS": "300",
+        "PHOTO_MAX_BYTES": "5242880",
+        "UPLOADS_PER_DAY": "300",
+        "UPLOAD_TIMEOUT_SECONDS": "60",
+        "PHOTOS_SWEPT_PER_RUN": "200",
+        "GITHUB_API_URL": "https://api.github.com"
+      },
+      "secrets": {
+        "required": [
+          "AUTH_SECRET",
+          "TURNSTILE_SECRET",
+          "SUPABASE_SECRET_KEY",
+          "GITHUB_APP_ID",
+          "GITHUB_APP_INSTALLATION_ID",
+          "GITHUB_APP_PRIVATE_KEY",
+          "GITHUB_REPOSITORY",
+          "ACCESS_TEAM_DOMAIN",
+          "ACCESS_AUD",
+          "OWNER_EMAIL"
+        ]
+      },
+      "ratelimits": [
+        { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
+        { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } }
+      ],
+      "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] }
+    }
+  }
 }

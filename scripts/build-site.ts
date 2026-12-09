@@ -314,6 +314,19 @@ export function headers(dist: string, hosts: Hosts): string {
   return `/*\n  Content-Security-Policy: ${csp}\n  Referrer-Policy: same-origin\n  X-Content-Type-Options: nosniff\n`;
 }
 
+// A value wrangler.jsonc leaves for go-live to fill in (docs/runbooks/go-live.md).
+export const isPlaceholder = (value: string) => value.startsWith("GO-LIVE");
+
+// The Worker's vars as wrangler reads them for one environment (CLOUDFLARE_ENV; none is the local
+// Worker). The copy box, the API docs and the CSP name their hosts, so a build stops while a
+// go-live placeholder is left, and the deploy after it never runs.
+export function siteVars(config: string, env: string | undefined): Record<string, string> {
+  const vars = unstable_readConfig({ config, env }).vars as Record<string, string>;
+  const left = Object.keys(vars).filter((name) => isPlaceholder(vars[name]!));
+  if (left.length > 0) throw new Error(`${env ? `env.${env}` : "vars"} still holds go-live placeholders: ${left.join(", ")}.`);
+  return vars;
+}
+
 // Where a build reads its recipes and writes its files: the real ones by default, temporary ones in tests.
 export type SiteBuild = { recipes: Recipe[]; hosts: Hosts; docs: string; out: string; cache: string };
 
@@ -362,9 +375,7 @@ export async function buildSite({ recipes, hosts, docs, out, cache }: SiteBuild)
 
 if (process.argv[1] === new URL(import.meta.url).pathname) {
   const { recipes } = await import("../src/generated/recipes.ts");
-  // The Worker's own addresses, from wrangler.jsonc: the copy box, the API docs and the CSP use them.
-  const { vars } = unstable_readConfig({ config: join(root, "wrangler.jsonc") });
-  const hosts = readHosts(vars as Record<string, string>);
+  const hosts = readHosts(siteVars(join(root, "wrangler.jsonc"), process.env.CLOUDFLARE_ENV));
   await buildSite({ recipes, hosts, docs: join(site, "docs"), out: join(root, "dist"), cache: join(site, ".cache") });
   console.log(`site built: ${recipes.filter((recipe) => recipe.status === "published").length} recipes in dist/`);
 }

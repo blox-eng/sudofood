@@ -3,14 +3,20 @@
 ## Hosts
 
 One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST on `api.sudo.food/v1`, MCP at the root of `mcp.sudo.food`.
+The deploy (`.github/workflows/deploy.yml`) builds the site and deploys the Worker with `CLOUDFLARE_ENV=production`, so both read `env.production` in `wrangler.jsonc`. It already holds the three hosts (`PUBLIC_ORIGIN`, `API_URL`, `MCP_URL`), the three custom domains, `workers_dev: false` and `preview_urls: false`.
 
-1. Add the Worker custom domains `sudo.food`, `api.sudo.food` and `mcp.sudo.food`.
-2. Set the Worker's vars `PUBLIC_ORIGIN=https://sudo.food`, `API_URL=https://api.sudo.food` and `MCP_URL=https://mcp.sudo.food`, and build the site with the same values, so the copy box, the API docs and the CSP name these hosts.
-3. In the same step, set the token audience in the hosted database to `MCP_URL`, exactly (no trailing slash):
+1. Fill in each `GO-LIVE: ...` value of `env.production.vars` in `wrangler.jsonc`, and commit it. The production build refuses to run while one is left, so nothing deploys before this step.
+   - `SUPABASE_URL`: the project's URL, `https://<project-ref>.supabase.co`.
+   - `AUTH_JWKS_URL`: `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`.
+   - `SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (Supabase dashboard, **Project Settings**, **API Keys**).
+   - `TURNSTILE_SITE_KEY`: the site key of the live Turnstile widget for `sudo.food`.
+   Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
+2. Set the token audience in the hosted database to `MCP_URL`, exactly (no trailing slash), before the first deploy that serves `mcp.sudo.food`:
    `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
-   Tokens issued for the old address are refused from then on; an assistant that holds one signs in again.
+   Tokens issued for another address are refused from then on; an assistant that holds one signs in again.
+3. The deploy adds the custom domains from `env.production.routes`; the zone `sudo.food` must be active in the account first.
 
-Check: `https://mcp.sudo.food/.well-known/oauth-protected-resource` names `"resource": "https://mcp.sudo.food"`; `https://sudo.food/v1/recipes` answers 308 to `https://api.sudo.food/v1/recipes`; `https://api.sudo.food/v1/recipes` answers 200.
+Check: `https://mcp.sudo.food/.well-known/oauth-protected-resource` names `"resource": "https://mcp.sudo.food"`; `https://sudo.food/v1/recipes` answers 308 to `https://api.sudo.food/v1/recipes`; `https://api.sudo.food/v1/recipes` answers 200; `https://api.sudo.food/` and `https://mcp.sudo.food/` show no site page.
 
 ## Free limits
 

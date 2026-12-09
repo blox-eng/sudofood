@@ -12,11 +12,13 @@ type Paid = {
   limits?: { cpu_ms?: number };
   tail_consumers?: unknown[];
 };
-type Config = Paid & {
-  vars?: Record<string, unknown>;
-  triggers?: { crons?: string[] };
-  env?: Record<string, Paid>;
-};
+type Vars = { vars?: Record<string, unknown> };
+type Config = Paid &
+  Vars & {
+    triggers?: { crons?: string[] };
+    // An environment inherits no vars, so each one needs its own caps.
+    env?: Record<string, Paid & Vars>;
+  };
 
 const fiveMegabytes = 5 * 1024 * 1024;
 
@@ -34,13 +36,20 @@ function paid(config: Paid): string[] {
   return problems;
 }
 
-function paidOrMissing(config: Config): string[] {
-  const problems = paid(config);
-  for (const [name, env] of Object.entries(config.env ?? {})) problems.push(...paid(env).map((problem) => `env.${name}: ${problem}`));
-  const photoMax = Number(config.vars?.PHOTO_MAX_BYTES);
+function missingCaps({ vars }: Vars): string[] {
+  const problems: string[] = [];
+  const photoMax = Number(vars?.PHOTO_MAX_BYTES);
   if (!(photoMax > 0 && photoMax <= fiveMegabytes)) problems.push("PHOTO_MAX_BYTES must be set and at most 5 MB");
-  const uploads = Number(config.vars?.UPLOADS_PER_DAY);
+  const uploads = Number(vars?.UPLOADS_PER_DAY);
   if (!(Number.isInteger(uploads) && uploads > 0)) problems.push("UPLOADS_PER_DAY must be set");
+  return problems;
+}
+
+function paidOrMissing(config: Config): string[] {
+  const problems = [...paid(config), ...missingCaps(config)];
+  for (const [name, env] of Object.entries(config.env ?? {})) {
+    problems.push(...[...paid(env), ...missingCaps(env)].map((problem) => `env.${name}: ${problem}`));
+  }
   if (!config.triggers?.crons?.length) problems.push("the daily cron that keeps the database awake is missing");
   return problems;
 }
@@ -51,11 +60,18 @@ const good: Config = {
   triggers: { crons: ["17 4 * * *"] },
 };
 
+// The raw file, because the resolved config drops the env blocks.
+const real = experimental_readRawConfig({ config: join(import.meta.dirname, "..", "wrangler.jsonc") }).rawConfig as Config;
+const freeEnv = { vars: good.vars };
+
 describe("the free-plan guard", () => {
   it("passes wrangler.jsonc", () => {
-    // The raw file, because the resolved config drops the env blocks.
-    const { rawConfig } = experimental_readRawConfig({ config: join(import.meta.dirname, "..", "wrangler.jsonc") });
-    expect(paidOrMissing(rawConfig as Config)).toEqual([]);
+    expect(paidOrMissing(real)).toEqual([]);
+  });
+
+  it("passes the real env.production", () => {
+    expect(real.env?.production).toBeDefined();
+    expect(paidOrMissing({ ...good, env: { production: real.env!.production! } })).toEqual([]);
   });
 
   it("passes a free config, so each failure below has one cause", () => {
@@ -75,9 +91,10 @@ describe("the free-plan guard", () => {
     ["no cron", { ...good, triggers: { crons: [] } }],
     ["a CPU limit", { ...good, limits: { cpu_ms: 50 } }],
     ["Tail Workers", { ...good, tail_consumers: [{ service: "tail" }] }],
-    ["Logpush in an environment", { ...good, env: { production: { logpush: true } } }],
-    ["the unbound usage model in an environment", { ...good, env: { production: { usage_model: "unbound" } } }],
-    ["a CPU limit in an environment", { ...good, env: { production: { limits: { cpu_ms: 50 } } } }],
+    ["Logpush in an environment", { ...good, env: { production: { ...freeEnv, logpush: true } } }],
+    ["the unbound usage model in an environment", { ...good, env: { production: { ...freeEnv, usage_model: "unbound" } } }],
+    ["a CPU limit in an environment", { ...good, env: { production: { ...freeEnv, limits: { cpu_ms: 50 } } } }],
+    ["an environment without the photo cap", { ...good, env: { production: { vars: { UPLOADS_PER_DAY: "300" } } } }],
   ])("fails on %s", (_, config) => {
     expect(paidOrMissing(config)).toHaveLength(1);
   });

@@ -1,0 +1,92 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { unstable_readConfig } from "wrangler";
+import { isPlaceholder, siteVars } from "../scripts/build-site.ts";
+import { readHosts } from "../src/config.ts";
+
+// wrangler.jsonc's env.production: what `wrangler deploy` and `pnpm build:site` read with CLOUDFLARE_ENV=production.
+const path = join(import.meta.dirname, "..", "wrangler.jsonc");
+const local = unstable_readConfig({ config: path });
+const production = unstable_readConfig({ config: path, env: "production" });
+const vars = production.vars as Record<string, string>;
+
+describe("env.production", () => {
+  it("puts the site, REST and MCP on three different https hosts", () => {
+    const hosts = readHosts(vars);
+    expect(hosts).toEqual({ site: "https://sudo.food", api: "https://api.sudo.food/v1", mcp: "https://mcp.sudo.food" });
+    expect(new Set([hosts.site, new URL(hosts.api).origin, new URL(hosts.mcp).origin]).size).toBe(3);
+  });
+
+  it("serves the three hosts as custom domains, and nothing on workers.dev or preview URLs", () => {
+    expect(production.routes).toEqual([
+      { pattern: "sudo.food", custom_domain: true },
+      { pattern: "api.sudo.food", custom_domain: true },
+      { pattern: "mcp.sudo.food", custom_domain: true },
+    ]);
+    expect(production.workers_dev).toBe(false);
+    expect(production.preview_urls).toBe(false);
+  });
+
+  it("keeps the Worker's name, so its Durable Objects stay the same namespace", () => {
+    expect(production.name).toBe("sudofood");
+  });
+
+  it("has every var, binding and required secret of the local Worker", () => {
+    expect(Object.keys(vars).sort()).toEqual([...Object.keys(local.vars), "API_URL", "MCP_URL", "SUPABASE_PUBLISHABLE_KEY"].sort());
+    expect(production.ratelimits).toEqual(local.ratelimits);
+    expect(production.durable_objects).toEqual(local.durable_objects);
+    expect(production.secrets).toEqual(local.secrets);
+    expect(production.assets).toEqual(local.assets);
+    expect(production.triggers).toEqual(local.triggers);
+    expect(production.migrations).toEqual(local.migrations);
+  });
+
+  it("holds no local address", () => {
+    for (const [name, value] of Object.entries(vars)) expect(value, name).not.toMatch(/localhost|127\.0\.0\.1/);
+  });
+});
+
+describe("a production build", () => {
+  const configWith = (supabase: string) => {
+    const dir = mkdtempSync(join(tmpdir(), "sudofood-env-"));
+    const file = join(dir, "wrangler.jsonc");
+    writeFileSync(
+      file,
+      JSON.stringify({
+        name: "x",
+        main: "src/index.ts",
+        compatibility_date: "2026-12-03",
+        vars: { PUBLIC_ORIGIN: "http://localhost:8787" },
+        env: { production: { vars: { PUBLIC_ORIGIN: "https://sudo.food", SUPABASE_URL: supabase } } },
+      }),
+    );
+    return { dir, file };
+  };
+
+  it("refuses a go-live placeholder that is still there, naming it", () => {
+    const { dir, file } = configWith("GO-LIVE: the Supabase project URL");
+    try {
+      expect(() => siteVars(file, "production")).toThrow("env.production still holds go-live placeholders: SUPABASE_URL.");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the environment's own values once they are filled in", () => {
+    const { dir, file } = configWith("https://abc.supabase.co");
+    try {
+      expect(siteVars(file, "production")).toEqual({ PUBLIC_ORIGIN: "https://sudo.food", SUPABASE_URL: "https://abc.supabase.co" });
+      expect(siteVars(file, undefined)).toEqual({ PUBLIC_ORIGIN: "http://localhost:8787" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("of the real wrangler.jsonc fails while any placeholder is left", () => {
+    const left = Object.keys(vars).filter((name) => isPlaceholder(vars[name]!));
+    if (left.length > 0) expect(() => siteVars(path, "production")).toThrow(`placeholders: ${left.join(", ")}.`);
+    else expect(siteVars(path, "production")).toEqual(vars);
+  });
+});

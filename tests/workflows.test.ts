@@ -2,9 +2,10 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
-type Job = { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; "continue-on-error"?: unknown };
-type Workflow = { on?: unknown; permissions?: unknown; concurrency?: unknown; jobs?: Record<string, Job> };
+type Env = { env?: Record<string, unknown> };
+type Step = Env & { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
+type Job = Env & { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; "continue-on-error"?: unknown };
+type Workflow = Env & { on?: unknown; permissions?: unknown; concurrency?: unknown; jobs?: Record<string, Job> };
 
 const deploySecrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "SUPABASE_ACCESS_TOKEN", "SUPABASE_DB_PASSWORD", "SUPABASE_PROJECT_REF"];
 
@@ -93,6 +94,18 @@ function deployProblems(text: string): string[] {
     problems.push("the deploy job must run in the production environment");
   }
 
+  // The site build and the Worker deploy take wrangler.jsonc's env.production; pnpm check keeps the local values.
+  const build = job?.steps?.find((step) => step.run?.includes("pnpm build:site"));
+  const deploy = job?.steps?.find((step) => step.run?.includes("wrangler deploy"));
+  if (build?.env?.CLOUDFLARE_ENV !== "production") problems.push("the site build must select production with CLOUDFLARE_ENV: production");
+  if (deploy?.env?.CLOUDFLARE_ENV !== "production" && !/(?:--env[ =]|-e )production(?:\s|$)/.test(deploy?.run ?? "")) {
+    problems.push("the Worker deploy must select production with CLOUDFLARE_ENV: production or --env production");
+  }
+  const check = job?.steps?.find((step) => step.run?.includes("pnpm check"));
+  if ([workflow, job, check].some((item) => item?.env?.CLOUDFLARE_ENV !== undefined)) {
+    problems.push("CLOUDFLARE_ENV belongs on the site build and the Worker deploy only, so pnpm check runs with the local values");
+  }
+
   const targets = (job?.steps ?? []).filter((step) => step.run?.includes("supabase db push") || step.run?.includes("wrangler deploy"));
   const push = targets.find((step) => step.run?.includes("supabase db push"));
   if (push && (!/--remote=\S/.test(push.run!) || push.run!.includes("--include-seed"))) {
@@ -133,6 +146,8 @@ jobs:
           persist-credentials: false
       - run: pnpm check
       - run: pnpm build:site
+        env:
+          CLOUDFLARE_ENV: production
       - run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
         env:
           SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -140,6 +155,7 @@ jobs:
           SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
       - run: pnpm exec wrangler deploy
         env:
+          CLOUDFLARE_ENV: production
           CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: \${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
 `;
@@ -234,6 +250,25 @@ describe("the workflow guard refuses", () => {
     expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF" ', ""))).toContain(message);
     expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF"', "--remote"))).toContain(message);
     expect(deployProblems(goodDeploy.replace("--yes", "--yes --include-seed"))).toContain(message);
+  });
+
+  it("a site build or a Worker deploy that does not select production", () => {
+    const build = "the site build must select production with CLOUDFLARE_ENV: production";
+    const deploy = "the Worker deploy must select production with CLOUDFLARE_ENV: production or --env production";
+    const noBuildEnv = goodDeploy.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n");
+    const noDeployEnv = goodDeploy.replace("          CLOUDFLARE_ENV: production\n          CLOUDFLARE_API_TOKEN", "          CLOUDFLARE_API_TOKEN");
+    expect(deployProblems(noBuildEnv)).toContain(build);
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: staging\n"))).toContain(build);
+    expect(deployProblems(noDeployEnv)).toContain(deploy);
+    expect(deployProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env productionx"))).toContain(deploy);
+    expect(deployProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env production"))).toEqual([]);
+  });
+
+  it("CLOUDFLARE_ENV where pnpm check would see it", () => {
+    const message = "CLOUDFLARE_ENV belongs on the site build and the Worker deploy only, so pnpm check runs with the local values";
+    expect(deployProblems(goodDeploy.replace("jobs:\n", "env:\n  CLOUDFLARE_ENV: production\njobs:\n"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    env:\n      CLOUDFLARE_ENV: production\n"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", "      - run: pnpm check\n        env:\n          CLOUDFLARE_ENV: production\n"))).toContain(message);
   });
 
   it("a secret anywhere but the step env of the db push or the Worker deploy", () => {
