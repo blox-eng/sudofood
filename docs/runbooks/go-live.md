@@ -16,6 +16,21 @@ SUPABASE_ACCESS_TOKEN=<a Supabase access token, scoped to this project>   # for 
 SECRET_KEY=<the Supabase project's secret key, sb_secret_...>
 ```
 
+### Before step 1: secrets and tokens
+
+**Hand over a secret without pasting it.** The owner saves each secret in a file, typed blind, never into a chat:
+`mkdir -p -m 700 ~/.config/sudofood && read -rs T && printf %s "$T" > ~/.config/sudofood/<name> && chmod 600 ~/.config/sudofood/<name> && unset T`
+The person who runs the steps reads it from there, for example `SUPABASE_ACCESS_TOKEN=$(cat ~/.config/sudofood/supabase-access-token)`.
+
+**The Supabase token.** The owner's token is scoped to this project (`sbp_...`). It does these steps:
+- Read the project (step 6.1) and run SQL through the Management API (step 6.5).
+- Read the auth config, and write it in steps 7.1, 7.3, 7.4, 8.5 and 8.6. The deploy's captcha check only reads it (step 2.2).
+It was missing these permissions, so their values come from the dashboard:
+- `GET /v1/projects/$REF/api-keys` needs `api_gateway_keys_read`. Take the publishable key (step 12.1) and the secret key from **Project Settings**, **API Keys**.
+- The pooler config needs `database_pooling_config_read`. Take the Session pooler URL (step 2.2) from **Connect**, **Session pooler**.
+
+**No Supabase CLI login.** The CLI refuses a project-scoped token for `supabase login` and for `--remote=<ref>`. Over SSH, `supabase login` can also hang on a locked desktop keyring. Do not log in: the Management API calls take `SUPABASE_ACCESS_TOKEN` from the shell, and the migrations take a postgres URL (step 6.3), which needs no token.
+
 ### 1. GitHub: the repository
 
 1. Create the repository `sudofood` in the owner's organisation. Make it public.
@@ -78,46 +93,51 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
 
 1. The owner creates the project in their own Supabase organisation, on the Free plan. Select a region in the EU, near the cooks (for example Frankfurt, `eu-central-1`). The region cannot change later.
    Check: `curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF" | jq '{region, status}'` shows the region and `ACTIVE_HEALTHY`.
-2. Turn on asymmetric signing keys. In the dashboard, open **Project Settings**, **JWT Keys**. Create a standby key of type ECC (P-256), then rotate to it. The Worker takes ES256 and RS256 only.
-   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/jwks.json" | jq '[.keys[].alg]'` shows `"ES256"` (or `"RS256"`).
-3. Apply the migrations. Link the folder to the project, then push.
-   `pnpm exec supabase link --project-ref "$REF"`
-   `pnpm exec supabase db push --linked`
-   Check: `pnpm exec supabase migration list --linked` shows each migration of `supabase/migrations` as applied on the remote.
+2. Make sure that the project signs with an asymmetric key. New projects sign with ES256 already. The Worker takes ES256 and RS256 only.
+   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/jwks.json" | jq '[.keys[].alg]'` shows `"ES256"`.
+   If it shows no ES256 key, open **Project Settings**, **JWT Keys** in the dashboard. Create a standby key of type ECC (P-256), then rotate to it. Do the check again.
+3. Apply the migrations with a postgres URL. No link and no token are needed. Use the Session pooler URL (step 2.2). From a machine with IPv6, the direct URL `postgresql://postgres:<password>@db.$REF.supabase.co:5432/postgres` works too. URL-encode the special characters of the password.
+   `pnpm exec supabase db push --remote="<the Session pooler URL>"`
+   Check: `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows each migration of `supabase/migrations` as applied on the remote.
 4. Set the token audience to the MCP host, exactly (no trailing slash). In the dashboard **SQL Editor**, run:
    `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
    Check: `select value from private.settings where key = 'mcp_resource';` shows `https://mcp.sudo.food`. Tokens for another audience are refused from then on.
-5. Create the private bucket `photos`: 5 MiB, JPEG, PNG and WebP only. `supabase/config.toml` makes it for local runs only.
+5. Create the private bucket `photos`: 5 MiB, JPEG, PNG and WebP only. `supabase/config.toml` makes it for local runs only. Run this SQL through the Management API:
+   ```sh
+   curl -sS --fail-with-body -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
+     -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<'JSON'
+   {"query": "insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types) values ('photos', 'photos', false, 5242880, array['image/jpeg', 'image/png', 'image/webp']);"}
+   JSON
+   ```
+   Or, with the secret key, through the Storage API:
    `curl -sS --fail-with-body -X POST "https://$REF.supabase.co/storage/v1/bucket" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"id":"photos","name":"photos","public":false,"file_size_limit":5242880,"allowed_mime_types":["image/jpeg","image/png","image/webp"]}'`
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/photos" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit, allowed_mime_types}'` shows `false`, `5242880` and the three types.
 
 ### 7. Supabase: Auth
 
-The hosted settings must match `supabase/config.toml`, except for the local addresses and the local test keys. Steps 1 to 3 use the Management API. Read the settings first with the check command below, and use the names that it shows. If a name is different, stop and correct this runbook.
+The hosted settings must match `supabase/config.toml`, except for the local addresses and the local test keys. Steps 1, 3 and 4 use the Management API. Read the settings first with the check command below, and use the names that it shows. If a name is different, stop and correct this runbook.
 
 1. Send the settings:
    ```sh
-   template=$(jq -Rs . supabase/templates/code.html)
    curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
      -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<JSON
    {"site_url": "https://sudo.food",
     "uri_allow_list": "https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*",
     "jwt_exp": 600, "disable_signup": false, "external_email_enabled": true, "mailer_autoconfirm": false,
     "mailer_otp_length": 6, "mailer_otp_exp": 600,
-    "mailer_subjects_magic_link": "Your sudo.food code", "mailer_subjects_confirmation": "Your sudo.food code",
-    "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template,
     "hook_custom_access_token_enabled": true,
     "hook_custom_access_token_uri": "pg-functions://postgres/private/custom_access_token_hook",
     "rate_limit_verify": 30, "rate_limit_otp": 30}
    JSON
    ```
    - The redirect allow-list holds the callbacks of `data/assistant-hosts.json` (Claude and ChatGPT). Read that file again first. If it changed, use its addresses.
-   - The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
+   - The mail templates and subjects are not here: on the Free plan with Supabase's own mail, Supabase refuses them ("Email template modification is not available for free tier projects using the default email provider", `entitlement_required`). Step 8.6 sets them, after custom SMTP is on.
+   - The hook address `pg-functions://postgres/private/custom_access_token_hook` was accepted as it is at go-live.
    - `--fail-with-body` makes a refused PATCH exit with an error and print Supabase's answer. If it does, stop: none of the settings above were saved.
    - The mail limit is not here: Supabase changes it only once custom SMTP is on, so step 8.5 sets it.
    - The rate limits: 30 code checks and 30 code requests in 5 minutes, Supabase's defaults. Supabase counts them for each address, but the Worker calls Supabase itself, so all cooks who sign in through `sudo.food` share one count. A busy hour must fit in it, so do not lower them. The guards for each cook are the Worker's: `FORM_LIMIT` for each address, the Turnstile widget and the counter of wrong codes. The local stack does not apply these limits, so this step is their only test.
    - Supabase can count each cook's own address instead (**Enable IP address forwarding**, header `Sb-Forwarded-For`), but only on calls made with the secret key, and Supabase skips its captcha on those calls. Leave it off.
-   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_verify, rate_limit_otp}'` shows each value above. `... | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_verify, rate_limit_otp}'` shows each value above.
 2. The access-token hook points at a function in the schema `private`. If the API or the dashboard refuses a function outside `public`, do not move it to `public`, because the API exposes `public`. Instead, add a migration with a wrapper `public.custom_access_token_hook` that calls the `private` one, revoke it from `anon`, `authenticated` and `public`, and grant it to `supabase_auth_admin` only. Then point the hook at the wrapper.
    Check: in step 13, a token that an assistant gets carries `"aud": "https://mcp.sudo.food"`. Without the hook, it carries `"authenticated"` and the Worker refuses it.
 3. Turn on Supabase's captcha with the **sign-in** Turnstile widget's secret (step 4). Its tokens go only to Supabase; the Worker never sees this secret.
@@ -125,14 +145,24 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    Check: `SUPABASE_PROJECT_REF=$REF SUPABASE_ACCESS_TOKEN=$SUPABASE_ACCESS_TOKEN node scripts/check-captcha.ts` shows `Supabase Auth checks sign-in tokens with Turnstile.` The deploy runs the same check and stops while captcha is off.
    Check: a code request with no token is refused.
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false}' | jq -r .error_code` shows `captcha_failed`.
-4. In the dashboard, open **Authentication**, **Sign In / Providers**:
-   - **Email**: on. **Confirm email**: on. Passwords are not used; migration 0002 refuses any password.
-   - **Passkeys** (WebAuthn): on. Relying party ID `sudo.food`, display name `sudo.food`, origin `https://sudo.food`.
+4. Turn on passkeys and the OAuth 2.1 server, with dynamic client registration and the consent path, in one PATCH:
+   ```sh
+   curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+     -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<'JSON'
+   {"passkey_enabled": true, "webauthn_rp_id": "sudo.food", "webauthn_rp_display_name": "sudo.food",
+    "webauthn_rp_origins": "https://sudo.food",
+    "oauth_server_enabled": true, "oauth_server_allow_dynamic_registration": true,
+    "oauth_server_authorization_path": "/auth/consent"}
+   JSON
+   ```
+   - `webauthn_rp_origins` is one string. Separate more origins with commas.
+   - Email sign-in is on (step 1) and passwords are not used; migration 0002 refuses any password.
+   - Or, in the dashboard: **Authentication**, **Sign In / Providers**, **Passkeys** (WebAuthn): on, relying party ID `sudo.food`, display name `sudo.food`, origin `https://sudo.food`. Then **Authentication**, **OAuth Server**: turn on the OAuth 2.1 server and **Dynamic client registration**, and set the authorization path to `/auth/consent`.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{passkey_enabled, webauthn_rp_id, webauthn_rp_display_name, webauthn_rp_origins, oauth_server_enabled, oauth_server_allow_dynamic_registration, oauth_server_authorization_path}'` shows `true`, `sudo.food`, `sudo.food`, `https://sudo.food`, `true`, `true` and `/auth/consent`.
+5. Check that the passkeys and the OAuth server answer.
    Check: on `https://sudo.food/auth/account` after step 12, **Add a passkey** adds a passkey, and **Sign in with a passkey** signs in.
-5. In the dashboard, open **Authentication**, **OAuth Server**. Turn on the OAuth 2.1 server. Turn on **Dynamic client registration**. Set the authorization path to `/auth/consent`.
-   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/oauth-authorization-server" | jq '{authorization_endpoint, registration_endpoint}'` shows `https://$REF.supabase.co/auth/v1/oauth/authorize` and `https://$REF.supabase.co/auth/v1/oauth/clients/register`. The metadata names Supabase's own authorize address; the consent path is only where that address sends the cook next.
-   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{oauth_server_enabled, oauth_server_allow_dynamic_registration, oauth_server_authorization_path}'` shows `true`, `true` and `/auth/consent`. Step 13.3 then sees the redirect to `https://sudo.food/auth/consent` itself.
-6. Compare the hosted settings with `supabase/config.toml`, section by section: `[auth]`, `[auth.email]`, `[auth.rate_limit]`, `[auth.captcha]`, `[auth.passkey]`, `[auth.webauthn]`, `[auth.oauth_server]`, `[auth.hook.custom_access_token]` and the bucket. Compare `email_sent` after step 8.5, which sets it. Only these may differ: the addresses (`localhost` becomes `sudo.food`), the captcha secret and the signing key.
+   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/oauth-authorization-server" | jq '{authorization_endpoint, registration_endpoint}'` shows `https://$REF.supabase.co/auth/v1/oauth/authorize` and `https://$REF.supabase.co/auth/v1/oauth/clients/register`. The metadata names Supabase's own authorize address; the consent path is only where that address sends the cook next. Step 13.3 then sees the redirect to `https://sudo.food/auth/consent` itself.
+6. Compare the hosted settings with `supabase/config.toml`, section by section: `[auth]`, `[auth.email]`, `[auth.rate_limit]`, `[auth.captcha]`, `[auth.passkey]`, `[auth.webauthn]`, `[auth.oauth_server]`, `[auth.hook.custom_access_token]` and the bucket. Compare `email_sent` and the mail templates and subjects after steps 8.5 and 8.6, which set them. Only these may differ: the addresses (`localhost` becomes `sudo.food`), the captcha secret and the signing key.
    Check: write "hosted settings: match, checked on <date>" in the pull request of the first deploy.
 
 ### 8. Resend
@@ -142,10 +172,21 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    Check: `dig +short TXT resend._domainkey.sudo.food` shows the DKIM key, and Resend shows the domain as **Verified**.
 3. Make an API key with **Sending access** for `sudo.food` only.
 4. In Supabase, open **Authentication**, **Emails**, **SMTP Settings**. Turn on custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password the API key, sender `sudo.food <code@sudo.food>`.
-   Check: sign in on `https://sudo.food/auth/sign-in` after step 12. A mail with a 6-digit code arrives from `code@sudo.food`.
+   Check: sign in on `https://sudo.food/auth/sign-in` after steps 8.6 and 12. A mail with a 6-digit code arrives from `code@sudo.food`.
 5. Now that custom SMTP is on, set the mail limit: 10 mails an hour for the project (Resend's free plan sends 100 a day).
    `curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"rate_limit_email_sent":10}'`
    Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq .rate_limit_email_sent` shows `10`.
+6. Now that custom SMTP is on, set the mail templates and subjects. Supabase refuses them on the Free plan while it sends the mail itself.
+   ```sh
+   template=$(jq -Rs . supabase/templates/code.html)
+   curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+     -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<JSON
+   {"mailer_subjects_magic_link": "Your sudo.food code", "mailer_subjects_confirmation": "Your sudo.food code",
+    "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template}
+   JSON
+   ```
+   The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`, and `... | jq '{mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `Your sudo.food code` twice.
 
 ### 9. Cloudflare: Email Routing
 
