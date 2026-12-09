@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(47);
+select plan(49);
 
 -- Fixtures (as the table owner): three cooks, A and B with handles, C without.
 insert into auth.users (id, instance_id, aud, role, email) values
@@ -192,6 +192,15 @@ select throws_ok($$ insert into private.write_ledger (user_id, kind) values (nul
 select throws_ok($$ delete from private.write_ledger $$, '42501', null, 'a cook cannot delete from the ledger');
 set local role anon;
 select throws_ok($$ delete from private.write_ledger $$, '42501', null, 'anon cannot delete from the ledger');
+reset role;
+
+-- The upkeep is the cron's alone (the service role)
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select throws_ok($$ select public.upkeep() $$, '42501', null, 'anon cannot run the upkeep');
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select throws_ok($$ select public.upkeep() $$, '42501', null, 'a cook cannot run the upkeep');
 reset role;
 
 select hasnt_function('public', 'count_my_writes', array['text', 'timestamp with time zone'], 'count_my_writes is gone: the database enforces write limits itself');
