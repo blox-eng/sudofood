@@ -3,6 +3,7 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { readAuthConfig, readConfig } from "../config.ts";
+import { SignInUnavailable, TokenRefused, verifyToken } from "./verify.ts";
 
 export type PageEnv = { Bindings: Env };
 export type PageContext = Context<PageEnv>;
@@ -37,6 +38,19 @@ export function rest(env: Env, path: string, token: string, init: RequestInit = 
   headers.set("accept", "application/json");
   if (apiKey) headers.set("apikey", apiKey);
   return fetch(`${restUrl}${path}`, { ...init, headers });
+}
+
+// The cook a page request comes from, by the session cookie's signature alone, with no call to
+// Supabase: it only keys the per-minute limits. A missing, expired or bad token is no cook.
+export async function cookieCook(c: PageContext): Promise<string | undefined> {
+  const token = getCookie(c, accessCookie, "host");
+  if (!token) return undefined;
+  try {
+    return (await verifyToken(token, { ...readAuthConfig(c.env), resource: "authenticated" })).userId;
+  } catch (err) {
+    if (err instanceof TokenRefused || err instanceof SignInUnavailable) return undefined;
+    throw err;
+  }
 }
 
 export function startSession(c: PageContext, tokens: Tokens): void {

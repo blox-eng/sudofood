@@ -1,7 +1,7 @@
 // Rate limits. Writes: hourly and daily per cook, and daily pools for everyone, all enforced by the
 // database (migration 0007, limits in private.settings), which this file turns into answers.
-// Reads and web forms: per minute with Cloudflare's rate-limit bindings (wrangler.jsonc), keyed by the
-// cook with a checked sign-in, else by the network address. Photos: UPLOADS_PER_DAY (wrangler.jsonc).
+// Reads, pages, their files and web forms: per minute with Cloudflare's rate-limit bindings
+// (wrangler.jsonc), keyed by the cook with a checked sign-in, else by the network address. Photos: UPLOADS_PER_DAY (wrangler.jsonc).
 import type { MiddlewareHandler } from "hono";
 import { ApiError, unavailable } from "./api/errors.ts";
 import { authenticate } from "./auth/verify.ts";
@@ -33,6 +33,10 @@ export const readAllowed = (env: Env, request: Request, cookId: string | undefin
   allowed(env.READ_LIMIT, request, cookId, calls);
 
 export const formAllowed = (env: Env, request: Request) => allowed(env.FORM_LIMIT, request, undefined, 1);
+
+// A page's files (scripts, styles, fonts, recipe photos): one page view loads several, so they have a
+// higher limit of their own. A cook's photo is a read: each one not in the cache is Supabase egress.
+export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env.ASSET_LIMIT, request, cookId, 1);
 
 // Public REST reads. A token, when sent, only decides whose count this is; a bad one counts as none.
 export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {

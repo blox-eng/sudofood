@@ -6,11 +6,12 @@ import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { readHosts } from "./config.ts";
-import { batchMessage, formAllowed, maxBatch, readAllowed, readLimitMessage } from "./limits.ts";
+import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { privileged, privilegedStorage } from "./store/privileged.ts";
 import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
-import { networkLimitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
+import { cookieCook } from "./auth/session.ts";
+import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
 
@@ -21,6 +22,7 @@ async function mcpEndpoint(c: Context<{ Bindings: Env }>): Promise<Response> {
   // Server-to-client event streams would hold a Durable Object open while the assistant idles;
   // the SDK client takes 405 as "no stream" and gets its answers on the POST.
   if (c.req.method === "GET" || (sessionId === undefined && c.req.method !== "POST")) {
+    if (!(await readAllowed(c.env, c.req.raw, undefined))) return rpcError(429, -32001, networkMessage);
     return c.body(null, 405, { allow: "POST" });
   }
 
@@ -56,6 +58,18 @@ async function mcpEndpoint(c: Context<{ Bindings: Env }>): Promise<Response> {
 const app = new Hono<{ Bindings: Env }>();
 
 const apiPath = /^\/v1(\/|$)/;
+// A page: a path whose last part has no extension, or an .html file. A cook's photo: /photos/<key>.
+const sitePage = /(^|\/)[^./]*$|\.html$/;
+const cookPhoto = /^\/photos\/[^/]+$/;
+
+// Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
+// ASSET_LIMIT, anything else (pages, cook photos, redirects, the 404 page) against READ_LIMIT.
+async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
+  const cookId = await cookieCook(c);
+  const file = !sitePage.test(path) && !cookPhoto.test(path);
+  const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);
+  return allowed ? undefined : limitPage(c, cookId);
+}
 
 // One Worker answers on up to three hosts (src/config.ts readHosts). With hosts of their own, REST
 // answers only on its host, MCP only on its own, and the site sends /v1 and /mcp on with a 308, which
@@ -70,6 +84,12 @@ app.use(async (c, next) => {
   const path = c.req.path;
   const ownApiHost = api !== hosts.site;
   const ownMcpHost = mcp.origin !== hosts.site;
+  const toApi = apiPath.test(path) && (!ownApiHost || origin === api);
+  const toMcp = ownMcpHost ? origin === mcp.origin && path === "/" : path === "/mcp";
+  if ((c.req.method === "GET" || c.req.method === "HEAD") && !toApi && !toMcp) {
+    const limited = await getLimit(c, path);
+    if (limited) return limited;
+  }
 
   if (ownMcpHost && origin === mcp.origin) {
     if (path === "/") return mcpEndpoint(c);
@@ -93,7 +113,7 @@ app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods
 app.get("/health", (c) => c.json({ ok: true }));
 // Every web form, signed in or not: sign-in, consent, photo upload, report and suggest.
 app.on("POST", ["/auth/*", "/photos/*", "/forms/*"], async (c, next) =>
-  (await formAllowed(c.env, c.req.raw)) ? next() : networkLimitPage(c),
+  (await formAllowed(c.env, c.req.raw)) ? next() : limitPage(c),
 );
 for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);

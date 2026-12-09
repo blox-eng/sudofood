@@ -415,6 +415,31 @@ describe("the photo link", () => {
     }
   });
 
+  it("fetches a photo from storage once and serves every later view from the cache", async () => {
+    const { id, photo_link } = await newLog();
+    const res = await upload(photo_link, png, "dinner.png");
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+    const key = (await photoKey(id))!;
+
+    const real = globalThis.fetch;
+    const storageReads: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      const method = init?.method ?? (input instanceof Request ? input.method : "GET");
+      if (url.pathname === `/storage/v1/object/photos/${key}` && method === "GET") storageReads.push(url.pathname);
+      return real(input, init);
+    });
+    for (let view = 0; view < 5; view++) {
+      const photo = await call(`/photos/${key}`);
+      expect(photo.status).toBe(200);
+      expect(photo.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(new Uint8Array(await photo.arrayBuffer())).toEqual(png);
+    }
+    spy.mockRestore();
+    expect(storageReads).toHaveLength(1);
+  });
+
   it("answers 404 for an unknown or malformed photo key", async () => {
     for (const path of ["/photos/0123456789abcdef0123456789abcdef.jpg", "/photos/..%2Fsecret.jpg", "/photos/x.svg", "/photos/recipes/zzz/cover.jpg"]) {
       const res = await call(path);

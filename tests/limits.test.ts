@@ -11,6 +11,8 @@ const perDay = (name: "account_writes" | "photo") => fixture.limits[`limit_${nam
 // READ_LIMIT (per cook when signed in, else per address; lowered for tests in vitest.config.ts) and
 // FORM_LIMIT (per address, as in wrangler.jsonc), per minute.
 const readsPerMinute = inject("readsPerMinute");
+// ASSET_LIMIT, per minute: the files a page loads (scripts, styles, fonts, recipe photos).
+const assetsPerMinute = inject("assetsPerMinute");
 const formsPerMinute = 20;
 
 const words = {
@@ -334,6 +336,59 @@ describe("limits per minute", () => {
     const upload = await call("/photos/add/anything", { method: "POST", headers: { origin }, body: new FormData() }, address);
     expect(upload.status).toBe(429);
     await upload.body?.cancel();
+  });
+});
+
+describe("limits per minute on every other GET", () => {
+  beforeEach(async () => {
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 15_000) await new Promise((resolve) => setTimeout(resolve, left + 100));
+  });
+
+  const statuses = async (n: number, send: () => Promise<Response>) => {
+    const seen: number[] = [];
+    for (let i = 0; i < n; i++) {
+      const res = await send();
+      seen.push(res.status);
+      await res.body?.cancel();
+    }
+    return seen;
+  };
+
+  it("stop 40 views of a photo from one address past the minute's reads", async () => {
+    const address = newAddress();
+    const seen = await statuses(40, () => call(`/photos/${"0".repeat(32)}.jpg`, {}, address));
+    expect(seen.slice(0, readsPerMinute).every((status) => status !== 429)).toBe(true);
+    expect(seen.slice(readsPerMinute)).toEqual(Array(40 - readsPerMinute).fill(429));
+  });
+
+  it("stop cook log pages, report forms, site pages, sign-in, the 404 page and /mcp GETs past the minute's reads", async () => {
+    const pages = [`/cooks/${dFirst}`, `/forms/report/${dFirst}`, "/", "/auth/sign-in", "/no-such-page", "/mcp"];
+    for (const path of pages) {
+      const address = newAddress();
+      const seen = await statuses(readsPerMinute + 1, () => call(path, {}, address));
+      expect(seen.slice(0, readsPerMinute).every((status) => status !== 429), path).toBe(true);
+      expect(seen.at(-1), path).toBe(429);
+    }
+  });
+
+  it("count a page's files apart from its pages, against a higher limit", async () => {
+    const address = newAddress();
+    const file = () => call("/photos/recipes/porchetta/cover.jpg", {}, address);
+    await times(readsPerMinute, () => call("/", {}, address), 200);
+    expect((await statuses(1, () => call("/", {}, address)))[0]).toBe(429);
+    expect(await statuses(assetsPerMinute, file)).toEqual(Array(assetsPerMinute).fill(200));
+    expect((await statuses(1, file))[0]).toBe(429);
+  });
+
+  it("count a signed-in cook's page views per cook, apart from the address", async () => {
+    const address = newAddress();
+    const signedIn = { headers: { cookie: `__Host-sf_access=${fixture.cookAFirstParty}` } };
+    expect((await statuses(readsPerMinute + 1, () => call("/", {}, address))).at(-1)).toBe(429);
+    expect(await statuses(readsPerMinute, () => call("/", signedIn, address))).toEqual(Array(readsPerMinute).fill(200));
+    const res = await call("/", signedIn, address);
+    expect(res.status).toBe(429);
+    expect(await res.text()).toContain(words.cookReads);
   });
 });
 

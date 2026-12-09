@@ -72,6 +72,8 @@ declare module "vitest" {
     auth: AuthFixture;
     // READ_LIMIT's per-minute limit in tests (vitest.config.ts).
     readsPerMinute: number;
+    // ASSET_LIMIT's, the same way.
+    assetsPerMinute: number;
   }
 }
 

@@ -34,9 +34,9 @@ Source: <https://developers.cloudflare.com/workers/platform/limits/>.
   Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. Use `wrangler tail` to see the CPU time of one route.
 - **Subrequests:** 50 for each request. A `fetch` to Supabase, GitHub or Turnstile is one subrequest. A request that tries more fails.
   The route with the most is `POST /v1/suggestions`. It uses at most 7: the sign-in keys, the session check, the handle, the claim, the GitHub token, the issue and the record. The daily cron uses 2.
-- **Rate-limit bindings:** `READ_LIMIT` and `FORM_LIMIT` in `wrangler.jsonc`. Cloudflare does not say which plans include them.
+- **Rate-limit bindings:** `READ_LIMIT` (120 a minute: API and MCP reads, pages, cook photos, `/mcp` GETs), `ASSET_LIMIT` (600 a minute: a page's scripts, styles, fonts and recipe photos) and `FORM_LIMIT` (20 a minute: web forms) in `wrangler.jsonc`. Each counts per cook with a checked sign-in, else per address. Cloudflare's documentation (checked 2026-12-09) gives no plan and no maximum number of bindings for them; each binding needs a `namespace_id` that no other binding in the account uses.
   Check: after the first deploy, send 121 reads in one minute from one address. The last read gets HTTP 429.
-  One address at the read limit can use the 100,000 requests of the day. Watch the requests panel for this.
+  One address at the read limit can use the 100,000 requests of the day: a Worker that answers 429 still counts the request. The zone's rate-limiting rule (see "Go live, in order") is the outer guard. Watch the requests panel for this.
 - **Cron triggers:** 5 for the account. sudo.food uses 1.
   Check: **Workers & Pages**, **sudofood**, **Settings**, **Trigger events** shows the cron `17 4 * * *`.
   Watch: the Worker's logs. A failed run writes the line `cron: the daily upkeep failed`, and Cloudflare marks the run failed.
@@ -68,7 +68,7 @@ The restriction stops at the start of the next billing cycle. A second time over
   Watch: the organisation's **Usage** page, **Storage size**. Look at the **photos** bucket in **Storage** too.
   The daily cron removes photos that no cook log points at. It removes at most `PHOTOS_SWEPT_PER_RUN` photos in one run.
 - **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
-  Each photo view goes from Storage through the Worker, so each view is egress. At 5 MB a photo, about 1,000 photo views use the 5 GB. Egress is the likelier photo limit, not storage.
+  The Worker keeps each cook photo in Cloudflare's cache after its first view, so only the first view of a photo in each Cloudflare location is egress (at most 5 MB). Photo views also count against `READ_LIMIT`. Egress can still come near the quota with many new photos viewed in many locations.
   Over the quota, the Fair Use restriction above applies.
   Source: <https://supabase.com/docs/guides/platform/manage-your-usage/egress>.
   Watch: the organisation's **Usage** page, **Total Egress**. Put the pointer on a day to see the egress of each service.

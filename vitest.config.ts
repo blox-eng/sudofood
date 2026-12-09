@@ -23,6 +23,8 @@ const serialTests = ["tests/logs.test.ts", "tests/caps.test.ts"];
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
+// ASSET_LIMIT per minute in tests (wrangler.jsonc says 600), above readsPerMinute as there.
+const assetsPerMinute = 30;
 
 // Generous limits: the Workers runtime's cold start runs past vitest's 5 s default on a busy machine.
 const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
@@ -34,7 +36,10 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
     cloudflareTest(({ inject }) => ({
       wrangler: { configPath: "./wrangler.jsonc" },
       miniflare: {
-        ratelimits: { READ_LIMIT: { namespace_id: "1001", simple: { limit: readsPerMinute, period: 60 } } },
+        ratelimits: {
+          READ_LIMIT: { namespace_id: "1001", simple: { limit: readsPerMinute, period: 60 } },
+          ASSET_LIMIT: { namespace_id: "1003", simple: { limit: assetsPerMinute, period: 60 } },
+        },
         bindings: {
           AUTH_JWKS_URL: inject("auth").testJwksUrl,
           // Short, so a test can let an elicitation run out (tests/mcp-cook.test.ts).
@@ -66,7 +71,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
     sequence: { groupOrder },
     fileParallelism,
     globalSetup: ["tests/auth-setup.ts"],
-    provide: { readsPerMinute },
+    provide: { readsPerMinute, assetsPerMinute },
     ...timeouts,
   },
 });
