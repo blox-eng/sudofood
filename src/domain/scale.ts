@@ -1,5 +1,3 @@
-import type { Recipe } from "./recipe.ts";
-
 export const servingsMessage = "Servings must be between 1 and 100.";
 
 export class ServingsError extends Error {
@@ -14,7 +12,14 @@ export type ScaledIngredient = ScaledWeight & { pct: number | null; swaps: Scale
 
 export type Scaled = { serves: number; ingredients: ScaledIngredient[] };
 
-export function scale(recipe: Recipe, serves: number): Scaled {
+// What scaling reads of a recipe: the bundled catalog's recipes and library versions alike.
+type Weighed = {
+  base_servings: number;
+  main: string;
+  ingredients: { id: string; grams?: number; swaps?: { id: string; grams?: number }[] }[];
+};
+
+export function scale(recipe: Weighed, serves: number): Scaled {
   if (!Number.isInteger(serves) || serves < 1 || serves > 100) throw new ServingsError();
 
   const weigh = (id: string, grams: number | undefined): ScaledWeight => {
@@ -29,7 +34,7 @@ export function scale(recipe: Recipe, serves: number): Scaled {
     ingredients: recipe.ingredients.map((ingredient) => ({
       ...weigh(ingredient.id, ingredient.grams),
       pct: ingredient.grams === undefined || mainGrams === undefined ? null : percent((ingredient.grams / mainGrams) * 100),
-      swaps: ingredient.swaps.map((swap) => weigh(swap.id, swap.grams)),
+      swaps: (ingredient.swaps ?? []).map((swap) => weigh(swap.id, swap.grams)),
     })),
   };
 }

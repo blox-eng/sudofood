@@ -1,0 +1,78 @@
+import { type Catalog, fit, type Kitchen, match, type Missing, type Swap } from "./fit.ts";
+import { check } from "./safety.ts";
+import { scale } from "./scale.ts";
+import type { Version } from "./version.ts";
+
+// One recipe version resolved for one kitchen and a number of servings: its own copy of the steps
+// and the weights, every swap with its reason, and the notes the cook should read.
+export type Cook = Omit<Version, "base_servings"> & { servings: number; swaps: Swap[]; notes: string[] };
+
+export type Alternative = { id: string; title: string; total_minutes: number };
+
+export type Refusal = { ok: false; missing: Missing[]; alternatives: Alternative[] };
+
+export function resolve(
+  version: Version,
+  kitchen: Kitchen | null,
+  servings: number,
+  catalog: Catalog,
+): { ok: true; cook: Cook } | Refusal {
+  const matched = kitchen ? match(version, kitchen, catalog) : null;
+  if (kitchen && matched && matched.missing.length > 0) {
+    return { ok: false, missing: matched.missing, alternatives: alternatives(version, kitchen, catalog) };
+  }
+
+  const weights = scale(version, servings).ingredients;
+  const { base_servings: _, ...body } = version;
+  const cook: Cook = {
+    ...body,
+    servings,
+    ingredients: version.ingredients.map((ingredient, n) => {
+      const { grams_exact, swaps } = weights[n]!;
+      return {
+        ...ingredient,
+        ...(grams_exact !== null && { grams: grams_exact }),
+        ...(ingredient.swaps && {
+          swaps: ingredient.swaps.map((swap, k) => {
+            const exact = swaps[k]!.grams_exact;
+            return { ...swap, ...(exact !== null && { grams: exact }) };
+          }),
+        }),
+      };
+    }),
+    steps: version.steps.map((step, n) => (matched ? { ...step, equipment_ids: matched.equipment_ids[n]! } : step)),
+    swaps: matched?.swaps ?? [],
+    notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
+  };
+  check(version, cook, catalog);
+  return { ok: true, cook };
+}
+
+// Up to two published recipes that fit the kitchen: the same main ingredient first, then the quickest.
+function alternatives(version: Version, kitchen: Kitchen, catalog: Catalog): Alternative[] {
+  return catalog.recipes
+    .filter((r) => r.status === "published" && r.body !== version && fit(r.body, kitchen, catalog).fit !== "missing")
+    .sort((a, b) => Number(b.body.main === version.main) - Number(a.body.main === version.main) || a.body.total_minutes - b.body.total_minutes)
+    .slice(0, 2)
+    .map((r) => ({ id: r.id, title: r.body.title, total_minutes: r.body.total_minutes }));
+}
+
+// A pantry grade below the recipe's min_grade never changes a step; it adds the hint of each
+// technique that heats or handles that ingredient.
+function gradeNotes(version: Version, kitchen: Kitchen, catalog: Catalog): string[] {
+  const notes = new Set<string>();
+  for (const ingredient of version.ingredients) {
+    if (ingredient.min_grade === undefined) continue;
+    for (const kind of catalog.ingredients.filter((c) => ingredient.tags.includes(c.id))) {
+      const wanted = kind.grade_scale.indexOf(ingredient.min_grade);
+      const had = kitchen.pantry.find((p) => p.ingredient_id === kind.id)?.grade;
+      const rank = had === undefined ? -1 : kind.grade_scale.indexOf(had);
+      if (wanted < 0 || rank < 0 || rank >= wanted) continue;
+      for (const step of version.steps.filter((s) => s.ingredient_ids.includes(ingredient.id))) {
+        const hint = catalog.techniques.find((t) => t.id === step.technique)?.grade_hints[kind.id];
+        if (hint) notes.add(hint);
+      }
+    }
+  }
+  return [...notes];
+}

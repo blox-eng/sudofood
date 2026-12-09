@@ -18,6 +18,7 @@ const nodeTests = [
   "tests/filter.test.ts",
   "tests/list.test.ts",
   "tests/library.test.ts",
+  "tests/resolve.test.ts",
 ];
 
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and

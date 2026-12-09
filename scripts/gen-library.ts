@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Schema } from "@cfworker/json-schema";
+import type { Catalog } from "../src/domain/fit.ts";
 import {
   type Capability,
   capabilitySchema,
@@ -15,14 +16,6 @@ import {
   versionSchema,
 } from "../src/domain/version.ts";
 
-export type Library = {
-  recipes: { id: string; status: "published" | "draft"; body: Version }[];
-  techniques: Technique[];
-  equipment: Equipment[];
-  capabilities: Capability[];
-  ingredients: Ingredient[];
-};
-
 const readJson = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 const jsonFiles = (dir: string) =>
   readdirSync(dir)
@@ -31,7 +24,7 @@ const jsonFiles = (dir: string) =>
     .map((file) => ({ id: basename(file, ".json"), path: join(dir, file) }));
 
 // Recipes nobody has cooked yet sit in drafts/: they go in as drafts, never published.
-export function loadLibrary(dir: string): Library {
+export function loadLibrary(dir: string): Catalog {
   const recipes = (folder: string, status: "published" | "draft") =>
     jsonFiles(join(dir, folder)).map(({ id, path }) => ({ id, status, body: readJson(path) as Version }));
   return {
@@ -44,7 +37,7 @@ export function loadLibrary(dir: string): Library {
 }
 
 // Why the library cannot be published: schema problems and ids that name nothing.
-function libraryProblems(library: Library): string[] {
+function libraryProblems(library: Catalog): string[] {
   const found: string[] = [];
   const check = (where: string, schema: Schema, value: unknown) =>
     found.push(...problems(schema, value).map((problem) => `${where}${problem}`));

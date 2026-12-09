@@ -1,17 +1,12 @@
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { parseRecipe, type Recipe } from "../src/domain/recipe.ts";
+import { loadLibrary } from "../scripts/gen-library.ts";
 import { scale } from "../src/domain/scale.ts";
+import type { Version } from "../src/domain/version.ts";
 
-function fixture(name: string): Recipe {
-  const file = join(import.meta.dirname, "..", "recipes", "fixtures", `${name}.json`);
-  const result = parseRecipe(name, JSON.parse(readFileSync(file, "utf8")));
-  if (!result.ok) throw new Error(result.errors.join("\n"));
-  return result.recipe;
-}
-
-const recipe = fixture("scale-1");
+const found = loadLibrary(join(import.meta.dirname, "..", "library")).recipes.find((r) => r.id === "porchetta");
+if (!found) throw new Error("no porchetta in the library");
+const recipe: Version = found.body;
 
 function ingredient(serves: number, id: string) {
   const found = scale(recipe, serves).ingredients.find((item) => item.id === id);
@@ -30,19 +25,18 @@ it("halves every exact weight, swaps included, at half the servings", () => {
 });
 
 it("rounds once for display: whole grams from 10 g, one decimal below", () => {
-  expect(ingredient(4, "pork")).toMatchObject({ grams_exact: 875, grams: 875 });
-  expect(ingredient(4, "pepper")).toMatchObject({ grams_exact: 1.25, grams: 1.3 });
-  expect(ingredient(3, "pork")).toMatchObject({ grams_exact: 656.25, grams: 656 });
-  expect(ingredient(4, "pepper").swaps).toEqual([{ id: "white-pepper", grams_exact: 1.25, grams: 1.3 }]);
-  expect(ingredient(4, "pork").swaps).toEqual([{ id: "pork-shoulder", grams_exact: 900, grams: 900 }]);
+  expect(ingredient(4, "pork-belly")).toMatchObject({ grams_exact: 875, grams: 875 });
+  expect(ingredient(4, "black-pepper")).toMatchObject({ grams_exact: 1.25, grams: 1.3 });
+  expect(ingredient(3, "pork-belly")).toMatchObject({ grams_exact: 656.25, grams: 656 });
+  expect(ingredient(4, "black-pepper").swaps).toEqual([]);
+  expect(ingredient(4, "pork-belly").swaps).toEqual([{ id: "pork-back", grams_exact: 875, grams: 875 }]);
 });
 
-function withWeights(base_servings: number, main: number, other: number): Recipe {
-  return {
-    ...recipe,
-    base_servings,
-    ingredients: recipe.ingredients.map((item) => ({ ...item, grams: item.id === recipe.main ? main : other, swaps: [] })),
-  } as Recipe;
+// The recipe cut to its main and one other ingredient, with these weights.
+function withWeights(base_servings: number, main: number, other: number): Version {
+  const own = recipe.ingredients.find((item) => item.id === recipe.main)!;
+  const pepper = recipe.ingredients.find((item) => item.id === "black-pepper")!;
+  return { ...recipe, base_servings, ingredients: [{ ...own, grams: main }, { ...pepper, grams: other }] };
 }
 
 function shown(base: number, grams: number, serves: number) {
@@ -79,16 +73,15 @@ it("computes pct from the recipe's weights, not the rounded scaled ones", () => 
 
 it("keeps pct the same at every serving count", () => {
   const pcts = (serves: number) => scale(recipe, serves).ingredients.map((item) => item.pct);
-  expect(pcts(8)).toEqual([100, 0.1]);
+  expect(ingredient(8, recipe.main).pct).toBe(100);
+  expect(ingredient(8, "black-pepper").pct).toBe(0.1);
   for (const serves of [1, 3, 4, 7, 100]) expect(pcts(serves)).toEqual(pcts(8));
 });
 
-it("leaves a draft ingredient without grams without grams", () => {
-  const draft = fixture("draft-1");
-  expect(scale(draft, 4).ingredients).toEqual([
-    { id: "bread", grams_exact: null, grams: null, pct: null, swaps: [] },
-    { id: "cheese", grams_exact: null, grams: null, pct: null, swaps: [] },
-  ]);
+it("leaves an ingredient without grams without grams", () => {
+  const { grams: _, ...bread } = recipe.ingredients[0]!;
+  const draft: Version = { ...recipe, ingredients: [{ ...bread, swaps: undefined }] };
+  expect(scale(draft, 4).ingredients).toEqual([{ id: bread.id, grams_exact: null, grams: null, pct: null, swaps: [] }]);
 });
 
 it.each([0, -1, 101, 2.5, Number.NaN])("refuses %s servings", (serves) => {
