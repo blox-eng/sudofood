@@ -14,9 +14,26 @@ const encoder = new TextEncoder();
 const hex = (bytes: ArrayBuffer) => [...new Uint8Array(bytes)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 const sha256 = async (text: string) => hex(await crypto.subtle.digest("SHA-256", encoder.encode(text)));
 
-async function hmac(key: ArrayBuffer | Uint8Array, text: string): Promise<ArrayBuffer> {
-  const imported = await crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  return crypto.subtle.sign("HMAC", imported, encoder.encode(text));
+const hmacKey = (key: ArrayBuffer | Uint8Array) => crypto.subtle.importKey("raw", key, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+const hmac = async (key: CryptoKey, text: string) => crypto.subtle.sign("HMAC", key, encoder.encode(text));
+
+// The signing key of one secret, day, region and service, derived once: four HMACs an address would
+// otherwise spend again (Workers Free gives a request 10 ms of CPU). One at a time, as a day has one.
+let signing: { for: string; key: Promise<CryptoKey> } | undefined;
+
+function signingKey(secret: string, scope: string[]): Promise<CryptoKey> {
+  const id = [secret, ...scope].join("\n");
+  if (signing?.for !== id) {
+    const key = scope.reduce<Promise<CryptoKey>>(
+      async (key, part) => hmacKey(await hmac(await key, part)),
+      hmacKey(encoder.encode(`AWS4${secret}`)),
+    );
+    signing = { for: id, key };
+    key.catch(() => {
+      if (signing?.key === key) signing = undefined;
+    });
+  }
+  return signing.key;
 }
 
 // RFC 3986, as SigV4 wants every name and value: only unreserved characters stay as they are.
@@ -44,9 +61,8 @@ export async function signedUrl(env: Env, method: "GET" | "PUT" | "DELETE", key:
   const request = [method, path, query, `host:${endpoint.host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, await sha256(request)].join("\n");
 
-  let signingKey: ArrayBuffer | Uint8Array = encoder.encode(`AWS4${env.SUPABASE_S3_SECRET_ACCESS_KEY}`);
-  for (const part of [day, env.SUPABASE_S3_REGION, "s3", "aws4_request"]) signingKey = await hmac(signingKey, part);
-  const signature = hex(await hmac(signingKey, toSign));
+  const signer = await signingKey(env.SUPABASE_S3_SECRET_ACCESS_KEY, [day, env.SUPABASE_S3_REGION, "s3", "aws4_request"]);
+  const signature = hex(await hmac(signer, toSign));
 
   return {
     url: `${endpoint.origin}${path}?${query}&X-Amz-Signature=${signature}`,
