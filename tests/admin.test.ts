@@ -339,6 +339,42 @@ describe("the owner's /admin", () => {
     expect(await ledger()).toBe(before);
   });
 
+  it("takes a hidden log's cached photo down at once, and serves it again once shown", async () => {
+    const id = await newLog();
+    const key = `${[...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, "0")).join("")}.jpg`;
+    storedKeys.push(key);
+    const jpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xd9]);
+    expect((await storage(key, { method: "POST", headers: { "content-type": "image/jpeg" }, body: jpeg })).ok).toBe(true);
+    await (await rest(`/cook_logs?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ photo_key: key }) })).body?.cancel();
+    const cached = () => caches.default.match(new Request(`${origin}/photos/${key}`));
+
+    const first = await call(`/photos/${key}`);
+    expect(first.status).toBe(200);
+    expect(first.headers.get("cache-control")).toBe("public, max-age=300");
+    await first.body?.cancel();
+    expect(await cached()).toBeDefined();
+
+    const real = globalThis.fetch;
+    const storageReads: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === `/storage/v1/object/photos/${key}` && (init?.method ?? "GET") === "GET") storageReads.push(url.pathname);
+      return real(input, init);
+    });
+    expect((await adminPost(`/admin/logs/${id}/hide`, await asOwner({ origin }))).status).toBe(303);
+    const hidden = await call(`/photos/${key}`);
+    expect(hidden.status).toBe(404);
+    await hidden.body?.cancel();
+    expect(await cached()).toBeUndefined();
+    expect(storageReads).toEqual([]);
+    spy.mockRestore();
+
+    expect((await adminPost(`/admin/logs/${id}/show`, await asOwner({ origin }))).status).toBe(303);
+    const shown = await call(`/photos/${key}`);
+    expect(shown.status).toBe(200);
+    expect(new Uint8Array(await shown.arrayBuffer())).toEqual(jpeg);
+  });
+
   it("deletes a log, its reports and its stored photo", async () => {
     const id = await newLog();
     await report(id, "spam");
@@ -347,6 +383,9 @@ describe("the owner's /admin", () => {
     const stored = await storage(key, { method: "POST", headers: { "content-type": "image/jpeg" }, body: new Uint8Array([0xff, 0xd8, 0xff, 0xd9]) });
     expect(stored.ok).toBe(true);
     await (await rest(`/cook_logs?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ photo_key: key }) })).body?.cancel();
+    const viewed = await call(`/photos/${key}`);
+    expect(viewed.status).toBe(200);
+    await viewed.body?.cancel();
 
     const res = await adminPost(`/admin/logs/${id}/delete`, await asOwner({ origin }));
     expect(res.status).toBe(303);
@@ -355,6 +394,7 @@ describe("the owner's /admin", () => {
     const photo = await storage(key);
     await photo.body?.cancel();
     expect(photo.status).toBeGreaterThanOrEqual(400);
+    expect(await caches.default.match(new Request(`${origin}/photos/${key}`))).toBeUndefined();
   });
 
   it("keeps the log when its photo cannot be removed, so the owner can try again", async () => {

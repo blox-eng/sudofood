@@ -2,6 +2,7 @@
 // The Worker checks Access's token itself, so /admin stays shut even when no Access rule covers it.
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { asciiLower, readAccessConfig } from "../../config.ts";
+import { forgetPhoto } from "../../photos/cache.ts";
 import { privileged, privilegedStorage } from "../../store/privileged.ts";
 import { ApiError, unavailable } from "../errors.ts";
 
@@ -76,7 +77,7 @@ export async function moderationQueue(env: Env): Promise<QueuedLog[]> {
 export async function setHidden(env: Env, id: string, hidden: boolean): Promise<boolean> {
   let res: Response;
   try {
-    res = await privileged(env, `/cook_logs?id=eq.${id}&deleted_at=is.null&select=id`, {
+    res = await privileged(env, `/cook_logs?id=eq.${id}&deleted_at=is.null&select=photo_key`, {
       method: "PATCH",
       headers: { "content-type": "application/json", prefer: "return=representation" },
       body: JSON.stringify({ hidden }),
@@ -89,14 +90,20 @@ export async function setHidden(env: Env, id: string, hidden: boolean): Promise<
     console.error("admin: hide or show answered", res.status, await res.text());
     throw unavailable();
   }
-  return ((await res.json()) as unknown[]).length > 0;
+  const rows = (await res.json()) as { photo_key: string | null }[];
+  // A cached copy goes either way: hidden, it must not be served; shown, the next view stores it again.
+  if (rows[0]?.photo_key) await forgetPhoto(env, rows[0].photo_key);
+  return rows.length > 0;
 }
 
 async function removePhoto(env: Env, key: string): Promise<boolean> {
   try {
     const res = await privilegedStorage(env, `/object/photos/${key}`, { method: "DELETE" });
     await res.body?.cancel();
-    if (res.ok || res.status === 404) return true;
+    if (res.ok || res.status === 404) {
+      await forgetPhoto(env, key);
+      return true;
+    }
     console.error("admin: storage answered", res.status, "for", key);
   } catch (err) {
     console.error("admin: storage did not answer for", key, err);

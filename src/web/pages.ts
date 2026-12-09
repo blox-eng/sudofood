@@ -10,6 +10,7 @@ import { currentSession } from "../auth/session.ts";
 import { readConfig } from "../config.ts";
 import { catalog } from "../domain/catalog.ts";
 import { readLimitMessage, uploadRefusal, writeRefusal } from "../limits.ts";
+import { cachedPhoto, keepPhoto, storedLife } from "../photos/cache.ts";
 import { checkPhotoLink } from "../photos/link.ts";
 import { extensions, type PhotoType, stripMetadata } from "../photos/strip.ts";
 import { privileged, privilegedStorage } from "../store/privileged.ts";
@@ -402,17 +403,27 @@ async function storedKey(env: Env, id: string): Promise<string | null | undefine
 const photoKey = /^[0-9a-f]{32}\.(jpg|png|webp)$/;
 const typeOf: Record<string, PhotoType> = { jpg: "image/jpeg", png: "image/png", webp: "image/webp" };
 
-// Photo keys are random and never reused, so a photo's bytes never change: each is fetched from
-// Storage once per Cloudflare location and then served from its cache, with no Supabase egress. The
-// public check comes first on every view, so a hidden photo answers 404 even while it is cached.
+// Each photo is fetched from Storage once per Cloudflare location, then served from its cache with no
+// Supabase egress (src/photos/cache.ts). The public check comes first on every view, so a hidden photo
+// answers 404 even while a copy is cached. Browsers and shared caches get a short life of their own, so
+// a photo the owner hides leaves them soon after.
+const photoHeaders = (type: PhotoType, cacheControl: string) => ({
+  "content-type": type,
+  "content-disposition": "inline",
+  "x-content-type-options": "nosniff",
+  "content-security-policy": "default-src 'none'; sandbox",
+  "cache-control": cacheControl,
+});
+const servedLife = "public, max-age=300";
+
 webPages.get("/photos/:key", async (c) => {
   const key = c.req.param("key");
   const extension = photoKey.exec(key)?.[1];
   if (!extension || !(await photoIsPublic(c.env, key))) return notFoundPage(c);
+  const type = typeOf[extension]!;
 
-  const cacheKey = new Request(new URL(`/photos/${key}`, c.req.url));
-  const cached = await caches.default.match(cacheKey);
-  if (cached) return cached;
+  const cached = await cachedPhoto(c.env, key);
+  if (cached) return new Response(cached.body, { headers: photoHeaders(type, servedLife) });
 
   let res: Response;
   try {
@@ -428,17 +439,9 @@ webPages.get("/photos/:key", async (c) => {
     throw unavailable();
   }
   // Read whole (at most PHOTO_MAX_BYTES), so the cache holds the photo before the next view asks.
-  const photo = new Response(await res.arrayBuffer(), {
-    headers: {
-      "content-type": typeOf[extension]!,
-      "content-disposition": "inline",
-      "x-content-type-options": "nosniff",
-      "content-security-policy": "default-src 'none'; sandbox",
-      "cache-control": "public, max-age=31536000, immutable",
-    },
-  });
-  await caches.default.put(cacheKey, photo.clone());
-  return photo;
+  const bytes = await res.arrayBuffer();
+  await keepPhoto(c.env, key, new Response(bytes, { headers: photoHeaders(type, storedLife) }));
+  return new Response(bytes, { headers: photoHeaders(type, servedLife) });
 });
 
 // --- the suggest form: a signed-in cook sends a recipe, which becomes a GitHub issue for the owner ---

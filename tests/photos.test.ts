@@ -433,7 +433,8 @@ describe("the photo link", () => {
     for (let view = 0; view < 5; view++) {
       const photo = await call(`/photos/${key}`);
       expect(photo.status).toBe(200);
-      expect(photo.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      // Short for browsers and shared caches, so a photo the owner hides leaves them soon after.
+      expect(photo.headers.get("cache-control")).toBe("public, max-age=300");
       expect(new Uint8Array(await photo.arrayBuffer())).toEqual(png);
     }
     spy.mockRestore();
