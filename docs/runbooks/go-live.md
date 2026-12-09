@@ -47,9 +47,6 @@ It was missing these permissions, so their values come from the dashboard:
    Check: `gh api "repos/$ORG/sudofood/branches/main/protection" -q '.required_status_checks.contexts'` shows `["check"]`.
 3. Open a test pull request with a one-line change. Make sure that CI is green. Close the pull request.
    Check: `gh pr checks <number> --repo "$ORG/sudofood"` shows `check pass`.
-4. Create the label for suggestions.
-   `gh label create recipe-suggestion --repo "$ORG/sudofood" --description "A recipe a cook suggested"`
-   Check: `gh label list --repo "$ORG/sudofood" --search recipe-suggestion` shows the label.
 
 ### 2. GitHub: the environment `production`
 
@@ -66,21 +63,19 @@ It was missing these permissions, so their values come from the dashboard:
    - `SUPABASE_DB_URL`: the **Session pooler** connection string, with the database password in it (dashboard, **Connect**, **Session pooler**: port `5432`, user `postgres.<ref>`). The db push uses it, and no token: the Supabase CLI refuses a project-scoped token for `--remote=<ref>`. GitHub's runners have no IPv6, and the direct host `db.<ref>.supabase.co` has only IPv6, so use the pooler, not the direct URL. URL-encode each special character of the password (`@` is `%40`, `#` is `%23`, `/` is `%2F`, `:` is `%3A`).
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them.
 
-### 3. GitHub: the App `sudofood-bot`
+### 3. Remove what the old GitHub App left
 
-1. Create a GitHub App named `sudofood-bot` in the owner's organisation. Give it one permission: **Issues: Read and write**. Turn off the webhook.
-2. Install it on the repository `sudofood` only.
-3. Write down the App ID (the App's settings page) and the installation ID (the last number in the address of the installation's settings page).
-4. Make a private key. GitHub gives it as PKCS#1 (`BEGIN RSA PRIVATE KEY`). The Worker reads PKCS#8 only. Convert it:
-   `openssl pkcs8 -topk8 -nocrypt -in sudofood-bot.private-key.pem -out sudofood-bot.pkcs8.pem`
-   Check: `head -1 sudofood-bot.pkcs8.pem` shows `-----BEGIN PRIVATE KEY-----`.
-   Step 10 sets the key as a Worker secret. Then delete both files.
+sudo.food no longer opens GitHub issues, so it has no GitHub App and no GitHub secrets.
+1. Remove the Worker secrets `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`, `GITHUB_APP_PRIVATE_KEY` and `GITHUB_REPOSITORY`, where an earlier attempt set them:
+   `for name in GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_APP_PRIVATE_KEY GITHUB_REPOSITORY; do pnpm exec wrangler secret delete "$name" --env production; done`
+2. If the App `sudofood-bot` was made, uninstall it from the repository and delete it in the organisation's settings. Delete any of its private key files.
+Check: `pnpm exec wrangler secret list --env production` shows no name that starts with `GITHUB_`.
 
 ### 4. Cloudflare: two Turnstile widgets
 
 Make two widgets, both **Managed**, both for the hostname `sudo.food` only:
 - `sudofood-signin`: the sign-in form and the passkey sign-in. Its secret goes to Supabase's captcha only (step 7.3). Supabase checks only the secret, not the widget's action or hostname, so this widget must be used nowhere else.
-- `sudofood-forms`: the code, report, suggest and photo forms. Its secret is the Worker secret `TURNSTILE_SECRET` (step 10). The Worker checks the action, the hostname and the address of each token.
+- `sudofood-forms`: the code, report and photo forms. Its secret is the Worker secret `TURNSTILE_SECRET` (step 10). The Worker checks the action, the hostname and the address of each token.
 Check: the Turnstile dashboard shows the two widgets, each with the one hostname `sudo.food`.
 
 ### 5. Cloudflare: Access on `/admin`
@@ -195,23 +190,20 @@ Check: send a mail to `hello@sudo.food`. It arrives in the owner's inbox.
 
 ### 10. Cloudflare: Worker secrets, before the first deploy
 
-`secrets.required` in `wrangler.jsonc` stops a deploy that has no value for a secret. Set all ten first. Each command asks for the value.
+`secrets.required` in `wrangler.jsonc` stops a deploy that has no value for a secret. Set all six first. Each command asks for the value.
 
 ```sh
-for name in AUTH_SECRET TURNSTILE_SECRET SUPABASE_SECRET_KEY GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_REPOSITORY ACCESS_TEAM_DOMAIN ACCESS_AUD OWNER_EMAIL; do
+for name in AUTH_SECRET TURNSTILE_SECRET SUPABASE_SECRET_KEY ACCESS_TEAM_DOMAIN ACCESS_AUD OWNER_EMAIL; do
   pnpm exec wrangler secret put "$name" --env production
 done
-pnpm exec wrangler secret put GITHUB_APP_PRIVATE_KEY --env production < sudofood-bot.pkcs8.pem
 ```
 
 - `AUTH_SECRET`: 32 random bytes. Make it with `openssl rand -base64 32`.
 - `TURNSTILE_SECRET`: the `sudofood-forms` widget's secret. Never the `sudofood-signin` one.
 - `SUPABASE_SECRET_KEY`: the project's secret key.
-- `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`: from step 3. `GITHUB_REPOSITORY`: `<org>/sudofood`.
 - `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`: from step 5.
 - `OWNER_EMAIL`: the owner's own address, as Access gives it.
-Then delete `sudofood-bot.private-key.pem` and `sudofood-bot.pkcs8.pem`.
-Check: `pnpm exec wrangler secret list --env production` shows the ten names.
+Check: `pnpm exec wrangler secret list --env production` shows the six names.
 
 ### 11. Cloudflare: the zone's rate-limiting rule
 
@@ -245,12 +237,11 @@ Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s 
 1. Sign in on `https://sudo.food/auth/sign-in` with an email code, pick a handle, add a passkey, sign out and sign in with the passkey.
 2. A token from the forms widget is refused at sign-in. Get a token from the report form (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
-3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. Each asks you to sign in, shows the consent page and connects. Cook the carbonara to its end.
+3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks, approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
 4. In Claude Code, add the MCP address and ask "what can I make in 40 minutes?" without signing in. Only recipes of 40 minutes or less come back.
-5. Send a test suggestion from `https://sudo.food/forms/suggest`. An issue with the label `recipe-suggestion` opens, and GitHub notifies the owner. Merge its recipe to `main` in a pull request. Measure the time from the merge to the recipe on `https://sudo.food/recipes/`. It must be 10 minutes or less.
-6. `pnpm exec wrangler tail --env production` while you use each route. Each route's CPU time is under 10 ms.
-7. Cloudflare's and Supabase's dashboards show the Free plan.
-8. Send 121 reads in one minute from one address: `for i in $(seq 121); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. This also proves that the rate-limit bindings work on the free plan.
+5. `pnpm exec wrangler tail --env production` while you use each route. Each route's CPU time is under 10 ms.
+6. Cloudflare's and Supabase's dashboards show the Free plan.
+7. Send 121 reads in one minute from one address: `for i in $(seq 121); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. This also proves that the rate-limit bindings work on the free plan.
 
 ## Free limits
 
@@ -261,15 +252,15 @@ Do a check of each item once a week after go-live, and after each spike in traff
 
 Source: <https://developers.cloudflare.com/workers/platform/limits/>.
 
-- **Requests:** 100,000 a day for the account. Every request counts: the API, MCP, the sign-in pages, the photo routes, and every page and file of the site, because `wrangler.jsonc` sets `run_worker_first` so the API and MCP hosts never serve the site's files. A page view is one request for the page and one for each of its files (script, styles, fonts, photos) that the browser does not hold in its cache. At the limit, Cloudflare refuses all of them, the site included, until 00:00 UTC.
+- **Requests:** 100,000 a day for the account. Every request counts: the API, MCP, the sign-in pages, and every page and file of the site, because `wrangler.jsonc` sets `run_worker_first` so the API and MCP hosts never serve the site's files. A page view is one request for the page and one for each of its files (script, styles, fonts, photos) that the browser does not hold in its cache. At the limit, Cloudflare refuses all of them, the site included, until 00:00 UTC.
   Source: <https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/>.
   Watch: Cloudflare dashboard, **Workers & Pages**, **Overview**. The usage panel shows the requests of the day.
   Owner's ruling (2026-12-09): stay on Workers Free, with the zone's rate-limiting rule (step 11) and the per-minute limits below. One address can still use up the day; that risk is accepted. Change to Workers Paid only after such an outage happens.
 - **CPU time:** 10 ms for each request. A request that uses more fails.
   Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. Use `wrangler tail` to see the CPU time of one route.
-- **Subrequests:** 50 for each request. A `fetch` to Supabase, GitHub or Turnstile is one subrequest. A request that tries more fails.
-  The route with the most is `POST /v1/suggestions`. It uses at most 7: the sign-in keys, the session check, the handle, the claim, the GitHub token, the issue and the record. The daily cron uses 2.
-- **Rate-limit bindings:** `READ_LIMIT` (120 a minute: API and MCP reads, pages, cook photos, `/mcp` GETs), `ASSET_LIMIT` (600 a minute: a page's scripts, styles, fonts and recipe photos) and `FORM_LIMIT` (20 a minute: web forms) in `wrangler.jsonc`. Each counts per cook with a checked sign-in, else per address. Cloudflare's documentation (checked 2026-12-09) gives no plan and no maximum number of bindings for them; each binding needs a `namespace_id` that no other binding in the account uses.
+- **Subrequests:** 50 for each request. A `fetch` to Supabase or Turnstile is one subrequest. A request that tries more fails.
+  A route uses a few: the sign-in keys, the session check and its own database calls. The daily cron uses 1.
+- **Rate-limit bindings:** `READ_LIMIT` (120 a minute: API and MCP reads, pages, `/mcp` GETs), `ASSET_LIMIT` (600 a minute: a page's scripts, styles, fonts and recipe photos) and `FORM_LIMIT` (20 a minute: web forms) in `wrangler.jsonc`. Each counts per cook with a checked sign-in, else per address. Cloudflare's documentation (checked 2026-12-09) gives no plan and no maximum number of bindings for them; each binding needs a `namespace_id` that no other binding in the account uses.
   Check: after the first deploy, send 121 reads in one minute from one address. The last read gets HTTP 429.
   One address at the read limit can use the 100,000 requests of the day: a Worker that answers 429 still counts the request. The zone's rate-limiting rule (see "Go live, in order") is the outer guard. Watch the requests panel for this.
 - **Cron triggers:** 5 for the account. sudo.food uses 1.
@@ -301,7 +292,6 @@ The restriction stops at the start of the next billing cycle. A second time over
   Watch: Supabase dashboard, the organisation's **Usage** page, **Database size**.
 - **Storage:** 1 GB. Cook photos use it. At 300 photos of 5 MB a day, a flood fills it in about one day.
   Watch: the organisation's **Usage** page, **Storage size**. Look at the **photos** bucket in **Storage** too.
-  The daily cron removes photos that no cook log points at. It removes at most `PHOTOS_SWEPT_PER_RUN` photos in one run.
 - **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
   The Worker keeps each cook photo in Cloudflare's cache after its first view, so only the first view of a photo in each Cloudflare location is egress (at most 5 MB). Photo views also count against `READ_LIMIT`. Egress can still come near the quota with many new photos viewed in many locations.
   Over the quota, the Fair Use restriction above applies.

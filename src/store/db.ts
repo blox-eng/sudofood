@@ -20,12 +20,3 @@ export function cookDb(env: Env, token: string) {
     return res;
   };
 }
-
-export type CookDb = ReturnType<typeof cookDb>;
-
-// PostgREST as anyone: the public view of cook logs, never a table.
-export function publicDb(env: Env) {
-  const { restUrl, apiKey } = readAuthConfig(env);
-  return (path: string): Promise<Response> =>
-    fetch(`${restUrl}${path}`, { headers: { accept: "application/json", ...(apiKey ? { apikey: apiKey } : {}) } });
-}

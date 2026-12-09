@@ -8,7 +8,7 @@ import { authPages } from "./auth/pages.ts";
 import { readHosts } from "./config.ts";
 import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
-import { privileged, privilegedStorage } from "./store/privileged.ts";
+import { privileged } from "./store/privileged.ts";
 import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
@@ -58,15 +58,14 @@ async function mcpEndpoint(c: Context<{ Bindings: Env }>): Promise<Response> {
 const app = new Hono<{ Bindings: Env }>();
 
 const apiPath = /^\/v1(\/|$)/;
-// A page: a path whose last part has no extension, or an .html file. A cook's photo: /photos/<key>.
+// A page: a path whose last part has no extension, or an .html file.
 const sitePage = /(^|\/)[^./]*$|\.html$/;
-const cookPhoto = /^\/photos\/[^/]+$/;
 
 // Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
-// ASSET_LIMIT, anything else (pages, cook photos, redirects, the 404 page) against READ_LIMIT.
+// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
-  const file = !sitePage.test(path) && !cookPhoto.test(path);
+  const file = !sitePage.test(path);
   const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);
   return allowed ? undefined : limitPage(c, cookId);
 }
@@ -108,11 +107,11 @@ app.use(async (c, next) => {
   }
   return next();
 });
-// The site's script reads cook logs from the API host: GET only, never with credentials.
+// Pages on the site may read the API host: GET only, never with credentials.
 app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
 app.get("/health", (c) => c.json({ ok: true }));
-// Every web form, signed in or not: sign-in, consent, photo upload, report and suggest.
-app.on("POST", ["/auth/*", "/photos/*", "/forms/*"], async (c, next) =>
+// Every web form, signed in or not: sign-in and consent.
+app.on("POST", "/auth/*", async (c, next) =>
   (await formAllowed(c.env, c.req.raw)) ? next() : limitPage(c),
 );
 for (const path of metadataPaths) app.get(path, protectedResource);
@@ -123,29 +122,12 @@ app.all("/mcp", mcpEndpoint);
 app.onError(pageError);
 app.notFound((c) => (apiPath.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
-// The daily cron. Its one query keeps the free Supabase project from pausing; the same call prunes the
-// wrong-code counter and names stored photos that no cook log points at, which storage then removes.
-// Any failure is logged and thrown, so Cloudflare marks the run failed.
+// The daily cron. Its one query keeps the free Supabase project from pausing and prunes the wrong-code
+// counter. Any failure is logged and thrown, so Cloudflare marks the run failed.
 async function upkeep(env: Env): Promise<void> {
-  const maxPhotos = Number(env.PHOTOS_SWEPT_PER_RUN);
-  if (!Number.isInteger(maxPhotos) || maxPhotos < 1) throw new Error("PHOTOS_SWEPT_PER_RUN must be a whole number above 0.");
-  const res = await privileged(env, "/rpc/upkeep", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ max_photos: maxPhotos }),
-  });
+  const res = await privileged(env, "/rpc/upkeep", { method: "POST" });
   if (!res.ok) throw new Error(`the database answered ${res.status}: ${await res.text()}`);
-  const orphans = ((await res.json()) as { photo_key: string }[]).map((row) => row.photo_key);
-  if (orphans.length === 0) return;
-  const removed = await privilegedStorage(env, "/object/photos", {
-    method: "DELETE",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ prefixes: orphans }),
-  });
-  if (!removed.ok) throw new Error(`storage answered ${removed.status}: ${await removed.text()}`);
-  // Storage answers with the objects it removed. Fewer means some stay; the next run names them again.
-  const count = ((await removed.json()) as unknown[]).length;
-  if (count < orphans.length) console.warn(`cron: storage removed ${count} of ${orphans.length} photos`);
+  await res.body?.cancel();
 }
 
 export default {

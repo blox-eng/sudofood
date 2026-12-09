@@ -17,25 +17,15 @@
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
     // Two Turnstile widgets, Cloudflare's always-pass test site keys here; the live keys replace them at
     // go-live. The sign-in widget's tokens go only to Supabase, whose captcha holds that widget's secret;
-    // the other widget's tokens (code, report, suggest, photo forms) the Worker checks with TURNSTILE_SECRET.
+    // the other widget's tokens the Worker checks with TURNSTILE_SECRET.
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
     "TURNSTILE_SIGNIN_SITE_KEY": "1x00000000000000000000BB",
-    // How long cook_next waits for the cook to answer a checkpoint form before it gives the question as text.
-    "ELICIT_TIMEOUT_SECONDS": "300",
     // Cook photos: the largest upload taken (5 MB), and the most photos added a day across all cooks.
     "PHOTO_MAX_BYTES": "5242880",
-    "UPLOADS_PER_DAY": "300",
-    // How long a photo upload may take to arrive before the Worker gives up on it.
-    "UPLOAD_TIMEOUT_SECONDS": "60",
-    // The daily cron removes at most this many stored photos that no cook log points at.
-    "PHOTOS_SWEPT_PER_RUN": "200",
-    // Where suggestions go: GitHub's API (tests point it at a fake).
-    "GITHUB_API_URL": "https://api.github.com"
+    "UPLOADS_PER_DAY": "300"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
-  // The GitHub App that opens suggestion issues (only `issues: write`, on the sudofood repository):
-  // its id, its installation's id, its private key as PKCS#8 PEM, and the repository as owner/name.
   // Cloudflare Access in front of /admin: the team's address (https://<team>.cloudflareaccess.com),
   // the application's audience tag, and the owner's email. Settings, so no name lands in the repository.
   "secrets": {
@@ -43,17 +33,13 @@
       "AUTH_SECRET",
       "TURNSTILE_SECRET",
       "SUPABASE_SECRET_KEY",
-      "GITHUB_APP_ID",
-      "GITHUB_APP_INSTALLATION_ID",
-      "GITHUB_APP_PRIVATE_KEY",
-      "GITHUB_REPOSITORY",
       "ACCESS_TEAM_DOMAIN",
       "ACCESS_AUD",
       "OWNER_EMAIL"
     ]
   },
   // In Cloudflare's 60-second windows (counted per Cloudflare location, kept in memory, never stored):
-  // public reads over REST and MCP, and every other GET (pages, cook photos, /mcp), per cook with a
+  // public reads over REST and MCP, and every other GET (pages, /mcp), per cook with a
   // checked sign-in, else per network address; a page's files (scripts, styles, fonts, recipe photos)
   // apart, as one page view loads several; and the web forms, per network address. Signed-in writes have
   // hourly limits per cook in the database instead (private.settings), so cooks whose assistants share
@@ -63,8 +49,8 @@
     { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
     { "name": "ASSET_LIMIT", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } }
   ],
-  // Daily: one query keeps the free Supabase project from pausing, then the cron prunes the
-  // wrong-code counter and removes orphan photos (src/index.ts).
+  // Daily: one query keeps the free Supabase project from pausing and prunes the wrong-code counter
+  // (src/index.ts).
   "triggers": { "crons": ["17 4 * * *"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
@@ -93,22 +79,14 @@
         "SUPABASE_PUBLISHABLE_KEY": "sb_publishable_ecQLw_82Cn0gvZnotXFZbA_qbQMfdP0",
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
-        "ELICIT_TIMEOUT_SECONDS": "300",
         "PHOTO_MAX_BYTES": "5242880",
-        "UPLOADS_PER_DAY": "300",
-        "UPLOAD_TIMEOUT_SECONDS": "60",
-        "PHOTOS_SWEPT_PER_RUN": "200",
-        "GITHUB_API_URL": "https://api.github.com"
+        "UPLOADS_PER_DAY": "300"
       },
       "secrets": {
         "required": [
           "AUTH_SECRET",
           "TURNSTILE_SECRET",
           "SUPABASE_SECRET_KEY",
-          "GITHUB_APP_ID",
-          "GITHUB_APP_INSTALLATION_ID",
-          "GITHUB_APP_PRIVATE_KEY",
-          "GITHUB_REPOSITORY",
           "ACCESS_TEAM_DOMAIN",
           "ACCESS_AUD",
           "OWNER_EMAIL"

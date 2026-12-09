@@ -3,29 +3,25 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(17);
+select plan(15);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('e0000000-0000-4000-8000-00000000000e', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-e@example.test');
 insert into auth.sessions (id, user_id) values ('e5000000-0000-4000-8000-00000000000e', 'e0000000-0000-4000-8000-00000000000e');
 insert into public.profiles (user_id, handle) values ('e0000000-0000-4000-8000-00000000000e', 'pgtap_e');
-insert into public.cook_sessions (code, user_id, recipe_id, serves, state, step) values
-  ('porchetta-eeeeee', 'e0000000-0000-4000-8000-00000000000e', 'porchetta', 4, 'cooking', 1);
 
 -- A live session reads and writes the cook's own rows.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"e0000000-0000-4000-8000-00000000000e","role":"authenticated","session_id":"e5000000-0000-4000-8000-00000000000e"}';
 select results_eq($$ select handle from public.profiles $$, $$ values ('pgtap_e') $$, 'a live session reads its profile');
-select results_eq($$ select code from public.cook_sessions $$, $$ values ('porchetta-eeeeee') $$, 'a live session reads its cook sessions');
 
 -- A token whose session was revoked (or names none) gets nothing, though it is still signed and unexpired.
 set local request.jwt.claims to '{"sub":"e0000000-0000-4000-8000-00000000000e","role":"authenticated","session_id":"e5000000-0000-4000-8000-0000000000ff"}';
 select is_empty($$ select handle from public.profiles $$, 'a revoked session reads no profile');
-select is_empty($$ select code from public.cook_sessions $$, 'a revoked session reads no cook sessions');
 select lives_ok($$ update public.profiles set handle = 'pwned_e' $$, 'a revoked session''s rename runs');
 select throws_ok(
-  $$ insert into public.cook_sessions (code, recipe_id, serves, state, step) values ('salmon-eeeeee', 'salmon', 2, 'cooking', 1) $$,
-  '42501', null, 'a revoked session cannot start a cook session'
+  $$ insert into public.profiles (handle) values ('pgtap_e_revoked') $$,
+  '42501', null, 'a revoked session cannot take a handle'
 );
 set local request.jwt.claims to '{"sub":"e0000000-0000-4000-8000-00000000000e","role":"authenticated"}';
 select is_empty($$ select handle from public.profiles $$, 'a token with no session reads no profile');

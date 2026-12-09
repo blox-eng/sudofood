@@ -43,6 +43,17 @@ describe("env.production", () => {
     expect(production.migrations).toEqual(local.migrations);
   });
 
+  it("requires the secrets the Worker uses, and no GitHub App", () => {
+    expect(production.secrets?.required).toEqual([
+      "AUTH_SECRET",
+      "TURNSTILE_SECRET",
+      "SUPABASE_SECRET_KEY",
+      "ACCESS_TEAM_DOMAIN",
+      "ACCESS_AUD",
+      "OWNER_EMAIL",
+    ]);
+  });
+
   it("holds no local address", () => {
     for (const [name, value] of Object.entries(vars)) expect(value, name).not.toMatch(/localhost|127\.0\.0\.1/);
   });

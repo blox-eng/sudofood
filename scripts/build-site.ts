@@ -96,7 +96,7 @@ const meterWidth = 16;
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
-function recipePage(recipe: Recipe, icon: (name: string) => Markup, api: string): string {
+function recipePage(recipe: Recipe, icon: (name: string) => Markup): string {
   const scaled = scale(recipe, recipe.base_servings).ingredients;
   const main = recipe.ingredients.find((ingredient) => ingredient.id === recipe.main)!;
   const names = new Map(recipe.ingredients.map((ingredient) => [ingredient.id, ingredient.name]));
@@ -165,7 +165,6 @@ ${rows}
 </div>
 <section class="panel steps" aria-labelledby="steps-title"><h2 class="panel-title" id="steps-title">[3] steps</h2>${steps}</section>
 <details class="panel debug" id="debug"><summary class="panel-title">[d] debug it</summary>${modes.length ? html`<ul>${modes}</ul>` : html`<p>No failure modes written yet.</p>`}</details>
-<section class="panel" aria-labelledby="logs-title"><h2 class="panel-title" id="logs-title">[6] cook logs</h2><div class="logs" data-logs="${api}/recipes/${recipe.id}/logs?limit=20" data-empty="No cooks yet. Be the first: cook('${recipe.id}')." aria-live="polite">loading cook logs…</div></section>
 <nav class="keys" aria-label="Keys"><button type="button" data-key="next"><b>⏎</b> next step</button><button type="button" data-key="scale"><b>s</b> scale</button><a href="#debug" data-key="debug"><b>d</b> debug my dinner</a><a href="/order-pizza"><b>q</b> order pizza</a><button type="button" data-key="toggle" aria-pressed="true">shortcut keys</button></nav>
 </div>`;
   return page(recipe.title, body);
@@ -178,18 +177,9 @@ function cookbook(list: Recipe[]): string {
   );
   return page(
     "Cookbook",
-    html`<section class="panel" aria-labelledby="cookbook-title"><h1 class="panel-title" id="cookbook-title">[1] cookbook</h1><ul class="cookbook">${cards}</ul><p class="more">Missing a dish? <a href="/forms/suggest">Suggest a recipe</a>.</p></section>`,
+    html`<section class="panel" aria-labelledby="cookbook-title"><h1 class="panel-title" id="cookbook-title">[1] cookbook</h1><ul class="cookbook">${cards}</ul></section>`,
   );
 }
-
-const latestCooks = (api: string) =>
-  page(
-    "Latest cooks",
-    html`<section class="panel" aria-labelledby="latest-title"><h1 class="panel-title" id="latest-title">[2] latest cooks</h1><div class="logs feed" data-logs="${api}/logs?limit=20" data-empty="No cooks yet. Be the first: cook('carbonara')." aria-live="polite">loading cook logs…</div></section>`,
-  );
-
-// Where the pages' script reads cook logs: the site's own /v1, or the API's host when it has one.
-const apiBase = (hosts: Hosts) => (new URL(hosts.api).origin === hosts.site ? "/v1" : hosts.api);
 
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts).
 const home = (hosts: Hosts) => `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\n---\n`;
@@ -197,7 +187,7 @@ const home = (hosts: Hosts) => `---\ntemplate: home.html\nmcp_url: ${JSON.string
 function apiDocs(instructions: string, specPath: string, hosts: Hosts): string {
   return page(
     "API docs",
-    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[3] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>. Everything else is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words.</p></section>
+    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[2] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>. Everything else is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words.</p></section>
 <section class="panel instructions" aria-labelledby="instructions-title"><h2 class="panel-title" id="instructions-title">mcp instructions</h2><p>${instructions}</p></section>`,
     `\n[OAD(${specPath})]\n`,
   );
@@ -334,16 +324,13 @@ export async function buildSite({ recipes, hosts, docs, out, cache }: SiteBuild)
   const bin = mkdocs();
   const icon = iconReader();
   const published = recipes.filter((recipe) => recipe.status === "published");
-  const api = apiBase(hosts);
 
   rmSync(docs, { recursive: true, force: true });
   mkdirSync(join(docs, "recipes"), { recursive: true });
-  mkdirSync(join(docs, "cooks"));
   mkdirSync(join(docs, "docs"));
   writeFileSync(join(docs, "index.md"), home(hosts));
   writeFileSync(join(docs, "recipes", "index.md"), cookbook(published));
-  for (const recipe of published) writeFileSync(join(docs, "recipes", `${recipe.id}.md`), recipePage(recipe, icon, api));
-  writeFileSync(join(docs, "cooks", "index.md"), latestCooks(api));
+  for (const recipe of published) writeFileSync(join(docs, "recipes", `${recipe.id}.md`), recipePage(recipe, icon));
 
   const { spec, instructions } = await fromWorker();
   mkdirSync(cache, { recursive: true });

@@ -116,21 +116,16 @@ describe("the site host never handles REST or MCP", () => {
     expect(await res.text()).toBe("");
   });
 
-  it("answers a cook's POST to /v1 with a 308 and writes nothing", async () => {
-    const cook = bearer(fixture.cookCMcpHost);
-    const open = async () => ((await (await at(`${apiHost}/v1/cooks`, { headers: cook })).json()) as { items: unknown[] }).items.length;
-    const before = await open();
-
-    const res = await at(`${site}/v1/cooks`, {
+  it("answers a cook's POST to /v1 with a 308 and handles nothing", async () => {
+    const res = await at(`${site}/v1/me`, {
       method: "POST",
-      headers: { ...cook, "content-type": "application/json" },
-      body: JSON.stringify({ recipe: "carbonara", serves: 2 }),
+      headers: { ...bearer(fixture.cookCMcpHost), "content-type": "application/json" },
+      body: JSON.stringify({ handle: "renamed" }),
     });
 
     expect(res.status).toBe(308);
-    expect(res.headers.get("location")).toBe(`${apiHost}/v1/cooks`);
+    expect(res.headers.get("location")).toBe(`${apiHost}/v1/me`);
     expect(await res.text()).toBe("");
-    expect(await open()).toBe(before);
   });
 
   it("serves no protected-resource metadata, which would name another host's resource", async () => {
@@ -211,13 +206,13 @@ describe("tokens on the MCP host", () => {
 
 describe("CORS on the API host", () => {
   const preflight = (origin: string, method = "GET", headers = "") =>
-    at(`${apiHost}/v1/logs`, {
+    at(`${apiHost}/v1/recipes`, {
       method: "OPTIONS",
       headers: { origin, "access-control-request-method": method, ...(headers ? { "access-control-request-headers": headers } : {}) },
     });
 
   it("lets the site read, with no credentials", async () => {
-    const res = await at(`${apiHost}/v1/logs?limit=1`, { headers: { origin: site } });
+    const res = await at(`${apiHost}/v1/recipes?limit=1`, { headers: { origin: site } });
 
     expect(res.status).toBe(200);
     expect(res.headers.get("access-control-allow-origin")).toBe(site);
@@ -227,7 +222,7 @@ describe("CORS on the API host", () => {
 
   it("gives a foreign origin no Access-Control-Allow-Origin", async () => {
     for (const origin of ["https://evil.example", "https://sudo.food.evil.example", "null", apiHost, mcpHost]) {
-      const res = await at(`${apiHost}/v1/logs?limit=1`, { headers: { origin } });
+      const res = await at(`${apiHost}/v1/recipes?limit=1`, { headers: { origin } });
       expect(res.headers.get("access-control-allow-origin"), origin).toBeNull();
       expect(res.headers.get("access-control-allow-credentials"), origin).toBeNull();
     }

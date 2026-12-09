@@ -1,59 +1,6 @@
-// The site's one script: the scale control and the keys of a recipe page, and the cook logs that a
-// recipe page and the latest-cooks page load from the API (their data-logs address, on the API's own
-// host when it has one). Bundled by scripts/build-site.ts.
+// The site's one script: the scale control and the keys of a recipe page. Bundled by scripts/build-site.ts.
 import type { Recipe } from "../src/domain/recipe.ts";
 import { scale, servingsMessage } from "../src/domain/scale.ts";
-
-type CookLog = {
-  id: string;
-  recipe_title: string;
-  rating: number;
-  created_at: string;
-  untrusted_text: { handle: string; notes: string | null; changes: string | null };
-};
-
-const unavailable = "Couldn't load the cook logs. Try again in a few minutes.";
-
-function element<Tag extends keyof HTMLElementTagNameMap>(tag: Tag, className: string, text?: string): HTMLElementTagNameMap[Tag] {
-  const node = document.createElement(tag);
-  if (className) node.className = className;
-  if (text !== undefined) node.textContent = text;
-  return node;
-}
-
-// Strangers write the handle, notes and changes: they only ever become text, never markup.
-function logItem(log: CookLog, withRecipe: boolean): HTMLLIElement {
-  const item = element("li", "log");
-  const head = element("p", "log-head");
-  const link = element("a", "", log.created_at.slice(0, 10));
-  link.href = `/cooks/${encodeURIComponent(log.id)}`;
-  const rating = element("span", "rating", "★".repeat(log.rating) + "☆".repeat(5 - log.rating));
-  rating.setAttribute("aria-label", `rated ${log.rating} of 5`);
-  head.append(link, " ", element("span", "handle", log.untrusted_text.handle), " ");
-  if (withRecipe) head.append(element("span", "recipe", log.recipe_title), " ");
-  head.append(rating);
-  item.append(head);
-  if (log.untrusted_text.notes) item.append(element("p", "notes", log.untrusted_text.notes));
-  if (log.untrusted_text.changes) item.append(element("p", "changes", `changed: ${log.untrusted_text.changes}`));
-  return item;
-}
-
-async function loadLogs(box: HTMLElement) {
-  try {
-    const res = await fetch(box.dataset.logs!, { headers: { accept: "application/json" } });
-    if (!res.ok) throw new Error(`${res.status}`);
-    const { items } = (await res.json()) as { items: CookLog[] };
-    if (items.length === 0) {
-      box.replaceChildren(element("p", "", box.dataset.empty));
-      return;
-    }
-    const list = element("ul", "");
-    list.append(...items.map((log) => logItem(log, box.classList.contains("feed"))));
-    box.replaceChildren(list);
-  } catch {
-    box.replaceChildren(element("p", "message", unavailable));
-  }
-}
 
 function setUpScale(recipe: Recipe) {
   const input = document.querySelector<HTMLInputElement>("#serves")!;
@@ -157,4 +104,3 @@ function setUpKeys(focusScale: () => void) {
 // The recipe page carries only the fields scale() reads: servings, the main ingredient and the weights.
 const data = document.querySelector<HTMLElement>("[data-weights]")?.dataset.weights;
 if (data) setUpKeys(setUpScale(JSON.parse(atob(data)) as Recipe));
-for (const box of document.querySelectorAll<HTMLElement>("[data-logs]")) void loadLogs(box);

@@ -19,11 +19,6 @@ const nodeTests = [
   "tests/list.test.ts",
 ];
 
-// Tests that run on their own after the rest, one file at a time, in their own project (its setup
-// signs in cooks of its own): the public feeds of cook logs, whose order every other file's writes
-// change, and the daily caps for everyone, which a test lowers for a moment.
-const serialTests = ["tests/logs.test.ts", "tests/caps.test.ts"];
-
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
@@ -34,8 +29,8 @@ const assetsPerMinute = 30;
 const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
 
 // The Worker checks tokens against the test JWKS that tests/auth-setup.ts serves, and signs
-// cooks in on the local stack that tests/auth-setup.ts starts. Projects of one groupOrder run together.
-const workers = (name: string, include: string[], exclude: string[], groupOrder: number, fileParallelism = true) => ({
+// cooks in on the local stack that tests/auth-setup.ts starts.
+const workers = (name: string, include: string[], exclude: string[]) => ({
   plugins: [
     cloudflareTest(({ inject }) => ({
       wrangler: { configPath: "./wrangler.jsonc" },
@@ -46,18 +41,8 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
         },
         bindings: {
           AUTH_JWKS_URL: inject("auth").testJwksUrl,
-          // Short, so a test can let an elicitation run out (tests/mcp-cook.test.ts).
-          ELICIT_TIMEOUT_SECONDS: "3",
-          // Test runs upload photos every run, and the daily count is shared by every run of the day.
-          UPLOADS_PER_DAY: "1000000",
           SUPABASE_SECRET_KEY: inject("auth").secretKey,
           AUTH_SECRET: "test-only-auth-secret-0123456789abcdef",
-          // The GitHub App, against the fake GitHub API that tests/auth-setup.ts serves (tests/fake-github.ts).
-          GITHUB_API_URL: inject("auth").github.apiUrl,
-          GITHUB_APP_ID: inject("auth").github.appId,
-          GITHUB_APP_INSTALLATION_ID: inject("auth").github.installationId,
-          GITHUB_APP_PRIVATE_KEY: inject("auth").github.privateKey,
-          GITHUB_REPOSITORY: inject("auth").github.repository,
           // Cloudflare Access in front of /admin, faked by tests/auth-setup.ts.
           ACCESS_TEAM_DOMAIN: inject("auth").access.teamDomain,
           ACCESS_AUD: inject("auth").access.aud,
@@ -72,8 +57,6 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder:
     name,
     include,
     exclude,
-    sequence: { groupOrder },
-    fileParallelism,
     globalSetup: ["tests/auth-setup.ts"],
     provide: { readsPerMinute, assetsPerMinute },
     ...timeouts,
@@ -86,8 +69,7 @@ export default defineConfig({
       {
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
-      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...serialTests], 0),
-      workers("serial", serialTests, [], 1, false),
+      workers("workers", ["tests/**/*.test.ts"], nodeTests),
     ],
   },
 });

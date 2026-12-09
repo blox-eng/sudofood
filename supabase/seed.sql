@@ -1,8 +1,8 @@
 -- Local settings. Each hosted project sets its own (see the go-live runbook).
 insert into private.settings (key, value) values ('mcp_resource', 'http://localhost:8787/mcp')
   on conflict (key) do update set value = excluded.value;
--- Local limits (hosted projects keep migration 0007's). The test suite writes as one cook dozens of
--- times an hour and hundreds of rows a day; tests/limits.test.ts reads these values and goes one past.
+-- Local limits (hosted projects keep migration 0007's), high enough for the test suite's writes;
+-- tests/signin.test.ts reads limit_handle_per_day and goes one past.
 insert into private.settings (key, value) values
   ('limit_cook_log_per_hour', '50'),
   ('limit_cook_session_per_hour', '50'),

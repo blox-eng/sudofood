@@ -33,13 +33,8 @@ describe("an API error", () => {
     });
   });
 
-  it("is an RFC 9457 Problem for a write without a sign-in", async () => {
-    const res = await problem("/v1/cooks", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ recipe: "porchetta", servings: 4 }),
-    });
-    expect(res).toEqual({
+  it("is an RFC 9457 Problem for a cook's own route without a sign-in", async () => {
+    expect(await problem("/v1/me")).toEqual({
       status: 401,
       type: "application/problem+json",
       body: {

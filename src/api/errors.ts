@@ -5,7 +5,6 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { readHosts } from "../config.ts";
 import { ConvertError } from "../domain/convert.ts";
 import { ServingsError } from "../domain/scale.ts";
-import { CookError } from "../domain/session.ts";
 import { clip } from "../domain/text.ts";
 
 export { clip };
@@ -60,10 +59,6 @@ export const serverErrorResponse = errorResponse("sudo.food failed to answer. Tr
 export const networkLimitResponse = errorResponse(
   "Too many requests in the last minute: from this network address without a sign-in, or from this account with one. Try again in a minute.",
 );
-export const writeLimitResponses = {
-  429: errorResponse("The cook sent too many of these in the last hour. The message says how many, and when to try again."),
-  503: errorResponse("Sign-in or the database is unavailable, or sudo.food reached its daily limit on public writes."),
-};
 
 function problemJson(
   c: Context,
@@ -81,22 +76,12 @@ export function onError(err: Error, c: Context) {
   if (err instanceof ApiError) return problemJson(c, err.status, err.slug, err.message, err.extra, err.headers);
   if (err instanceof ServingsError) return problemJson(c, 400, "bad-request", err.message);
   if (err instanceof ConvertError) return problemJson(c, 422, "cannot-convert", err.message);
-  if (err instanceof CookError) return problemJson(c, ...cookStatus[err.kind], err.message);
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
     return problemJson(c, 400, "bad-request", "The request body is not valid JSON.");
   }
   console.error(err);
   return problemJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
-
-const cookStatus: Record<CookError["kind"], [ContentfulStatusCode, string]> = {
-  not_found: [404, "not-found"],
-  expired: [410, "session-expired"],
-  no_question: [409, "conflict"],
-  draft: [409, "conflict"],
-  bad_answer: [400, "bad-request"],
-  broken: [409, "conflict"],
-};
 
 export function apiNotFound(c: Context<{ Bindings: Env }>) {
   return problemJson(c, 404, "not-found", `No API path '${clip(c.req.path)}'. See the operations at ${readHosts(c.env).api}/openapi.json.`);

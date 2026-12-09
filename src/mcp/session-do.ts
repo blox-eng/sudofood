@@ -29,14 +29,11 @@ export async function rpcMessages(request: Request): Promise<unknown[]> {
 // Only an initialize, alone or in a batch, may start a session, and so a Durable Object.
 export const startsSession = (messages: unknown[]) => messages.some((message) => isInitializeRequest(message));
 
-// One MCP session. The session id is this object's id, so the Worker routes each request back here,
-// and a tool call that waits on the cook (elicitation) finds its transport.
+// One MCP session. The session id is this object's id, so the Worker routes each request back here.
 export class McpSession extends DurableObject<Env> {
   #transport?: WebStandardStreamableHTTPServerTransport;
   // The cook this session belongs to, from the first request that carried a token.
   #subject?: string;
-  // The newest token the cook's client sent: an answer that comes late uses it, not the call's own.
-  #authorization?: string;
 
   get sessionId(): string | undefined {
     return this.#transport?.sessionId;
@@ -47,8 +44,8 @@ export class McpSession extends DurableObject<Env> {
     if (!this.#transport && request.headers.has("mcp-session-id")) return sessionNotFound();
 
     // A session that belongs to a cook takes only that cook's checked token: while sign-in is down,
-    // nothing reaches it, closing it and answering its questions included. An unchecked token
-    // may only read in a session that belongs to no one, and does not claim it.
+    // nothing reaches it, closing it included. An unchecked token may only read in a session that
+    // belongs to no one, and does not claim it.
     const subject = request.headers.get(subjectHeader) ?? undefined;
     if (this.#subject !== undefined) {
       if (subject === unverified) return rpcError(503, -32001, signInUnavailable);
@@ -56,17 +53,14 @@ export class McpSession extends DurableObject<Env> {
     } else if (subject !== unverified) {
       this.#subject = subject;
     }
-    // The Worker checked this token and that it is the session's cook's.
-    if (subject !== undefined && subject !== unverified) this.#authorization = request.headers.get("authorization") ?? undefined;
 
     if (!this.#transport) {
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => this.ctx.id.toString() });
       transport.onclose = () => {
         this.#transport = undefined;
         this.#subject = undefined;
-        this.#authorization = undefined;
       };
-      await createServer(this.env, () => this.#authorization).connect(transport);
+      await createServer(this.env).connect(transport);
       this.#transport = transport;
     }
     return this.#transport.handleRequest(request);

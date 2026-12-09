@@ -601,12 +601,6 @@ describe("the account page", () => {
     expect(res.status).toBe(403);
   });
 
-  it("links to the suggest form", async () => {
-    const { cookie } = await signInWithHandle();
-    const html = await (await page("/auth/account", cookie)).text();
-    expect(html).toContain('<a href="/forms/suggest">Suggest a recipe</a>');
-  });
-
   it("asks for sign-in first", async () => {
     const res = await page("/auth/account");
     expect(res.status).toBe(303);

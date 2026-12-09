@@ -1,5 +1,5 @@
 // Builds the site as the "split hosts" e2e project serves it (playwright.config.ts): REST and MCP on
-// hosts of their own, so its pages read cook logs from the API host and its CSP lets them.
+// hosts of their own, so its CSP lets its pages read from the API host.
 import { join, resolve } from "node:path";
 import { buildSite } from "../scripts/build-site.ts";
 import { readHosts } from "../src/config.ts";

@@ -4,22 +4,9 @@ import { describe, expect, it } from "vitest";
 
 // The files that may use the service client, which row-level security does not stop. Each has its reason.
 const allowed = [
-  // The daily cron (Task 19): the keep-alive query, the wrong-code counter's old rows, and stored
-  // photos that no cook log points at, which only the service key can list and remove.
+  // The daily cron: the keep-alive query and the wrong-code counter's old rows.
   "src/index.ts",
-  "src/limits.ts", // the count of photos added today, for UPLOADS_PER_DAY (Task 14)
   "src/auth/pages.ts", // the wrong-code counter
-  // Photo attach and serving from the private bucket (Task 13); the anonymous report form, since
-  // visitors cannot write reports themselves (Task 16).
-  "src/web/pages.ts",
-  // The owner's moderation queue, hide, show again and delete, behind the Cloudflare Access check (Task 16).
-  "src/api/routes/admin.ts",
-  // Cooks cannot write cook_sessions themselves (no skipping steps or reviving a session straight at
-  // the database), so the Worker writes them, always for the verified cook alone.
-  "src/api/routes/cooks.ts",
-  // Cooks cannot record suggestions themselves: the Worker records one after its GitHub issue opens,
-  // and gives back the cook's claim when the issue does not open.
-  "src/api/routes/suggestions.ts",
 ];
 
 function sources(dir: string): string[] {
@@ -37,6 +24,6 @@ describe("the privileged client", () => {
     );
     expect(importers.filter((path) => !allowed.includes(path))).toEqual([]);
     // The pattern finds real imports, so an empty list above means something.
-    expect(importers).toContain("src/api/routes/cooks.ts");
+    expect(importers).toContain("src/auth/pages.ts");
   });
 });

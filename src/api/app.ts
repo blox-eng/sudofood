@@ -3,15 +3,12 @@ import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
 import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
-import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
 import { addKitchenRoutes, kitchenRoutes } from "./routes/kitchen.ts";
-import { addLogRoutes, logRoutes } from "./routes/logs.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
-import { addSuggestionRoutes, suggestionRoutes } from "./routes/suggestions.ts";
 
 // The route registry: the REST API and the MCP tools are both built from it.
-export const routes = [...recipeRoutes, ...kitchenRoutes, ...meRoutes, ...cookRoutes, ...logRoutes, ...suggestionRoutes];
+export const routes = [...recipeRoutes, ...kitchenRoutes, ...meRoutes];
 
 const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook }), routes);
 // Public reads are limited per minute: per cook with a token that checks out, else per network
@@ -21,7 +18,7 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
 }
 app.get("/v1/openapi.json", readLimit);
-export const api = addSuggestionRoutes(addLogRoutes(addCookRoutes(addMeRoutes(addKitchenRoutes(addRecipeRoutes(app))))));
+export const api = addMeRoutes(addKitchenRoutes(addRecipeRoutes(app)));
 
 api.onError(onError);
 

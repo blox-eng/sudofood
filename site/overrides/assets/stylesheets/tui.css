@@ -449,21 +449,6 @@ html {
   color: var(--orange);
 }
 
-/* Cook logs */
-.logs .log {
-  padding: 0.3rem 0;
-  border-bottom: 1px solid var(--line);
-}
-.logs .handle {
-  color: var(--green);
-}
-.logs .rating {
-  color: var(--amber);
-}
-.logs .changes {
-  color: var(--muted);
-}
-
 /* The key bar of a recipe page */
 .md-typeset .keys {
   position: sticky;

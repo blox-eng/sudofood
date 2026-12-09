@@ -1,8 +1,7 @@
-import { randomBytes } from "node:crypto";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
-import { assistantToken, call, deleteCooks } from "./cook.ts";
+import { call } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
@@ -13,8 +12,6 @@ declare const document: {
 
 const origin = local.site;
 const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
-
-test.afterAll(deleteCooks);
 
 // Every page: no script, style or font refused by the CSP, nothing fetched from anywhere but the site
 // and its API, and no serious accessibility issue.
@@ -151,34 +148,6 @@ test("the scale control's weights for porchetta x2 equal the API's for 16 servin
   await expect(page.getByRole("status")).toHaveText("Servings must be between 1 and 100.");
 });
 
-test("a log created through the API appears on the carbonara page and in the feed on reload", { tag: "@hosts" }, async ({ page, hosts }) => {
-  await open(page, "/recipes/carbonara/", hosts);
-  await expect(page.locator(".logs")).not.toContainText("loading");
-  const notes = `site test ${randomBytes(4).toString("hex")} <b>not bold</b>`;
-  const token = await assistantToken(hosts.mcp);
-  const log = await call(`${hosts.api}/logs`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ recipe_id: "carbonara", rating: 4, notes }),
-  });
-
-  await page.reload();
-  const entry = page.locator(".logs li", { hasText: notes });
-  await expect(entry).toBeVisible();
-  await expect(entry.locator("b")).toHaveCount(0);
-  await expect(entry.getByRole("link")).toHaveAttribute("href", `/cooks/${log.id}`);
-
-  await open(page, "/cooks/", hosts);
-  await expect(page.locator(".logs li", { hasText: notes })).toBeVisible();
-  await clean(page);
-});
-
-test("the feed's empty state asks for the first cook", { tag: "@hosts" }, async ({ page, hosts }) => {
-  await page.route(`${hosts.api}/logs?*`, (route) => route.fulfill({ json: { items: [], next_cursor: null } }));
-  await open(page, "/cooks/", hosts);
-  await expect(page.locator(".logs")).toHaveText("No cooks yet. Be the first: cook('carbonara').");
-});
-
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {
   const spec = await call(`${origin}/v1/openapi.json`);
   await open(page, "/docs/");
@@ -275,27 +244,20 @@ test("a control reached with Tab is never hidden behind the key bar", async ({ p
 
 test("pages fit a 360 px phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/", "/recipes/", "/recipes/porchetta/", "/cooks/", "/docs/", "/no-such-page"]) {
+  for (const path of ["/", "/recipes/", "/recipes/porchetta/", "/docs/", "/no-such-page"]) {
     await open(page, path);
     await noSideScroll(page);
   }
 });
 
 test("every internal link and src on every built page and Worker page answers 200", async ({ request }) => {
-  const token = await assistantToken(local.mcp);
-  const log = await call(`${local.api}/logs`, {
-    method: "POST",
-    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
-    body: JSON.stringify({ recipe_id: "carbonara", rating: 5 }),
-  });
-  const queue = ["/", "/recipes/", "/cooks/", "/docs/", `/cooks/${log.id}`, "/auth/sign-in", "/no-such-page"];
+  const queue = ["/", "/recipes/", "/docs/", "/auth/sign-in", "/no-such-page"];
   // The 404 page is a start on purpose, so its own links are checked; "q order pizza" is the joke that leads to it.
   const meantToMiss = new Set(["/no-such-page", "/order-pizza"]);
   const seenPaths = new Set(queue);
   const broken: string[] = [];
   while (queue.length > 0) {
     const path = queue.shift()!;
-    // A redirect is followed: /forms/suggest sends a signed-out visitor to sign-in, which answers 200.
     const res = await request.get(path);
     if (res.status() !== (meantToMiss.has(path) ? 404 : 200)) broken.push(`${res.status()} ${path}`);
     if (!(res.headers()["content-type"] ?? "").includes("text/html")) continue;
@@ -310,14 +272,8 @@ test("every internal link and src on every built page and Worker page answers 20
     }
   }
   expect(broken).toEqual([]);
-  // The crawl reached the cookbook's recipes and the log's report form, so the links above were followed.
-  for (const path of [...published.map((id) => `/recipes/${id}/`), `/forms/report/${log.id}`]) expect(seenPaths, path).toContain(path);
+  // The crawl reached the cookbook's recipes, so the links above were followed.
+  for (const path of published.map((id) => `/recipes/${id}/`)) expect(seenPaths, path).toContain(path);
   // Scripts and photos were followed too, through their src.
   for (const path of ["/assets/site.js", "/photos/recipes/porchetta/cover.jpg"]) expect(seenPaths, path).toContain(path);
-});
-
-test("the cookbook links to the suggest form, which asks a visitor to sign in first", async ({ page }) => {
-  await open(page, "/recipes/");
-  await page.getByRole("link", { name: "Suggest a recipe" }).click();
-  await expect(page).toHaveURL(`${origin}/auth/sign-in?next=%2Fforms%2Fsuggest`);
 });

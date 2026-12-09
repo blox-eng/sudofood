@@ -1,6 +1,6 @@
 # sudo.food
 
-Recipes your AI assistant can cook with you. Ask it what to make, cook it step by step, and your cook log lands on sudo.food for everyone.
+Recipes your AI assistant can cook with you. Ask it what to make, and cook it step by step.
 
 sudo.food is a site, a REST API and an MCP server, served by one Cloudflare Worker. In production the site is `https://sudo.food`, the API `https://api.sudo.food/v1` and MCP `https://mcp.sudo.food` (the settings `PUBLIC_ORIGIN`, `API_URL` and `MCP_URL`). Locally, with `API_URL` and `MCP_URL` unset, the API is `/v1` and MCP is `/mcp` on the site.
 

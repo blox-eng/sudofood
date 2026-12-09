@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
 import { afterEach, expect, it } from "vitest";
@@ -87,4 +87,25 @@ it("finds a top-level legacy file", () => {
 
 it("finds a template image nested under public/images", () => {
   expect(findLegacy(plant(["public/images/old/hero.svg"]))).toEqual(["public/images/old/hero.svg"]);
+});
+
+const oldModel = ["GITHUB_APP", "cook_sessions", "cook_logs", "/v1/logs", "suggest_recipe"];
+// site/docs and site/.cache are build output (scripts/build-site.ts); src/generated comes from recipes/.
+const builtDirs = ["site/docs", "site/.cache", "src/generated"];
+
+function filesUnder(dir: string): string[] {
+  return readdirSync(join(root, dir), { recursive: true, encoding: "utf8", withFileTypes: false })
+    .map((path) => `${dir}/${path.split(sep).join("/")}`)
+    .filter((path) => !builtDirs.some((built) => path.startsWith(`${built}/`)) && statSync(join(root, path)).isFile());
+}
+
+it("holds nothing of the old cook model or the GitHub App", () => {
+  const files = [...["src", "tests", "e2e", "site", "scripts"].flatMap(filesUnder), "wrangler.jsonc", "package.json"].filter(
+    (path) => path !== "tests/no-legacy.test.ts",
+  );
+  const found = files.flatMap((path) => {
+    const text = readFileSync(join(root, path), "utf8");
+    return oldModel.filter((term) => text.includes(term)).map((term) => `${path}: ${term}`);
+  });
+  expect(found).toEqual([]);
 });

@@ -1,7 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
-import { type CallToolResult, type ElicitResult, ErrorCode, type RequestId } from "@modelcontextprotocol/sdk/types.js";
+import { type CallToolResult, ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { api, routes } from "../api/app.ts";
 import { downMessage, problemType } from "../api/errors.ts";
 import { readConfig } from "../config.ts";
@@ -127,53 +127,7 @@ async function errorMessage(res: Response): Promise<string> {
   return problem?.detail ?? text;
 }
 
-const cookAnswer = toolRoutes.find((route) => route.operationId === "cook_answer")!;
-
-// cook_next's one MCP layer. At a checkpoint, a client that can show a form asks the cook itself, over
-// this call's own stream, and the answer goes to cook_answer. Otherwise, or when the cook declines,
-// the question stays in the result as text and the assistant asks in chat.
-async function askAtCheckpoint(
-  server: McpServer,
-  text: string,
-  requestId: RequestId,
-  env: Env,
-  latestAuthorization: () => string | undefined,
-): Promise<CallToolResult> {
-  const asIs: CallToolResult = { content: [{ type: "text", text }] };
-  const { code, question } = JSON.parse(text) as { code: string; question: { text: string; answers: string[] } | null };
-  if (!question || !server.server.getClientCapabilities()?.elicitation?.form) return asIs;
-
-  let reply: ElicitResult;
-  try {
-    reply = await server.server.elicitInput(
-      {
-        message: question.text,
-        requestedSchema: {
-          type: "object",
-          properties: { answer: { type: "string", title: "Answer", enum: question.answers } },
-          required: ["answer"],
-        },
-      },
-      { relatedRequestId: requestId, timeout: Number(env.ELICIT_TIMEOUT_SECONDS) * 1000 },
-    );
-  } catch {
-    return asIs;
-  }
-  if (reply.action !== "accept" || typeof reply.content?.answer !== "string") return asIs;
-
-  // The answer may come minutes later, past the call's own token: send it with the newest one. If
-  // that fails sign-in too, the question stays as text for the assistant to ask again.
-  const res = await callRoute(cookAnswer, { code, answer: reply.content.answer }, env, { authorization: latestAuthorization() });
-  if ([401, 403, 503].includes(res.status)) {
-    await res.body?.cancel();
-    return asIs;
-  }
-  if (!res.ok) return toolError(await errorMessage(res));
-  return { content: [{ type: "text", text: await res.text() }] };
-}
-
-// latestAuthorization: the newest checked token of the session's cook (src/mcp/session-do.ts).
-export function createServer(env: Env, latestAuthorization: () => string | undefined = () => undefined): McpServer {
+export function createServer(env: Env): McpServer {
   const server = new McpServer(
     { name: "sudo.food", version: "1" },
     { instructions, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
@@ -200,11 +154,7 @@ export function createServer(env: Env, latestAuthorization: () => string | undef
         const caller = { authorization: typeof authorization === "string" ? authorization : undefined };
         const res = await callRoute(route, parsed.data, env, caller);
         if (!res.ok) return toolError(await errorMessage(res));
-        const text = await res.text();
-        if (route.operationId === "cook_next") {
-          return askAtCheckpoint(server, text, extra.requestId, env, () => latestAuthorization() ?? caller.authorization);
-        }
-        return { content: [{ type: "text", text }] };
+        return { content: [{ type: "text", text: await res.text() }] };
       },
     );
   }

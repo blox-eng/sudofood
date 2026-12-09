@@ -9,7 +9,7 @@ export const me = createRoute({
   operationId: "me",
   summary: "Who is signed in",
   description:
-    "Returns the signed-in cook's handle, the name their cook logs show, or null when they have not chosen one yet. " +
+    "Returns the signed-in cook's handle, the name others see on their cooks, or null when they have not chosen one yet. " +
     "Needs a sudo.food sign-in.",
   "x-access": "cook",
   "x-effect": "read",

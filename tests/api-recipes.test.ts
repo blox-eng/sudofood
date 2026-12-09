@@ -272,25 +272,8 @@ describe("/v1/openapi.json", () => {
     expect(status).toBe(200);
 
     const operations = Object.values(body.paths).flatMap((path: any) => Object.values(path)) as any[];
-    expect(operations.map((op) => op.operationId).sort()).toEqual([
-      "convert",
-      "cook",
-      "cook_answer",
-      "cook_next",
-      "cook_status",
-      "debug_dinner",
-      "find_recipes",
-      "finish_cook",
-      "get_recipe",
-      "get_standards",
-      "latest_cooks",
-      "list_cook_logs",
-      "log_cook",
-      "me",
-      "my_cooks",
-      "suggest_recipe",
-    ]);
-    const cookOperations = ["me", "cook", "cook_next", "cook_answer", "cook_status", "my_cooks", "finish_cook", "log_cook", "suggest_recipe"];
+    expect(operations.map((op) => op.operationId).sort()).toEqual(["convert", "debug_dinner", "find_recipes", "get_recipe", "get_standards", "me"]);
+    const cookOperations = ["me"];
     for (const op of operations) {
       expect(op.description, op.operationId).toEqual(expect.stringMatching(/\w+ \w+/));
       expect(op["x-access"], op.operationId).toBe(cookOperations.includes(op.operationId) ? "cook" : "public");
