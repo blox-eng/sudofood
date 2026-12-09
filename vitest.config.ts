@@ -11,6 +11,7 @@ const nodeTests = [
   "tests/scale.test.ts",
   "tests/jwks.test.ts",
   "tests/site-build.test.ts",
+  "tests/workflows.test.ts",
 ];
 
 // Tests that run on their own after the rest, one file at a time, in their own project (its setup
