@@ -11,7 +11,7 @@ import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -357,7 +357,76 @@ export const reportCook = createRoute({
   },
 });
 
-export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep, getPhotoLink, reportCook];
+// Where the cook shops: checked here, then never read, stored or logged.
+const nearMessage = "near is a latitude and a longitude in degrees, such as 48.86,2.35.";
+const near = z
+  .string({ error: nearMessage })
+  .refine((value) => {
+    const degrees = /^(-?\d{1,2}(?:\.\d{1,8})?),(-?\d{1,3}(?:\.\d{1,8})?)$/.exec(value);
+    return degrees !== null && Math.abs(Number(degrees[1])) <= 90 && Math.abs(Number(degrees[2])) <= 180;
+  }, nearMessage)
+  .optional()
+  .openapi({ description: "Where to shop near: a latitude and a longitude in degrees. Checked, then never stored or logged.", example: "48.86,2.35" });
+
+const missingIngredient = z
+  .object({
+    ingredient_id: z.string().openapi({ description: "The ingredient's id in the cook." }),
+    name: z.string(),
+    grams: z.number().optional().openapi({ description: "The grams to buy; absent for an ingredient the recipe does not weigh." }),
+  })
+  .openapi("MissingIngredient");
+
+const shoppingListSchema = z
+  .object({
+    cook_id: z.uuid(),
+    shops: z
+      .array(
+        z.object({
+          stop: z.int().openapi({ description: "The shop's place on the route, from 1." }),
+          name: z.string(),
+          address: z.string(),
+          items: z.array(
+            z.object({
+              ingredient_id: z.string().openapi({ description: "The ingredient's id in the cook." }),
+              name: z.string().openapi({ description: "The product, as the shop names it." }),
+              grams: z.number(),
+              grade: z.string().openapi({ description: "The product's grade on its ingredient's scale (GET /v1/ingredients)." }),
+              price: z.number().openapi({ description: "The price of these grams." }),
+              currency: z.string().openapi({ description: "The price's currency, ISO 4217, such as EUR." }),
+            }),
+          ),
+        }),
+      )
+      .openapi({ description: "The shops near you that sell what you lack, in route order, with what to buy at each." }),
+  })
+  .openapi("ShoppingList");
+
+export const getShoppingList = createRoute({
+  ...publicRead,
+  path: "/v1/cooks/{id}/shopping-list",
+  operationId: "get_shopping_list",
+  summary: "Get a cook's shopping list",
+  description:
+    "Not built yet: answers 501, and its missing field lists the cook's ingredients that your pantry lacks, in grams (every ingredient without a sign-in). " +
+    "Once built, it answers what you lack split by the shops near you, in route order, with the price and grade of each item. " +
+    "A done cook's list is anyone's; a cook in progress is its cook's alone. near is checked, then never stored or logged.",
+  request: { params: z.object({ id: cookId }), query: strictQuery({ near }) },
+  responses: {
+    200: { description: "Not answered yet: the shops near you, in route order.", content: { "application/json": { schema: shoppingListSchema } } },
+    400: errorResponse("The id is not a UUID, or near is not a latitude and a longitude."),
+    401: listResponses[401],
+    404: errorResponse("No cook you can read has that id."),
+    429: listResponses[429],
+    500: listResponses[500],
+    501: {
+      description: "Shopping lists are not built yet. missing lists what your pantry lacks, in grams.",
+      content: { "application/problem+json": { schema: problemSchema.extend({ missing: z.array(missingIngredient) }).openapi("ShoppingListNotReady") } },
+    },
+    503: listResponses[503],
+  },
+});
+
+export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep, getPhotoLink, reportCook, getShoppingList];
 
 export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
@@ -392,13 +461,27 @@ export async function ownCook(env: Env, id: string, userId: string): Promise<Coo
 }
 
 // A cook as the caller may see it: retry_of only for its own cook.
-async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; cook: CookRow; own: boolean }> {
+async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; cook: CookRow; own: boolean; signedIn: boolean }> {
   const caller = await readerCook(c);
   const read = db(c.env, caller?.token);
   const [row] = await readRows<CookRow>(read, `/cooks?select=${columns}&id=eq.${id}`);
   if (row === undefined) throw noCook(id);
   const own = caller === undefined ? undefined : await ownCook(c.env, id, caller.userId);
-  return { read, cook: own ?? row, own: own !== undefined };
+  return { read, cook: own ?? row, own: own !== undefined, signedIn: caller !== undefined };
+}
+
+// The cook's ingredients that the pantry lacks. A pantry entry holds an ingredient that names its kind
+// in its tags; with grams, it holds that many, shared by the ingredients of its kind in recipe order.
+function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missingIngredient>[] {
+  const left = new Map(pantry.map((entry) => [entry.ingredient_id, entry.grams]));
+  return (cook.body.ingredients as Version["ingredients"]).flatMap(({ id, name, tags, grams }) => {
+    const kind = tags.find((tag) => left.has(tag));
+    if (kind === undefined) return [{ ingredient_id: id, name, ...(grams !== undefined && { grams: forDisplay(grams) }) }];
+    const had = left.get(kind);
+    if (had === undefined || grams === undefined) return [];
+    left.set(kind, Math.max(0, had - grams));
+    return grams > had ? [{ ingredient_id: id, name, grams: forDisplay(grams - had) }] : [];
+  });
 }
 
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
@@ -637,6 +720,14 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       if (((await res.json()) as unknown[]).length === 0) throw noCook(id);
       return c.json(await photoLink(c.env, id), 200);
+    })
+    .openapi(getShoppingList, async (c) => {
+      const { read, cook, signedIn } = await readCook(c, c.req.valid("param").id);
+      const [kitchen] = signedIn ? await readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry") : [];
+      const missing = lacking(cook, kitchen?.pantry ?? []);
+      const need = missing.map((item) => (item.grams === undefined ? item.name : `${item.grams} g ${item.name}`));
+      const detail = need.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${need.join(", ")}.`;
+      throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing });
     })
     .openapi(reportCook, async (c) => {
       const { id } = c.req.valid("param");

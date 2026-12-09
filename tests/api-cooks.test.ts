@@ -294,7 +294,8 @@ describe("what anyone reads", () => {
     for (const [path] of reads) {
       const url = path.replace(/^\/v1\/(\w+)\/\{id\}/, (_, noun: string) => `/v1/${noun}/${ids[noun]}`).replace("{version}", "1");
       const res = await call("GET", url);
-      expect([200, 400], url).toContain(res.status);
+      // 501: an operation documented and not yet built (the shopping list, the exports) still answers.
+      expect([200, 400, 501], url).toContain(res.status);
       expect(res.text, url).not.toMatch(/@example\.test/);
     }
   });

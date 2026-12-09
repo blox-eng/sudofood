@@ -7,6 +7,7 @@ import { onError, validationHook } from "./errors.ts";
 import { addAttachmentRoutes, attachmentRoutes } from "./routes/attachments.ts";
 import { addCatalogRoutes, catalogRoutes } from "./routes/catalog.ts";
 import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
+import { addExportRoutes, exportRoutes } from "./routes/exports.ts";
 import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addObservationRoutes, observationRoutes } from "./routes/observations.ts";
@@ -22,6 +23,7 @@ export const routes = [
   ...cookRoutes,
   ...observationRoutes,
   ...attachmentRoutes,
+  ...exportRoutes,
   ...meRoutes,
 ];
 
@@ -65,7 +67,9 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
 }
 app.get("/v1/openapi.json", readLimit);
 export const api = addMeRoutes(
-  addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
+  addExportRoutes(
+    addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
+  ),
 );
 
 api.onError(onError);
