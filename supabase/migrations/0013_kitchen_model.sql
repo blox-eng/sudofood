@@ -74,6 +74,29 @@ as $$
     with ordinality s(symptom, ord)
 $$;
 
+-- Each failure mode holds exactly its id (a slug), its symptoms (short lowercase words), a cause and
+-- a fix: the API reads these four fields by name, so no other key of an author's reaches anyone.
+create function private.failure_modes_valid(failure_modes jsonb)
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_typeof(failure_modes) = 'array' and not exists (
+    select 1 from jsonb_array_elements(failure_modes) m
+    where jsonb_typeof(m) is distinct from 'object'
+      or array(select jsonb_object_keys(m) order by 1) is distinct from array['cause', 'fix', 'id', 'symptoms']
+      or jsonb_typeof(m -> 'id') is distinct from 'string'
+      or (m ->> 'id') !~ '^[a-z0-9]+(-[a-z0-9]+)*$' or char_length(m ->> 'id') > 64
+      or jsonb_typeof(m -> 'cause') is distinct from 'string' or char_length(m ->> 'cause') not between 1 and 1000
+      or jsonb_typeof(m -> 'fix') is distinct from 'string' or char_length(m ->> 'fix') not between 1 and 1000
+      or jsonb_typeof(m -> 'symptoms') is distinct from 'array'
+      or exists (select 1 from jsonb_array_elements(m -> 'symptoms') s
+                 where jsonb_typeof(s) is distinct from 'string'
+                   or (s #>> '{}') !~ '^[a-z0-9]+([ -][a-z0-9]+)*$' or char_length(s #>> '{}') > 40)
+  )
+$$;
+
 create table public.techniques (
   id text primary key default 'draft-' || gen_random_uuid() check (id ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
   name text not null check (char_length(name) between 1 and 200),
@@ -82,7 +105,7 @@ create table public.techniques (
   needs text[] not null default '{}' check (cardinality(needs) <= 50),
   -- Its steps heat food, so each lists the ingredients it heats.
   heats boolean not null default false,
-  failure_modes jsonb not null default '[]' check (jsonb_typeof(failure_modes) = 'array'),
+  failure_modes jsonb not null default '[]' check (private.failure_modes_valid(failure_modes)),
   symptoms text[] generated always as (private.failure_symptoms(failure_modes)) stored,
   grade_hints jsonb not null default '{}' check (jsonb_typeof(grade_hints) = 'object'),
   attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
@@ -281,13 +304,14 @@ begin
   return null;
 end $$;
 
-revoke all on function private.failure_symptoms(jsonb), private.recipe_body_problem(jsonb),
+revoke all on function private.failure_symptoms(jsonb), private.failure_modes_valid(jsonb), private.recipe_body_problem(jsonb),
   private.recipe_ingredient_tags(jsonb), private.recipe_technique_ids(jsonb),
   private.recipe_equipment_ids(jsonb), private.recipe_search(jsonb), private.check_recipe_body(),
   private.keep_published_version(), private.publish_only_through_functions(), private.publish_recipe()
   from public, anon, authenticated;
 -- The writers check a body and compute the generated columns, so they run these.
-grant execute on function private.recipe_body_problem(jsonb), private.failure_symptoms(jsonb), private.recipe_ingredient_tags(jsonb),
+grant execute on function private.recipe_body_problem(jsonb), private.failure_symptoms(jsonb), private.failure_modes_valid(jsonb),
+  private.recipe_ingredient_tags(jsonb),
   private.recipe_technique_ids(jsonb), private.recipe_equipment_ids(jsonb), private.recipe_search(jsonb)
   to authenticated, service_role;
 

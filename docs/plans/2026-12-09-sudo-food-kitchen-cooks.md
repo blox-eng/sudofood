@@ -638,6 +638,9 @@ Surface: an agent's tools, uploads
   - An MCP path value holding a lone UTF-16 surrogate answered "URI malformed"; it now answers "<name> is not valid.".
   - `scripts/check.sh` starts and resets the database before Vitest, so a changed migration applies before the Worker tests read it.
   - The Lucene errors say "a value is missing", "a term is missing", "`TO` is missing" and "`x` is out of place" in place of "expected …"; the MCP plain-words test has bad filters again, and its " at " pattern allows " at position N.".
+- Second fix after Task 14 (its security review):
+  - The failure-modes route spread `...mode`, so a draft technique's mode could carry other keys (a `note`) or stand in for the server's (`draft: false`, `n`, `observed`), and MCP wrapped an allowlist of five keys. Each item is now built field by field (`id`, `symptoms`, `cause`, `fix` from the mode; the server's fields after them), MCP wraps every key of a draft mode but the server's (`n`, `step`, `technique_id`, `verify`, `draft`, `observed`), and `private.failure_modes_valid` (0013, the check on `techniques.failure_modes`) takes only modes of exactly those four keys: a slug `id`, `cause` and `fix` of 1 to 1,000 characters, and `symptoms` of lowercase words.
+  - Symptoms are lowercase words joined by spaces or hyphens (at most 40 characters), not slugs as the review asked: the library has the symptom "falls apart", and `symptom:"falls apart"` is how a cook filters it.
 
 ## Cold read
 

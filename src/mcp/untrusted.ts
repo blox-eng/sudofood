@@ -22,11 +22,11 @@ const page = (written: (key: string) => boolean) => (list: { items: Row[] }) => 
   items: list.items.map((row) => marked(row, written)),
 });
 const draft = (row: Row) => (row.status === "draft" ? marked(row, (key) => !serverSet.has(key)) : row);
-// A failure mode of a draft recipe or technique: the step's label and the mode are its author's.
-const failureModeWords = (key: string) => ["step_label", "id", "symptoms", "cause", "fix"].includes(key);
+// A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
+const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
 const draftFailureModes = (list: { items: Row[] }) => ({
   ...list,
-  items: list.items.map((row) => (row.draft ? marked(row, failureModeWords) : row)),
+  items: list.items.map((row) => (row.draft ? marked(row, (key) => !failureModeServerSet.has(key)) : row)),
 });
 
 const byOperation: Record<string, (body: any) => unknown> = {

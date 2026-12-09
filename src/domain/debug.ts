@@ -11,15 +11,19 @@ export function failureModes(version: Version, draftRecipe: boolean, techniques:
   return version.steps
     .flatMap((step, at) => {
       const technique = byId.get(step.technique);
-      return (technique?.failure_modes ?? []).map((mode) => ({
+      // Field by field: a mode's other keys never reach the answer, nor stand in for the server's.
+      return (technique?.failure_modes ?? []).map(({ id, symptoms, cause, fix }) => ({
+        id,
+        symptoms,
+        cause,
+        fix,
         step: at + 1,
         step_label: step.label,
         technique_id: step.technique,
-        ...mode,
         verify: technique!.verify,
         draft: draftRecipe || technique!.status === "draft",
-        observed: seen.get(`${at + 1}/${mode.id}`) ?? 0,
+        observed: seen.get(`${at + 1}/${id}`) ?? 0,
       }));
     })
-    .map((mode, at) => ({ n: at + 1, ...mode }));
+    .map((mode, at) => ({ ...mode, n: at + 1 }));
 }
