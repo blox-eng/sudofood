@@ -96,7 +96,10 @@ if (passkey && window.PublicKeyCredential && PublicKeyCredential.parseCreationOp
         await post("/auth/passkey/register/verify", { challenge_id, credential: credential.toJSON() });
         location.reload();
       } else {
-        const { challenge_id, options } = await post("/auth/passkey/sign-in/options", {});
+        // The email form's Turnstile token, which Supabase's captcha takes once; a new one follows.
+        const captcha = document.querySelector('[name="cf-turnstile-response"]')?.value ?? "";
+        window.turnstile?.reset();
+        const { challenge_id, options } = await post("/auth/passkey/sign-in/options", { captcha });
         const credential = await navigator.credentials.get({ publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options) });
         const { redirect } = await post("/auth/passkey/sign-in/verify", { challenge_id, credential: credential.toJSON(), next: passkey.dataset.next });
         location.assign(redirect);
@@ -218,13 +221,17 @@ authPages.post("/auth/sign-in", async (c) => {
   const form = await c.req.parseBody();
   const email = field(form, "email").trim();
   const next = safeNext(c.env, field(form, "next"));
-  if (!(await passesTurnstile(c.env, form["cf-turnstile-response"], "sign-in", c.req.header("cf-connecting-ip")))) {
+  // Supabase checks the Turnstile token itself (its captcha), so a script calling /otp straight needs
+  // one too. A token passes only once, so the Worker does not check it first.
+  const captcha = form["cf-turnstile-response"];
+  if (typeof captcha !== "string" || captcha.length === 0 || captcha.length > 2048) {
     return signInPage(c, { email, next, message: words.person, status: 400 });
   }
   if (!/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 254) return signInPage(c, { email, next, message: words.email, status: 400 });
 
-  const res = await auth(c.env, "/otp", { body: { email, create_user: true } });
-  await res.body?.cancel();
+  const res = await auth(c.env, "/otp", { body: { email, create_user: true, gotrue_meta_security: { captcha_token: captcha } } });
+  const { error_code } = (await res.json().catch(() => ({}))) as { error_code?: string };
+  if (error_code === "captcha_failed") return signInPage(c, { email, next, message: words.person, status: 400 });
   if (res.status === 429) return signInPage(c, { email, next, message: words.tooManySent, status: 429 });
   if (res.status === 400 || res.status === 422) return signInPage(c, { email, next, message: words.email, status: 400 });
   if (!res.ok) return signInPage(c, { email, next, message: words.unavailable, status: 503 });
@@ -236,6 +243,8 @@ authPages.post("/auth/code", async (c) => {
   const email = field(form, "email").trim();
   const code = field(form, "code").replace(/\s/g, "");
   const next = safeNext(c.env, field(form, "next"));
+  // Supabase's captcha does not cover /verify, so the Worker checks this token itself; it never goes
+  // to Supabase. A script calling /verify straight meets Supabase's verify rate limit instead.
   if (!(await passesTurnstile(c.env, form["cf-turnstile-response"], "sign-in", c.req.header("cf-connecting-ip")))) {
     return codePage(c, { email, next, message: words.person, status: 400 });
   }
@@ -477,8 +486,16 @@ authPages.post("/auth/passkey/register/verify", async (c) => {
   return c.json({ ok: true });
 });
 
+// Supabase's captcha covers this step too, so the page sends its Turnstile token along.
 authPages.post("/auth/passkey/sign-in/options", async (c) => {
-  const res = await auth(c.env, "/passkeys/authentication/options", { body: {} });
+  const captcha = (await jsonBody(c))?.captcha;
+  if (typeof captcha !== "string" || captcha.length === 0 || captcha.length > 2048) return jsonError(c, 400, words.person);
+  const res = await auth(c.env, "/passkeys/authentication/options", { body: { gotrue_meta_security: { captcha_token: captcha } } });
+  if (res.status === 400) {
+    const { error_code } = (await res.json().catch(() => ({}))) as { error_code?: string };
+    if (error_code === "captcha_failed") return jsonError(c, 400, words.person);
+    return jsonError(c, 503, words.unavailable);
+  }
   if (!res.ok) {
     await res.body?.cancel();
     return jsonError(c, 503, words.unavailable);

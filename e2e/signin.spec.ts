@@ -72,6 +72,8 @@ test("a cook signs in with an email code, picks a handle, adds a passkey and sig
 
   await page.getByRole("button", { name: "Sign out" }).click();
   await expect(page).toHaveURL(`${origin}/auth/sign-in`);
+  // Supabase's captcha checks the passkey sign-in too, with the page's Turnstile token.
+  await turnstilePassed(page);
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page).toHaveURL(`${origin}/auth/account`);
   await expect(page.getByText(`handle ${handle}`)).toBeVisible();

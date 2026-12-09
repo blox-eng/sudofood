@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, inject, it, vi } from "vitest";
 import { emailHmac } from "../src/auth/session.ts";
 import { authenticate } from "../src/auth/verify.ts";
 import worker from "../src/index.ts";
@@ -117,9 +117,51 @@ describe("sending a sign-in code", () => {
     expect(await mailCount(email)).toBe(0);
   });
 
-  it("refuses a token that Turnstile fails (Cloudflare's always-fail test key)", async () => {
+  it("is refused by Supabase when a script asks it straight for a code with no captcha token", async () => {
     const email = newEmail();
-    const res = await sendCode(email, "", { TURNSTILE_SECRET: alwaysFail });
+    const res = await fetch(`${fixture.issuer}/otp`, {
+      method: "POST",
+      headers: { apikey: fixture.publishableKey, "content-type": "application/json" },
+      body: JSON.stringify({ email, create_user: true }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { error_code: string }).error_code).toBe("captcha_failed");
+    expect(await mailCount(email)).toBe(0);
+  });
+
+  it("passes the cook's Turnstile token to Supabase as its captcha token, and does not redeem it first", async () => {
+    const real = globalThis.fetch;
+    const otpBodies: unknown[] = [];
+    const siteverify: string[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.endsWith("/auth/v1/otp")) otpBodies.push(JSON.parse(String(init?.body)));
+      if (url.hostname === "challenges.cloudflare.com") siteverify.push(url.href);
+      return real(input, init);
+    });
+    const email = newEmail();
+    const res = await sendCode(email);
+    spy.mockRestore();
+
+    expect(res.status).toBe(200);
+    await res.body?.cancel();
+    expect(otpBodies).toEqual([{ email, create_user: true, gotrue_meta_security: { captcha_token: dummyToken } }]);
+    expect(siteverify).toEqual([]);
+  });
+
+  it("asks for the Turnstile check again when Supabase's captcha refuses the token, and sends nothing", async () => {
+    const real = globalThis.fetch;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.endsWith("/auth/v1/otp")) {
+        return Response.json({ code: 400, error_code: "captcha_failed", msg: "captcha protection: request disallowed" }, { status: 400 });
+      }
+      return real(input, init);
+    });
+    const email = newEmail();
+    const res = await sendCode(email);
+    spy.mockRestore();
 
     expect(res.status).toBe(400);
     const html = await res.text();
@@ -153,6 +195,33 @@ async function attempts(email: string): Promise<number> {
   const key = await emailHmac(env, email.toLowerCase());
   return ((await (await fetch(`${restUrl}/signin_failures?select=at&email_hmac=eq.${key}`, { headers: admin })).json()) as unknown[]).length;
 }
+
+describe("signing in with a passkey", () => {
+  const options = (body: unknown) =>
+    call("/auth/passkey/sign-in/options", { method: "POST", headers: { origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+
+  it("passes the page's Turnstile token to Supabase as its captcha token", async () => {
+    const real = globalThis.fetch;
+    const bodies: unknown[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname.endsWith("/auth/v1/passkeys/authentication/options")) bodies.push(JSON.parse(String(init?.body)));
+      return real(input, init);
+    });
+    const res = await options({ captcha: dummyToken });
+    spy.mockRestore();
+
+    expect(res.status).toBe(200);
+    expect(((await res.json()) as { challenge_id?: string }).challenge_id).toBeTruthy();
+    expect(bodies).toEqual([{ gotrue_meta_security: { captcha_token: dummyToken } }]);
+  });
+
+  it("asks for the Turnstile check when the page sends no token", async () => {
+    const res = await options({});
+    expect(res.status).toBe(400);
+    expect(((await res.json()) as { message: string }).message).toBe("Confirm you're a person, then send again.");
+  });
+});
 
 describe("entering the code", () => {
   it("asks for the Turnstile check on the code form too, keeps the email and counts nothing", async () => {
@@ -299,7 +368,9 @@ describe("passwords", () => {
   it("never sign anyone in: a password sign-up gets no session and the password grant fails", async () => {
     const email = `pw-${run}-1@example.test`;
     const password = "correct horse battery staple";
-    const signup = (await (await fetch(`${auth}/signup`, { method: "POST", headers: publicHeaders, body: JSON.stringify({ email, password }) })).json()) as any;
+    // Each call carries a captcha token Supabase takes, so only the password rule can refuse it.
+    const captcha = { gotrue_meta_security: { captcha_token: dummyToken } };
+    const signup = (await (await fetch(`${auth}/signup`, { method: "POST", headers: publicHeaders, body: JSON.stringify({ email, password, ...captcha }) })).json()) as any;
     expect(signup.access_token).toBeUndefined();
 
     await fetch(`${auth}/admin/users`, {
@@ -308,7 +379,7 @@ describe("passwords", () => {
       body: JSON.stringify({ email: `pw-${run}-2@example.test`, password, email_confirm: true }),
     });
     for (const who of [email, `pw-${run}-2@example.test`]) {
-      const grant = await fetch(`${auth}/token?grant_type=password`, { method: "POST", headers: publicHeaders, body: JSON.stringify({ email: who, password }) });
+      const grant = await fetch(`${auth}/token?grant_type=password`, { method: "POST", headers: publicHeaders, body: JSON.stringify({ email: who, password, ...captcha }) });
       expect(grant.status, who).toBe(400);
     }
   });
