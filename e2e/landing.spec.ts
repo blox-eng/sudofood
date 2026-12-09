@@ -44,6 +44,21 @@ async function stillFor(page: Page, ms: number) {
 
 const transform = (page: Page) => page.locator(".assistants-track").evaluate((track) => getComputedStyle(track).transform);
 
+// A change to animation-play-state stays pending until the next frame; `ready` waits it out.
+const line = (page: Page): Promise<{ playState: string; currentTime: number }> =>
+  page.locator(".assistants-track").evaluate(async (track) => {
+    const [animation] = track.getAnimations();
+    await animation.ready;
+    return { playState: animation.playState, currentTime: animation.currentTime };
+  });
+
+async function stillAfterPause(page: Page) {
+  const paused = await line(page);
+  expect(paused.playState).toBe("paused");
+  await page.waitForTimeout(400);
+  expect((await line(page)).currentTime).toBe(paused.currentTime);
+}
+
 test("Add to Claude shows the address and Claude's connector steps, with the help page they come from", async ({ page }) => {
   await open(page);
   const claude = page.getByRole("region", { name: "Add to Claude" });
@@ -105,20 +120,17 @@ test("a second Copy click clears the status first, so it is announced again", as
 
 test("the assistant line moves, and pauses on hover and on focus", async ({ page }) => {
   await open(page);
-  const first = await transform(page);
+  const first = await line(page);
+  expect(first.playState).toBe("running");
   await page.waitForTimeout(400);
-  expect(await transform(page)).not.toBe(first);
+  expect((await line(page)).currentTime).toBeGreaterThan(first.currentTime);
 
   await page.locator(".assistants").hover();
-  const hovered = await transform(page);
-  await page.waitForTimeout(400);
-  expect(await transform(page)).toBe(hovered);
+  await stillAfterPause(page);
 
   await page.mouse.move(0, 0);
   await page.locator(".assistants").getByRole("button", { name: "pause" }).focus();
-  const focused = await transform(page);
-  await page.waitForTimeout(400);
-  expect(await transform(page)).toBe(focused);
+  await stillAfterPause(page);
 });
 
 test("the pause button stops the assistant line for good", async ({ page }) => {
@@ -129,9 +141,7 @@ test("the pause button stops the assistant line for good", async ({ page }) => {
   await expect(pause).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(0, 0);
   await pause.blur();
-  const stopped = await transform(page);
-  await page.waitForTimeout(400);
-  expect(await transform(page)).toBe(stopped);
+  await stillAfterPause(page);
 });
 
 test("the hero draws each dish without a script error, picked by real buttons", async ({ page }) => {
