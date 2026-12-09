@@ -769,6 +769,22 @@ begin
   return new;
 end $$;
 
+-- Every role: a retry names an earlier cook of the same cook, so it reveals no other cook. A missing
+-- cook gets the same answer.
+create function private.check_cook_retry()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if new.retry_of is not null
+     and not exists (select 1 from public.cooks c where c.id = new.retry_of and c.user_id = new.user_id) then
+    raise exception 'A retry names one of your own cooks.' using errcode = '42501';
+  end if;
+  return new;
+end $$;
+
 -- A cook's owner moves it from cooking to done or abandoned, and no further; once it left cooking,
 -- only its rating, notes and files change. The service role is not held to this.
 create function private.keep_cook_flow()
@@ -785,7 +801,8 @@ begin
 end $$;
 
 -- A signed-in user links only files they uploaded and the Worker confirmed: a link makes a file as
--- readable as the entity that lists it. Ids already listed stay. The service role is not held to this.
+-- readable as the entity that lists it. Ids already listed stay. A row the service role writes for a
+-- cook (cooks.user_id) is held to that cook's files; the owner's library rows are not held to this.
 create function private.check_attachment_ids()
 returns trigger
 language plpgsql
@@ -794,15 +811,16 @@ set search_path = ''
 as $$
 declare
   added uuid[] := new.attachment_ids;
+  owner uuid := coalesce(auth.uid(), (to_jsonb(new) ->> 'user_id')::uuid);
 begin
-  if auth.uid() is null then
+  if owner is null then
     return new;
   end if;
   if tg_op = 'UPDATE' then
     added := array(select unnest(new.attachment_ids) except select unnest(old.attachment_ids));
   end if;
   if exists (select 1 from unnest(added) a(id)
-             where not exists (select 1 from public.attachments f where f.id = a.id and f.user_id = auth.uid())) then
+             where not exists (select 1 from public.attachments f where f.id = a.id and f.user_id = owner)) then
     raise exception 'Attach only files you uploaded.' using errcode = 'PT403';
   end if;
   if exists (select 1 from public.attachments f where f.id = any (added) and f.status <> 'uploaded') then
@@ -824,7 +842,7 @@ as $$
 $$;
 
 revoke all on function private.stamp_cook_handle(), private.check_report(), private.check_cook_version(),
-  private.keep_cook_flow(), private.check_attachment_ids(), private.owns_cook(uuid) from public, anon, authenticated;
+  private.check_cook_retry(), private.keep_cook_flow(), private.check_attachment_ids(), private.owns_cook(uuid) from public, anon, authenticated;
 grant execute on function private.owns_cook(uuid) to authenticated;
 
 create trigger stamp_handle before insert on public.cooks
@@ -833,6 +851,8 @@ create trigger check_cook before insert on public.reports
   for each row execute function private.check_report();
 create trigger check_version before insert on public.cooks
   for each row execute function private.check_cook_version();
+create trigger check_retry before insert or update of retry_of on public.cooks
+  for each row execute function private.check_cook_retry();
 create trigger keep_flow before update on public.cooks
   for each row execute function private.keep_cook_flow();
 create trigger check_attachments before insert or update of attachment_ids on public.cooks
@@ -877,8 +897,10 @@ grant select (id, status, content_type, bytes, storage_key, created_at) on publi
 -- TRUNCATE skips row triggers, so no API role may run it.
 revoke truncate on public.kitchens, public.cooks, public.observations, public.attachments, public.reports
   from anon, authenticated, service_role;
-grant delete, insert (id, recipe_id, version, servings, body, retry_of, attachment_ids),
-  update (body, current_step, status, rating, notes, attachment_ids) on public.cooks to authenticated;
+-- The Worker starts a cook and marks its steps through the service key, with the resolved body it
+-- checked for safety, so no cook's token writes a body or a step: a body of one's own could serve
+-- raw chicken to everyone once the cook is done. The cook's own words and status are theirs.
+grant delete, update (status, rating, notes, attachment_ids) on public.cooks to authenticated;
 grant insert (cook_id, id, step, answer, actual, failure_mode_id, note, attachment_ids)
   on public.observations to authenticated;
 grant delete, insert (content_type) on public.attachments to authenticated;
@@ -889,9 +911,6 @@ create policy "own kitchen" on public.kitchens for all to authenticated
 
 create policy "own or public" on public.cooks for select to anon, authenticated
   using (user_id = (select auth.uid()) or (status = 'done' and not hidden));
--- A retry names one of the cook's own cooks.
-create policy "own cooks: start" on public.cooks for insert to authenticated
-  with check (user_id = (select auth.uid()) and (retry_of is null or private.owns_cook(retry_of)));
 create policy "own cooks: edit" on public.cooks for update to authenticated
   using (user_id = (select auth.uid()) and not hidden) with check (user_id = (select auth.uid()));
 create policy "own cooks: delete" on public.cooks for delete to authenticated
@@ -923,8 +942,6 @@ create policy "anyone signed in reports" on public.reports for insert to authent
 
 create policy "live session only" on public.kitchens as restrictive
   for all to authenticated using ((select private.session_live())) with check ((select private.session_live()));
-create policy "live session only: create" on public.cooks as restrictive
-  for insert to authenticated with check ((select private.session_live()));
 create policy "live session only: edit" on public.cooks as restrictive
   for update to authenticated using ((select private.session_live()));
 create policy "live session only: delete" on public.cooks as restrictive

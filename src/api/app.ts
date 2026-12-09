@@ -38,7 +38,13 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
   if (c.res.status === 200) await caches.default.put(key, c.res.clone());
 };
 
-const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook }), routes);
+const app = new OpenAPIHono<ApiEnv>({ defaultHook: validationHook });
+// A browser never reads an answer, a Markdown export or a problem as anything but its content type.
+app.use(async (c, next) => {
+  await next();
+  c.header("x-content-type-options", "nosniff");
+});
+addCookAccess(app, routes);
 // Public reads are limited per minute: per cook with a token that checks out, else per network
 // address (src/limits.ts). A cook's own routes have no per-minute limit: they need a live sign-in, and
 // their writes have the database's limits.

@@ -7,7 +7,7 @@ const allowed = [
   // The daily cron: the keep-alive query and the wrong-code counter's old rows.
   "src/index.ts",
   "src/auth/pages.ts", // the wrong-code counter
-  "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone
+  "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone; the resolved body and step marks, which only the Worker writes
 ];
 
 function sources(dir: string): string[] {

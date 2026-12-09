@@ -30,10 +30,14 @@ export type AuthFixture = {
   revocableFirstParty: string;
   handleA: string;
   // Cooks with handles that only tests/api-cooks.test.ts starts cooks as: D for the cook's life, E
-  // for the hourly start limit, so each count is the file's own.
+  // for the hourly start limit, F for what a cook's words and the edge do, so each count is the
+  // file's own.
   cookD: string;
   handleD: string;
   cookE: string;
+  cookF: string;
+  // A cook with a handle that only tests/api-observations.test.ts starts cooks as.
+  cookG: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
@@ -210,6 +214,8 @@ export default async function setup(project: TestProject) {
     const handleD = `cook-d-${randomBytes(2).toString("hex")}`;
     const cookD = await withHandle(handleD);
     const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
+    const cookF = await withHandle(`cook-f-${randomBytes(2).toString("hex")}`);
+    const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -230,6 +236,8 @@ export default async function setup(project: TestProject) {
       cookD,
       handleD,
       cookE,
+      cookF,
+      cookG,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,

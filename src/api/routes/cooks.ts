@@ -104,9 +104,9 @@ const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,
 
 const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
 const stepNumber = z.coerce
-  .number({ error: "A step is a whole number from 1." })
-  .int({ error: "A step is a whole number from 1." })
-  .min(1, { error: "A step is a whole number from 1." })
+  .string()
+  .regex(/^[1-9][0-9]{0,2}$/, { error: "A step is a whole number from 1, such as 2." })
+  .transform(Number)
   .openapi({ param: { name: "n", in: "path" }, description: "The step's number, from 1.", example: 2 });
 const ifMatch = z.object({
   "if-match": z.string().optional().openapi({ description: "The ETag the cook last read; 412 when the cook changed since." }),
@@ -134,7 +134,12 @@ const patchBody = z.strictObject({
     .nullable()
     .optional()
     .openapi({ description: "1 to 5." }),
-  notes: z.string().max(4000, "Notes are at most 4,000 characters.").nullable().optional(),
+  notes: z
+    .string()
+    .max(4000, "Notes are at most 4,000 characters.")
+    .refine((notes) => !notes.includes("\u0000"), "Notes cannot hold a NUL character.")
+    .nullable()
+    .optional(),
 });
 
 const stepBody = z.strictObject({ state: stepState });
@@ -290,6 +295,7 @@ export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, 
 
 const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
+const notCooking = () => new ApiError(409, "cook-not-cooking", "A cook that is no longer cooking keeps its status and steps.");
 const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
 
 async function dbError(res: Response, where: string): Promise<ApiError> {
@@ -327,6 +333,12 @@ async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; c
   if (row === undefined) throw noCook(id);
   const own = caller === undefined ? undefined : await ownCook(c.env, id, caller.userId);
   return { read, cook: own ?? row, own: own !== undefined };
+}
+
+// An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted one leaves
+// at once.
+async function forgetAtEdge(c: Context<ApiEnv>, id: string) {
+  await Promise.all([`/v1/cooks/${id}`, `/v1/cooks/${id}/steps`].map((path) => caches.default.delete(new Request(new URL(path, c.req.url)))));
 }
 
 async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
@@ -385,7 +397,6 @@ function markdown(cook: CookRow): string {
     "",
     `Cooked by @${cook.handle}: ${cook.servings} servings of ${cook.recipe_id}, version ${cook.version}. ` +
       `Status: ${cook.status}.${cook.rating === null ? "" : ` Rating: ${cook.rating}/5.`}`,
-    ...(cook.notes ? ["", cook.notes] : []),
     "",
     "## Ingredients",
     "",
@@ -402,6 +413,8 @@ function markdown(cook: CookRow): string {
       ? ["", "## Swaps", "", ...body.swaps.map((s) => `- Step ${s.step + 1}: ${s.from.join(", ")} to ${s.to.join(", ")}. ${s.reason}`)]
       : []),
     ...(body.notes.length > 0 ? ["", "## Notes", "", ...body.notes.map((note) => `- ${note}`)] : []),
+    // The cook's words come last and quoted, so no heading or step of theirs reads as the recipe's.
+    ...(cook.notes ? ["", "## Notes from the cook", "", ...cook.notes.split(/\r?\n|\r/).map((line) => `> ${line.replace(/^(\s*)#/, "$1\\#")}`)] : []),
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -441,10 +454,19 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (!result.ok) throw cannotCook(recipe.id, recipe.body, result, catalog);
 
       const body = { ...result.cook, steps: result.cook.steps.map((step) => ({ ...step, state: "todo" })) };
-      const res = await read(`/cooks?select=${columns}`, {
+      // Only the Worker writes a resolved body, the one the safety check passed (migration 0013).
+      const res = await privileged(c.env, `/cooks?select=${columns}`, {
         method: "POST",
-        headers: { prefer: "return=representation" },
-        body: JSON.stringify({ id, recipe_id: recipe.id, version: recipe.version, servings: body.servings, body, retry_of: wanted.retry_of ?? null }),
+        headers: { prefer: "return=representation", "content-type": "application/json" },
+        body: JSON.stringify({
+          id,
+          user_id: userId,
+          recipe_id: recipe.id,
+          version: recipe.version,
+          servings: body.servings,
+          body,
+          retry_of: wanted.retry_of ?? null,
+        }),
       });
       if (!res.ok) {
         const refused = await dbError(res, "a start");
@@ -499,6 +521,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         "a delete",
       );
       if (rows.length === 0) throw noCook(id);
+      await forgetAtEdge(c, id);
       return c.body(null, 204);
     })
     .openapi(listCookSteps, async (c) => {
@@ -510,19 +533,27 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const { id, n } = c.req.valid("param");
       const { state } = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
-      const { read, cook: before, own } = await readCook(c, id);
+      const { userId } = c.get("cook");
+      const { cook: before, own } = await readCook(c, id);
       if (!own) throw noCook(id);
       if (n > before.body.steps.length) throw new ApiError(404, "not-found", `The cook has ${before.body.steps.length} steps, not ${n}.`);
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
+      if (before.status !== "cooking") throw notCooking();
 
       const body = { ...before.body, steps: before.body.steps.map((step, at) => (at === n - 1 ? { ...step, state } : step)) };
-      // The whole body is written, so the write goes through only if nobody changed the cook since it was read.
+      // Only the Worker writes a body (migration 0013), so the service key writes it, for the caller's
+      // own cook alone, and only if nobody changed the cook since it was read.
       const [row] = await written(
-        await read(`/cooks?id=eq.${id}&updated_at=eq.${encodeURIComponent(before.updated_at)}&select=${columns}`, {
-          method: "PATCH",
-          headers: { prefer: "return=representation" },
-          body: JSON.stringify({ body, current_step: state === "done" ? n + 1 : n }),
-        }),
+        await privileged(
+          c.env,
+          `/cooks?id=eq.${id}&user_id=eq.${userId}&status=eq.cooking&hidden=is.false` +
+            `&updated_at=eq.${encodeURIComponent(before.updated_at)}&select=${columns}`,
+          {
+            method: "PATCH",
+            headers: { prefer: "return=representation", "content-type": "application/json" },
+            body: JSON.stringify({ body, current_step: state === "done" ? n + 1 : n }),
+          },
+        ),
         "a step",
       );
       if (row === undefined) throw changed();

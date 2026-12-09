@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(69);
+select plan(68);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -44,6 +44,27 @@ insert into public.cooks (id, user_id, recipe_id, version, servings, body, statu
 update public.cooks set hidden = true where id = 'c1000000-0000-4000-8000-000000000003';
 insert into public.observations (cook_id, id, step, answer) values
   ('c1000000-0000-4000-8000-000000000001', 'obs-1', 1, 'yes');
+
+-- Hostile (the safety anti-goal): only the Worker writes a cook's resolved body and its step marks,
+-- through the service key. With their own token, a cook cannot start a cook with a body of their
+-- own, rewrite its body, nor move its current step.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select throws_ok(
+  $$ insert into public.cooks (id, recipe_id, version, servings, body)
+     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": [{"text": "Eat it raw.", "target": {"core_c": 30}}]}') $$,
+  '42501', null, 'A cannot start a cook with a body of their own'
+);
+select throws_ok(
+  $$ update public.cooks set body = '{"steps": [{"text": "Eat it raw.", "target": {"core_c": 30}}]}'
+     where id = 'c1000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'A cannot rewrite their cook''s body'
+);
+select throws_ok(
+  $$ update public.cooks set current_step = 3 where id = 'c1000000-0000-4000-8000-000000000001' $$,
+  '42501', null, 'A cannot move their cook''s current step'
+);
+reset role;
 
 -- Hostile: B cannot read or change A's kitchen.
 set local role authenticated;
@@ -110,37 +131,33 @@ set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","
 select is((select count(*)::int from public.attachments), 3, 'A reads all of their files');
 reset role;
 
--- Hostile: the 21st cook started in an hour is refused.
-set local role authenticated;
-set local request.jwt.claims to '{"sub":"d0000000-0000-4000-8000-00000000000d","role":"authenticated","session_id":"d5000000-0000-4000-8000-00000000000d"}';
+-- Hostile: the 21st cook started in an hour is refused. The Worker starts cooks with the service key,
+-- so the limit counts the cook the row names.
+set local role service_role;
+set local request.jwt.claims to '{"role":"service_role"}';
 select lives_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body)
-     select gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}' from generate_series(1, 20) $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
+     select gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": []}' from generate_series(1, 20) $$,
   'D starts 20 cooks in an hour'
 );
 select throws_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body) values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
+     values (gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
   'PT429', 'You''ve started 20 cooks in the last hour. Try again in 60 minutes.',
   'the 21st start is refused'
 );
-reset role;
 
--- A starts a cook of a published version only, under their own handle.
-set local role authenticated;
-set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select throws_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body) values (gen_random_uuid(), 'pgtap-salmon', 2, 2, '{"steps": []}') $$,
-  '42501', null, 'a draft version cannot start a cook'
-);
-select throws_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body, handle) values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'someone') $$,
-  '42501', null, 'a cook does not choose its handle'
-);
+-- A cook starts under the handle of the cook the row names, whatever handle is sent.
 select lives_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body) values ('c1000000-0000-4000-8000-000000000009', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, handle)
+     values ('c1000000-0000-4000-8000-000000000009', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'someone') $$,
   'A starts a cook'
 );
 select is((select handle from public.cooks where id = 'c1000000-0000-4000-8000-000000000009'), 'pgtap_a', 'under A''s handle');
+reset role;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select lives_ok(
   $$ update public.kitchens set avoided_technique_ids = '{deep-fry}' $$,
   'A edits their kitchen'
@@ -240,21 +257,16 @@ select throws_ok(
   'PT409', 'A cook that is no longer cooking keeps its status and steps.',
   'nor does a done cook'
 );
-select throws_ok(
-  $$ update public.cooks set current_step = 5 where id = 'c2000000-0000-4000-8000-000000000001' $$,
-  'PT409', 'A cook that is no longer cooking keeps its status and steps.',
-  'a done cook keeps its steps'
-);
 select lives_ok(
   $$ update public.cooks set rating = 4, notes = 'Crisp skin.' where id = 'c2000000-0000-4000-8000-000000000001' $$,
   'a done cook takes a rating and notes'
 );
-select lives_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body)
-     values ('c2000000-0000-4000-8000-000000000003', 'pgtap-salmon', 1, 2, '{"steps": []}'),
-            ('c2000000-0000-4000-8000-000000000004', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
-  'B starts two cooks'
-);
+reset role;
+insert into public.cooks (id, user_id, recipe_id, version, servings, body) values
+  ('c2000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}'),
+  ('c2000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}');
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select lives_ok(
   $$ update public.cooks set status = 'done' where id = 'c2000000-0000-4000-8000-000000000003' $$,
   'a cooking cook is done'
@@ -264,20 +276,24 @@ select lives_ok(
   'a cooking cook is abandoned'
 );
 
--- Hostile: a retry names one of the cook's own cooks, so it reveals no other cook.
+reset role;
+
+-- Hostile: a retry names an earlier cook of the same cook, for every role, so it reveals no other cook.
+set local role service_role;
+set local request.jwt.claims to '{"role":"service_role"}';
 select throws_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c1000000-0000-4000-8000-000000000001') $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c1000000-0000-4000-8000-000000000001') $$,
   '42501', null, 'B cannot retry A''s cook'
 );
 select throws_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c9000000-0000-4000-8000-000000000009') $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c9000000-0000-4000-8000-000000000009') $$,
   '42501', null, 'nor a cook that does not exist, with the same answer'
 );
 select lives_ok(
-  $$ insert into public.cooks (id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'pgtap-salmon', 1, 2, '{"steps": []}', 'c2000000-0000-4000-8000-000000000004') $$,
+  $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c2000000-0000-4000-8000-000000000004') $$,
   'B retries their own cook'
 );
 reset role;
