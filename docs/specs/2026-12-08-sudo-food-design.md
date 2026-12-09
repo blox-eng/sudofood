@@ -140,7 +140,7 @@ Anti-goal for sign-in: a cook can act as another cook, or reads stop working bec
 
 ## Done when
 
-Until sudo.food is active on Cloudflare, the builder runs these checks against the Worker's `*.workers.dev` address. The line marked (domain) needs sudo.food live.
+sudo.food is active on Cloudflare, so the builder runs these checks against `sudo.food` itself; there is no `*.workers.dev` stage (plan answer 15, revised 2026-12-09). The line marked (domain) needs sudo.food live.
 
 - [ ] `curl …/v1/recipes/porchetta?serves=4` returns, for every ingredient, an exact weight that is half of the one `serves=8` returns, in grams, with the same percentages.
 - [ ] A cook adds the MCP address to Claude Code, asks "what can I make in 40 minutes?" without signing in, and gets only recipes with a total time of 40 minutes or less.

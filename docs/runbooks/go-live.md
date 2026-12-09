@@ -1,27 +1,209 @@
 # Go-live runbook
 
-## Hosts
+## Go live, in order
 
-One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST on `api.sudo.food/v1`, MCP at the root of `mcp.sudo.food`.
-The deploy (`.github/workflows/deploy.yml`) builds the site and deploys the Worker with `CLOUDFLARE_ENV=production`, so both read `env.production` in `wrangler.jsonc`. It already holds the three hosts (`PUBLIC_ORIGIN`, `API_URL`, `MCP_URL`), the three custom domains, `workers_dev: false` and `preview_urls: false`.
+Do the steps in this order. Each step waits for the owner's yes. Do the check of each step before you start the next step. If a check fails, stop. Do not go to the next step.
 
-1. Fill in each `GO-LIVE: ...` value of `env.production.vars` in `wrangler.jsonc`, and commit it. The production build refuses to run while one is left, so nothing deploys before this step.
-   - `SUPABASE_URL`: the project's URL, `https://<project-ref>.supabase.co`.
-   - `AUTH_JWKS_URL`: `https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json`.
-   - `SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (Supabase dashboard, **Project Settings**, **API Keys**).
-   - `TURNSTILE_SITE_KEY`: the site key of the live Turnstile widget for `sudo.food`.
-   Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
-2. Set the token audience in the hosted database to `MCP_URL`, exactly (no trailing slash), before the first deploy that serves `mcp.sudo.food`:
+One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST on `api.sudo.food/v1`, and MCP at the root of `mcp.sudo.food`.
+The zone `sudo.food` is active on Cloudflare. There is no `workers.dev` stage: `env.production` sets `workers_dev: false`, and the first deploy goes straight to the three custom domains.
+
+Some commands use these shell variables. Set them first, in your own shell only. Do not write their values into the repository.
+
+```sh
+ORG=<the owner's GitHub organisation>
+REF=<the Supabase project ref>
+SUPABASE_ACCESS_TOKEN=<a Supabase personal access token of the owner>   # for the Management API
+SECRET_KEY=<the Supabase project's secret key, sb_secret_...>
+```
+
+### 1. GitHub: the repository
+
+1. Create the repository `sudofood` in the owner's organisation. Make it public.
+   `gh repo create "$ORG/sudofood" --public --source . --remote origin --push`
+   Check: `gh repo view "$ORG/sudofood" --json visibility -q .visibility` shows `PUBLIC`.
+2. Protect `main`. Require the CI check `check` and a pull request. Block force pushes and deletion.
+   ```sh
+   gh api -X PUT "repos/$ORG/sudofood/branches/main/protection" --input - <<'JSON'
+   {"required_status_checks": {"strict": true, "contexts": ["check"]}, "enforce_admins": false,
+    "required_pull_request_reviews": {"required_approving_review_count": 0}, "restrictions": null,
+    "allow_force_pushes": false, "allow_deletions": false}
+   JSON
+   ```
+   Check: `gh api "repos/$ORG/sudofood/branches/main/protection" -q '.required_status_checks.contexts'` shows `["check"]`.
+3. Open a test pull request with a one-line change. Make sure that CI is green. Close the pull request.
+   Check: `gh pr checks <number> --repo "$ORG/sudofood"` shows `check pass`.
+4. Create the label for suggestions.
+   `gh label create recipe-suggestion --repo "$ORG/sudofood" --description "A recipe a cook suggested"`
+   Check: `gh label list --repo "$ORG/sudofood" --search recipe-suggestion` shows the label.
+
+### 2. GitHub: the environment `production`
+
+1. Create the environment `production`. Let only `main` deploy to it.
+   `gh api -X PUT "repos/$ORG/sudofood/environments/production" -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"`
+   `gh api -X POST "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -f name=main`
+   Check: `gh api "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -q '.branch_policies[].name'` shows only `main`.
+2. Add the five secrets as environment secrets, not repository secrets. Each command asks for the value.
+   `for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do gh secret set "$name" --env production --repo "$ORG/sudofood"; done`
+   The Cloudflare token needs these permissions only: Workers Scripts Edit, Workers Routes Edit and Zone Read for `sudo.food`, and Account Settings Read.
+   Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them.
+
+### 3. GitHub: the App `sudofood-bot`
+
+1. Create a GitHub App named `sudofood-bot` in the owner's organisation. Give it one permission: **Issues: Read and write**. Turn off the webhook.
+2. Install it on the repository `sudofood` only.
+3. Write down the App ID (the App's settings page) and the installation ID (the last number in the address of the installation's settings page).
+4. Make a private key. GitHub gives it as PKCS#1 (`BEGIN RSA PRIVATE KEY`). The Worker reads PKCS#8 only. Convert it:
+   `openssl pkcs8 -topk8 -nocrypt -in sudofood-bot.private-key.pem -out sudofood-bot.pkcs8.pem`
+   Check: `head -1 sudofood-bot.pkcs8.pem` shows `-----BEGIN PRIVATE KEY-----`.
+   Step 10 sets the key as a Worker secret. Then delete both files.
+
+### 4. Cloudflare: two Turnstile widgets
+
+Make two widgets, both **Managed**, both for the hostname `sudo.food` only:
+- `sudofood-signin`: the sign-in form and the passkey sign-in. Its secret goes to Supabase's captcha only (step 7.3). Supabase checks only the secret, not the widget's action or hostname, so this widget must be used nowhere else.
+- `sudofood-forms`: the code, report, suggest and photo forms. Its secret is the Worker secret `TURNSTILE_SECRET` (step 10). The Worker checks the action, the hostname and the address of each token.
+Check: the Turnstile dashboard shows the two widgets, each with the one hostname `sudo.food`.
+
+### 5. Cloudflare: Access on `/admin`
+
+1. In Zero Trust, add a self-hosted application for `sudo.food`, path `admin`. Add one policy: **Allow**, **Emails**, the owner's own address.
+2. Write down the application's **Application Audience (AUD) Tag** and the team domain (`https://<team>.cloudflareaccess.com`). They are `ACCESS_AUD` and `ACCESS_TEAM_DOMAIN` in step 10.
+Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/admin` shows `302` (the Access login). A sign-in with another address is refused. The Worker checks Access's token too, so `/admin` stays shut without this rule.
+
+### 6. Supabase: the project
+
+1. The owner creates the project in their own Supabase organisation, on the Free plan. Select a region in the EU, near the cooks (for example Frankfurt, `eu-central-1`). The region cannot change later.
+   Check: `curl -s -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" "https://api.supabase.com/v1/projects/$REF" | jq '{region, status}'` shows the region and `ACTIVE_HEALTHY`.
+2. Turn on asymmetric signing keys. In the dashboard, open **Project Settings**, **JWT Keys**. Create a standby key of type ECC (P-256), then rotate to it. The Worker takes ES256 and RS256 only.
+   Check: `curl -s "https://$REF.supabase.co/auth/v1/.well-known/jwks.json" | jq '[.keys[].alg]'` shows `"ES256"` (or `"RS256"`).
+3. Apply the migrations. Link the folder to the project, then push.
+   `pnpm exec supabase link --project-ref "$REF"`
+   `pnpm exec supabase db push --linked`
+   Check: `pnpm exec supabase migration list --linked` shows each migration of `supabase/migrations` as applied on the remote.
+4. Set the token audience to the MCP host, exactly (no trailing slash). In the dashboard **SQL Editor**, run:
    `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
-   Tokens issued for another address are refused from then on; an assistant that holds one signs in again.
-3. The deploy adds the custom domains from `env.production.routes`; the zone `sudo.food` must be active in the account first.
+   Check: `select value from private.settings where key = 'mcp_resource';` shows `https://mcp.sudo.food`. Tokens for another audience are refused from then on.
+5. Create the private bucket `photos`: 5 MiB, JPEG, PNG and WebP only. `supabase/config.toml` makes it for local runs only.
+   `curl -s -X POST "https://$REF.supabase.co/storage/v1/bucket" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" -H "content-type: application/json" -d '{"id":"photos","name":"photos","public":false,"file_size_limit":5242880,"allowed_mime_types":["image/jpeg","image/png","image/webp"]}'`
+   Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/photos" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit, allowed_mime_types}'` shows `false`, `5242880` and the three types.
 
-Check: `https://mcp.sudo.food/.well-known/oauth-protected-resource` names `"resource": "https://mcp.sudo.food"`; `https://sudo.food/v1/recipes` answers 308 to `https://api.sudo.food/v1/recipes`; `https://api.sudo.food/v1/recipes` answers 200; `https://api.sudo.food/` and `https://mcp.sudo.food/` show no site page.
+### 7. Supabase: Auth
+
+The hosted settings must match `supabase/config.toml`, except for the local addresses and the local test keys. Steps 1 to 3 use the Management API. Read the settings first with the check command below, and use the names that it shows. If a name is different, stop and correct this runbook.
+
+1. Send the settings:
+   ```sh
+   template=$(jq -Rs . supabase/templates/code.html)
+   curl -s -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
+     -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<JSON
+   {"site_url": "https://sudo.food",
+    "uri_allow_list": "https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*",
+    "jwt_exp": 600, "disable_signup": false, "external_email_enabled": true, "mailer_autoconfirm": false,
+    "mailer_otp_length": 6, "mailer_otp_exp": 600,
+    "mailer_subjects_magic_link": "Your sudo.food code", "mailer_subjects_confirmation": "Your sudo.food code",
+    "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template,
+    "hook_custom_access_token_enabled": true,
+    "hook_custom_access_token_uri": "pg-functions://postgres/private/custom_access_token_hook",
+    "rate_limit_email_sent": 10, "rate_limit_verify": 15, "rate_limit_otp": 15}
+   JSON
+   ```
+   - The redirect allow-list holds the callbacks of `data/assistant-hosts.json` (Claude and ChatGPT). Read that file again first. If it changed, use its addresses.
+   - The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
+   - The rate limits: 10 mails an hour for the project (Resend's free plan sends 100 a day), and 15 code checks and 15 code requests in 5 minutes for each address. The local stack does not apply them, so this is their only test.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{site_url, uri_allow_list, jwt_exp, mailer_otp_length, mailer_otp_exp, mailer_autoconfirm, hook_custom_access_token_enabled, hook_custom_access_token_uri, rate_limit_email_sent, rate_limit_verify, rate_limit_otp}'` shows each value above. `... | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`.
+2. The access-token hook points at a function in the schema `private`. If the API or the dashboard refuses a function outside `public`, do not move it to `public`, because the API exposes `public`. Instead, add a migration with a wrapper `public.custom_access_token_hook` that calls the `private` one, revoke it from `anon`, `authenticated` and `public`, and grant it to `supabase_auth_admin` only. Then point the hook at the wrapper.
+   Check: in step 13, a token that an assistant gets carries `"aud": "https://mcp.sudo.food"`. Without the hook, it carries `"authenticated"` and the Worker refuses it.
+3. Turn on Supabase's captcha with the **sign-in** Turnstile widget's secret (step 4). Its tokens go only to Supabase; the Worker never sees this secret.
+   `curl -s -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"security_captcha_enabled":true,"security_captcha_provider":"turnstile","security_captcha_secret":"<the sudofood-signin secret>"}'`
+   Check: `SUPABASE_PROJECT_REF=$REF SUPABASE_ACCESS_TOKEN=$SUPABASE_ACCESS_TOKEN node scripts/check-captcha.ts` shows `Supabase Auth checks sign-in tokens with Turnstile.` The deploy runs the same check and stops while captcha is off.
+   Check: a code request with no token is refused.
+   `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false}' | jq -r .error_code` shows `captcha_failed`.
+4. In the dashboard, open **Authentication**, **Sign In / Providers**:
+   - **Email**: on. **Confirm email**: on. Passwords are not used; migration 0002 refuses any password.
+   - **Passkeys** (WebAuthn): on. Relying party ID `sudo.food`, display name `sudo.food`, origin `https://sudo.food`.
+   Check: on `https://sudo.food/auth/account` after step 12, **Add a passkey** adds a passkey, and **Sign in with a passkey** signs in.
+5. In the dashboard, open **Authentication**, **OAuth Server**. Turn on the OAuth 2.1 server. Turn on **Dynamic client registration**. Set the authorization path to `/auth/consent`.
+   Check: `curl -s "https://$REF.supabase.co/.well-known/oauth-authorization-server/auth/v1" | jq '{authorization_endpoint, registration_endpoint}'` shows an authorization address that ends in `/auth/consent` on `https://sudo.food`, and a registration address.
+6. Compare the hosted settings with `supabase/config.toml`, section by section: `[auth]`, `[auth.email]`, `[auth.rate_limit]`, `[auth.captcha]`, `[auth.passkey]`, `[auth.webauthn]`, `[auth.oauth_server]`, `[auth.hook.custom_access_token]` and the bucket. Only these may differ: the addresses (`localhost` becomes `sudo.food`), the captcha secret and the signing key.
+   Check: write "hosted settings: match, checked on <date>" in the pull request of the first deploy.
+
+### 8. Resend
+
+1. In the owner's Resend account, add the sending domain `sudo.food`.
+2. Add each DNS record that Resend shows to the zone `sudo.food` in Cloudflare. Set each one to **DNS only** (grey cloud), not proxied.
+   Check: `dig +short TXT resend._domainkey.sudo.food` shows the DKIM key, and Resend shows the domain as **Verified**.
+3. Make an API key with **Sending access** for `sudo.food` only.
+4. In Supabase, open **Authentication**, **Emails**, **SMTP Settings**. Turn on custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password the API key, sender `sudo.food <code@sudo.food>`.
+   Check: sign in on `https://sudo.food/auth/sign-in` after step 12. A mail with a 6-digit code arrives from `code@sudo.food`.
+
+### 9. Cloudflare: Email Routing
+
+This step is done: mail to `hello@sudo.food` and `supabase@sudo.food` goes to the owner's inbox. The destination address is only in Cloudflare.
+Check: send a mail to `hello@sudo.food`. It arrives in the owner's inbox.
+
+### 10. Cloudflare: Worker secrets, before the first deploy
+
+`secrets.required` in `wrangler.jsonc` stops a deploy that has no value for a secret. Set all ten first. Each command asks for the value.
+
+```sh
+for name in AUTH_SECRET TURNSTILE_SECRET SUPABASE_SECRET_KEY GITHUB_APP_ID GITHUB_APP_INSTALLATION_ID GITHUB_REPOSITORY ACCESS_TEAM_DOMAIN ACCESS_AUD OWNER_EMAIL; do
+  pnpm exec wrangler secret put "$name" --env production
+done
+pnpm exec wrangler secret put GITHUB_APP_PRIVATE_KEY --env production < sudofood-bot.pkcs8.pem
+```
+
+- `AUTH_SECRET`: 32 random bytes. Make it with `openssl rand -base64 32`.
+- `TURNSTILE_SECRET`: the `sudofood-forms` widget's secret. Never the `sudofood-signin` one.
+- `SUPABASE_SECRET_KEY`: the project's secret key.
+- `GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID`: from step 3. `GITHUB_REPOSITORY`: `<org>/sudofood`.
+- `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD`: from step 5.
+- `OWNER_EMAIL`: the owner's own address, as Access gives it.
+Then delete `sudofood-bot.private-key.pem` and `sudofood-bot.pkcs8.pem`.
+Check: `pnpm exec wrangler secret list --env production` shows the ten names.
+
+### 11. Cloudflare: the zone's rate-limiting rule
+
+The free plan has one rate-limiting rule. It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
+In **Security**, **WAF**, **Rate limiting rules**, add one rule:
+- Expression: `(http.host in {"sudo.food" "api.sudo.food" "mcp.sudo.food"})`.
+- Counting characteristic: IP. Period: 10 seconds. Requests: 40. Action: **Block**, for 10 seconds.
+One page view loads up to about 20 files, and a browser keeps most of them, so 40 in 10 seconds does not stop a cook. One address at this rate can still send about 350,000 requests a day, so watch the requests panel ("Free limits").
+Check: `for i in $(seq 45); do curl -s -o /dev/null -w '%{http_code} ' https://sudo.food/health; done` shows `429` at the end.
+
+### 12. The first deploy
+
+1. Fill in each `GO-LIVE: ...` value of `env.production.vars` in `wrangler.jsonc`, then commit it in a pull request:
+   - `SUPABASE_URL`: `https://<ref>.supabase.co`.
+   - `AUTH_JWKS_URL`: `https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`.
+   - `SUPABASE_PUBLISHABLE_KEY`: the project's publishable key (**Project Settings**, **API Keys**).
+   - `TURNSTILE_SITE_KEY`: the `sudofood-forms` widget's site key.
+   - `TURNSTILE_SIGNIN_SITE_KEY`: the `sudofood-signin` widget's site key.
+   Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
+2. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, builds the site, checks Supabase's captcha, applies the migrations and deploys the Worker to the three custom domains of `env.production.routes`.
+   Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')` ends with success.
+3. Check the hosts:
+   - `curl -s https://mcp.sudo.food/.well-known/oauth-protected-resource | jq -r .resource` shows `https://mcp.sudo.food`.
+   - `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://sudo.food/v1/recipes` shows `308 https://api.sudo.food/v1/recipes`.
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://api.sudo.food/v1/recipes` shows `200`.
+   - `https://api.sudo.food/` and `https://mcp.sudo.food/` show no site page.
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/` shows `200`, over HTTPS.
+
+### 13. The done-when checks
+
+1. Sign in on `https://sudo.food/auth/sign-in` with an email code, pick a handle, add a passkey, sign out and sign in with the passkey.
+2. A token from the forms widget is refused at sign-in. Get a token from the report form (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
+   `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
+3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. Each asks you to sign in, shows the consent page and connects. Cook the carbonara to its end.
+4. In Claude Code, add the MCP address and ask "what can I make in 40 minutes?" without signing in. Only recipes of 40 minutes or less come back.
+5. Send a test suggestion from `https://sudo.food/forms/suggest`. An issue with the label `recipe-suggestion` opens, and GitHub notifies the owner. Merge its recipe to `main` in a pull request. Measure the time from the merge to the recipe on `https://sudo.food/recipes/`. It must be 10 minutes or less.
+6. `pnpm exec wrangler tail --env production` while you use each route. Each route's CPU time is under 10 ms.
+7. Cloudflare's and Supabase's dashboards show the Free plan.
+8. Send 121 reads in one minute from one address: `for i in $(seq 121); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. This also proves that the rate-limit bindings work on the free plan.
 
 ## Free limits
 
 sudo.food runs on free plans only. This section lists each free limit, what happens at the limit, and where to watch it.
-Do a check of each item once a week after go-live, and after each spike in traffic.
+Do a check of each item once a week after go-live, and after each spike in traffic. Each week, also run the captcha check of step 7.3: the deploy checks it, but a change after a deploy shows only there.
 
 ### Cloudflare Workers Free
 
