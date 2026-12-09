@@ -41,24 +41,34 @@ const encode = (text: string) => encodeURIComponent(text).replace(/[!'()*]/g, (c
 
 type Signed = { url: string; expires_at: string };
 
-// An address that lets its holder do one thing to one object until it expires.
-export async function signedUrl(env: Env, method: "GET" | "PUT" | "DELETE", key: string, seconds: number, now = new Date()): Promise<Signed> {
+// An address that lets its holder do one thing to one object until it expires. With contentLength,
+// a PUT is signed for a body of that many bytes alone: Storage refuses any other.
+export async function signedUrl(
+  env: Env,
+  method: "GET" | "PUT" | "DELETE",
+  key: string,
+  seconds: number,
+  now = new Date(),
+  contentLength?: number,
+): Promise<Signed> {
   if (!env.SUPABASE_S3_ACCESS_KEY_ID || !env.SUPABASE_S3_SECRET_ACCESS_KEY) throw new Error("The Storage S3 keys are not set.");
   const endpoint = new URL(`${new URL(env.SUPABASE_URL).origin}/storage/v1/s3`);
   const stamp = now.toISOString().replace(/[-:]|\.\d{3}/g, "");
   const day = stamp.slice(0, 8);
   const scope = `${day}/${env.SUPABASE_S3_REGION}/s3/aws4_request`;
   const path = `${endpoint.pathname}/${bucket}/${key.split("/").map(encode).join("/")}`;
+  const headers = contentLength === undefined ? "host" : "content-length;host";
   const query = [
     ["X-Amz-Algorithm", "AWS4-HMAC-SHA256"],
     ["X-Amz-Credential", `${env.SUPABASE_S3_ACCESS_KEY_ID}/${scope}`],
     ["X-Amz-Date", stamp],
     ["X-Amz-Expires", String(seconds)],
-    ["X-Amz-SignedHeaders", "host"],
+    ["X-Amz-SignedHeaders", headers],
   ]
     .map(([name, value]) => `${encode(name!)}=${encode(value!)}`)
     .join("&");
-  const request = [method, path, query, `host:${endpoint.host}\n`, "host", "UNSIGNED-PAYLOAD"].join("\n");
+  const canonical = `${contentLength === undefined ? "" : `content-length:${contentLength}\n`}host:${endpoint.host}\n`;
+  const request = [method, path, query, canonical, headers, "UNSIGNED-PAYLOAD"].join("\n");
   const toSign = ["AWS4-HMAC-SHA256", stamp, scope, await sha256(request)].join("\n");
 
   const signer = await signingKey(env.SUPABASE_S3_SECRET_ACCESS_KEY, [day, env.SUPABASE_S3_REGION, "s3", "aws4_request"]);

@@ -29,7 +29,10 @@ const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
 
 const prepareBody = z.strictObject({
   content_type: z.enum(photoTypes, { error: photoMessage }).openapi({ description: "The file's type.", example: "image/jpeg" }),
-  bytes: z.int({ error: "bytes is the file's size, a whole number." }).min(1, { error: "bytes is the file's size, from 1." }).openapi({ example: 245000 }),
+  bytes: z
+    .int({ error: "bytes is the file's size, a whole number." })
+    .min(1, { error: "bytes is the file's size, from 1." })
+    .openapi({ description: "The file's exact size: upload_url takes a body of this many bytes alone.", example: 245000 }),
 });
 
 const confirmBody = z.strictObject({
@@ -109,7 +112,7 @@ export const confirmAttachmentUpload = createRoute({
     412: errorResponse("The attachment changed since the ETag in If-Match."),
     415: errorResponse("The body is not JSON."),
     422: errorResponse(
-      "Nothing was sent to upload_url, or the file is not a photo, is over 5 MB, or is over 8,000 pixels on a side or 40 megapixels. The attachment stays pending.",
+      "Nothing was sent to upload_url, or the file is not the size declared, is not a photo, is over 5 MB, or is over 8,000 pixels on a side or 40 megapixels. The attachment stays pending.",
     ),
     ...signedInResponses,
   },
@@ -258,8 +261,9 @@ async function moveStatus(env: Env, id: string, userId: string | null, from: Row
   return ((await res.json()) as Row[])[0];
 }
 
-// The upload, checked and stripped: a photo under the size and dimension limits, or a Problem.
-async function checkedUpload(env: Env, id: string): Promise<Photo> {
+// The upload, checked and stripped: a photo of the size declared at prepare, under the size and
+// dimension limits, or a Problem.
+async function checkedUpload(env: Env, id: string, declared: number | null): Promise<Photo> {
   const upload = await storageFetch(env, "GET", uploadKey(id));
   if (upload.status === 404) {
     await upload.body?.cancel();
@@ -276,6 +280,9 @@ async function checkedUpload(env: Env, id: string): Promise<Photo> {
   }
   const sent = new Uint8Array(await upload.arrayBuffer());
   if (sent.length > max) throw photoProblem("too-large");
+  if (sent.length !== declared) {
+    throw new ApiError(422, "size-mismatch", "The file sent is not the size declared at prepare_attachment_upload. Prepare it again with its exact size.");
+  }
   const photo = stripMetadata(sent);
   if (photo === undefined) throw photoProblem("not-an-image");
   if (photo.width > maxSide || photo.height > maxSide || photo.width * photo.height > maxPixels) {
@@ -299,7 +306,7 @@ export async function confirmUpload(env: Env, before: Row, userId: string | null
   }
   let row: Row | undefined;
   try {
-    const photo = await checkedUpload(env, id);
+    const photo = await checkedUpload(env, id, before.bytes);
     const stored = await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": photo.type }, body: photo.bytes });
     if (!stored.ok) {
       console.error("attachments: Storage answered a write", stored.status, await stored.text());
@@ -341,7 +348,7 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       const [row] = (await res.json()) as { id: string }[];
       if (row === undefined) throw unavailable();
-      const { url, expires_at } = await signedUrl(c.env, "PUT", uploadKey(row.id), uploadSeconds);
+      const { url, expires_at } = await signedUrl(c.env, "PUT", uploadKey(row.id), uploadSeconds, new Date(), bytes);
       return c.json({ id: row.id, upload_url: url, expires_at }, 201);
     })
     .openapi(confirmAttachmentUpload, async (c) => {

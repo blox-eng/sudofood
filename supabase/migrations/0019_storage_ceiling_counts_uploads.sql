@@ -1,7 +1,8 @@
 -- The storage ceiling (0018) counted only confirmed files, while an upload on its way sits at
--- uploads/<id> for up to an hour. It now counts the bytes a pending or confirming upload declared at
--- prepare, or the bucket's 5 MiB a file (supabase/config.toml, the runbook) when it declared none. No
--- upload declares more than the bucket takes.
+-- uploads/<id> for up to an hour. It now counts each pending or confirming upload at the bucket's
+-- 5 MiB a file (supabase/config.toml, the runbook), whatever size it declared: a client may send
+-- less than it declares, never more (the upload address signs the size, and the confirm checks it).
+-- No upload declares more than the bucket takes.
 alter table public.attachments add constraint attachments_bytes_max check (bytes <= 5242880);
 grant insert (bytes) on public.attachments to authenticated;
 
@@ -30,7 +31,7 @@ begin
   end if;
 
   if write_kind = 'attachment'
-     and (select coalesce(sum(case when a.status = 'uploaded' then a.bytes else coalesce(a.bytes, 5242880) end), 0)
+     and (select coalesce(sum(case when a.status = 'uploaded' then a.bytes else 5242880 end), 0)
           from public.attachments a)
        > private.setting('limit_storage_bytes') then
     code := 'PT507';

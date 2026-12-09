@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(25);
+select plan(23);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('e0000000-0000-4000-8000-00000000000e', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-pools-e@example.test'),
@@ -161,7 +161,8 @@ select is(
 );
 
 -- The storage ceiling: once the stored files and the uploads on their way are over it, no one
--- prepares another upload. An upload on its way counts the bytes it declared, or the bucket's 5 MiB.
+-- prepares another upload. An upload on its way counts as the bucket's 5 MiB, whatever it declared:
+-- nothing makes a client send the size it declared.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"f0000000-0000-4000-8000-00000000000f","role":"authenticated","session_id":"f5000000-0000-4000-8000-00000000000f"}';
 select throws_ok(
@@ -170,7 +171,7 @@ select throws_ok(
 );
 reset role;
 create function pg_temp.held() returns bigint language sql as $$
-  select coalesce(sum(case when status = 'uploaded' then bytes else coalesce(bytes, 5242880) end), 0) from public.attachments
+  select coalesce(sum(case when status = 'uploaded' then bytes else 5242880 end), 0) from public.attachments
 $$;
 update private.settings set value = (pg_temp.held() - 1)::text
   where key = 'limit_storage_bytes';
@@ -182,18 +183,18 @@ select throws_ok(
   'a file past the storage ceiling is refused'
 );
 reset role;
-update private.settings set value = (pg_temp.held() + 1000)::text
+update private.settings set value = (pg_temp.held() + 5242880 - 1)::text
   where key = 'limit_storage_bytes';
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"f0000000-0000-4000-8000-00000000000f","role":"authenticated","session_id":"f5000000-0000-4000-8000-00000000000f"}';
-select lives_ok($$ insert into public.attachments (content_type, bytes) values ('image/jpeg', 1001) $$, 'under the ceiling, a file is taken');
+select lives_ok($$ insert into public.attachments (content_type, bytes) values ('image/jpeg', 1) $$, 'under the ceiling, a file is taken');
 select throws_ok(
   $$ insert into public.attachments (content_type, bytes) values ('image/jpeg', 1) $$,
   'PT507', 'sudo.food has no room for more photos right now. Try again in a few days.',
-  'the bytes a pending upload declared count toward the ceiling'
+  'a pending upload that declared 1 byte counts as the bucket''s 5 MiB'
 );
 reset role;
-update public.attachments set status = 'confirming' where user_id = 'f0000000-0000-4000-8000-00000000000f' and bytes = 1001;
+update public.attachments set status = 'confirming' where user_id = 'f0000000-0000-4000-8000-00000000000f' and bytes = 1;
 update private.settings set value = (pg_temp.held() - 1)::text
   where key = 'limit_storage_bytes';
 set local role authenticated;
@@ -201,18 +202,7 @@ set local request.jwt.claims to '{"sub":"f0000000-0000-4000-8000-00000000000f","
 select throws_ok(
   $$ insert into public.attachments (content_type, bytes) values ('image/jpeg', 1) $$,
   'PT507', 'sudo.food has no room for more photos right now. Try again in a few days.',
-  'a confirming upload counts its declared bytes too'
-);
-reset role;
-update private.settings set value = (pg_temp.held() + 1000)::text
-  where key = 'limit_storage_bytes';
-set local role authenticated;
-set local request.jwt.claims to '{"sub":"f0000000-0000-4000-8000-00000000000f","role":"authenticated","session_id":"f5000000-0000-4000-8000-00000000000f"}';
-select lives_ok($$ insert into public.attachments (content_type) values ('image/jpeg') $$, 'a file that declares no size is taken');
-select throws_ok(
-  $$ insert into public.attachments (content_type, bytes) values ('image/jpeg', 1) $$,
-  'PT507', 'sudo.food has no room for more photos right now. Try again in a few days.',
-  'a pending upload that declared no size counts as the bucket''s 5 MiB'
+  'a confirming upload counts as 5 MiB too'
 );
 reset role;
 
