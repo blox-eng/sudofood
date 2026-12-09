@@ -147,9 +147,12 @@ describe("the storage ceiling", () => {
 
 describe("the day's downloads from Storage", () => {
   const resting = "Photos are resting until tomorrow; everything else works.";
-  const download = (id: string) => exports.default.fetch(`http://localhost/v1/attachments/${id}/content`);
+  const download = (id: string, token?: string) =>
+    exports.default.fetch(`http://localhost/v1/attachments/${id}/content`, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
+  const evict = async (id: string) => expect(await caches.default.delete(`http://localhost/v1/attachments/${id}/content`)).toBe(true);
 
-  it("downloads stop at the day's byte budget", async () => {
+  // A file of cook Q's on a done public cook, so anyone may read it.
+  async function publicFile(): Promise<string> {
     const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
     expect(prepared.status).toBe(201);
     expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
@@ -158,24 +161,53 @@ describe("the day's downloads from Storage", () => {
     const cook = crypto.randomUUID();
     expect((await call("PUT", `/v1/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
     expect((await call("PATCH", `/v1/cooks/${cook}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    return id;
+  }
 
-    const ledger = await fetch(`${fixture.setupUrl}/ledger/download`);
+  async function downloadedToday(user = ""): Promise<number> {
+    const ledger = await fetch(`${fixture.setupUrl}/ledger/download${user && `/${user}`}`);
     expect(ledger.status).toBe(200);
-    const today = Number(await ledger.text());
-    await lower("limit_download_bytes_per_day", String(today + jpeg.length));
+    return Number(await ledger.text());
+  }
+
+  function storageReads() {
     const fetched = vi.spyOn(globalThis, "fetch");
-    const storageReads = () => fetched.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).includes("/storage/v1/s3/attachments/files/")).length;
+    return () => fetched.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).includes("/storage/v1/s3/attachments/files/")).length;
+  }
+
+  it("downloads stop at the day's byte budget", async () => {
+    const id = await publicFile();
+    await lower("limit_download_bytes_per_day", String((await downloadedToday()) + jpeg.length));
+    const reads = storageReads();
 
     const first = await download(id);
     expect(first.status).toBe(200);
     expect(new Uint8Array(await first.arrayBuffer()).length).toBe(jpeg.length);
     expect((await download(id)).headers.get("x-cache")).toBe("hit");
 
-    expect(await caches.default.delete(`http://localhost/v1/attachments/${id}/content`)).toBe(true);
+    await evict(id);
     const refused = await download(id);
     expect(refused.status).toBe(503);
     expect(await refused.json()).toMatchObject({ type: "https://sudo.food/problems/daily-limit", detail: resting });
-    expect(storageReads()).toBe(1);
+    expect(reads()).toBe(1);
+  });
+
+  it("a signed-in account stops at its own share of the budget, and the others still download", async () => {
+    const id = await publicFile();
+    await lower("limit_account_download_bytes_per_day", String((await downloadedToday(cookQ)) + jpeg.length));
+    const reads = storageReads();
+
+    expect((await download(id, fixture.cookQ)).status).toBe(200);
+    expect(await downloadedToday(cookQ)).toBeGreaterThanOrEqual(jpeg.length);
+    await evict(id);
+    const refused = await download(id, fixture.cookQ);
+    expect(refused.status).toBe(503);
+    expect(await refused.json()).toMatchObject({ type: "https://sudo.food/problems/daily-limit", detail: resting });
+    expect(reads()).toBe(1);
+
+    const anyone = await download(id);
+    expect(anyone.status).toBe(200);
+    expect(reads()).toBe(2);
   });
 });
 

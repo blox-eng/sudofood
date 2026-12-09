@@ -78,7 +78,7 @@ export type AuthFixture = {
   cookS: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts),
   // backdates a stored file (tests/cron.test.ts), sets a limit, answering its value before, and
-  // answers the bytes downloaded from Storage today (tests/daily-pools.test.ts).
+  // answers the bytes downloaded from Storage today, for everyone or one account (tests/daily-pools.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
@@ -213,7 +213,7 @@ export default async function setup(project: TestProject) {
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
-    where kind = 'download' and at >= private.since_midnight();`;
+    where kind = 'download' and at >= private.since_midnight() and (:'user' = '' or user_id = nullif(:'user', '')::uuid);`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
     const aged = /^\/objects\/((?:uploads|files)\/[0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
@@ -241,9 +241,10 @@ export default async function setup(project: TestProject) {
         return res.writeHead(500).end();
       }
     }
-    if (req.url === "/ledger/download" && req.method === "GET") {
+    const ledger = /^\/ledger\/download(?:\/([0-9a-f-]{36}))?$/.exec(req.url ?? "");
+    if (ledger && req.method === "GET") {
       try {
-        const total = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq"], { input: downloadedToday, encoding: "utf8" });
+        const total = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${ledger[1] ?? ""}`], { input: downloadedToday, encoding: "utf8" });
         return res.writeHead(200, { "content-type": "text/plain" }).end(total.trim());
       } catch {
         return res.writeHead(500).end();

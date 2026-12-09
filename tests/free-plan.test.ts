@@ -116,6 +116,7 @@ const backstops = [
   "limit_report_per_day",
   "limit_storage_bytes",
   "limit_download_bytes_per_day",
+  "limit_account_download_bytes_per_day",
 ];
 
 // The settings rows the migrations leave, in order: a row each insert names, less each key a delete names.
@@ -162,6 +163,7 @@ describe("the database's daily backstops", () => {
       limit_report_per_day: 10,
       limit_storage_bytes: 800 * 1024 * 1024,
       limit_download_bytes_per_day: 150_000_000,
+      limit_account_download_bytes_per_day: 25_000_000,
     });
   });
 

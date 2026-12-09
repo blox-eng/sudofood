@@ -1,6 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
-import type { ApiEnv } from "../../auth/verify.ts";
+import { type ApiEnv, type Cook, readerCook } from "../../auth/verify.ts";
 import { writeRefusal } from "../../limits.ts";
 import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
@@ -199,12 +199,12 @@ const contentKey = (url: string, id: string) => new Request(new URL(`/v1/attachm
 
 const resting = "Photos are resting until tomorrow; everything else works.";
 
-// Counts a read from Storage against the day's byte budget (0022): false past it.
-async function withinBudget(env: Env, bytes: number): Promise<boolean> {
+// Counts a read from Storage against the reader's share and the day's byte budget (0022, 0023): false past either.
+async function withinBudget(env: Env, bytes: number, reader: string | null): Promise<boolean> {
   const res = await privileged(env, "/rpc/record_download", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ file_bytes: bytes }),
+    body: JSON.stringify({ file_bytes: bytes, reader }),
   });
   if (!res.ok) {
     console.error("attachments: the database answered a download count", res.status, await res.text());
@@ -214,8 +214,10 @@ async function withinBudget(env: Env, bytes: number): Promise<boolean> {
 }
 
 async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
+  let caller: Promise<Cook | undefined> | undefined;
+  const cook = () => (caller ??= readerCook(c));
   const shared = await readOne(db(c.env), id);
-  const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(await reader(c), id));
+  const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(db(c.env, (await cook())?.token), id));
   if (row === undefined) throw noAttachment(id);
   if (row.status !== "uploaded") throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);
   const key = contentKey(c.req.url, id);
@@ -227,8 +229,8 @@ async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
       return res;
     }
   }
-  if (!(await withinBudget(c.env, row.bytes ?? Number(c.env.PHOTO_MAX_BYTES)))) {
-    console.error("download budget: a download was refused; today's Storage reads are at limit_download_bytes_per_day in private.settings");
+  if (!(await withinBudget(c.env, row.bytes ?? Number(c.env.PHOTO_MAX_BYTES), (await cook())?.userId ?? null))) {
+    console.error("download budget: a download was refused; today's Storage reads are at an account's or everyone's limit in private.settings");
     throw new ApiError(503, "daily-limit", resting);
   }
   const stored = await storageFetch(c.env, "GET", fileKey(id));
