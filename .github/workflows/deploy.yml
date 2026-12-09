@@ -40,6 +40,13 @@ jobs:
       - run: pnpm build:site
         env:
           CLOUDFLARE_ENV: production
+      # The Worker passes the sign-in Turnstile token to Supabase unchecked, so nothing deploys while
+      # Supabase's own captcha is off.
+      - name: Check that Supabase Auth checks the sign-in captcha
+        run: node scripts/check-captcha.ts
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
       - name: Apply migrations to the hosted database
         run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
         env:

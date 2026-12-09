@@ -83,7 +83,7 @@ function deployProblems(text: string): string[] {
   if (/toJSON\(\s*secrets\s*\)|\bsecrets\s*\[/.test(text)) problems.push("toJSON(secrets) or secrets[...] hands over more than one named secret");
 
   const jobs = Object.values(workflow.jobs ?? {});
-  const order = ["pnpm check", "pnpm build:site", "supabase db push", "wrangler deploy"];
+  const order = ["pnpm check", "pnpm build:site", "scripts/check-captcha.ts", "supabase db push", "wrangler deploy"];
   const job = jobs.find((candidate) => candidate.steps?.some((step) => step.run?.includes("wrangler deploy")));
   const at = order.map((command) => job?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
   if (at.some((index) => index < 0) || at.some((index, i) => i > 0 && index <= at[i - 1]!)) {
@@ -106,12 +106,13 @@ function deployProblems(text: string): string[] {
     problems.push("CLOUDFLARE_ENV belongs on the site build and the Worker deploy only, so pnpm check runs with the local values");
   }
 
-  const targets = (job?.steps ?? []).filter((step) => step.run?.includes("supabase db push") || step.run?.includes("wrangler deploy"));
+  // The steps that reach a hosted service, and the only ones a secret may reach.
+  const targets = (job?.steps ?? []).filter((step) => order.slice(2).some((command) => step.run?.includes(command)));
   const push = targets.find((step) => step.run?.includes("supabase db push"));
   if (push && (!/--remote=\S/.test(push.run!) || push.run!.includes("--include-seed"))) {
     problems.push("the db push must name its project with --remote=<ref> and never --include-seed");
   }
-  if (targets.some((step) => step.if !== undefined)) problems.push("the db push and the Worker deploy take no if:");
+  if (targets.some((step) => step.if !== undefined)) problems.push("the captcha check, the db push and the Worker deploy take no if:");
   for (const item of [...jobs, ...steps(workflow)]) {
     if (item["continue-on-error"] !== undefined && item["continue-on-error"] !== false) problems.push("continue-on-error lets a failed deploy step pass");
     if (/always\(\)/.test(String(item.if ?? ""))) problems.push("always() runs a step after pnpm check failed");
@@ -119,7 +120,7 @@ function deployProblems(text: string): string[] {
   for (const path of secretPaths(workflow)) {
     const [, jobName, index, key] = /^jobs\.([^.]+)\.steps\.(\d+)\.(env)\.[^.]+$/.exec(path) ?? [];
     const step = key && workflow.jobs?.[jobName!]?.steps?.[Number(index)];
-    if (!step || !targets.includes(step)) problems.push(`a secret outside the step env of the db push or the Worker deploy: ${path}`);
+    if (!step || !targets.includes(step)) problems.push(`a secret outside the step env of the captcha check, the db push or the Worker deploy: ${path}`);
   }
   return problems;
 }
@@ -148,6 +149,10 @@ jobs:
       - run: pnpm build:site
         env:
           CLOUDFLARE_ENV: production
+      - run: node scripts/check-captcha.ts
+        env:
+          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
       - run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
         env:
           SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
@@ -212,10 +217,21 @@ describe("the workflow guard refuses", () => {
   });
 
   it("deploy.yml that deploys before pnpm check, or without it", () => {
-    const message = "deploy.yml must run pnpm check, then pnpm build:site, then supabase db push, then wrangler deploy in one job, in that order";
+    const message = "deploy.yml must run pnpm check, then pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then wrangler deploy in one job, in that order";
     expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", ""))).toContain(message);
     const late = goodDeploy.replace("      - run: pnpm check\n", "").replace("    steps:\n", "    steps:\n      - run: pnpm exec wrangler deploy --dry-run\n").concat("      - run: pnpm check\n");
     expect(deployProblems(late)).toContain(message);
+  });
+
+  it("deploy.yml that deploys without checking that Supabase's sign-in captcha is on, or checks it after the db push", () => {
+    const message = "deploy.yml must run pnpm check, then pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then wrangler deploy in one job, in that order";
+    const check = /      - run: node scripts\/check-captcha\.ts\n(        .*\n)+?(?=      - )/;
+    const step = check.exec(goodDeploy)![0];
+    expect(deployProblems(goodDeploy.replace(step, ""))).toContain(message);
+    expect(deployProblems(goodDeploy.replace(step, "").concat(step))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("      - run: node scripts/check-captcha.ts\n", "      - if: success()\n        run: node scripts/check-captcha.ts\n"))).toContain(
+      "the captcha check, the db push and the Worker deploy take no if:",
+    );
   });
 
   it("deploy.yml whose deploys can overlap or cancel each other", () => {
@@ -273,7 +289,7 @@ describe("the workflow guard refuses", () => {
 
   it("a secret anywhere but the step env of the db push or the Worker deploy", () => {
     const secret = "${{ secrets.CLOUDFLARE_API_TOKEN }}";
-    const message = "a secret outside the step env of the db push or the Worker deploy";
+    const message = "a secret outside the step env of the captcha check, the db push or the Worker deploy";
     const outside = [
       goodDeploy.replace("jobs:\n", `env:\n  TOKEN: ${secret}\njobs:\n`),
       goodDeploy.replace("    environment: production\n", `    environment: production\n    env:\n      TOKEN: ${secret}\n`),
@@ -299,7 +315,7 @@ describe("the workflow guard refuses", () => {
   it("always(), or any condition on the db push or the Worker deploy", () => {
     expect(deployProblems(goodDeploy.replace("      - run: pnpm build:site\n", "      - run: pnpm build:site\n        if: always()\n")).join()).toContain("always() runs a step after pnpm check failed");
     expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    if: ${{ always() }}\n")).join()).toContain("always() runs a step after pnpm check failed");
-    const message = "the db push and the Worker deploy take no if:";
+    const message = "the captcha check, the db push and the Worker deploy take no if:";
     expect(deployProblems(goodDeploy.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        if: github.ref == 'refs/heads/main'\n"))).toContain(message);
     expect(deployProblems(goodDeploy.replace("      - run: pnpm exec supabase db push", "      - if: success()\n        run: pnpm exec supabase db push"))).toContain(message);
   });
