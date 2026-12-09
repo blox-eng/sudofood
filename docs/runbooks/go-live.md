@@ -219,6 +219,7 @@ Source: <https://developers.cloudflare.com/workers/platform/limits/>.
 - **Requests:** 100,000 a day for the account. Every request counts: the API, MCP, the sign-in pages, the photo routes, and every page and file of the site, because `wrangler.jsonc` sets `run_worker_first` so the API and MCP hosts never serve the site's files. A page view is one request for the page and one for each of its files (script, styles, fonts, photos) that the browser does not hold in its cache. At the limit, Cloudflare refuses all of them, the site included, until 00:00 UTC.
   Source: <https://developers.cloudflare.com/workers/static-assets/billing-and-limitations/>.
   Watch: Cloudflare dashboard, **Workers & Pages**, **Overview**. The usage panel shows the requests of the day.
+  Owner's ruling (2026-12-09): stay on Workers Free, with the zone's rate-limiting rule (step 11) and the per-minute limits below. One address can still use up the day; that risk is accepted. Change to Workers Paid only after such an outage happens.
 - **CPU time:** 10 ms for each request. A request that uses more fails.
   Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. Use `wrangler tail` to see the CPU time of one route.
 - **Subrequests:** 50 for each request. A `fetch` to Supabase, GitHub or Turnstile is one subrequest. A request that tries more fails.
@@ -259,6 +260,7 @@ The restriction stops at the start of the next billing cycle. A second time over
 - **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
   The Worker keeps each cook photo in Cloudflare's cache after its first view, so only the first view of a photo in each Cloudflare location is egress (at most 5 MB). Photo views also count against `READ_LIMIT`. Egress can still come near the quota with many new photos viewed in many locations.
   Over the quota, the Fair Use restriction above applies.
+  Owner's ruling (2026-12-09): the egress left by the cache for each location is accepted. Photos keep their size. Watch **Total Egress**.
   Source: <https://supabase.com/docs/guides/platform/manage-your-usage/egress>.
   Watch: the organisation's **Usage** page, **Total Egress**. Put the pointer on a day to see the egress of each service.
 - **Pause:** Supabase pauses a free project after 7 days with no activity.
