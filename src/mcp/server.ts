@@ -154,6 +154,14 @@ type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 
 const toolRoute = (operationId: string) => toolRoutes.find((candidate) => candidate.operationId === operationId)!;
 
+async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<CallToolResult> {
+  const res = await callRoute(toolRoute("get_attachment"), args, env, caller);
+  if (!res.ok) return errorResult(res);
+  const { download_url } = (await res.json()) as { download_url: string | null };
+  if (download_url === null) return toolError(`The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
+  return { content: [{ type: "text", text: JSON.stringify({ download_url }) }] };
+}
+
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
 // recorded yet. A client that shows forms asks the cook, and the answer is recorded as the observation
 // checkpoint-<step>. Otherwise, or when the cook declines or does not answer in time, the question
@@ -232,9 +240,9 @@ export function createServer(env: Env): McpServer {
         const { authorization, [subjectHeader]: subject } = extra.requestInfo?.headers ?? {};
         const checked = typeof authorization === "string" && subject !== unverified;
         const caller = { authorization: checked ? authorization : undefined };
+        // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
+        if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
         const res = await callRoute(route, parsed.data, env, caller);
-        // A download answers with a redirect; an assistant gets the address itself.
-        if (res.status === 302) return { content: [{ type: "text", text: JSON.stringify({ download_url: res.headers.get("location") }) }] };
         if (!res.ok) return errorResult(res);
         const text = await res.text();
         const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];

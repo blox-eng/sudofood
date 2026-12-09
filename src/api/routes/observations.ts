@@ -120,7 +120,7 @@ export const listObservations = createRoute({
   summary: "List a cook's observations",
   description:
     "Lists what happened at the steps of a cook you can read. Filter with Lucene, for example failure_mode_id:grey. " +
-    "expand=attachments adds each observation's photos with short-lived download addresses.",
+    "expand=attachments adds each observation's photos with their download addresses.",
   request: { params: params.pick({ id: true }), query: strictQuery({ ...listQuery(observations).shape, ...expandQuery }) },
   responses: {
     200: {

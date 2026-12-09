@@ -242,7 +242,8 @@ describe("the photo link page", () => {
     expect(await attachmentIds(cook)).toEqual([files[0]!.id]);
     expect(await attachmentIds(other)).toEqual([]);
     const read = await call(`/v1/attachments/${files[0]!.id}/content`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
-    const served = new Uint8Array(await (await fetch(read.headers.get("location")!)).arrayBuffer());
+    expect(read.status).toBe(200);
+    const served = new Uint8Array(await read.arrayBuffer());
     expect(new TextDecoder("latin1").decode(served)).not.toContain(fakeGps);
   });
 

@@ -24,7 +24,6 @@
     // database's (supabase/migrations/0018_daily_backstops.sql).
     "PHOTO_MAX_BYTES": "5242880",
     "SUPABASE_S3_REGION": "local",
-    "ATTACHMENT_DOWNLOAD_SECONDS": "300",
     // How long update_cook_step waits for the cook to answer a checkpoint form before it gives the
     // question as text: under the MCP client's own 60-second call timeout.
     "ELICIT_TIMEOUT_SECONDS": "50"
@@ -89,7 +88,6 @@
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
         "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1",
-        "ATTACHMENT_DOWNLOAD_SECONDS": "300",
         "ELICIT_TIMEOUT_SECONDS": "50"
       },
       "secrets": {

@@ -216,7 +216,7 @@ export const getCook = createRoute({
   summary: "Get a cook",
   description:
     "Returns a cook: a done one to anyone, one in progress to its cook alone. With Accept: text/markdown it is exported as Markdown. " +
-    "expand=attachments adds its photos with short-lived download addresses.",
+    "expand=attachments adds its photos with their download addresses.",
   request: { params: z.object({ id: cookId }), query: strictQuery(expandQuery) },
   responses: {
     200: {

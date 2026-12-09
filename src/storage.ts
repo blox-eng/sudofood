@@ -1,6 +1,7 @@
 // Supabase Storage through its S3-compatible endpoint: addresses signed in the Worker with AWS
-// Signature Version 4 in the query string, so the bytes never pass through the Worker on the way out.
-// Every file lives in one private bucket: uploads/<id> as sent, files/<id> once checked and stripped.
+// Signature Version 4 in the query string. A client gets one only to upload; downloads go through the
+// Worker (get_attachment_content). Every file lives in one private bucket: uploads/<id> as sent,
+// files/<id> once checked and stripped.
 
 const bucket = "attachments";
 // A client's upload address lasts 10 minutes.

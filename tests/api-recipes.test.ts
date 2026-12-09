@@ -131,7 +131,8 @@ describe("get_recipe", () => {
     expect(body.attachments.map((file: { id: string }) => file.id)).toEqual(body.attachment_ids);
     const [cover] = body.attachments;
     expect(cover).toMatchObject({ status: "uploaded", content_type: "image/jpeg", download_url: expect.any(String) });
-    const download = await fetch(cover.download_url);
+    expect(cover.download_url).toBe(`${env.PUBLIC_ORIGIN}/v1/attachments/${cover.id}/content`);
+    const download = await exports.default.fetch(new Request(cover.download_url));
     expect(download.status).toBe(200);
     expect(new Uint8Array(await download.arrayBuffer()).slice(0, 2)).toEqual(Uint8Array.from([0xff, 0xd8]));
   });

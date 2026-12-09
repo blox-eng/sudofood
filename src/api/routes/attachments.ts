@@ -10,7 +10,7 @@ import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
-import { listResponses, reader, readList, readRows } from "./catalog.ts";
+import { listResponses, type Read, reader, readList, readRows } from "./catalog.ts";
 import { addressed, type Attachment, attachmentSchema, columns, type Row } from "../attachment.ts";
 
 const attachments: FieldList = {
@@ -121,7 +121,7 @@ export const getAttachment = createRoute({
   operationId: "get_attachment",
   summary: "Get a file",
   description:
-    "Returns a file you can read (yours, or one linked to something you can read) with a download_url that lasts a few minutes.",
+    "Returns a file you can read (yours, or one linked to something you can read) with its download_url.",
   request: { params: z.object({ id: attachmentId }) },
   responses: { 200: { description: "The file.", content: { "application/json": { schema: attachmentSchema } } }, ...oneResponses },
 });
@@ -131,7 +131,7 @@ export const listAttachments = createRoute({
   path: "/v1/attachments",
   operationId: "list_attachments",
   summary: "List files",
-  description: "Lists the files you can read, each with a short-lived download_url. Filter with Lucene, for example status:uploaded.",
+  description: "Lists the files you can read, each with its download_url. Filter with Lucene, for example status:uploaded.",
   request: { query: strictQuery(listQuery(attachments).shape) },
   responses: { 200: { description: "A page of files.", content: { "application/json": { schema: listSchema(attachmentSchema) } } }, ...listResponses },
 });
@@ -158,9 +158,17 @@ export const getAttachmentContent = createRoute({
   path: "/v1/attachments/{id}/content",
   operationId: "get_attachment_content",
   summary: "Download a file",
-  description: "Redirects (302) to a short-lived address of a file you can read. Through MCP, it returns that address as download_url.",
+  description:
+    "Answers with the bytes of a file you can read. A file anyone may read is kept at the edge; a private one needs your sign-in. " +
+    "Through MCP, it returns the file's address as download_url, to fetch with the same sign-in.",
   request: { params: z.object({ id: attachmentId }) },
-  responses: { 302: { description: "The file's short-lived address is in Location." }, ...oneResponses },
+  responses: {
+    200: {
+      description: "The file, stripped of its metadata.",
+      content: Object.fromEntries(photoTypes.map((type) => [type, { schema: z.string().openapi({ format: "binary" }) }])),
+    },
+    ...oneResponses,
+  },
 });
 
 export const attachmentRoutes = [
@@ -174,10 +182,48 @@ export const attachmentRoutes = [
 
 const noAttachment = (id: string) => new ApiError(404, "not-found", `No file '${id}'.`);
 
+const readOne = async (read: Read, id: string) => (await readRows<Row>(read, `/attachments?select=${columns}&id=eq.${id}`))[0];
+
 async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
-  const [row] = await readRows<Row>(await reader(c), `/attachments?select=${columns}&id=eq.${id}`);
+  const row = await readOne(await reader(c), id);
   if (row === undefined) throw noAttachment(id);
   return row;
+}
+
+// files/<id> is written once, so a file anyone may read is kept at the edge for a year under its id
+// alone: a new query string fetches nothing from Storage. A private file is read from Storage each time.
+const contentKey = (url: string, id: string) => new Request(new URL(`/v1/attachments/${id}/content`, url));
+
+async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
+  const read = await reader(c);
+  const shared = await readOne(db(c.env), id);
+  const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(read, id));
+  if (row === undefined) throw noAttachment(id);
+  if (row.status !== "uploaded") throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);
+  const key = contentKey(c.req.url, id);
+  if (shared) {
+    const hit = await caches.default.match(key);
+    if (hit) {
+      const res = new Response(hit.body, hit);
+      res.headers.set("x-cache", "hit");
+      return res;
+    }
+  }
+  const stored = await storageFetch(c.env, "GET", fileKey(id));
+  if (!stored.ok) {
+    console.error("attachments: Storage answered a download", id, stored.status, await stored.text());
+    throw unavailable();
+  }
+  const res = new Response(stored.body, {
+    headers: {
+      "content-type": row.content_type ?? "application/octet-stream",
+      "content-length": stored.headers.get("content-length") ?? String(row.bytes),
+      "cache-control": shared ? "public, max-age=31536000, immutable" : "private, no-store",
+      "x-content-type-options": "nosniff",
+    },
+  });
+  if (shared) await caches.default.put(key, res.clone());
+  return res;
 }
 
 // An attachment's owner as a filter: a user, or null for the starter library's files, which belong to no user.
@@ -312,11 +358,11 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getAttachment, async (c) => {
       const row = await readable(c, c.req.valid("param").id);
       c.header("etag", await etagOf(row));
-      return c.json(await addressed(c.env, row), 200);
+      return c.json(addressed(c.env, row), 200);
     })
     .openapi(listAttachments, async (c) => {
       const page = await readList<Row>(await reader(c), "attachments", c.req.valid("query"), attachments, { select: columns });
-      return c.json({ ...page, items: await Promise.all(page.items.map((row) => addressed(c.env, row))) }, 200);
+      return c.json({ ...page, items: page.items.map((row) => addressed(c.env, row)) }, 200);
     })
     .openapi(deleteAttachment, async (c) => {
       const { id } = c.req.valid("param");
@@ -331,13 +377,8 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       if (((await res.json()) as unknown[]).length === 0) throw noAttachment(id);
       // A file left behind here has no row, so the hourly cron removes it.
       await Promise.all([fileKey(id), uploadKey(id)].map(async (key) => (await storageFetch(c.env, "DELETE", key)).body?.cancel()));
-      await caches.default.delete(new Request(new URL(`/v1/attachments/${id}`, c.req.url)));
+      await Promise.all([caches.default.delete(new Request(new URL(`/v1/attachments/${id}`, c.req.url))), caches.default.delete(contentKey(c.req.url, id))]);
       return c.body(null, 204);
     })
-    .openapi(getAttachmentContent, async (c) => {
-      const { id } = c.req.valid("param");
-      const file = await addressed(c.env, await readable(c, id));
-      if (file.download_url === null) throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);
-      return c.redirect(file.download_url, 302);
-    });
+    .openapi(getAttachmentContent, (c) => content(c, c.req.valid("param").id));
 }

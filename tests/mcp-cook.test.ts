@@ -1,4 +1,4 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import type { ElicitRequest } from "@modelcontextprotocol/sdk/types.js";
 import { decodeJwt } from "jose";
@@ -151,11 +151,13 @@ describe("a photo through MCP alone, but for the bytes", () => {
     expect((await call(client, "update_cook", { id: cook.id, attachment_ids: [id] })).attachment_ids).toEqual([id]);
 
     const { attachments } = await call(client, "get_cook", { id: cook.id, expand: "attachments" });
-    expect(attachments).toEqual([expect.objectContaining({ id, download_url: expect.stringMatching(/^http/) })]);
-    expect(hasGps(new Uint8Array(await (await fetch(attachments[0].download_url)).arrayBuffer()))).toBe(false);
+    expect(attachments).toEqual([expect.objectContaining({ id, download_url: `${env.PUBLIC_ORIGIN}/v1/attachments/${id}/content` })]);
 
-    // A tool cannot follow get_attachment_content's redirect: it returns the address.
+    // A tool returns no bytes: get_attachment_content gives the address, fetched with the cook's sign-in.
     const { download_url } = await call(client, "get_attachment_content", { id });
-    expect(hasGps(new Uint8Array(await (await fetch(download_url)).arrayBuffer()))).toBe(false);
+    expect(download_url).toBe(attachments[0].download_url);
+    const file = await exports.default.fetch(new Request(download_url, { headers: { authorization: `Bearer ${fixture.cookP}` } }));
+    expect(file.status).toBe(200);
+    expect(hasGps(new Uint8Array(await file.arrayBuffer()))).toBe(false);
   });
 });

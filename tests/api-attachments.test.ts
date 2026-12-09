@@ -1,7 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { decodeJwt } from "jose";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized, webp } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
@@ -64,7 +64,25 @@ async function started() {
   return res.body as { id: string };
 }
 
-const served = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
+// A download_url is the API's own address: a reader fetches it from the Worker, with their sign-in.
+const api = `${env.PUBLIC_ORIGIN}/v1`;
+async function download(url: string, token?: string, headers: Record<string, string> = {}) {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request(url, { headers: { ...headers, ...(token && { authorization: `Bearer ${token}` }) } }), env, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+const served = async (url: string, token = fixture.cookI) => new Uint8Array(await (await download(url, token)).arrayBuffer());
+
+// The Worker's own reads of stored files, from Storage.
+function storageReads() {
+  const spy = vi.spyOn(globalThis, "fetch");
+  const url = (input: unknown) => (input instanceof Request ? input.url : String(input));
+  return {
+    count: () => spy.mock.calls.filter(([input]) => url(input).includes("/storage/v1/s3/attachments/files/")).length,
+    restore: () => spy.mockRestore(),
+  };
+}
 const hasText = (data: Uint8Array, text: string) => new TextDecoder("latin1").decode(data).includes(text);
 const gpsJpeg = intoJpeg(jpeg, exifWithGps());
 
@@ -135,9 +153,7 @@ describe("a stored photo", () => {
     expect(hasText(gpsJpeg, fakeGps)).toBe(true);
     const { id } = await uploaded(gpsJpeg);
 
-    const content = await asI("GET", `/v1/attachments/${id}/content`);
-    expect(content.status).toBe(302);
-    const file = await served(content.headers.get("location")!);
+    const file = await served(`${api}/attachments/${id}/content`);
     expect(file.length).toBeGreaterThan(0);
     expect(hasText(file, fakeGps)).toBe(false);
   });
@@ -145,6 +161,7 @@ describe("a stored photo", () => {
   it("does not change when its upload address is used again after the confirm", async () => {
     const { id, upload_url } = await uploaded(gpsJpeg);
     const { download_url } = (await asI("GET", `/v1/attachments/${id}`)).body;
+    expect(download_url).toBe(`${api}/attachments/${id}/content`);
     const before = await served(download_url);
 
     await put(upload_url, png);
@@ -184,38 +201,119 @@ describe("a stored photo", () => {
     expect((await call("GET", `/v1/attachments/${id}/content`, fixture.cookB)).status).toBe(404);
     expect((await call("GET", `/v1/attachments/${id}/content`)).status).toBe(404);
     expect((await call("GET", `/v1/attachments/${id}`, fixture.cookB)).status).toBe(404);
-    expect((await asI("GET", `/v1/attachments/${id}/content`)).status).toBe(302);
+    expect((await download(`${api}/attachments/${id}/content`, fixture.cookI)).status).toBe(200);
   });
 
-  it("is gone from an address made before delete_attachment", async () => {
+  it("is gone from its download_url after delete_attachment, from the edge cache too", async () => {
     const { id } = await uploaded(gpsJpeg);
-    const { download_url } = (await asI("GET", `/v1/attachments/${id}`)).body;
-    expect((await fetch(download_url)).status).toBe(200);
+    const cook = await started();
+    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const { download_url } = (await call("GET", `/v1/attachments/${id}`)).body;
+    expect((await download(download_url)).status).toBe(200);
+    expect((await download(download_url)).headers.get("x-cache")).toBe("hit");
 
     const { client } = await connect(fixture.cookI);
     const result: any = await client.callTool({ name: "delete_attachment", arguments: { id } });
     expect(result.isError, result.content[0]?.text).toBeFalsy();
 
-    expect((await fetch(download_url)).status).toBe(404);
+    expect((await download(download_url)).status).toBe(404);
+    expect((await download(download_url, fixture.cookI)).status).toBe(404);
     expect((await asI("GET", `/v1/attachments/${id}`)).status).toBe(404);
   });
+});
 
-  it("has a download address that stops working after its life", async () => {
+describe("a download_url is the API's own address, never Storage's", () => {
+  const storage = new URL(env.SUPABASE_URL).origin;
+
+  it("serves a file anyone may read through the edge cache, keyed by the file alone, so Storage is read once", async () => {
     const { id } = await uploaded(gpsJpeg);
-    const ctx = createExecutionContext();
-    const shortLived = async (req: Request) => worker.fetch(req, { ...env, ATTACHMENT_DOWNLOAD_SECONDS: "1" }, ctx);
-    const { download_url, expires_at } = (await call("GET", `/v1/attachments/${id}`, fixture.cookI, undefined, shortLived)).body;
-    await waitOnExecutionContext(ctx);
-    expect(Date.parse(expires_at) - Date.now()).toBeLessThanOrEqual(1000);
-    expect((await fetch(download_url)).status).toBe(200);
+    const cook = await started();
+    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const file = await call("GET", `/v1/attachments/${id}`);
+    expect(file.body.download_url).toBe(`${api}/attachments/${id}/content`);
 
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-    expect((await fetch(download_url)).status).toBeGreaterThanOrEqual(400);
+    const reads = storageReads();
+    try {
+      const first = await download(file.body.download_url);
+      expect(first.status).toBe(200);
+      expect(first.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(first.headers.get("content-type")).toBe("image/jpeg");
+      expect(first.headers.get("x-content-type-options")).toBe("nosniff");
+      const bytes = new Uint8Array(await first.arrayBuffer());
+      expect(bytes.length).toBe(file.body.bytes);
+      expect(hasText(bytes, fakeGps)).toBe(false);
+
+      const second = await download(`${file.body.download_url}?again=${crypto.randomUUID()}`);
+      expect(second.status).toBe(200);
+      expect(second.headers.get("x-cache")).toBe("hit");
+      expect(new Uint8Array(await second.arrayBuffer())).toEqual(bytes);
+      expect(reads.count()).toBe(1);
+    } finally {
+      reads.restore();
+    }
+  });
+
+  it("never caches a file only its cook may read, and refuses it to everyone else", async () => {
+    const { id } = await uploaded(gpsJpeg);
+    const cook = await started();
+    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    const url = `${api}/attachments/${id}/content`;
+
+    const reads = storageReads();
+    try {
+      for (let n = 0; n < 2; n++) {
+        const res = await download(url, fixture.cookI);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("cache-control")).toBe("private, no-store");
+        expect(res.headers.get("x-cache")).toBeNull();
+        await res.arrayBuffer();
+      }
+      expect(reads.count()).toBe(2);
+    } finally {
+      reads.restore();
+    }
+    for (const token of [undefined, fixture.cookB]) {
+      const res = await download(url, token);
+      expect(res.status).toBe(404);
+      expect(await res.text()).not.toContain(storage);
+    }
+  });
+
+  it("counts every download, a cached one too, against the minute's reads", async () => {
+    const { id } = await uploaded(gpsJpeg);
+    const cook = await started();
+    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const address = { "cf-connecting-ip": "203.0.113.77" };
+    for (let n = 0; n < inject("readsPerMinute"); n++) {
+      const res = await download(`${api}/attachments/${id}/content`, undefined, address);
+      expect(res.status).toBe(200);
+      await res.arrayBuffer();
+    }
+    expect((await download(`${api}/attachments/${id}/content`, undefined, address)).status).toBe(429);
+  });
+
+  it("hands out no Storage address: not in get_attachment, list_attachments, expand=attachments or get_attachment_content", async () => {
+    const { id } = await uploaded(gpsJpeg);
+    const cook = await started();
+    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    const want = `${api}/attachments/${id}/content`;
+
+    for (const path of [`/v1/attachments/${id}`, `/v1/attachments?filter=${encodeURIComponent(`id:${id}`)}`, `/v1/cooks/${cook.id}?expand=attachments`]) {
+      const res = await asI("GET", path);
+      expect(res.status, path).toBe(200);
+      expect(res.text, path).toContain(want);
+      expect(res.text, path).not.toContain(storage);
+      expect(res.text, path).not.toMatch(/X-Amz-/);
+    }
+    const { client } = await connect(fixture.cookI);
+    const result: any = await client.callTool({ name: "get_attachment_content", arguments: { id } });
+    expect(result.isError, result.content[0]?.text).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toEqual({ download_url: want });
   });
 });
 
 describe("an attachment uploads in three steps", () => {
-  it("is prepared, sent, confirmed, linked to a cook and read back with short-lived addresses", async () => {
+  it("is prepared, sent, confirmed, linked to a cook and read back from its download_url", async () => {
     const prepared = await call("POST", "/v1/attachments", fixture.cookI, { content_type: "image/jpeg", bytes: gpsJpeg.length });
     expect(prepared).toMatchObject({
       status: 201,
@@ -234,14 +332,9 @@ describe("an attachment uploads in three steps", () => {
     const expanded = await asI("GET", `/v1/cooks/${cook.id}?expand=attachments`);
     expect(expanded.status).toBe(200);
     expect(expanded.body.attachments).toEqual([
-      expect.objectContaining({ id, status: "uploaded", download_url: expect.stringMatching(/^http/), expires_at: expect.any(String) }),
+      expect.objectContaining({ id, status: "uploaded", download_url: `${api}/attachments/${id}/content` }),
     ]);
-    const life = Date.parse(expanded.body.attachments[0].expires_at) - Date.now();
-    expect(life).toBeGreaterThan(4 * 60_000);
-    expect(life).toBeLessThanOrEqual(5 * 60_000);
     expect(hasText(await served(expanded.body.attachments[0].download_url), fakeGps)).toBe(false);
-
-    expect((await asI("GET", `/v1/attachments/${id}/content`)).status).toBe(302);
     const listed = await asI("GET", `/v1/attachments?filter=${encodeURIComponent(`status:uploaded AND id:${id}`)}`);
     expect(listed.status).toBe(200);
     expect(listed.body.items.map((item: any) => item.id)).toEqual([id]);
@@ -256,7 +349,7 @@ describe("an attachment uploads in three steps", () => {
     expect((await asI("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1 })).status).toBe(409);
 
     const { items } = (await asI("GET", `/v1/cooks/${cook.id}/observations?expand=attachments`)).body;
-    expect(items[0].attachments).toEqual([expect.objectContaining({ id, download_url: expect.stringMatching(/^http/) })]);
+    expect(items[0].attachments).toEqual([expect.objectContaining({ id, download_url: `${api}/attachments/${id}/content` })]);
   });
 
   it("expands on a recipe, a technique and a piece of equipment", async () => {
@@ -286,7 +379,7 @@ describe("an attachment uploads in three steps", () => {
     for (const path of [`/v1/techniques/${technique}`, `/v1/equipment/${equipment}`, `/v1/recipes/${recipe}`]) {
       const res = await call("GET", `${path}?expand=attachments`);
       expect(res.status, `${path} ${res.text}`).toBe(200);
-      expect(res.body.attachments, path).toEqual([expect.objectContaining({ id, download_url: expect.stringMatching(/^http/) })]);
+      expect(res.body.attachments, path).toEqual([expect.objectContaining({ id, download_url: `${api}/attachments/${id}/content` })]);
     }
   });
 });

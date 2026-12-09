@@ -8,7 +8,8 @@ const extras: string[] = [];
 // Tools that answer otherwise than their operation. Each needs a reason here and a test of it.
 const differences: Record<string, string> = {
   get_attachment_content:
-    "The operation answers 302 to a short-lived address. A tool cannot follow a redirect, so it returns {download_url} (tests/mcp-cook.test.ts).",
+    "The operation answers with the file's bytes. A tool returns no bytes, so it returns {download_url}, the operation's own address, " +
+    "after get_attachment's check (tests/mcp-cook.test.ts).",
   update_cook_step:
     "Marking a step with a checkpoint done asks the checkpoint: a client that shows forms asks the cook and the answer is recorded " +
     "as the observation checkpoint-<step>; otherwise the question follows the cook as a second text item (tests/mcp-cook.test.ts).",
@@ -77,11 +78,13 @@ describe("MCP tools and the API", () => {
     }
   });
 
-  it("names every operation that redirects, as a tool returns the address in its place", async () => {
-    const redirects = (await operations()).filter((op: any) => op.responses?.["302"]).map((op: any) => op.operationId);
+  it("names every operation that answers with a file, as a tool returns the file's address in its place", async () => {
+    const files = (await operations())
+      .filter((op: any) => Object.entries(op.responses ?? {}).some(([status, answer]: [string, any]) => status.startsWith("2") && answer.content && !answer.content["application/json"]))
+      .map((op: any) => op.operationId);
 
-    expect(redirects).toEqual(["get_attachment_content"]);
-    for (const name of redirects) expect(differences[name], name).toMatch(/redirect/);
+    expect(files).toEqual(["get_attachment_content"]);
+    for (const name of files) expect(differences[name], name).toMatch(/bytes/);
   });
 
   it("gives each tool the operation's description, title and inputs", async () => {

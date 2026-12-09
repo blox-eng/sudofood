@@ -265,7 +265,7 @@ export const getTechnique = createRoute({
   path: "/v1/techniques/{id}",
   operationId: "get_technique",
   summary: "Get a technique",
-  description: "Returns one technique by id, published or draft. expand=attachments adds its photos with short-lived download addresses.",
+  description: "Returns one technique by id, published or draft. expand=attachments adds its photos with their download addresses.",
   request: { params: idParam("sear"), query: strictQuery(expandQuery) },
   responses: { 200: { description: "The technique.", content: { "application/json": { schema: expanded(techniqueSchema) } } }, ...oneResponses },
 });
@@ -286,7 +286,7 @@ export const getEquipment = createRoute({
   operationId: "get_equipment",
   summary: "Get a piece of equipment",
   description:
-    "Returns one piece of equipment by id, published or draft, with its capabilities. expand=attachments adds its photos with short-lived download addresses.",
+    "Returns one piece of equipment by id, published or draft, with its capabilities. expand=attachments adds its photos with their download addresses.",
   request: { params: idParam("cast-iron-pan"), query: strictQuery(expandQuery) },
   responses: { 200: { description: "The equipment.", content: { "application/json": { schema: expanded(equipmentSchema) } } }, ...oneResponses },
 });

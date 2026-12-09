@@ -1,5 +1,5 @@
 import { z } from "@hono/zod-openapi";
-import { fileKey, signedUrl } from "../storage.ts";
+import { readHosts } from "../config.ts";
 import { ApiError } from "./errors.ts";
 import { type Read, readRows } from "./routes/catalog.ts";
 
@@ -17,8 +17,10 @@ export const attachmentSchema = z
     content_type: z.string().nullable(),
     bytes: z.int().nullable().openapi({ description: "The stored file's size, after its metadata was removed." }),
     created_at: z.string(),
-    download_url: z.string().nullable().openapi({ description: "A short-lived address of the file; null until it is uploaded." }),
-    expires_at: z.string().nullable().openapi({ description: "When download_url stops working." }),
+    download_url: z
+      .string()
+      .nullable()
+      .openapi({ description: "The file's address on the API (get_attachment_content); null until it is uploaded. A private file needs your sign-in." }),
   })
   .openapi("Attachment");
 
@@ -28,7 +30,7 @@ export const expandQuery = {
   expand: z
     .literal("attachments", { error: "expand takes attachments." })
     .optional()
-    .openapi({ description: "attachments: add the files, each with a short-lived download_url." }),
+    .openapi({ description: "attachments: add the files, each with its download_url." }),
 };
 
 // The database refuses to link a file its caller did not upload (PT403), or one not yet confirmed
@@ -46,11 +48,12 @@ export async function attachmentRefusal(res: Response): Promise<ApiError | undef
   return undefined;
 }
 
-// An uploaded file gets a download address for ATTACHMENT_DOWNLOAD_SECONDS; a pending one none.
-export async function addressed(env: Env, row: Row): Promise<Attachment> {
-  if (row.status !== "uploaded") return { ...row, download_url: null, expires_at: null };
-  const { url, expires_at } = await signedUrl(env, "GET", fileKey(row.id), Number(env.ATTACHMENT_DOWNLOAD_SECONDS));
-  return { ...row, download_url: url, expires_at };
+// An uploaded file is downloaded from the API, which checks who may read it; Storage's own addresses
+// never leave the Worker.
+export const contentUrl = (env: Env, id: string) => `${readHosts(env).api}/attachments/${id}/content`;
+
+export function addressed(env: Env, row: Row): Attachment {
+  return { ...row, download_url: row.status === "uploaded" ? contentUrl(env, row.id) : null };
 }
 
 // The uploaded files among ids that the caller may read, in the order of ids.
@@ -58,5 +61,5 @@ export async function expandAttachments(env: Env, read: Read, ids: string[]): Pr
   if (ids.length === 0) return [];
   const rows = await readRows<Row>(read, `/attachments?select=${columns}&id=in.(${ids.join(",")})&status=eq.uploaded`);
   const byId = new Map(rows.map((row) => [row.id, row]));
-  return Promise.all(ids.flatMap((id) => (byId.has(id) ? [addressed(env, byId.get(id)!)] : [])));
+  return ids.flatMap((id) => (byId.has(id) ? [addressed(env, byId.get(id)!)] : []));
 }
