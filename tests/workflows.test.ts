@@ -2,14 +2,16 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-type Step = { name?: string; run?: string };
-type Job = { permissions?: unknown; steps?: Step[] };
+type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
+type Job = { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; "continue-on-error"?: unknown };
 type Workflow = { on?: unknown; permissions?: unknown; concurrency?: unknown; jobs?: Record<string, Job> };
 
 const deploySecrets = ["CLOUDFLARE_ACCOUNT_ID", "CLOUDFLARE_API_TOKEN", "SUPABASE_ACCESS_TOKEN", "SUPABASE_DB_PASSWORD", "SUPABASE_PROJECT_REF"];
 
 // An action pinned to a full commit SHA, with the release it is in as a comment: `uses: owner/repo@<sha> # v1.2.3`.
-const pinned = /^\s*-?\s*uses:\s*[\w.-]+\/[\w./-]+@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$/;
+// The parsed `uses` is checked, so flow style (`- { uses: ... }`) cannot slip past; the comment only exists in the text.
+const pinned = /^[\w.-]+\/[\w./-]+@[0-9a-f]{40}$/;
+const versioned = (uses: string, text: string) => new RegExp(`uses:\\s*${uses.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}\\s+#\\s*v\\d+\\.\\d+\\.\\d+\\s*$`, "m").test(text);
 // github.event.*, github.head_ref and inputs are set by whoever opens the pull request or starts the run.
 const untrusted = /\$\{\{[^}]*\b(github\.event\.|github\.head_ref|inputs\.)/;
 
@@ -34,10 +36,12 @@ function commonProblems(text: string): string[] {
   const problems: string[] = [];
   const workflow = parse(text) as Workflow;
   if (text.includes("pull_request_target")) problems.push("pull_request_target runs a stranger's pull request with secrets");
-  for (const line of text.split("\n").filter((line) => /^\s*-?\s*uses:/.test(line))) {
-    if (!pinned.test(line)) problems.push(`not pinned to a commit SHA with its version: ${line.trim()}`);
+  const jobs = Object.values(workflow.jobs ?? {});
+  for (const uses of [...jobs, ...steps(workflow)].map((item) => item.uses).filter((uses) => uses !== undefined)) {
+    if (!pinned.test(uses) || !versioned(uses, text)) problems.push(`not pinned to a commit SHA with its version: ${uses}`);
   }
   for (const step of steps(workflow)) {
+    if (step.uses?.startsWith("actions/checkout@") && step.with?.["persist-credentials"] !== false) problems.push("actions/checkout must set persist-credentials: false");
     if (step.run && untrusted.test(step.run)) problems.push(`untrusted input in a run script: ${step.name ?? step.run}`);
     if (step.run && /\$\{\{\s*secrets\./.test(step.run)) problems.push(`a secret written into a run script: ${step.name ?? step.run}`);
   }
@@ -55,6 +59,13 @@ function ciProblems(text: string): string[] {
   return problems;
 }
 
+// The path of each value that names a secret, e.g. `jobs.deploy.steps.4.env.CLOUDFLARE_API_TOKEN`.
+function secretPaths(value: unknown, path = ""): string[] {
+  if (typeof value === "string") return /\bsecrets\b/.test(value) ? [path] : [];
+  if (value === null || typeof value !== "object") return [];
+  return Object.entries(value).flatMap(([key, inner]) => secretPaths(inner, path ? `${path}.${key}` : key));
+}
+
 function deployProblems(text: string): string[] {
   const problems = commonProblems(text);
   const workflow = parse(text) as Workflow;
@@ -68,12 +79,34 @@ function deployProblems(text: string): string[] {
   const names = [...new Set([...text.matchAll(/secrets\.([A-Za-z_]+)/g)].map((match) => match[1]))].sort();
   if (JSON.stringify(names) !== JSON.stringify(deploySecrets)) problems.push(`deploy.yml must use the secrets ${deploySecrets.join(", ")}, found ${names.join(", ")}`);
 
+  if (/toJSON\(\s*secrets\s*\)|\bsecrets\s*\[/.test(text)) problems.push("toJSON(secrets) or secrets[...] hands over more than one named secret");
+
   const jobs = Object.values(workflow.jobs ?? {});
   const order = ["pnpm check", "pnpm build:site", "supabase db push", "wrangler deploy"];
   const job = jobs.find((candidate) => candidate.steps?.some((step) => step.run?.includes("wrangler deploy")));
   const at = order.map((command) => job?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
   if (at.some((index) => index < 0) || at.some((index, i) => i > 0 && index <= at[i - 1]!)) {
     problems.push(`deploy.yml must run ${order.join(", then ")} in one job, in that order`);
+  }
+  const environment = job?.environment;
+  if (environment !== "production" && (environment as { name?: unknown } | undefined)?.name !== "production") {
+    problems.push("the deploy job must run in the production environment");
+  }
+
+  const targets = (job?.steps ?? []).filter((step) => step.run?.includes("supabase db push") || step.run?.includes("wrangler deploy"));
+  const push = targets.find((step) => step.run?.includes("supabase db push"));
+  if (push && (!/--remote=\S/.test(push.run!) || push.run!.includes("--include-seed"))) {
+    problems.push("the db push must name its project with --remote=<ref> and never --include-seed");
+  }
+  if (targets.some((step) => step.if !== undefined)) problems.push("the db push and the Worker deploy take no if:");
+  for (const item of [...jobs, ...steps(workflow)]) {
+    if (item["continue-on-error"] !== undefined && item["continue-on-error"] !== false) problems.push("continue-on-error lets a failed deploy step pass");
+    if (/always\(\)/.test(String(item.if ?? ""))) problems.push("always() runs a step after pnpm check failed");
+  }
+  for (const path of secretPaths(workflow)) {
+    const [, jobName, index, key] = /^jobs\.([^.]+)\.steps\.(\d+)\.(env)\.[^.]+$/.exec(path) ?? [];
+    const step = key && workflow.jobs?.[jobName!]?.steps?.[Number(index)];
+    if (!step || !targets.includes(step)) problems.push(`a secret outside the step env of the db push or the Worker deploy: ${path}`);
   }
   return problems;
 }
@@ -93,8 +126,11 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-24.04
+    environment: production
     steps:
       - uses: ${checkout}
+        with:
+          persist-credentials: false
       - run: pnpm check
       - run: pnpm build:site
       - run: pnpm exec supabase db push --remote="$SUPABASE_PROJECT_REF" --yes
@@ -117,6 +153,8 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: ${checkout}
+        with:
+          persist-credentials: false
       - run: pnpm check
 `;
 
@@ -189,6 +227,66 @@ describe("the workflow guard refuses", () => {
       const injected = goodCi.replace("run: pnpm check", `run: echo "\${{ ${expression} }}" && pnpm check`);
       expect(ciProblems(injected).join()).toContain("untrusted input in a run script");
     }
+  });
+
+  it("a db push that can reach another database or writes the seed", () => {
+    const message = "the db push must name its project with --remote=<ref> and never --include-seed";
+    expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF" ', ""))).toContain(message);
+    expect(deployProblems(goodDeploy.replace('--remote="$SUPABASE_PROJECT_REF"', "--remote"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("--yes", "--yes --include-seed"))).toContain(message);
+  });
+
+  it("a secret anywhere but the step env of the db push or the Worker deploy", () => {
+    const secret = "${{ secrets.CLOUDFLARE_API_TOKEN }}";
+    const message = "a secret outside the step env of the db push or the Worker deploy";
+    const outside = [
+      goodDeploy.replace("jobs:\n", `env:\n  TOKEN: ${secret}\njobs:\n`),
+      goodDeploy.replace("    environment: production\n", `    environment: production\n    env:\n      TOKEN: ${secret}\n`),
+      goodDeploy.replace("      - run: pnpm check\n", `      - run: pnpm check\n        env:\n          TOKEN: ${secret}\n`),
+      goodDeploy.replace("          persist-credentials: false\n", `          persist-credentials: false\n          token: ${secret}\n`),
+    ];
+    for (const workflow of outside) expect(deployProblems(workflow).join()).toContain(message);
+  });
+
+  it("all the secrets at once, or a secret picked by index", () => {
+    const message = "toJSON(secrets) or secrets[...] hands over more than one named secret";
+    expect(deployProblems(`${goodDeploy}          ALL: \${{ toJSON(secrets) }}\n`)).toContain(message);
+    expect(deployProblems(`${goodDeploy}          ONE: \${{ secrets['CLOUDFLARE_API_TOKEN'] }}\n`)).toContain(message);
+  });
+
+  it("a deploy step that may fail and let the run go on", () => {
+    const message = "continue-on-error lets a failed deploy step pass";
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", "      - run: pnpm check\n        continue-on-error: true\n"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        continue-on-error: true\n"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    continue-on-error: true\n"))).toContain(message);
+  });
+
+  it("always(), or any condition on the db push or the Worker deploy", () => {
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm build:site\n", "      - run: pnpm build:site\n        if: always()\n")).join()).toContain("always() runs a step after pnpm check failed");
+    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    if: ${{ always() }}\n")).join()).toContain("always() runs a step after pnpm check failed");
+    const message = "the db push and the Worker deploy take no if:";
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        if: github.ref == 'refs/heads/main'\n"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec supabase db push", "      - if: success()\n        run: pnpm exec supabase db push"))).toContain(message);
+  });
+
+  it("a checkout that leaves its token in the working copy", () => {
+    const message = "actions/checkout must set persist-credentials: false";
+    expect(ciProblems(goodCi.replace("        with:\n          persist-credentials: false\n", ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("persist-credentials: false", "persist-credentials: true"))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("persist-credentials: false", "persist-credentials: 'false'"))).toContain(message);
+  });
+
+  it("an unpinned action written in flow style", () => {
+    const flow = goodCi.replace(`      - uses: ${checkout}\n        with:\n          persist-credentials: false\n`, "      - { uses: actions/checkout@v7, with: { persist-credentials: false } }\n");
+    expect(ciProblems(flow).join()).toContain("not pinned");
+    const shaNoVersion = goodCi.replace(`      - uses: ${checkout}\n        with:\n          persist-credentials: false\n`, "      - { uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1, with: { persist-credentials: false } }\n");
+    expect(ciProblems(shaNoVersion).join()).toContain("not pinned");
+  });
+
+  it("a deploy job outside the production environment", () => {
+    const message = "the deploy job must run in the production environment";
+    expect(deployProblems(goodDeploy.replace("    environment: production\n", ""))).toContain(message);
+    expect(deployProblems(goodDeploy.replace("environment: production", "environment: staging"))).toContain(message);
   });
 });
 
