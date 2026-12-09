@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import { fit, type Kitchen } from "../src/domain/fit.ts";
 import { resolve } from "../src/domain/resolve.ts";
+import { ServingsError } from "../src/domain/scale.ts";
 import { check } from "../src/domain/safety.ts";
 
 const library = loadLibrary(join(import.meta.dirname, "..", "library"));
@@ -52,7 +53,7 @@ describe("a swap never makes a cook less safe", () => {
     const grill = salmon.steps.findIndex((s) => s.technique === "grill");
     const lowered = structuredClone(result.cook);
     lowered.steps[grill]!.target = { core_c: 50, rest_minutes: 0 };
-    expect(() => check(salmon, lowered, catalog)).toThrow(/Step 6/);
+    expect(() => check(salmon, lowered, kitchen(["oven", "cast-iron-pan"]), catalog)).toThrow(/Step 6/);
   });
 
   it("refuses a cook whose swap drops the core reading", () => {
@@ -62,7 +63,30 @@ describe("a swap never makes a cook less safe", () => {
     const roast = porchetta.steps.findIndex((s) => s.technique === "roast");
     const blind = structuredClone(result.cook);
     blind.steps[roast]!.equipment_ids = ["oven"];
-    expect(() => check(porchetta, blind, catalog)).toThrow(/core-reading/);
+    expect(() => check(porchetta, blind, kitchen(everything), catalog)).toThrow(/core-reading/);
+  });
+
+  it("refuses a cook whose core reading uses a thermometer the kitchen does not hold", () => {
+    const porchetta = recipe("porchetta");
+    const result = resolve(porchetta, kitchen(everything), 8, catalog);
+    if (!result.ok) throw new Error("the porchetta should resolve in a kitchen with everything");
+    const without = kitchen(everything.filter((id) => !capabilitiesOf(id).includes("core-reading")));
+    expect(() => check(porchetta, result.cook, without, catalog)).toThrow(/core-reading/);
+    expect(() => check(porchetta, result.cook, null, catalog)).not.toThrow();
+  });
+
+  it("refuses a cook whose step lost one of its ingredients", () => {
+    const salmon = recipe("salmon");
+    const result = resolve(salmon, kitchen(everything), 2, catalog);
+    if (!result.ok) throw new Error("the salmon should resolve in a kitchen with everything");
+    const n = salmon.steps.findIndex((s) => s.ingredient_ids.length > 0);
+    const emptied = structuredClone(result.cook);
+    emptied.steps[n]!.ingredient_ids = [];
+    expect(() => check(salmon, emptied, kitchen(everything), catalog)).toThrow(new RegExp(`Step ${n + 1}`));
+  });
+
+  it("checks the servings before it refuses for the kitchen", () => {
+    expect(() => resolve(recipe("porchetta"), kitchen(["oven"]), 0, catalog)).toThrow(ServingsError);
   });
 });
 

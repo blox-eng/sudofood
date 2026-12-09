@@ -17,12 +17,12 @@ export function resolve(
   servings: number,
   catalog: Catalog,
 ): { ok: true; cook: Cook } | Refusal {
+  const weights = scale(version, servings).ingredients;
   const matched = kitchen ? match(version, kitchen, catalog) : null;
   if (kitchen && matched && matched.missing.length > 0) {
     return { ok: false, missing: matched.missing, alternatives: alternatives(version, kitchen, catalog) };
   }
 
-  const weights = scale(version, servings).ingredients;
   const { base_servings: _, ...body } = version;
   const cook: Cook = {
     ...body,
@@ -44,7 +44,7 @@ export function resolve(
     swaps: matched?.swaps ?? [],
     notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
   };
-  check(version, cook, catalog);
+  check(version, cook, kitchen, catalog);
   return { ok: true, cook };
 }
 
