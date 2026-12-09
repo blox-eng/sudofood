@@ -57,6 +57,8 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
           OWNER_EMAIL: inject("auth").access.ownerEmail,
           // Cloudflare's documented always-pass Turnstile test secret.
           TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+          // update_cook_step's checkpoint form gives up quickly here (tests/mcp-cook.test.ts).
+          ELICIT_TIMEOUT_SECONDS: "2",
         },
       },
     })),

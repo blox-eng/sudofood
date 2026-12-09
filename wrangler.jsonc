@@ -24,7 +24,10 @@
     "PHOTO_MAX_BYTES": "5242880",
     "UPLOADS_PER_DAY": "300",
     "SUPABASE_S3_REGION": "local",
-    "ATTACHMENT_DOWNLOAD_SECONDS": "300"
+    "ATTACHMENT_DOWNLOAD_SECONDS": "300",
+    // How long update_cook_step waits for the cook to answer a checkpoint form before it gives the
+    // question as text.
+    "ELICIT_TIMEOUT_SECONDS": "300"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
   // the privileged client's key; SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY sign the
@@ -87,7 +90,8 @@
         "PHOTO_MAX_BYTES": "5242880",
         "UPLOADS_PER_DAY": "300",
         "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1",
-        "ATTACHMENT_DOWNLOAD_SECONDS": "300"
+        "ATTACHMENT_DOWNLOAD_SECONDS": "300",
+        "ELICIT_TIMEOUT_SECONDS": "300"
       },
       "secrets": {
         "required": [

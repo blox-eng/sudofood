@@ -177,7 +177,7 @@ test("/docs lists every operation and the MCP instructions", async ({ page }) =>
       expect(text).toContain(operation.summary);
     }
   }
-  await expect(page.locator(".instructions")).toContainText("sudo.food is a cookbook for cooks and their assistants");
+  await expect(page.locator(".instructions")).toContainText("sudo.food turns a recipe into a cook that fits the cook's kitchen");
   await clean(page);
 });
 

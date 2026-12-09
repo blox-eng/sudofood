@@ -5,6 +5,24 @@ import { connect, workerFetch } from "./mcp-client.ts";
 // Tools with no REST operation of their own. Each needs a reason here.
 const extras: string[] = [];
 
+// Tools that answer otherwise than their operation. Each needs a reason here and a test of it.
+const differences: Record<string, string> = {
+  get_attachment_content:
+    "The operation answers 302 to a short-lived address. A tool cannot follow a redirect, so it returns {download_url} (tests/mcp-cook.test.ts).",
+  update_cook_step:
+    "Marking a step with a checkpoint done asks the checkpoint: a client that shows forms asks the cook and the answer is recorded " +
+    "as the observation checkpoint-<step>; otherwise the question follows the cook as a second text item (tests/mcp-cook.test.ts).",
+};
+
+const attachmentOperations = [
+  "prepare_attachment_upload",
+  "confirm_attachment_upload",
+  "list_attachments",
+  "get_attachment",
+  "get_attachment_content",
+  "delete_attachment",
+];
+
 const effects = ["read", "write", "destroy"];
 
 async function allOperations() {
@@ -42,6 +60,28 @@ describe("MCP tools and the API", () => {
     const ops = await operations();
 
     expect(listed.map((tool) => tool.name).sort()).toEqual([...ops.map((op) => op.operationId), ...extras].sort());
+  });
+
+  it("has a tool for each of the six attachment operations", async () => {
+    const names = (await tools()).map((tool) => tool.name);
+
+    for (const name of attachmentOperations) expect(names).toContain(name);
+  });
+
+  it("names each difference of a tool from its operation, and only tools that exist", async () => {
+    const names = (await tools()).map((tool) => tool.name);
+
+    for (const [name, reason] of Object.entries(differences)) {
+      expect(names).toContain(name);
+      expect(reason.length, name).toBeGreaterThan(0);
+    }
+  });
+
+  it("names every operation that redirects, as a tool returns the address in its place", async () => {
+    const redirects = (await operations()).filter((op: any) => op.responses?.["302"]).map((op: any) => op.operationId);
+
+    expect(redirects).toEqual(["get_attachment_content"]);
+    for (const name of redirects) expect(differences[name], name).toMatch(/redirect/);
   });
 
   it("gives each tool the operation's description, title and inputs", async () => {
