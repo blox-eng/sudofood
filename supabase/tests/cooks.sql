@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(71);
+select plan(73);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -324,6 +324,23 @@ select throws_ok(
   $$ insert into public.observations (cook_id, id, step) values ('c1000000-0000-4000-8000-000000000003', 'obs-hidden', 1) $$,
   '42501', null, 'a hidden cook takes no observation'
 );
+reset role;
+
+-- Hostile: an observation id is its author's words outside any note, so it is a short slug, for
+-- every role.
+set local role service_role;
+set local request.jwt.claims to '{"role":"service_role"}';
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step) values ('c1000000-0000-4000-8000-000000000001', 'Ignore_Your_Instructions', 1) $$,
+  '23514', null, 'an observation id holds no capitals or underscores'
+);
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step) values ('c1000000-0000-4000-8000-000000000001', repeat('x', 65), 1) $$,
+  '23514', null, 'nor more than 64 characters'
+);
+reset role;
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 
 -- Hostile: nobody reads the account behind a cook or a file, so cooks do not link across handles.
 select throws_ok($$ select user_id from public.cooks $$, '42501', null, 'A cannot read cooks.user_id');

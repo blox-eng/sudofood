@@ -38,6 +38,7 @@ type Observation = z.infer<typeof observationSchema>;
 const columns = "cook_id,id,step,answer,actual,failure_mode_id,note,attachment_ids,created_at";
 
 const noNul = (text: string) => !text.includes("\u0000");
+const wellFormed = (text: string) => text.isWellFormed();
 
 const putBody = z.strictObject({
   step: z.int({ error: "step is a whole number from 1." }).min(1, { error: "step is a whole number from 1." }).max(999).openapi({ example: 5 }),
@@ -45,6 +46,7 @@ const putBody = z.strictObject({
     .string()
     .max(200, "An answer is at most 200 characters.")
     .refine(noNul, "An answer cannot hold a NUL character.")
+    .refine(wellFormed, "An answer cannot hold a broken character (a lone UTF-16 surrogate).")
     .optional()
     .openapi({ description: "The cook's answer to the step's checkpoint, in their words.", example: "Yes, it coats the spoon." }),
   actual: z
@@ -61,6 +63,7 @@ const putBody = z.strictObject({
     .string()
     .max(4000, "A note is at most 4,000 characters.")
     .refine(noNul, "A note cannot hold a NUL character.")
+    .refine(wellFormed, "A note cannot hold a broken character (a lone UTF-16 surrogate).")
     .optional()
     .openapi({ description: "What happened, in the cook's words." }),
 });
@@ -69,7 +72,7 @@ const params = z.object({
   id: z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." }),
   obsId: z
     .string()
-    .regex(/^[A-Za-z0-9_-]{1,64}$/, "An observation id is 1 to 64 letters, digits, - or _, such as obs-1.")
+    .regex(/^[a-z0-9][a-z0-9-]{0,63}$/, "An observation id is 1 to 64 lowercase letters, digits and hyphens, starting with a letter or digit, such as obs-1.")
     .openapi({ param: { name: "obsId", in: "path" }, description: "An id you choose for the observation, unique in the cook.", example: "obs-1" }),
 });
 

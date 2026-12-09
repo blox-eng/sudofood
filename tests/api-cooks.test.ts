@@ -355,6 +355,14 @@ describe("what a cook's words cannot do", () => {
     expect(await asF("PATCH", `/v1/cooks/${cook.id}`, { notes: "a\u0000b" })).toMatchObject({ status: 400 });
   });
 
+  it("refuses a lone surrogate in notes", async () => {
+    const cook = await startedByF();
+    expect(await asF("PATCH", `/v1/cooks/${cook.id}`, { notes: "a\ud800" })).toMatchObject({
+      status: 400,
+      body: { detail: expect.stringContaining("Notes cannot hold a broken character") },
+    });
+  });
+
   it("takes a step number only as a plain whole number", async () => {
     const cook = await startedByF();
     for (const n of ["1e0", "01", "0x1", "+1", "1.0", "0", "1000"]) {

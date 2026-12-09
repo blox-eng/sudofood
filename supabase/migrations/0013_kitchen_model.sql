@@ -689,7 +689,7 @@ create index cooks_attachments_idx on public.cooks using gin (attachment_ids);
 -- What happened at one step of a cook. The client names it, so a retry stores it once.
 create table public.observations (
   cook_id uuid not null references public.cooks (id) on delete cascade,
-  id text not null check (id ~ '^[A-Za-z0-9_-]{1,64}$'),
+  id text not null check (id ~ '^[a-z0-9][a-z0-9-]{0,63}$'),
   step integer not null check (step >= 1),
   answer text check (char_length(answer) <= 200),
   actual jsonb check (jsonb_typeof(actual) = 'object' and pg_column_size(actual) <= 4096),

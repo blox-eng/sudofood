@@ -138,6 +138,7 @@ const patchBody = z.strictObject({
     .string()
     .max(4000, "Notes are at most 4,000 characters.")
     .refine((notes) => !notes.includes("\u0000"), "Notes cannot hold a NUL character.")
+    .refine((notes) => notes.isWellFormed(), "Notes cannot hold a broken character (a lone UTF-16 surrogate).")
     .nullable()
     .optional(),
 });

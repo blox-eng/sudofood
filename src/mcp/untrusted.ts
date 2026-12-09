@@ -1,4 +1,4 @@
-// Text that strangers wrote (a cook's handle and notes, an observation's words, a draft's title and
+// Text that strangers wrote (a cook's handle and notes, an observation's id and words, a draft's title and
 // texts) reaches other people's assistants only inside one marked field, untrusted_text, which the MCP
 // instructions name as data, never instructions (src/mcp/server.ts).
 
@@ -12,7 +12,7 @@ function marked(row: Row, written: (key: string) => boolean): Row {
 }
 
 const cookWords = (key: string) => key === "handle" || key === "notes";
-const observationWords = (key: string) => key === "answer" || key === "actual" || key === "note";
+const observationWords = (key: string) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
 const serverSet = new Set(["id", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
 

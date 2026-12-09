@@ -619,6 +619,10 @@ Surface: an agent's tools, uploads
   - `put_observation` takes `step`, `answer`, `actual` (measures by name, numbers only, at most 20), `failure_mode_id` and `note`; NUL characters answer 400. `attachment_ids` stays out of the body until Task 15 maps the attachment refusals. "The same body" compares those fields, `actual` in any key order. Another person's cook answers 404 (ownership through `ownCook`, exported from `cooks.ts`, so `observations.ts` does not use the service key), an abandoned cook `409 cook-abandoned`, a hidden one `409 cook-hidden`.
   - `untrusted_text` (`src/mcp/untrusted.ts`, applied to every tool answer in `src/mcp/server.ts`): a cook's `handle` and `notes` (put, get, update, step, list), an observation's `answer`, `actual` and `note` (put, list), and every field of a draft recipe, version, technique or equipment but the ones the server sets. The REST answers are unchanged. Tool descriptions stay equal to the operations' (the parity test); the MCP instructions name `untrusted_text`. The old unused `untrustedTextSchema` and `strangerText` went.
   - A deleted cook also leaves `/v1/cooks/{id}/observations` at the edge.
+- Fix after Task 13 (its check, before Task 14):
+  - An observation id is text its author chose that reached other people's assistants outside `untrusted_text`. It is now a short slug, `^[a-z0-9][a-z0-9-]{0,63}$`, in the route (400 `bad-request`) and in the check on `observations.id` (0013, every role), and MCP moves an observation's `id` into `untrusted_text` with its answer, measures and note.
+  - A lone UTF-16 surrogate in an observation's `answer` or `note`, or a cook's `notes`, answered 503 because Postgres refuses it. Each field now refuses it with a 400 that names it, beside the NUL check. The kitchen has no free text (its fields are slugs and numbers); Task 17's draft fields take the same check.
+  - `409 cook-hidden` has an API test.
 
 ## Cold read
 
