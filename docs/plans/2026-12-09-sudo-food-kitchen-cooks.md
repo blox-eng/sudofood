@@ -518,6 +518,7 @@ Surface: an agent's tools, uploads
 - Task 4, signatures: `listPage(rows, query, list)`, because the next cursor holds the last row's sort values and needs the sort keys. `listRows(res)` maps `57014` to `422 filter-too-slow` and every other database error to 503; `errors.ts` did not change.
 - Task 4, the keyset: it goes in its own `or` parameter, since the filter owns `and`. `listParams` refuses an extra condition on `and`, `or`, `order` or `limit`. Sort columns order with nulls last, and the keyset follows that. A next names its sort, and is refused under another sort.
 - Task 4, no probe table (answer 3): the keyset is tested through the parameters it builds. The database run of `next` across an inserted row moves to Task 10's list tests.
+- Task 4 (fix after its check): a next is encoded from UTF-8 bytes, so any title pages. Its values must be ones Postgres takes: a date passes the filter's strict date check, a number the filter's number form, and the last id is a UUID where the list's `id` field is one. The fix asked for "id as UUID" everywhere, but techniques and observations have text ids (`roast`), so the id follows the list's own `id` type. `match` lowercases whole strings, as Postgres does.
 
 ## Cold read
 

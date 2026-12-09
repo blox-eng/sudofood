@@ -189,6 +189,15 @@ describe("a filter runs in memory", () => {
     expect(match(parse('name:"a*b"'), failureModes, named).map((item) => item.name)).toEqual(["a*b", "a-b"]);
   });
 
+  // Postgres 17 (ICU en-US) lowercases whole strings: 'ΑΣ' ILIKE 'ασ' and 'İ' ILIKE '_' are both false.
+  it.each([
+    ["ΑΣ", "name:ασ", []],
+    ["Σ", "name:σ", ["0"]],
+    ["İ", "name:?", []],
+  ])("folds case over the whole of %s, as Postgres does", (name, filter, kept) => {
+    expect(match(parse(filter), failureModes, [{ id: "0", name }]).map((item) => item.id)).toEqual(kept);
+  });
+
   it("refuses what compile refuses", () => {
     expect(() => match(parse("owner_email:x"), failureModes, modes)).toThrow(
       "You can't filter failure modes on `owner_email`. Fields: id, name, symptom, minutes.",

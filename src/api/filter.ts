@@ -21,6 +21,10 @@ const invalid = (detail: string) => new ApiError(400, "invalid-filter", detail);
 const number = /^-?\d+(\.\d+)?$/;
 const date = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const isNumber = (value: string) => number.test(value);
+export const isDate = (value: string) => date.test(value) && !Number.isNaN(Date.parse(value)) && realDay(value);
+export const isUuid = (value: string) => uuid.test(value);
 const compareOps = { ">": "gt", ">=": "gte", "<": "lt", "<=": "lte" } as const;
 
 export function compile(node: Node, list: FieldList): URLSearchParams {
@@ -120,15 +124,13 @@ function checked(name: string, field: Field, value: string): string {
   const refuse = (what: string) => invalid(`\`${name}\` takes ${what}, not \`${clip(value)}\`.`);
   switch (field.type) {
     case "number":
-      if (!number.test(value)) throw refuse("a number");
+      if (!isNumber(value)) throw refuse("a number");
       return value;
     case "date":
-      if (!date.test(value) || Number.isNaN(Date.parse(value)) || !realDay(value)) {
-        throw refuse("a date such as 2026-01-31 or 2026-01-31T18:00:00Z");
-      }
+      if (!isDate(value)) throw refuse("a date such as 2026-01-31 or 2026-01-31T18:00:00Z");
       return value;
     case "uuid":
-      if (!uuid.test(value)) throw refuse("an id such as 0b3c1f8e-5d6a-4c2b-9e7f-1a2b3c4d5e6f");
+      if (!isUuid(value)) throw refuse("an id such as 0b3c1f8e-5d6a-4c2b-9e7f-1a2b3c4d5e6f");
       return value.toLowerCase();
     case "boolean":
       if (value !== "true" && value !== "false") throw refuse("true or false");

@@ -16,6 +16,11 @@ const recipes: FieldList = {
   },
 };
 
+const cooks: FieldList = {
+  noun: "cooks",
+  fields: { id: { column: "id", type: "uuid" }, title: { column: "title", type: "text", sort: true } },
+};
+
 const published = { status: "eq.published" };
 const cursor = (values: unknown) => btoa(JSON.stringify(values)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const query = (more: { filter?: string; sort?: string; next?: string } = {}) => ({ limit: 2, ...more });
@@ -63,8 +68,12 @@ describe("a hostile list query", () => {
     ["a text for a number", "total_minutes", cursor(["total_minutes", "1;select", "carbonara"])],
     ["a date that is not one", "created_at", cursor(["created_at", "soon", "carbonara"])],
     ["no id", "title", cursor(["title", "x", null])],
-  ])("refuses a next with %s", (_, sort, next) => {
-    const err = failure(() => listParams(query({ sort, next }), recipes, published));
+    ["a day that does not exist", "created_at", cursor(["created_at", "2026-02-31", "carbonara"])],
+    ["a date in words", "created_at", cursor(["created_at", "December 9, 2026", "carbonara"])],
+    ["a number in exponent form", "total_minutes", cursor(["total_minutes", 1e21, "carbonara"])],
+    ["an id that is not a UUID on a list of UUIDs", "title", cursor(["title", "x", "carbonara"]), cooks],
+  ])("refuses a next with %s", (_, sort, next, list = recipes) => {
+    const err = failure(() => listParams(query({ sort, next }), list, published));
     expect(err.status).toBe(400);
     expect(err.slug).toBe("bad-request");
     expect(err.message).toBe(badNext);
@@ -123,6 +132,26 @@ describe("the list contract", () => {
     ];
     const page = listPage(rows, query({ sort: "total_minutes" }), recipes);
     expect(params({ sort: "total_minutes", next: page.next })).toMatchObject({ or: '(and(total_minutes.is.null,id.gt."b"))' });
+  });
+
+  it.each(["Grandma’s stew", "Борщ"])("pages past %s and gets the value back unchanged", (title) => {
+    const rows = [
+      { id: "a", title: "Bread" },
+      { id: "b", title },
+      { id: "c", title: "Zuppa" },
+    ];
+    const page = listPage(rows, query({ sort: "title" }), recipes);
+    expect(params({ sort: "title", next: page.next })).toMatchObject({
+      or: `(or(title.gt."${title}",title.is.null),and(title.eq."${title}",id.gt."b"))`,
+    });
+  });
+
+  it("takes a UUID as the last id on a list of UUIDs", () => {
+    const id = "0b3c1f8e-5d6a-4c2b-9e7f-1a2b3c4d5e6f";
+    const page = listPage([{ id: "0a", title: "Bread" }, { id, title: "Dal" }, { id: "0c" }], query({ sort: "title" }), cooks);
+    expect(Object.fromEntries(listParams(query({ sort: "title", next: page.next }), cooks, published))).toMatchObject({
+      or: `(or(title.gt."Dal",title.is.null),and(title.eq."Dal",id.gt."${id}"))`,
+    });
   });
 
   it("starts from the first page on an empty next", () => {

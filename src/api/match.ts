@@ -64,14 +64,14 @@ const anyOne = Symbol("_");
 type Token = string | typeof anyRun | typeof anyOne;
 
 function tokens(pattern: string): Token[] {
-  const chars = Array.from(pattern);
+  const chars = Array.from(pattern.toLowerCase());
   const out: Token[] = [];
   for (let at = 0; at < chars.length; at++) {
     const char = chars[at]!;
-    if (char === "\\" && at + 1 < chars.length) out.push(chars[++at]!.toLowerCase());
+    if (char === "\\" && at + 1 < chars.length) out.push(chars[++at]!);
     else if (char === "%") out.push(anyRun);
     else if (char === "_") out.push(anyOne);
-    else out.push(char.toLowerCase());
+    else out.push(char);
   }
   return out;
 }
@@ -80,7 +80,7 @@ function tokens(pattern: string): Token[] {
 // the text's length times the pattern's, whatever the pattern.
 function like(pattern: string, text: string): boolean {
   const wanted = tokens(pattern);
-  const chars = Array.from(text, (char) => char.toLowerCase());
+  const chars = Array.from(text.toLowerCase());
   let at = 0;
   let next = 0;
   let star = -1;

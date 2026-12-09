@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { ApiError, clip, unavailable } from "./errors.ts";
-import { compile, type FieldList, quote } from "./filter.ts";
+import { compile, type FieldList, isDate, isNumber, isUuid, quote } from "./filter.ts";
 import { parse } from "./lucene.ts";
 
 export type Page<T> = { items: T[]; next_cursor: string | null };
@@ -58,7 +58,8 @@ function encode(offset: number): string {
 }
 
 function toCursor(text: string): string {
-  return btoa(text).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+  const bytes = Array.from(new TextEncoder().encode(text), (byte) => String.fromCharCode(byte)).join("");
+  return btoa(bytes).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 }
 
 function decode(cursor: string): number {
@@ -71,7 +72,8 @@ const invalidCursor = () => new ApiError(400, "bad-request", "That cursor is not
 
 function safeAtob(text: string): string {
   try {
-    return atob(text.replaceAll("-", "+").replaceAll("_", "/"));
+    const bytes = Uint8Array.from(atob(text.replaceAll("-", "+").replaceAll("_", "/")), (char) => char.charCodeAt(0));
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: false }).decode(bytes);
   } catch {
     return "";
   }
@@ -160,15 +162,17 @@ function sortKeys(sort: string | undefined, list: FieldList): SortKey[] {
   const keys: SortKey[] = (sort ? sort.split(",") : []).map((part) => {
     const desc = part.startsWith("-");
     const name = desc ? part.slice(1) : part;
-    if (name === "id") return { column: "id", type: "id", desc };
+    if (name === "id") return idKey(list, desc);
     const field = Object.hasOwn(list.fields, name) ? list.fields[name] : undefined;
     if (!field?.sort) {
       throw new ApiError(400, "invalid-sort", `You can't sort ${list.noun} on \`${clip(name)}\`. Sortable fields: ${sortable(list).join(", ")}.`);
     }
     return { column: field.column, type: field.type, desc };
   });
-  return keys.at(-1)?.column === "id" ? keys : [...keys, { column: "id", type: "id", desc: false }];
+  return keys.at(-1)?.column === "id" ? keys : [...keys, idKey(list, false)];
 }
+
+const idKey = (list: FieldList, desc: boolean): SortKey => ({ column: "id", type: list.fields.id?.type ?? "text", desc });
 
 // Rows after the last one sent, in the list's order, with nulls last: a row is after it when the
 // first key that differs is past its value.
@@ -201,16 +205,18 @@ function valuesOf(next: string, sort: string | undefined, keys: SortKey[]): (str
   }
   if (!Array.isArray(decoded) || decoded[0] !== (sort ?? "") || decoded.length !== keys.length + 1) throw badNext();
   const values = decoded.slice(1) as unknown[];
-  keys.forEach(({ type }, at) => {
-    if (!fits(type, values[at])) throw badNext();
+  keys.forEach((key, at) => {
+    if (!fits(key, values[at])) throw badNext();
   });
   return values as (string | number | null)[];
 }
 
-function fits(type: string, value: unknown): boolean {
-  if (type === "id") return typeof value === "string";
-  if (value === null) return true;
-  if (type === "number") return typeof value === "number" && Number.isFinite(value);
-  if (type === "date") return typeof value === "string" && !Number.isNaN(Date.parse(value));
-  return typeof value === "string";
+// A value goes to Postgres as written, so it must be one the column's type takes.
+function fits({ column, type }: SortKey, value: unknown): boolean {
+  if (value === null) return column !== "id";
+  if (type === "number") return typeof value === "number" && isNumber(String(value));
+  if (typeof value !== "string") return false;
+  if (type === "date") return isDate(value);
+  if (type === "uuid") return isUuid(value);
+  return true;
 }
