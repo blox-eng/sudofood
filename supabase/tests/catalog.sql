@@ -3,14 +3,16 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(19);
+select plan(52);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
-  ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-b@example.test');
+  ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-b@example.test'),
+  ('c0000000-0000-4000-8000-00000000000c', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-c@example.test');
 insert into auth.sessions (id, user_id) values
   ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a'),
-  ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b');
+  ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b'),
+  ('c5000000-0000-4000-8000-00000000000c', 'c0000000-0000-4000-8000-00000000000c');
 
 create schema probe;
 create function probe.body(title text) returns jsonb language sql immutable as $$
@@ -30,8 +32,17 @@ create function probe.body(title text) returns jsonb language sql immutable as $
     )
   )
 $$;
+-- The hash the owner takes when they review a draft version: its body, with its recipe's title and
+-- attachments.
+create function probe.version_sha256(recipe text, v integer) returns text language sql as $$
+  select encode(sha256(convert_to(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', rv.body)::text, 'UTF8')), 'hex')
+  from public.recipes r join public.recipe_versions rv on rv.recipe_id = r.id
+  where r.id = recipe and rv.version = v
+$$;
+create table probe.reviewed (recipe text primary key, sha256 text not null);
 grant usage on schema probe to anon, authenticated, service_role;
 grant execute on function probe.body(text) to anon, authenticated, service_role;
+grant select on probe.reviewed to service_role;
 
 -- Fixtures (as the table owner): A's draft recipe, and a published one.
 insert into public.recipes (id, title, author_id) values
@@ -43,8 +54,15 @@ insert into public.recipe_versions (recipe_id, version, status, body) values
   ('pgtap-live', 1, 'published', probe.body('Pgtap live'));
 insert into public.techniques (id, name, principle, author_id) values
   ('pgtap-sear', 'Sear', 'Dry heat browns the surface.', 'a0000000-0000-4000-8000-00000000000a');
+-- A's recipe the owner rejected after publishing a version of it.
+insert into public.recipes (id, title, author_id) values
+  ('pgtap-banned', 'Pgtap banned', 'a0000000-0000-4000-8000-00000000000a');
+insert into public.recipe_versions (recipe_id, version, status, body) values
+  ('pgtap-banned', 1, 'published', probe.body('Pgtap banned'));
+update public.recipes set status = 'rejected' where id = 'pgtap-banned';
 
--- Hostile: a published version never changes, not even for the service role.
+-- Hostile: a published version never changes, not even for the service role: it cannot go back to
+-- draft, and once rejected its body stays frozen.
 set local role service_role;
 select throws_ok(
   $$ update public.recipe_versions set body = probe.body('Changed') where recipe_id = 'pgtap-live' $$,
@@ -53,6 +71,81 @@ select throws_ok(
 select throws_ok(
   $$ delete from public.recipe_versions where recipe_id = 'pgtap-live' $$,
   null, 'published versions never change', 'the service role cannot delete a published version'
+);
+select throws_ok(
+  $$ update public.recipe_versions set status = 'draft' where recipe_id = 'pgtap-live' $$,
+  null, 'published versions never change', 'the service role cannot unpublish a version'
+);
+select throws_ok(
+  $$ update public.recipe_versions set status = 'published' where recipe_id = 'pgtap-draft' $$,
+  '42501', 'Publish a draft through private.publish_version, publish_technique or publish_equipment.',
+  'the service role cannot publish by setting status'
+);
+select throws_ok(
+  $$ update public.recipes set current_version = 1 where id = 'pgtap-draft' $$,
+  '42501', 'Publish a draft through private.publish_version, publish_technique or publish_equipment.',
+  'the service role cannot point a recipe at a draft version'
+);
+select throws_ok(
+  $$ truncate public.recipe_versions cascade $$,
+  '42501', null, 'the service role cannot truncate the versions, which skips their triggers'
+);
+select lives_ok(
+  $$ update public.recipe_versions set status = 'rejected' where recipe_id = 'pgtap-live' $$,
+  'the service role takes a published version down'
+);
+select throws_ok(
+  $$ update public.recipe_versions set body = probe.body('Rewritten') where recipe_id = 'pgtap-live' $$,
+  null, 'published versions never change', 'and the rejected version''s body stays frozen'
+);
+select throws_ok(
+  $$ update public.recipe_versions set status = 'draft' where recipe_id = 'pgtap-live' $$,
+  null, 'published versions never change', 'and it never becomes a draft again'
+);
+reset role;
+
+-- Hostile: authors never choose ids, never change an author, and anon writes nothing.
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select throws_ok(
+  $$ insert into public.recipes (title) values ('Anon') $$,
+  '42501', null, 'anon cannot create a recipe'
+);
+reset role;
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select throws_ok(
+  $$ insert into public.recipes (id, title) values ('carbonara', 'Squatted') $$,
+  '42501', null, 'an author cannot choose a recipe id'
+);
+select throws_ok(
+  $$ insert into public.techniques (id, name, principle) values ('roast', 'Squatted', 'x') $$,
+  '42501', null, 'an author cannot choose a technique id'
+);
+select throws_ok(
+  $$ insert into public.equipment (id, name) values ('oven', 'Squatted') $$,
+  '42501', null, 'an author cannot choose an equipment id'
+);
+select throws_ok(
+  $$ update public.recipes set author_id = 'b0000000-0000-4000-8000-00000000000b' where id = 'pgtap-draft' $$,
+  '42501', null, 'an author cannot hand a recipe to someone else'
+);
+select throws_ok(
+  $$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-banned', 2, probe.body('Back again')) $$,
+  '42501', null, 'an author cannot add a version to a rejected recipe'
+);
+select throws_ok(
+  $$ insert into public.recipe_versions (recipe_id, version, body)
+     values ('pgtap-draft', 2, probe.body('Padded') || jsonb_build_object('note', repeat('x', 70000))) $$,
+  '23514', null, 'a version body over 64 KB is refused'
+);
+select throws_ok(
+  $$ insert into public.techniques (name, principle, parameters) values ('Long', 'x', jsonb_build_object('note', repeat('x', 70000))) $$,
+  '23514', null, 'a technique over 64 KB is refused'
+);
+select throws_ok(
+  $$ insert into public.techniques (name, principle, needs) values ('Needy', 'x', array(select 'need-' || g from generate_series(1, 51) g)) $$,
+  '23514', null, 'a list of more than 50 items is refused'
 );
 reset role;
 
@@ -117,9 +210,76 @@ select ok(
   'the search column finds the title and the ingredient names'
 );
 
--- Publishing is a service-role update of status; the recipe then shows its newest published version.
+-- Hostile: publishing binds to the reviewed content. A's draft changes after the owner took its hash.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+select lives_ok($$ insert into public.recipes (title) values ('Pgtap race') $$, 'A creates a recipe without an id');
+select lives_ok(
+  $$ insert into public.recipe_versions (recipe_id, version, body)
+     select id, 1, probe.body('Pgtap race') from public.recipes where title = 'Pgtap race' $$,
+  'and its first version'
+);
+reset role;
+select matches(
+  (select id from public.recipes where title = 'Pgtap race'), '^draft-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$',
+  'the server names the draft'
+);
+insert into probe.reviewed select 'race', probe.version_sha256(id, 1) from public.recipes where title = 'Pgtap race';
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+update public.recipe_versions set body = probe.body('Pgtap race, swapped')
+  where recipe_id = (select id from public.recipes where title = 'Pgtap race');
+reset role;
 set local role service_role;
-select lives_ok($$ update public.recipe_versions set status = 'published' where recipe_id = 'pgtap-draft' and version = 1 $$, 'the service role publishes the draft');
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap-race') $$,
+  'PT409', 'The draft changed after it was reviewed. Review it again.',
+  'a draft edited after its review is not published'
+);
+reset role;
+update probe.reviewed set sha256 = (select probe.version_sha256(id, 1) from public.recipes where title = 'Pgtap race');
+set local role service_role;
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'Pgtap Race') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.',
+  'a slug out of form is refused'
+);
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'draft-mine') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.',
+  'a slug that reads as a draft is refused'
+);
+select throws_ok(
+  $$ select private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+       (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap-live') $$,
+  'PT409', 'The slug pgtap-live is in use.',
+  'a slug in use is refused'
+);
+select is(
+  private.publish_version((select id from public.recipes where title = 'Pgtap race'), 1,
+    (select sha256 from probe.reviewed where recipe = 'race'), 'pgtap-race'),
+  'pgtap-race', 'the reviewed draft is published under its slug'
+);
+reset role;
+set local role anon;
+set local request.jwt.claims to '{"role":"anon"}';
+select results_eq(
+  $$ select id, status, current_version, title from public.recipes_current where title like 'Pgtap race%' $$,
+  $$ values ('pgtap-race', 'published', 1, 'Pgtap race, swapped') $$,
+  'the published recipe shows under its slug with the reviewed body'
+);
+reset role;
+
+-- The owner publishes A's edited draft; the recipe then shows its newest published version.
+insert into probe.reviewed values ('draft', probe.version_sha256('pgtap-draft', 1));
+set local role service_role;
+select is(
+  private.publish_version('pgtap-draft', 1, (select sha256 from probe.reviewed where recipe = 'draft'), 'pgtap-draft'),
+  'pgtap-draft', 'the service role publishes the draft'
+);
 reset role;
 set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
@@ -129,6 +289,68 @@ select results_eq(
   'the published recipe shows in the current recipes'
 );
 reset role;
+
+-- Techniques and equipment publish the same way, bound to the reviewed row.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
+insert into public.techniques (name, principle) values ('Braise', 'Slow wet heat.');
+insert into public.equipment (name, capability_ids) values ('Dutch oven', '{lidded-pot}');
+reset role;
+insert into probe.reviewed
+  select 'braise', encode(sha256(convert_to(jsonb_build_object('name', name, 'principle', principle, 'parameters', parameters,
+    'needs', needs, 'failure_modes', failure_modes, 'grade_hints', grade_hints, 'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
+  from public.techniques where name = 'Braise';
+insert into probe.reviewed
+  select 'dutch-oven', encode(sha256(convert_to(jsonb_build_object('name', name, 'capability_ids', capability_ids,
+    'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
+  from public.equipment where name = 'Dutch oven';
+set local role service_role;
+select throws_ok(
+  $$ select private.publish_technique((select id from public.techniques where name = 'Braise'), repeat('0', 64), 'pgtap-braise') $$,
+  'PT409', 'The draft changed after it was reviewed. Review it again.',
+  'a technique is not published against another hash'
+);
+select is(
+  private.publish_technique((select id from public.techniques where name = 'Braise'),
+    (select sha256 from probe.reviewed where recipe = 'braise'), 'pgtap-braise'),
+  'pgtap-braise', 'a reviewed technique is published under its slug'
+);
+select is(
+  private.publish_equipment((select id from public.equipment where name = 'Dutch oven'),
+    (select sha256 from probe.reviewed where recipe = 'dutch-oven'), 'pgtap-dutch-oven'),
+  'pgtap-dutch-oven', 'a reviewed piece of equipment is published under its slug'
+);
+reset role;
+select results_eq(
+  $$ select (select status from public.techniques where id = 'pgtap-braise'), (select status from public.equipment where id = 'pgtap-dutch-oven') $$,
+  $$ values ('published', 'published') $$,
+  'both are published'
+);
+
+-- Hostile: a rejected recipe stays rejected when a version of it is published.
+insert into public.recipe_versions (recipe_id, version, status, body) values
+  ('pgtap-banned', 2, 'published', probe.body('Pgtap banned again'));
+select is((select status from public.recipes where id = 'pgtap-banned'), 'rejected', 'a rejected recipe stays rejected');
+
+-- Hostile: ten drafts a day per account; the eleventh is refused.
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"c0000000-0000-4000-8000-00000000000c","role":"authenticated","session_id":"c5000000-0000-4000-8000-00000000000c"}';
+select lives_ok(
+  $$ insert into public.techniques (name, principle) select 'Draft ' || g, 'x' from generate_series(1, 10) g $$,
+  'C sends ten drafts in a day'
+);
+select throws_ok(
+  $$ insert into public.equipment (name) values ('One more') $$,
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'the eleventh draft of the day is refused'
+);
+select throws_ok(
+  $$ update public.techniques set name = 'Renamed' where name = 'Draft 1' $$,
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'and so is an edit'
+);
+reset role;
+reset request.jwt.claims;
 
 -- Techniques: the symptoms of every failure mode are one filterable list.
 update public.techniques set failure_modes = '[{"id": "grey", "symptoms": ["grey", "steamed"]}, {"id": "burnt", "symptoms": ["bitter"]}]'

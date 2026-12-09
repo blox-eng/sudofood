@@ -13,7 +13,7 @@ insert into public.profiles (user_id, handle) values
   ('d1000000-0000-4000-8000-00000000000d', 'pgtap_d1');
 
 select is(
-  (select count(*)::int from private.settings where key like 'limit_%'), 9, 'the limits live in private.settings'
+  (select count(*)::int from private.settings where key like 'limit_%'), 10, 'the limits live in private.settings'
 );
 
 update private.settings set value = '1' where key = 'limit_handle_per_day';
