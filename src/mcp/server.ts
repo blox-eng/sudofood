@@ -6,6 +6,7 @@ import { api, routes } from "../api/app.ts";
 import { downMessage, problemType } from "../api/errors.ts";
 import { readConfig } from "../config.ts";
 import { clip } from "../domain/text.ts";
+import { untrusted } from "./untrusted.ts";
 
 export const instructions = [
   "sudo.food is a cookbook for cooks and their assistants: recipes in grams that scale to any number of servings,",
@@ -148,7 +149,7 @@ export function createServer(env: Env): McpServer {
         const caller = { authorization: checked ? authorization : undefined };
         const res = await callRoute(route, parsed.data, env, caller);
         if (!res.ok) return toolError(await errorMessage(res));
-        return { content: [{ type: "text", text: await res.text() }] };
+        return { content: [{ type: "text", text: untrusted(route.operationId, await res.text()) }] };
       },
     );
   }

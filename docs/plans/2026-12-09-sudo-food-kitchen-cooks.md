@@ -613,6 +613,12 @@ Surface: an agent's tools, uploads
   - The Markdown export puts the cook's notes last, under "Notes from the cook", every line quoted with `> ` and a leading `#` escaped, so a note's "## Steps" never reads as the recipe.
   - Notes with U+0000 answer 400; every `/v1` answer carries `X-Content-Type-Options: nosniff` (a cache hit and a problem too); `DELETE` removes the cook and its steps from `caches.default` (Task 17's hide must do the same); a step number is `^[1-9][0-9]{0,2}$` only (`1e0`, `01`, `0x1` answer 400).
   - Tests: `tests/auth-setup.ts` gains cook F (the cook file's new cases, so D stays under its hourly 20) and cook G (Task 13's observations).
+- Task 13, as built:
+  - The library has no `chewy-skin` failure mode (the porchetta's skin modes are `wet-skin` and `flare-up`, and the test kitchen cannot cook the porchetta). The tests record on the carbonara's sear step and filter with `failure_mode_id:grey`; `chewy-skin` is the mode the step lacks (400).
+  - The step and failure-mode check is a trigger, `private.check_observation` (0013, every role, `PT400`), so a cook's own token through PostgREST cannot record a failure mode the step's technique lacks or a step the cook lacks; the Worker answers its text as 400. A trigger on another person's cook leaves the refusal to the policies, so it tells nothing about that cook.
+  - `put_observation` takes `step`, `answer`, `actual` (measures by name, numbers only, at most 20), `failure_mode_id` and `note`; NUL characters answer 400. `attachment_ids` stays out of the body until Task 15 maps the attachment refusals. "The same body" compares those fields, `actual` in any key order. Another person's cook answers 404 (ownership through `ownCook`, exported from `cooks.ts`, so `observations.ts` does not use the service key), an abandoned cook `409 cook-abandoned`, a hidden one `409 cook-hidden`.
+  - `untrusted_text` (`src/mcp/untrusted.ts`, applied to every tool answer in `src/mcp/server.ts`): a cook's `handle` and `notes` (put, get, update, step, list), an observation's `answer`, `actual` and `note` (put, list), and every field of a draft recipe, version, technique or equipment but the ones the server sets. The REST answers are unchanged. Tool descriptions stay equal to the operations' (the parity test); the MCP instructions name `untrusted_text`. The old unused `untrustedTextSchema` and `strangerText` went.
+  - A deleted cook also leaves `/v1/cooks/{id}/observations` at the edge.
 
 ## Cold read
 

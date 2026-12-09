@@ -293,7 +293,7 @@ export const updateCookStep = createRoute({
 
 export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep];
 
-const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
+export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
 const notCooking = () => new ApiError(409, "cook-not-cooking", "A cook that is no longer cooking keeps its status and steps.");
 const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
@@ -316,7 +316,7 @@ async function written(res: Response, where: string): Promise<Omit<CookRow, "ret
 
 // The caller's own cook with retry_of, which no API role reads: through the service key, filtered to
 // the caller. user_id is never selected.
-async function ownCook(env: Env, id: string, userId: string): Promise<CookRow | undefined> {
+export async function ownCook(env: Env, id: string, userId: string): Promise<CookRow | undefined> {
   const res = await privileged(env, `/cooks?select=${columns},retry_of&id=eq.${id}&user_id=eq.${userId}`);
   if (!res.ok) {
     console.error("cooks: the database answered an owner read", res.status, await res.text());
@@ -338,7 +338,8 @@ async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; c
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted one leaves
 // at once.
 async function forgetAtEdge(c: Context<ApiEnv>, id: string) {
-  await Promise.all([`/v1/cooks/${id}`, `/v1/cooks/${id}/steps`].map((path) => caches.default.delete(new Request(new URL(path, c.req.url)))));
+  const paths = [`/v1/cooks/${id}`, `/v1/cooks/${id}/steps`, `/v1/cooks/${id}/observations`];
+  await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, c.req.url)))));
 }
 
 async function withEtag(c: Context<ApiEnv>, cook: CookRow) {

@@ -829,6 +829,46 @@ begin
   return new;
 end $$;
 
+-- Every role: an observation names a step of its cook, and a failure mode only from that step's
+-- technique, since debugging matches observations by that id and never by free text. Another
+-- person's cook is left to the policies, so the answer tells nothing about it.
+create function private.check_observation()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  steps jsonb;
+  technique text;
+  technique_name text;
+  modes text[];
+begin
+  if auth.uid() is not null and not private.owns_cook(new.cook_id) then
+    return new;
+  end if;
+  select c.body -> 'steps' into steps from public.cooks c where c.id = new.cook_id;
+  if jsonb_typeof(steps) is distinct from 'array' or new.step < 1 then
+    return new;
+  end if;
+  if new.step > jsonb_array_length(steps) then
+    raise exception 'The cook has % steps, not %.', jsonb_array_length(steps), new.step using errcode = 'PT400';
+  end if;
+  if new.failure_mode_id is null then
+    return new;
+  end if;
+  technique := steps -> (new.step - 1) ->> 'technique';
+  select t.name, array(select m ->> 'id' from jsonb_array_elements(t.failure_modes) m)
+    into technique_name, modes from public.techniques t where t.id = technique;
+  if not coalesce(new.failure_mode_id = any (modes), false) then
+    raise exception 'Step %''s technique, %, has no failure mode ''%''. %', new.step, coalesce(technique_name, technique),
+      new.failure_mode_id,
+      case when coalesce(cardinality(modes), 0) = 0 then 'It has none.' else 'It has: ' || array_to_string(modes, ', ') || '.' end
+      using errcode = 'PT400';
+  end if;
+  return new;
+end $$;
+
 -- Whether the signed-in user owns the cook. The policies ask this here, since no API role reads
 -- cooks.user_id.
 create function private.owns_cook(cook uuid)
@@ -842,7 +882,8 @@ as $$
 $$;
 
 revoke all on function private.stamp_cook_handle(), private.check_report(), private.check_cook_version(),
-  private.check_cook_retry(), private.keep_cook_flow(), private.check_attachment_ids(), private.owns_cook(uuid) from public, anon, authenticated;
+  private.check_cook_retry(), private.keep_cook_flow(), private.check_attachment_ids(), private.check_observation(),
+  private.owns_cook(uuid) from public, anon, authenticated;
 grant execute on function private.owns_cook(uuid) to authenticated;
 
 create trigger stamp_handle before insert on public.cooks
@@ -859,6 +900,8 @@ create trigger check_attachments before insert or update of attachment_ids on pu
   for each row execute function private.check_attachment_ids();
 create trigger check_attachments before insert or update of attachment_ids on public.observations
   for each row execute function private.check_attachment_ids();
+create trigger check_observation before insert or update of step, failure_mode_id on public.observations
+  for each row execute function private.check_observation();
 create trigger check_attachments before insert or update of attachment_ids on public.recipes
   for each row execute function private.check_attachment_ids();
 create trigger check_attachments before insert or update of attachment_ids on public.techniques

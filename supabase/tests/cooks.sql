@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(68);
+select plan(71);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -35,12 +35,12 @@ insert into public.attachments (id, user_id, status, content_type, bytes) values
   ('a1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'uploaded', 'image/jpeg', 1000),
   ('a1000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-00000000000a', 'uploaded', 'image/jpeg', 1000);
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status, attachment_ids) values
-  ('c1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'cooking',
+  ('c1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'cooking',
     '{a1000000-0000-4000-8000-000000000001}'),
-  ('c1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'done',
+  ('c1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'done',
     '{a1000000-0000-4000-8000-000000000002}'),
-  ('c1000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'done', '{}'),
-  ('c1000000-0000-4000-8000-000000000004', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'abandoned', '{}');
+  ('c1000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'done', '{}'),
+  ('c1000000-0000-4000-8000-000000000004', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'abandoned', '{}');
 update public.cooks set hidden = true where id = 'c1000000-0000-4000-8000-000000000003';
 insert into public.observations (cook_id, id, step, answer) values
   ('c1000000-0000-4000-8000-000000000001', 'obs-1', 1, 'yes');
@@ -90,7 +90,7 @@ select throws_ok(
 );
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
-     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
+     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}') $$,
   '42501', null, 'B cannot start a cook for A'
 );
 reset role;
@@ -137,12 +137,12 @@ set local role service_role;
 set local request.jwt.claims to '{"role":"service_role"}';
 select lives_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
-     select gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": []}' from generate_series(1, 20) $$,
+     select gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}' from generate_series(1, 20) $$,
   'D starts 20 cooks in an hour'
 );
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
-     values (gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": []}') $$,
+     values (gen_random_uuid(), 'd0000000-0000-4000-8000-00000000000d', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}') $$,
   'PT429', 'You''ve started 20 cooks in the last hour. Try again in 60 minutes.',
   'the 21st start is refused'
 );
@@ -150,7 +150,7 @@ select throws_ok(
 -- A cook starts under the handle of the cook the row names, whatever handle is sent.
 select lives_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, handle)
-     values ('c1000000-0000-4000-8000-000000000009', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": []}', 'someone') $$,
+     values ('c1000000-0000-4000-8000-000000000009', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'someone') $$,
   'A starts a cook'
 );
 select is((select handle from public.cooks where id = 'c1000000-0000-4000-8000-000000000009'), 'pgtap_a', 'under A''s handle');
@@ -161,6 +161,25 @@ set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","
 select lives_ok(
   $$ update public.kitchens set avoided_technique_ids = '{deep-fry}' $$,
   'A edits their kitchen'
+);
+
+-- Hostile: an observation names a step of its cook, and a failure mode only from that step's
+-- technique, for a cook's own token too, since debugging matches observations by that id.
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step, failure_mode_id)
+     values ('c1000000-0000-4000-8000-000000000001', 'obs-bad-mode', 1, 'chewy-skin') $$,
+  'PT400', 'Step 1''s technique, Sear, has no failure mode ''chewy-skin''. It has: grey, overcooked.',
+  'A cannot name a failure mode the step''s technique lacks'
+);
+select throws_ok(
+  $$ insert into public.observations (cook_id, id, step) values ('c1000000-0000-4000-8000-000000000001', 'obs-bad-step', 3) $$,
+  'PT400', 'The cook has 2 steps, not 3.',
+  'nor a step the cook lacks'
+);
+select lives_ok(
+  $$ insert into public.observations (cook_id, id, step, failure_mode_id)
+     values ('c1000000-0000-4000-8000-000000000001', 'obs-grey', 2, 'grey') $$,
+  'A names a failure mode of the step''s technique'
 );
 
 -- Observations: once per id, and only while the cook is cooking or done.
@@ -214,8 +233,8 @@ insert into public.attachments (id, user_id, status) values
   ('b1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
   ('b1000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pending');
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
-  ('c2000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'done'),
-  ('c2000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'abandoned');
+  ('c2000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'done'),
+  ('c2000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'abandoned');
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select throws_ok(
@@ -263,8 +282,8 @@ select lives_ok(
 );
 reset role;
 insert into public.cooks (id, user_id, recipe_id, version, servings, body) values
-  ('c2000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}'),
-  ('c2000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}');
+  ('c2000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}'),
+  ('c2000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}');
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select lives_ok(
@@ -283,17 +302,17 @@ set local role service_role;
 set local request.jwt.claims to '{"role":"service_role"}';
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c1000000-0000-4000-8000-000000000001') $$,
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'c1000000-0000-4000-8000-000000000001') $$,
   '42501', null, 'B cannot retry A''s cook'
 );
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c9000000-0000-4000-8000-000000000009') $$,
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'c9000000-0000-4000-8000-000000000009') $$,
   '42501', null, 'nor a cook that does not exist, with the same answer'
 );
 select lives_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, retry_of)
-     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": []}', 'c2000000-0000-4000-8000-000000000004') $$,
+     values (gen_random_uuid(), 'b0000000-0000-4000-8000-00000000000b', 'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'c2000000-0000-4000-8000-000000000004') $$,
   'B retries their own cook'
 );
 reset role;
@@ -334,7 +353,7 @@ select throws_ok($$ truncate public.attachments $$, '42501', null, 'nor attachme
 select throws_ok($$ truncate public.reports $$, '42501', null, 'nor reports');
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
-     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 2, 2, '{"steps": []}') $$,
+     values (gen_random_uuid(), 'a0000000-0000-4000-8000-00000000000a', 'pgtap-salmon', 2, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}') $$,
   '42501', 'A cook starts from a published version.',
   'the service role cannot start a cook from a draft version'
 );
@@ -344,7 +363,7 @@ reset role;
 -- cannot drain the pool the web form shares.
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status)
   select ('c3000000-0000-4000-8000-0000000000' || lpad(g::text, 2, '0'))::uuid, 'a0000000-0000-4000-8000-00000000000a',
-    'pgtap-salmon', 1, 2, '{"steps": []}', 'done'
+    'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'done'
   from generate_series(1, 11) g;
 -- The shared pool takes two today: the web form's report above, and one more.
 update private.settings set value = '2' where key = 'limit_reports_per_day';
