@@ -99,7 +99,7 @@ describe("the free-plan guard", () => {
 });
 
 // The database's daily backstops (the 2026-12-08 ruling): a pool for everyone per kind of write, an
-// account's files a day, and a ceiling on stored bytes under the Free plan's 1 GB of Storage. A
+// account's own share of each a day, and a ceiling on stored bytes under the Free plan's 1 GB of Storage. A
 // hosted project runs with its migrations' settings rows; supabase/seed.sql is local only.
 const freeStorageBytes = 1024 * 1024 * 1024;
 const backstops = [
@@ -110,6 +110,10 @@ const backstops = [
   "limit_signed_in_reports_per_day",
   "limit_reports_per_day",
   "limit_attachment_per_day",
+  "limit_cook_per_day",
+  "limit_observation_per_day",
+  "limit_draft_per_day",
+  "limit_report_per_day",
   "limit_storage_bytes",
 ];
 
@@ -150,7 +154,11 @@ describe("the database's daily backstops", () => {
       limit_drafts_per_day: 200,
       limit_signed_in_reports_per_day: 500,
       limit_reports_per_day: 300,
-      limit_attachment_per_day: 60,
+      limit_attachment_per_day: 20,
+      limit_cook_per_day: 40,
+      limit_observation_per_day: 600,
+      limit_draft_per_day: 10,
+      limit_report_per_day: 10,
       limit_storage_bytes: 800 * 1024 * 1024,
     });
   });

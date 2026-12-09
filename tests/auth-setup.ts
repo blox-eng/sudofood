@@ -74,6 +74,8 @@ export type AuthFixture = {
   // An author's first-party token for tests/admin.test.ts: drafts written straight through PostgREST,
   // past the API's checks, that the owner's publish must refuse.
   cookRFirstParty: string;
+  // A second cook that tests/api-attachments.test.ts uploads as, as an account takes 20 files a day.
+  cookS: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts),
   // backdates a stored file (tests/cron.test.ts), and sets a limit, answering its value before
   // (tests/daily-pools.test.ts).
@@ -315,6 +317,7 @@ export default async function setup(project: TestProject) {
     const cookP = await withHandle(`cook-p-${randomBytes(2).toString("hex")}`);
     const cookQ = await withHandle(`cook-q-${randomBytes(2).toString("hex")}`);
     const cookRFirstParty = await firstPartyWithHandle(`cook-r-${randomBytes(2).toString("hex")}`);
+    const cookS = await withHandle(`cook-s-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -350,6 +353,7 @@ export default async function setup(project: TestProject) {
       cookP,
       cookQ,
       cookRFirstParty,
+      cookS,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,
