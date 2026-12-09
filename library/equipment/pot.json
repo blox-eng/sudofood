@@ -1,0 +1,8 @@
+{
+  "id": "pot",
+  "name": "Pot",
+  "capability_ids": [
+    "deep-oil"
+  ],
+  "verify": true
+}

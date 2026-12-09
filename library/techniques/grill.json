@@ -1,0 +1,31 @@
+{
+  "id": "grill",
+  "name": "Grill",
+  "principle": "Strong heat from below browns the surface fast while the inside cooks through. A hot, oiled grate lets go of the food once its surface has browned.",
+  "parameters": {
+    "heat": {
+      "description": "How hot the heat source runs.",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  },
+  "needs": [
+    "high-direct-heat"
+  ],
+  "failure_modes": [
+    {
+      "id": "sticks",
+      "symptoms": [
+        "sticks",
+        "stuck",
+        "tears"
+      ],
+      "cause": "The grate was not hot or not oiled.",
+      "fix": "Preheat it fully and brush it with oil before the food goes on."
+    }
+  ],
+  "grade_hints": {}
+}

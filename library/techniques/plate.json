@@ -1,0 +1,9 @@
+{
+  "id": "plate",
+  "name": "Plate",
+  "principle": "Hot food goes out at once. Crisp parts stay away from sauce and steam.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [],
+  "grade_hints": {}
+}

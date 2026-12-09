@@ -16,10 +16,10 @@ const standardSchema = z
     id: z.string(),
     food: z.string().openapi({ description: "What the standard covers, in the source's words." }),
     names: z.array(z.string()).openapi({ description: "Foods this standard answers to." }),
-    core_c: z.number().openapi({ description: "Safe minimum core temperature in °C, rounded to whole degrees." }),
-    core_f: z.number().openapi({ description: "The same temperature in °F, as the source gives it." }),
+    core_c: z.number().openapi({ description: "Safe minimum core temperature in °C, converted from the source and rounded up." }),
     rest_minutes: z.number().openapi({ description: "Minutes to rest after cooking before carving or eating; 0 for none." }),
     note: z.string().nullable().openapi({ description: "A condition the source attaches; null when there is none." }),
+    authority: z.string().openapi({ description: "Who sets the standard, such as USDA." }),
     source: z.object({
       name: z.string(),
       url: z.string(),
@@ -71,7 +71,7 @@ export const getStandards = createRoute({
   operationId: "get_standards",
   summary: "Get safe core temperatures",
   description:
-    "Returns the safe minimum core temperature for a food in °C and °F, the rest time after cooking and the " +
+    "Returns the safe minimum core temperature for a food in °C, the rest time after cooking and the " +
     "public source it comes from. Name a food (\"chicken\", \"ground beef\", \"pork\") or leave it out to list them all. " +
     "A food that matches several standards lists the hottest first.",
   "x-access": "public",

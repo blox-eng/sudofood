@@ -1,0 +1,197 @@
+{
+  "title": "Smash Burger",
+  "base_servings": 5,
+  "main": "beef-mince",
+  "level": "easy",
+  "total_minutes": 45,
+  "active_minutes": 45,
+  "verify_fields": [
+    "/base_servings",
+    "/main",
+    "/level",
+    "/total_minutes",
+    "/active_minutes",
+    "/ingredients/0/grams",
+    "/ingredients/0/role",
+    "/ingredients/1/grams",
+    "/ingredients/1/role",
+    "/ingredients/2/grams",
+    "/ingredients/2/role",
+    "/ingredients/3/grams",
+    "/ingredients/3/role",
+    "/ingredients/4/grams",
+    "/ingredients/4/role",
+    "/ingredients/5/grams",
+    "/ingredients/5/role",
+    "/ingredients/6/grams",
+    "/ingredients/6/role",
+    "/ingredients/7/grams",
+    "/ingredients/7/role",
+    "/steps/2/parameters",
+    "/steps/2/minutes",
+    "/steps/3/parameters",
+    "/steps/3/target",
+    "/steps/3/minutes"
+  ],
+  "ingredients": [
+    {
+      "id": "beef-mince",
+      "name": "Beef mince, more than 15% fat",
+      "tags": [
+        "beef",
+        "mince"
+      ],
+      "grams": 1000,
+      "part": "burger",
+      "role": "main"
+    },
+    {
+      "id": "cheese-slices",
+      "name": "Cheese slices (cheddar, emmental or gouda)",
+      "tags": [
+        "cheese"
+      ],
+      "grams": 200,
+      "part": "burger",
+      "role": "fat"
+    },
+    {
+      "id": "salt",
+      "name": "Salt",
+      "tags": [
+        "salt"
+      ],
+      "grams": 10,
+      "part": "burger",
+      "role": "seasoning"
+    },
+    {
+      "id": "black-pepper",
+      "name": "Pepper",
+      "tags": [
+        "pepper"
+      ],
+      "grams": 3,
+      "part": "burger",
+      "role": "seasoning"
+    },
+    {
+      "id": "burger-buns",
+      "name": "Burger buns",
+      "tags": [
+        "bread",
+        "buns"
+      ],
+      "grams": 400,
+      "part": "buns",
+      "role": "structure"
+    },
+    {
+      "id": "tomato",
+      "name": "Tomato",
+      "tags": [
+        "tomato"
+      ],
+      "grams": 150,
+      "part": "garnish",
+      "role": "garnish"
+    },
+    {
+      "id": "pickled-cucumbers",
+      "name": "Pickled cucumbers",
+      "tags": [
+        "pickles",
+        "cucumber"
+      ],
+      "grams": 100,
+      "part": "garnish",
+      "role": "garnish"
+    },
+    {
+      "id": "red-onion",
+      "name": "Red onion",
+      "tags": [
+        "onion"
+      ],
+      "grams": 80,
+      "part": "garnish",
+      "role": "garnish"
+    }
+  ],
+  "steps": [
+    {
+      "part": "burger",
+      "label": "Portion the mince",
+      "text": "Divide the mince into 10 loose balls of about 100 g. Keep them cold until they go in the pan.",
+      "technique": "shape",
+      "equipment_ids": [],
+      "ingredient_ids": []
+    },
+    {
+      "part": "garnish",
+      "label": "Slice the garnish",
+      "text": "Slice the tomato, the pickled cucumbers and the red onion into thin rounds.",
+      "technique": "cut",
+      "equipment_ids": [
+        "knife"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "buns",
+      "label": "Toast the buns",
+      "text": "Halve the buns and toast them cut side down in the dry pan until golden. Set them aside.",
+      "technique": "pan-fry",
+      "parameters": {
+        "heat": "medium"
+      },
+      "equipment_ids": [
+        "cast-iron-pan"
+      ],
+      "ingredient_ids": [
+        "burger-buns"
+      ],
+      "minutes": 2,
+      "done_when": "The cut sides are golden."
+    },
+    {
+      "part": "burger",
+      "label": "Smash and sear",
+      "text": "Heat the pan until it smokes. Put in two balls and press each flat with a stiff spatula to about 1 cm. Season with salt and pepper. Leave them still until the edges are deep brown, about 2 minutes, then flip, lay a cheese slice on each and cook 1 minute more. Repeat with the rest.",
+      "technique": "sear",
+      "parameters": {
+        "heat": "high"
+      },
+      "equipment_ids": [
+        "cast-iron-pan",
+        "spatula"
+      ],
+      "ingredient_ids": [
+        "beef-mince",
+        "cheese-slices"
+      ],
+      "target": {
+        "core_c": 72,
+        "rest_minutes": 0
+      },
+      "minutes": 3,
+      "done_when": "Both sides are deep brown and the cheese has melted.",
+      "checkpoint": {
+        "question": "Are the edges deep brown?",
+        "answers": [
+          "yes",
+          "no"
+        ],
+        "fix": "Leave them still a little longer, and let the pan get hot again before the next pair."
+      }
+    },
+    {
+      "part": "burger",
+      "label": "Build and serve",
+      "text": "Stack two patties on each bottom bun, add the tomato, pickles and onion, close with the top bun and serve at once.",
+      "technique": "plate",
+      "equipment_ids": [],
+      "ingredient_ids": []
+    }
+  ]
+}

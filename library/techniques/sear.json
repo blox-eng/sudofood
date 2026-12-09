@@ -1,0 +1,40 @@
+{
+  "id": "sear",
+  "name": "Sear",
+  "principle": "A very hot, dry surface browns meat in minutes, before the inside overcooks. Moving the meat early or crowding the pan cools the surface, and the meat steams grey.",
+  "parameters": {
+    "heat": {
+      "description": "How hot the heat source runs.",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  },
+  "needs": [
+    "high-direct-heat"
+  ],
+  "failure_modes": [
+    {
+      "id": "grey",
+      "symptoms": [
+        "grey",
+        "pale",
+        "steamed"
+      ],
+      "cause": "The surface was not hot enough, or the meat moved before it browned.",
+      "fix": "Heat the pan fully, and leave the meat still until it browns."
+    },
+    {
+      "id": "overcooked",
+      "symptoms": [
+        "tough",
+        "dry"
+      ],
+      "cause": "The meat stayed on the heat too long.",
+      "fix": "Sear it only until the outside browns."
+    }
+  ],
+  "grade_hints": {}
+}

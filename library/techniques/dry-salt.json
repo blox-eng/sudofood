@@ -1,0 +1,20 @@
+{
+  "id": "dry-salt",
+  "name": "Dry-salt",
+  "principle": "Salt draws water out of the surface, and cold air carries it off. A dry surface browns and crisps in the heat instead of steaming.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "wet-skin",
+      "symptoms": [
+        "chewy",
+        "leathery",
+        "soft"
+      ],
+      "cause": "The skin was still wet: it was salted for too short a time, or covered in the fridge.",
+      "fix": "Salt it and leave it uncovered on a rack in the fridge for 24 to 48 hours."
+    }
+  ],
+  "grade_hints": {}
+}

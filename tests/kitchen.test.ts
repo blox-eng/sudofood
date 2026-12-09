@@ -118,7 +118,6 @@ describe("get_standards", () => {
       expect.objectContaining({
         id: "poultry",
         core_c: 74,
-        core_f: 165,
         rest_minutes: 0,
         verify: false,
         source: expect.objectContaining({ url: expect.stringMatching(/^https:\/\//) }),
@@ -132,7 +131,7 @@ describe("get_standards", () => {
       expect.objectContaining({ id: "whole-cuts", core_c: 63, rest_minutes: 3 }),
     ]);
     expect((await get("/v1/standards?food=ground%20beef")).body.items).toEqual([
-      expect.objectContaining({ id: "ground-meat", core_c: 71 }),
+      expect.objectContaining({ id: "ground-meat", core_c: 72 }),
     ]);
     expect((await get("/v1/standards?food=salmon")).body.items).toEqual([expect.objectContaining({ id: "fish", core_c: 63 })]);
     expect((await get("/v1/standards?food=Chicken%20Thighs")).body.items).toEqual([expect.objectContaining({ id: "poultry" })]);
@@ -160,14 +159,14 @@ describe("get_standards", () => {
 
   it("carries the chart's other rows", async () => {
     const items = (await get("/v1/standards?limit=100")).body.items;
-    const core = Object.fromEntries(items.map((s: any) => [s.id, [s.core_f, s.core_c, s.rest_minutes]]));
+    const core = Object.fromEntries(items.map((s: any) => [s.id, [s.core_c, s.rest_minutes]]));
     expect(core).toMatchObject({
-      eggs: [160, 71, 0],
-      "ham-fresh": [145, 63, 3],
-      "ham-precooked": [140, 60, 0],
-      leftovers: [165, 74, 0],
+      eggs: [72, 0],
+      "ham-fresh": [63, 3],
+      "ham-precooked": [60, 0],
+      leftovers: [74, 0],
     });
-    expect(items.find((s: any) => s.id === "ham-precooked").note).toContain("165 °F");
+    expect(items.find((s: any) => s.id === "ham-precooked").note).toContain("74 °C");
   });
 
   it("names the foods it knows for one it doesn't", async () => {

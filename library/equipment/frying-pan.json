@@ -1,0 +1,8 @@
+{
+  "id": "frying-pan",
+  "name": "Frying pan",
+  "capability_ids": [
+    "direct-heat"
+  ],
+  "verify": true
+}

@@ -1,0 +1,8 @@
+{
+  "id": "saucepan",
+  "name": "Small saucepan",
+  "capability_ids": [
+    "direct-heat"
+  ],
+  "verify": true
+}

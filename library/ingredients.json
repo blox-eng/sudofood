@@ -1,0 +1,96 @@
+[
+  {
+    "id": "egg",
+    "name": "Egg",
+    "tags": [
+      "egg",
+      "eggs"
+    ],
+    "grade_scale": [
+      "supermarket",
+      "free-range",
+      "pasture-raised"
+    ]
+  },
+  {
+    "id": "beef",
+    "name": "Beef",
+    "tags": [
+      "beef",
+      "meat"
+    ],
+    "grade_scale": [
+      "supermarket",
+      "butcher",
+      "dry-aged"
+    ]
+  },
+  {
+    "id": "pork",
+    "name": "Pork",
+    "tags": [
+      "pork",
+      "meat"
+    ],
+    "grade_scale": [
+      "supermarket",
+      "free-range"
+    ]
+  },
+  {
+    "id": "lamb",
+    "name": "Lamb",
+    "tags": [
+      "lamb",
+      "meat"
+    ],
+    "grade_scale": []
+  },
+  {
+    "id": "salmon",
+    "name": "Salmon",
+    "tags": [
+      "salmon",
+      "fish"
+    ],
+    "grade_scale": [
+      "farmed",
+      "wild"
+    ]
+  },
+  {
+    "id": "squid",
+    "name": "Squid",
+    "tags": [
+      "squid",
+      "calamari",
+      "seafood"
+    ],
+    "grade_scale": [
+      "frozen",
+      "fresh"
+    ]
+  },
+  {
+    "id": "parmigiano",
+    "name": "Parmigiano Reggiano",
+    "tags": [
+      "parmigiano",
+      "parmesan",
+      "cheese"
+    ],
+    "grade_scale": [
+      "12 months",
+      "24 months",
+      "36 months"
+    ]
+  },
+  {
+    "id": "potato",
+    "name": "Potato",
+    "tags": [
+      "potato"
+    ],
+    "grade_scale": []
+  }
+]

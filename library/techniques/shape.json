@@ -1,0 +1,19 @@
+{
+  "id": "shape",
+  "name": "Shape",
+  "principle": "A tight, even shape cooks evenly and holds together when it is sliced or eaten.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "loose",
+      "symptoms": [
+        "opens",
+        "falls apart"
+      ],
+      "cause": "It was rolled or tied too loosely.",
+      "fix": "Roll it tightly, close the sides, and tie or wrap it."
+    }
+  ],
+  "grade_hints": {}
+}

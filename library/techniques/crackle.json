@@ -1,0 +1,26 @@
+{
+  "id": "crackle",
+  "name": "Crackle",
+  "principle": "Dry skin hit with the highest heat puffs and crisps as its last water boils off. Fat that drips onto the heat flares up and burns the skin.",
+  "parameters": {
+    "heat_c": {
+      "description": "The heat around the food.",
+      "unit": "°C"
+    }
+  },
+  "needs": [
+    "high-dry-heat"
+  ],
+  "failure_modes": [
+    {
+      "id": "flare-up",
+      "symptoms": [
+        "burnt",
+        "black"
+      ],
+      "cause": "Fat dripped onto the heat and flared up under the skin.",
+      "fix": "Set the heat to one side of the meat, or use a rotisserie or an oven rack."
+    }
+  ],
+  "grade_hints": {}
+}

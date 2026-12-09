@@ -1,0 +1,46 @@
+{
+  "id": "deep-fry",
+  "name": "Deep-fry",
+  "principle": "Hot oil boils the water at the surface into steam, which keeps the oil out. When the bubbling stops, the surface is dry and crisp.",
+  "parameters": {
+    "oil_c": {
+      "description": "The oil's temperature.",
+      "unit": "°C"
+    }
+  },
+  "needs": [
+    "deep-oil"
+  ],
+  "failure_modes": [
+    {
+      "id": "wet",
+      "symptoms": [
+        "soggy",
+        "limp",
+        "soft"
+      ],
+      "cause": "The food went into the oil wet.",
+      "fix": "Dry it as well as you can before it goes in."
+    },
+    {
+      "id": "overfried",
+      "symptoms": [
+        "dry",
+        "orange",
+        "hard"
+      ],
+      "cause": "It fried too long.",
+      "fix": "Take it out once it is crisp, before it darkens."
+    },
+    {
+      "id": "stacked",
+      "symptoms": [
+        "soggy",
+        "steamed"
+      ],
+      "cause": "The fried food was stacked, and it steamed itself.",
+      "fix": "Lay it out on a rack and serve it at once, unstacked."
+    }
+  ],
+  "grade_hints": {}
+}

@@ -1,0 +1,9 @@
+{
+  "id": "oven",
+  "name": "Oven",
+  "capability_ids": [
+    "dry-heat",
+    "high-dry-heat"
+  ],
+  "verify": true
+}

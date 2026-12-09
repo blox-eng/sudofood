@@ -1,0 +1,32 @@
+{
+  "id": "emulsify",
+  "name": "Emulsify",
+  "principle": "Fat and water bind into a smooth sauce when the liquid goes in a little at a time while you stir. Egg yolk thickens a sauce as it nears 65 °C and scrambles not far above, so the heat stays gentle and off the flame.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "scrambled",
+      "symptoms": [
+        "scrambled",
+        "grainy",
+        "curdled"
+      ],
+      "cause": "The pan was still on the heat when the eggs went in.",
+      "fix": "Take the pan off the heat before the eggs go in; the heat of the food is enough."
+    },
+    {
+      "id": "too-thick",
+      "symptoms": [
+        "clumpy",
+        "thick",
+        "dry"
+      ],
+      "cause": "Too little hot liquid went in.",
+      "fix": "Add hot cooking water a little at a time to loosen the sauce."
+    }
+  ],
+  "grade_hints": {
+    "egg": "Supermarket eggs: the sauce sets faster; take the pan off the heat sooner."
+  }
+}

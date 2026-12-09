@@ -1,0 +1,27 @@
+{
+  "id": "roast",
+  "name": "Roast",
+  "principle": "Steady dry heat cooks a large piece from the outside in. Only its core temperature tells when the middle is done and safe, so a roast is measured, not timed.",
+  "parameters": {
+    "heat_c": {
+      "description": "The heat around the food.",
+      "unit": "°C"
+    }
+  },
+  "needs": [
+    "dry-heat",
+    "core-reading"
+  ],
+  "failure_modes": [
+    {
+      "id": "overcooked",
+      "symptoms": [
+        "dry",
+        "tough"
+      ],
+      "cause": "The core went past its target.",
+      "fix": "Take it off the heat once the thickest part reads the target."
+    }
+  ],
+  "grade_hints": {}
+}

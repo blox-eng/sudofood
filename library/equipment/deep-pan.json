@@ -1,0 +1,9 @@
+{
+  "id": "deep-pan",
+  "name": "Deep pan",
+  "capability_ids": [
+    "deep-oil",
+    "direct-heat"
+  ],
+  "verify": true
+}

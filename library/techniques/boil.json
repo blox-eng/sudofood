@@ -1,0 +1,20 @@
+{
+  "id": "boil",
+  "name": "Boil",
+  "principle": "Water holds food at no more than 100 °C, so grains and vegetables cook through evenly without browning. Salted water seasons them from the inside.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "underdone",
+      "symptoms": [
+        "hard",
+        "firm",
+        "lumpy"
+      ],
+      "cause": "It came out of the water before it was tender.",
+      "fix": "Simmer it until a fork slides in easily."
+    }
+  ],
+  "grade_hints": {}
+}

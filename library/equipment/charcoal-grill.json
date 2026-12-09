@@ -1,0 +1,11 @@
+{
+  "id": "charcoal-grill",
+  "name": "Charcoal grill with a lid",
+  "capability_ids": [
+    "high-direct-heat",
+    "direct-heat",
+    "dry-heat",
+    "high-dry-heat"
+  ],
+  "verify": true
+}

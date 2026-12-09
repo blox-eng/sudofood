@@ -1,0 +1,20 @@
+{
+  "id": "freeze",
+  "name": "Freeze",
+  "principle": "A frozen block keeps its shape under the knife, so it can be sliced thinner than raw meat.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "not-frozen",
+      "symptoms": [
+        "falls apart",
+        "crumbly",
+        "thick"
+      ],
+      "cause": "The block was not frozen through, so it could not be sliced thin.",
+      "fix": "Freeze it until it is solid before slicing."
+    }
+  ],
+  "grade_hints": {}
+}

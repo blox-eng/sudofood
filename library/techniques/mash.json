@@ -1,0 +1,19 @@
+{
+  "id": "mash",
+  "name": "Mash",
+  "principle": "Hot, tender, well-drained starch breaks smooth. Fat and warm milk added a little at a time make it creamy; cold milk or too much stirring makes it gluey.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "lumps",
+      "symptoms": [
+        "lumpy",
+        "lumps"
+      ],
+      "cause": "The vegetables were not cooked until tender.",
+      "fix": "Simmer them until tender, then mash while they are hot."
+    }
+  ],
+  "grade_hints": {}
+}

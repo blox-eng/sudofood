@@ -1,0 +1,30 @@
+{
+  "id": "roux",
+  "name": "Thicken with a roux",
+  "principle": "Flour cooked in butter thickens a liquid without lumps when the liquid goes in a little at a time, each addition stirred smooth before the next.",
+  "parameters": {
+    "heat": {
+      "description": "How hot the heat source runs.",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  },
+  "needs": [
+    "direct-heat"
+  ],
+  "failure_modes": [
+    {
+      "id": "lumps",
+      "symptoms": [
+        "lumpy",
+        "lumps"
+      ],
+      "cause": "The liquid went in too fast.",
+      "fix": "Sift the sauce through a sieve. Next time, add the liquid a little at a time."
+    }
+  ],
+  "grade_hints": {}
+}

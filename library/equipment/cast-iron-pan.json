@@ -1,0 +1,9 @@
+{
+  "id": "cast-iron-pan",
+  "name": "Cast-iron pan",
+  "capability_ids": [
+    "high-direct-heat",
+    "direct-heat"
+  ],
+  "verify": true
+}

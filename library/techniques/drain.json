@@ -1,0 +1,9 @@
+{
+  "id": "drain",
+  "name": "Drain and dry",
+  "principle": "Water left on food cools hot fat and steams the surface instead of crisping it.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [],
+  "grade_hints": {}
+}

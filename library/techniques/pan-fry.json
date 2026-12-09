@@ -1,0 +1,30 @@
+{
+  "id": "pan-fry",
+  "name": "Pan-fry",
+  "principle": "Moderate heat in a little fat browns and softens food, and slowly melts the fat out of cured pork until it crisps.",
+  "parameters": {
+    "heat": {
+      "description": "How hot the heat source runs.",
+      "values": [
+        "low",
+        "medium",
+        "high"
+      ]
+    }
+  },
+  "needs": [
+    "direct-heat"
+  ],
+  "failure_modes": [
+    {
+      "id": "mushy",
+      "symptoms": [
+        "mushy",
+        "soft"
+      ],
+      "cause": "It cooked too long.",
+      "fix": "Take it off the heat once it is just tender."
+    }
+  ],
+  "grade_hints": {}
+}

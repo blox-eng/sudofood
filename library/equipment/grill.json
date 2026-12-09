@@ -1,0 +1,9 @@
+{
+  "id": "grill",
+  "name": "Grill",
+  "capability_ids": [
+    "high-direct-heat",
+    "direct-heat"
+  ],
+  "verify": true
+}

@@ -12,7 +12,7 @@
         "ground chicken",
         "ground turkey"
       ],
-      "core_f": 165,
+      "core_c": 74,
       "rest_minutes": 0,
       "note": null,
       "source": {
@@ -21,7 +21,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": false
+      "verify": false,
+      "authority": "USDA"
     },
     {
       "id": "ground-meat",
@@ -37,7 +38,7 @@
         "burger",
         "meatball"
       ],
-      "core_f": 160,
+      "core_c": 72,
       "rest_minutes": 0,
       "note": null,
       "source": {
@@ -46,7 +47,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": false
+      "verify": false,
+      "authority": "USDA"
     },
     {
       "id": "whole-cuts",
@@ -62,7 +64,7 @@
         "pork loin",
         "pork belly"
       ],
-      "core_f": 145,
+      "core_c": 63,
       "rest_minutes": 3,
       "note": null,
       "source": {
@@ -71,7 +73,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": false
+      "verify": false,
+      "authority": "USDA"
     },
     {
       "id": "fish",
@@ -85,7 +88,7 @@
         "trout",
         "sea bass"
       ],
-      "core_f": 145,
+      "core_c": 63,
       "rest_minutes": 0,
       "note": null,
       "source": {
@@ -94,7 +97,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": false
+      "verify": false,
+      "authority": "USDA"
     },
     {
       "id": "eggs",
@@ -105,7 +109,7 @@
         "frittata",
         "quiche"
       ],
-      "core_f": 160,
+      "core_c": 72,
       "rest_minutes": 0,
       "note": null,
       "source": {
@@ -114,7 +118,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": true
+      "verify": true,
+      "authority": "USDA"
     },
     {
       "id": "ham-fresh",
@@ -125,7 +130,7 @@
         "raw ham",
         "uncooked ham"
       ],
-      "core_f": 145,
+      "core_c": 63,
       "rest_minutes": 3,
       "note": null,
       "source": {
@@ -134,7 +139,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": true
+      "verify": true,
+      "authority": "USDA"
     },
     {
       "id": "ham-precooked",
@@ -145,16 +151,17 @@
         "precooked ham",
         "fully cooked ham"
       ],
-      "core_f": 140,
+      "core_c": 60,
       "rest_minutes": 0,
-      "note": "140 °F for hams packaged in USDA-inspected plants; 165 °F for all others.",
+      "note": "60 °C for hams packaged in USDA-inspected plants; 74 °C for all others.",
       "source": {
         "name": "USDA Food Safety and Inspection Service, Safe Minimum Internal Temperature Chart",
         "url": "https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": true
+      "verify": true,
+      "authority": "USDA"
     },
     {
       "id": "leftovers",
@@ -163,7 +170,7 @@
         "leftover",
         "casserole"
       ],
-      "core_f": 165,
+      "core_c": 74,
       "rest_minutes": 0,
       "note": null,
       "source": {
@@ -172,7 +179,8 @@
         "archived": "https://web.archive.org/web/20250102/https://www.fsis.usda.gov/food-safety/safe-food-handling-and-preparation/food-safety-basics/safe-temperature-chart",
         "licence": "Public domain; U.S. Government work (17 U.S.C. 105)"
       },
-      "verify": true
+      "verify": true,
+      "authority": "USDA"
     }
   ]
 }

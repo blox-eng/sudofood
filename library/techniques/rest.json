@@ -1,0 +1,19 @@
+{
+  "id": "rest",
+  "name": "Rest",
+  "principle": "Off the heat, the core keeps rising a few degrees and the juices settle. A cover traps steam and softens a crisp skin.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "covered",
+      "symptoms": [
+        "soggy",
+        "soft"
+      ],
+      "cause": "It was covered while it rested, and the steam softened the skin.",
+      "fix": "Rest it uncovered on a rack."
+    }
+  ],
+  "grade_hints": {}
+}

@@ -1,0 +1,8 @@
+{
+  "id": "meat-thermometer",
+  "name": "Meat thermometer",
+  "capability_ids": [
+    "core-reading"
+  ],
+  "verify": true
+}

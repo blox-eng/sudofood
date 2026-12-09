@@ -1,0 +1,164 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import standardsData from "../data/standards.json";
+import { genLibrary, loadLibrary } from "../scripts/gen-library.ts";
+import { belowStandard, standards } from "../src/domain/standards.ts";
+import {
+  capabilitySchema,
+  equipmentSchema,
+  ingredientSchema,
+  problems,
+  techniqueSchema,
+  versionSchema,
+} from "../src/domain/version.ts";
+
+const root = join(import.meta.dirname, "..");
+const library = loadLibrary(join(root, "library"));
+const recipe = (id: string) => {
+  const found = library.recipes.find((r) => r.id === id);
+  if (!found) throw new Error(`no recipe ${id}`);
+  return found;
+};
+const technique = (id: string) => library.techniques.find((t) => t.id === id);
+
+// Every food name a standard answers to ("beef", "pork", "egg", "salmon", ...).
+const kinds = new Set(standardsData.standards.flatMap((s) => s.names));
+
+describe("the starter library", () => {
+  it("passes its schemas", () => {
+    for (const r of library.recipes) expect(problems(versionSchema, r.body), r.id).toEqual([]);
+    for (const t of library.techniques) expect(problems(techniqueSchema, t), t.id).toEqual([]);
+    for (const e of library.equipment) expect(problems(equipmentSchema, e), e.id).toEqual([]);
+    for (const c of library.capabilities) expect(problems(capabilitySchema, c), c.id).toEqual([]);
+    for (const i of library.ingredients) expect(problems(ingredientSchema, i), i.id).toEqual([]);
+  });
+
+  it("names only techniques, equipment, capabilities and ingredients that exist", () => {
+    const capabilities = new Set(library.capabilities.map((c) => c.id));
+    const equipment = new Set(library.equipment.map((e) => e.id));
+    const catalogIngredients = new Set(library.ingredients.map((i) => i.id));
+    for (const t of library.techniques) {
+      for (const need of t.needs) expect(capabilities, `${t.id} needs ${need}`).toContain(need);
+      for (const id of Object.keys(t.grade_hints)) expect(catalogIngredients, `${t.id} hint for ${id}`).toContain(id);
+    }
+    for (const e of library.equipment) {
+      for (const c of e.capability_ids) expect(capabilities, `${e.id} has ${c}`).toContain(c);
+    }
+    for (const r of library.recipes) {
+      const own = new Set(r.body.ingredients.map((i) => i.id));
+      expect(own, `${r.id} main`).toContain(r.body.main);
+      r.body.steps.forEach((step, n) => {
+        const where = `${r.id} step ${n + 1}`;
+        const t = technique(step.technique);
+        expect(t, `${where} technique ${step.technique}`).toBeDefined();
+        for (const e of step.equipment_ids) expect(equipment, `${where} equipment ${e}`).toContain(e);
+        for (const i of step.ingredient_ids) expect(own, `${where} ingredient ${i}`).toContain(i);
+        for (const p of Object.keys(step.parameters ?? {})) {
+          expect(Object.keys(t?.parameters ?? {}), `${where} parameter ${p}`).toContain(p);
+        }
+      });
+      for (const i of r.body.ingredients.filter((i) => i.min_grade !== undefined)) {
+        const scales = library.ingredients.filter((c) => i.tags.includes(c.id)).flatMap((c) => c.grade_scale);
+        expect(scales, `${r.id} ${i.id} min_grade`).toContain(i.min_grade);
+      }
+    }
+  });
+
+  it("holds the six recipes, each with a main, and a part and a role on every ingredient", () => {
+    expect(library.recipes.map((r) => r.id)).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon", "smash-burger"]);
+    for (const r of library.recipes) {
+      expect(r.body.main, r.id).toBeTruthy();
+      for (const i of r.body.ingredients) {
+        expect(i.part, `${r.id} ${i.id}`).toBeTruthy();
+        expect(i.role, `${r.id} ${i.id}`).toBeTruthy();
+      }
+      for (const step of r.body.steps) expect(Array.isArray(step.ingredient_ids)).toBe(true);
+    }
+  });
+
+  it("states a target wherever a step heats a food that has a safe core temperature", () => {
+    for (const r of library.recipes) {
+      r.body.steps.forEach((step, n) => {
+        const heated = r.body.ingredients.filter((i) => step.ingredient_ids.includes(i.id));
+        const tags = heated.flatMap((i) => i.tags).filter((tag) => kinds.has(tag));
+        if (tags.length === 0) return;
+        expect(step.target, `${r.id} step ${n + 1} heats ${tags.join(", ")}`).toBeDefined();
+        // A target under the standard says so in its own words.
+        const hottest = Math.max(...standards.filter((s) => s.names.some((name) => tags.includes(name))).map((s) => s.core_c));
+        if (step.target && step.target.core_c < hottest) expect(step.target.note, `${r.id} step ${n + 1}`).toBeTruthy();
+      });
+    }
+  });
+
+  it("lists every estimate in verify_fields: targets, roles, grams and minutes", () => {
+    for (const r of library.recipes) {
+      const listed = new Set(r.body.verify_fields);
+      const want: string[] = ["/total_minutes"];
+      r.body.ingredients.forEach((i, n) => {
+        want.push(`/ingredients/${n}/role`);
+        if (i.grams !== undefined) want.push(`/ingredients/${n}/grams`);
+      });
+      r.body.steps.forEach((step, n) => {
+        if (step.target) want.push(`/steps/${n}/target`);
+        if (step.minutes !== undefined) want.push(`/steps/${n}/minutes`);
+      });
+      for (const pointer of want) expect(listed, `${r.id} ${pointer}`).toContain(pointer);
+    }
+  });
+
+  it("flags every capability and piece of equipment as not yet verified", () => {
+    for (const c of library.capabilities) expect(c.verify, c.id).toBe(true);
+    for (const e of library.equipment) expect(e.verify, e.id).toBe(true);
+  });
+
+  it("grills the salmon with high direct heat and roasts the porchetta to a core reading", () => {
+    const needs = (recipeId: string, techniqueId: string) =>
+      recipe(recipeId).body.steps.filter((s) => s.technique === techniqueId).map((s) => technique(s.technique)?.needs);
+    expect(needs("salmon", "grill")).toEqual([expect.arrayContaining(["high-direct-heat"])]);
+    expect(needs("porchetta", "roast")).toEqual([expect.arrayContaining(["core-reading"])]);
+  });
+
+  it("carries the carbonara's grade hint for eggs", () => {
+    const eggs = recipe("carbonara").body.ingredients.filter((i) => i.tags.includes("egg"));
+    expect(eggs.map((i) => i.min_grade)).toEqual(["free-range", "free-range"]);
+    expect(technique("emulsify")?.grade_hints.egg).toMatch(/^Supermarket eggs: the sauce sets faster/);
+  });
+});
+
+describe("the safety standards", () => {
+  it("hold core temperatures in °C, converted once and rounded up", () => {
+    const table: Record<string, number> = { fish: 63, egg: 72, pork: 63, poultry: 74, "ground meat": 72 };
+    for (const [kind, core] of Object.entries(table)) {
+      const standard = standardsData.standards.find((s) => s.names.includes(kind));
+      expect(standard?.core_c, kind).toBe(core);
+    }
+    for (const s of standardsData.standards) expect(s, s.id).not.toHaveProperty("core_f");
+  });
+
+  it("render the recipe's note for a target below the standard", () => {
+    const combine = recipe("carbonara").body.steps.find((s) => s.technique === "emulsify");
+    expect(combine?.target).toBeDefined();
+    expect(belowStandard(combine!.target!, ["eggs", "egg"])).toBe("eggs set at about 65 °C, below the USDA 72 °C");
+    expect(belowStandard({ core_c: 74, rest_minutes: 0 }, ["chicken"])).toBeNull();
+    expect(belowStandard({ core_c: 50, rest_minutes: 0 }, ["parsnip"])).toBeNull();
+  });
+});
+
+describe("the library migration", () => {
+  it("is the generator's output, the same on every run", () => {
+    const sql = genLibrary(join(root, "library"));
+    expect(genLibrary(join(root, "library"))).toBe(sql);
+    expect(readFileSync(join(root, "supabase", "migrations", "0014_starter_library.sql"), "utf8")).toBe(sql);
+  });
+
+  it("inserts published versions that never overwrite a stored one", () => {
+    const sql = genLibrary(join(root, "library"));
+    const versions = sql.split("\n").filter((line) => line.startsWith("insert into public.recipe_versions"));
+    expect(versions).toHaveLength(6);
+    for (const line of versions) {
+      expect(line).toContain("'published'");
+      expect(line).toMatch(/on conflict do nothing;$/);
+    }
+  });
+});

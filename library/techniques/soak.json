@@ -1,0 +1,20 @@
+{
+  "id": "soak",
+  "name": "Soak",
+  "principle": "Cold water carries loose starch off cut potatoes, so they crisp instead of sticking. With baking powder, it makes squid less acidic, so its proteins hold their water and stay tender.",
+  "parameters": {},
+  "needs": [],
+  "failure_modes": [
+    {
+      "id": "short-soak",
+      "symptoms": [
+        "rubbery",
+        "tough",
+        "chewy"
+      ],
+      "cause": "It did not soak long enough.",
+      "fix": "Soak it in the fridge for about 4 hours before cooking."
+    }
+  ],
+  "grade_hints": {}
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "high-direct-heat",
+    "name": "Reaches about 260 °C at the cooking surface",
+    "ask": "a grill or a cast-iron pan",
+    "verify": true
+  },
+  {
+    "id": "direct-heat",
+    "name": "Browns food in a little fat on the hob",
+    "ask": "a frying pan",
+    "verify": true
+  },
+  {
+    "id": "dry-heat",
+    "name": "Holds steady dry heat around food",
+    "ask": "an oven",
+    "verify": true
+  },
+  {
+    "id": "high-dry-heat",
+    "name": "Reaches 250 °C of dry heat around food",
+    "ask": "an oven that reaches 250 °C",
+    "verify": true
+  },
+  {
+    "id": "core-reading",
+    "name": "Reads the core temperature of food",
+    "ask": "a meat thermometer",
+    "verify": true
+  },
+  {
+    "id": "deep-oil",
+    "name": "Holds oil deep enough to cover food at about 180 °C",
+    "ask": "a deep pan or a fryer",
+    "verify": true
+  }
+]

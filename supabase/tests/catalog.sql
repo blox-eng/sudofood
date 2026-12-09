@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(59);
+select plan(60);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -43,6 +43,12 @@ create table probe.reviewed (recipe text primary key, sha256 text not null);
 grant usage on schema probe to anon, authenticated, service_role;
 grant execute on function probe.body(text) to anon, authenticated, service_role;
 grant select on probe.reviewed to service_role;
+
+-- The starter library (migration 0014) is published.
+select is(
+  (select count(*)::int from public.recipes_current where status = 'published'), 6,
+  'the six starter recipes are published'
+);
 
 -- Fixtures (as the table owner): A's draft recipe, and a published one.
 insert into public.recipes (id, title, author_id) values

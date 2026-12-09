@@ -1,0 +1,249 @@
+import { type Schema, Validator } from "@cfworker/json-schema";
+
+// The JSON Schemas of the catalog: a recipe version body, a technique, a piece of equipment, a
+// capability and an ingredient. The database checks only the keys it reads; these check the rest.
+
+const slug: Schema = { type: "string", pattern: "^[a-z0-9]+(-[a-z0-9]+)*$", maxLength: 63 };
+const slugs: Schema = { type: "array", items: slug, maxItems: 50, uniqueItems: true };
+// Names, labels and titles land in headings; markup has no place in them.
+const plain: Schema = { type: "string", minLength: 1, maxLength: 200, pattern: "^[^<>]*$" };
+const text: Schema = { type: "string", minLength: 1, maxLength: 4000 };
+const minutes: Schema = { type: "integer", minimum: 1 };
+
+const parameterValue: Schema = { type: ["number", "string"] };
+
+export const versionSchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["title", "base_servings", "main", "level", "total_minutes", "verify_fields", "ingredients", "steps"],
+  properties: {
+    title: plain,
+    base_servings: { type: "integer", minimum: 1, maximum: 999 },
+    // The id of the recipe's one main ingredient.
+    main: slug,
+    level: { enum: ["easy", "medium", "hard"] },
+    total_minutes: minutes,
+    active_minutes: minutes,
+    // JSON pointers into this body to the figures nobody has cooked and checked yet.
+    verify_fields: { type: "array", items: { type: "string", pattern: "^(/[a-z0-9_]+)+$" }, uniqueItems: true },
+    ingredients: {
+      type: "array",
+      minItems: 1,
+      maxItems: 100,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "name", "tags", "part", "role"],
+        properties: {
+          id: slug,
+          name: plain,
+          tags: { type: "array", items: plain, maxItems: 20 },
+          grams: { type: "number", exclusiveMinimum: 0 },
+          // The group of the ingredient in the recipe, such as "sauce".
+          part: plain,
+          role: {
+            enum: ["main", "side", "fat", "acid", "structure", "seasoning", "aromatic", "liquid", "coating", "garnish", "tenderizer"],
+          },
+          // A grade on the scale of the catalog ingredient named in `tags`.
+          min_grade: plain,
+          swaps: {
+            type: "array",
+            maxItems: 10,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["id", "name"],
+              properties: { id: slug, name: plain, grams: { type: "number", exclusiveMinimum: 0 }, note: text },
+            },
+          },
+        },
+      },
+    },
+    steps: {
+      type: "array",
+      minItems: 1,
+      maxItems: 100,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["label", "text", "technique", "equipment_ids", "ingredient_ids"],
+        properties: {
+          part: plain,
+          label: plain,
+          text,
+          technique: slug,
+          parameters: { type: "object", additionalProperties: parameterValue, maxProperties: 20 },
+          // The recipe's own equipment for this step.
+          equipment_ids: slugs,
+          // The ingredients this step heats.
+          ingredient_ids: slugs,
+          // The core temperature and rest this step's food must reach.
+          target: {
+            type: "object",
+            additionalProperties: false,
+            required: ["core_c", "rest_minutes"],
+            properties: {
+              core_c: { type: "number", minimum: 0, maximum: 300 },
+              rest_minutes: { type: "integer", minimum: 0 },
+              // Said when the target is under the standard, such as "eggs set at about 65 °C".
+              note: plain,
+            },
+          },
+          minutes,
+          wait_hours: {
+            type: "object",
+            additionalProperties: false,
+            required: ["min", "max"],
+            properties: { min: { type: "number", exclusiveMinimum: 0 }, max: { type: "number", exclusiveMinimum: 0 } },
+          },
+          done_when: text,
+          checkpoint: {
+            type: "object",
+            additionalProperties: false,
+            required: ["question", "answers", "fix"],
+            properties: {
+              question: text,
+              answers: { type: "array", items: { enum: ["yes", "partly", "no"] }, minItems: 2, uniqueItems: true, contains: { const: "yes" } },
+              fix: text,
+            },
+          },
+        },
+      },
+    },
+  },
+};
+
+export const techniqueSchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "name", "principle", "parameters", "needs", "failure_modes", "grade_hints"],
+  properties: {
+    id: slug,
+    name: plain,
+    // Why it works, in our own words.
+    principle: text,
+    // What a step may set: a temperature in a unit, or one of a few values.
+    parameters: {
+      type: "object",
+      maxProperties: 20,
+      additionalProperties: {
+        type: "object",
+        additionalProperties: false,
+        required: ["description"],
+        properties: {
+          description: text,
+          unit: { enum: ["°C"] },
+          values: { type: "array", items: plain, minItems: 2, uniqueItems: true },
+        },
+      },
+    },
+    // The capabilities the equipment of a step must have.
+    needs: slugs,
+    failure_modes: {
+      type: "array",
+      maxItems: 50,
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "symptoms", "cause", "fix"],
+        properties: {
+          id: slug,
+          symptoms: { type: "array", items: plain, minItems: 1, maxItems: 20 },
+          cause: text,
+          fix: text,
+        },
+      },
+    },
+    // Ingredient id -> the note a cook gets when their pantry grade is below the recipe's min_grade.
+    grade_hints: { type: "object", additionalProperties: text, maxProperties: 50 },
+  },
+};
+
+export const equipmentSchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "name", "capability_ids", "verify"],
+  properties: { id: slug, name: plain, capability_ids: slugs, verify: { type: "boolean" } },
+};
+
+export const capabilitySchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "name", "ask", "verify"],
+  properties: {
+    id: slug,
+    name: plain,
+    // What the cook says they lack, such as "a meat thermometer".
+    ask: plain,
+    verify: { type: "boolean" },
+  },
+};
+
+export const ingredientSchema: Schema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["id", "name", "tags", "grade_scale"],
+  properties: {
+    id: slug,
+    name: plain,
+    tags: { type: "array", items: plain, maxItems: 20 },
+    // Grades from lowest to highest.
+    grade_scale: { type: "array", items: plain, uniqueItems: true, maxItems: 20 },
+  },
+};
+
+// Each problem as "<pointer>: <message>"; empty when the value passes.
+export function problems(schema: Schema, value: unknown): string[] {
+  const result = new Validator(schema, "2020-12", false).validate(value);
+  return result.errors.map((error) => `${error.instanceLocation.replace(/^#/, "") || "/"}: ${error.error}`);
+}
+
+export type Target = { core_c: number; rest_minutes: number; note?: string };
+
+export type Version = {
+  title: string;
+  base_servings: number;
+  main: string;
+  level: "easy" | "medium" | "hard";
+  total_minutes: number;
+  active_minutes?: number;
+  verify_fields: string[];
+  ingredients: {
+    id: string;
+    name: string;
+    tags: string[];
+    grams?: number;
+    part: string;
+    role: string;
+    min_grade?: string;
+    swaps?: { id: string; name: string; grams?: number; note?: string }[];
+  }[];
+  steps: {
+    part?: string;
+    label: string;
+    text: string;
+    technique: string;
+    parameters?: Record<string, number | string>;
+    equipment_ids: string[];
+    ingredient_ids: string[];
+    target?: Target;
+    minutes?: number;
+    wait_hours?: { min: number; max: number };
+    done_when?: string;
+    checkpoint?: { question: string; answers: ("yes" | "partly" | "no")[]; fix: string };
+  }[];
+};
+
+export type Technique = {
+  id: string;
+  name: string;
+  principle: string;
+  parameters: Record<string, { description: string; unit?: "°C"; values?: string[] }>;
+  needs: string[];
+  failure_modes: { id: string; symptoms: string[]; cause: string; fix: string }[];
+  grade_hints: Record<string, string>;
+};
+
+export type Equipment = { id: string; name: string; capability_ids: string[]; verify: boolean };
+export type Capability = { id: string; name: string; ask: string; verify: boolean };
+export type Ingredient = { id: string; name: string; tags: string[]; grade_scale: string[] };
