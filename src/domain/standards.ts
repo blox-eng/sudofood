@@ -16,6 +16,20 @@ export function findStandards(food: string): Standard[] {
   return standards.filter((standard) => standard.names.some((name) => ` ${asked} `.includes(` ${normalize(name)} `)));
 }
 
+// Words that name a thing made with a food, not the food: "beef stock" and "burger buns" have no core
+// temperature to reach.
+const notTheFood = ["stock", "broth", "bouillon", "bun"];
+
+// Each standard findStandards finds for the words, with the name of it they hold.
+function foodsIn(words: string): { standard: Standard; name: string }[] {
+  const asked = normalize(words);
+  if (asked === "" || asked.split(" ").some((word) => notTheFood.includes(word))) return [];
+  return findStandards(words).map((standard) => ({
+    standard,
+    name: standard.names.map(normalize).find((name) => name === asked || ` ${asked} `.includes(` ${name} `))!,
+  }));
+}
+
 // The note a cook sees when a step's target is under the hottest standard of the food it heats
 // (named by the food's tags), such as "eggs set at about 65 °C, below the USDA 72 °C"; else null.
 export function belowStandard(target: Target, tags: string[]): string | null {
@@ -32,12 +46,12 @@ export function targetProblems(version: Pick<Version, "ingredients" | "steps">, 
   version.steps.forEach((step, n) => {
     if (!heats(step.technique)) return;
     const later = version.steps.slice(n + 1).filter((other) => heats(other.technique));
-    const tags = version.ingredients
+    const found = version.ingredients
       .filter((ingredient) => step.ingredient_ids.includes(ingredient.id) && !later.some((other) => other.ingredient_ids.includes(ingredient.id)))
-      .flatMap((ingredient) => ingredient.tags);
-    const hottest = standards.find((standard) => standard.names.some((name) => tags.includes(name)));
-    if (!hottest) return;
-    const foods = [...new Set(tags.filter((tag) => standards.some((standard) => standard.names.includes(tag))))].join(", ");
+      .flatMap((ingredient) => [...ingredient.tags, ingredient.name].flatMap(foodsIn));
+    if (found.length === 0) return;
+    const hottest = found.reduce((a, b) => (b.standard.core_c > a.standard.core_c ? b : a)).standard;
+    const foods = [...new Set(found.map((food) => food.name))].join(", ");
     const where = `Step ${n + 1} (${step.technique})`;
     if (!step.target) {
       problems.push(`${where} heats ${foods} and states no target: add the core temperature it must reach, at least ${hottest.core_c} °C (${hottest.authority}).`);

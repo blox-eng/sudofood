@@ -191,7 +191,7 @@ describe("the target rule every recipe meets: the library, a draft and a publish
   it("asks it only of the last step that heats the food, and never of a step that does not heat", () => {
     expect(targetProblems(body(step("sear"), step("roast", { core_c: 74, rest_minutes: 0 })), heats)).toEqual([]);
     expect(targetProblems(body(step("sear", { core_c: 74, rest_minutes: 0 }), step("marinate")), heats)).toEqual([]);
-    expect(targetProblems({ ingredients: [{ ...chicken, tags: ["parsnip"] }], steps: [step("sear")] }, heats)).toEqual([]);
+    expect(targetProblems({ ingredients: [{ ...chicken, name: "Parsnip", tags: ["parsnip"] }], steps: [step("sear")] }, heats)).toEqual([]);
   });
 });
 

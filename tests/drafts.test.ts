@@ -167,6 +167,24 @@ describe("a draft is held to the target rule", () => {
     expect(changed.status).toBe(400);
     expect(((await changed.json()) as { detail: string }).detail).toContain("Step 5 (sear)");
   });
+
+  it("reads the food's tags and name as the standards lookup does: any case, words inside longer names", async () => {
+    const cases: [string[], string, string][] = [
+      [["Beef", "sirloin"], "Beef sirloin", "heats beef"],
+      [["beef sirloin"], "Beef sirloin", "heats beef"],
+      [["sirloin"], "Beef sirloin", "heats beef"],
+      [["Chicken"], "Thigh", "heats chicken"],
+    ];
+    for (const [tags, name, heats] of cases) {
+      const body: Record<string, unknown> = await withSear(undefined);
+      const ingredients = (body.ingredients as Record<string, unknown>[]).map((ingredient) =>
+        ingredient.id === "beef-sirloin" ? { ...ingredient, name, tags } : ingredient,
+      );
+      const res = await send(author, "POST", "/v1/recipes", { ...body, ingredients });
+      expect(res.status, JSON.stringify(tags)).toBe(400);
+      expect(((await res.json()) as { detail: string }).detail).toContain(`Step 5 (sear) ${heats} and states no target`);
+    }
+  });
 });
 
 describe("drafts through MCP", () => {

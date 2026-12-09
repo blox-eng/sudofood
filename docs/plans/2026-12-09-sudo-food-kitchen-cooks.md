@@ -750,6 +750,12 @@ The owner's decisions of 2026-12-10.
   - `deploy.yml`'s photo step runs `pnpm seed:photos` only when both S3 secrets are set, else prints a `::warning::` and the deploy goes on, with no `if:` and the secrets still in that step alone. `tests/workflows.test.ts` runs the step's script with a stand-in `pnpm` for both paths.
   - The runbook's "Switch photos on (after go-live)": the region in `wrangler.jsonc`, the two keys as Worker secrets and as GitHub `production` secrets, then the deploy again, which uploads the library's photos. Step 10 sets six Worker secrets and one GitHub secret.
 
+### Review round 2
+
+The build's review at c2095c9; the `fix(...)` commits after it.
+
+- Target rule (Important): `targetProblems` reads each tag and the ingredient's name through `findStandards` (normalised, words inside longer names) and takes the hottest standard found, so `["Beef", "sirloin"]`, `["beef sirloin"]`, `["sirloin"]` on "Beef sirloin" and `["Chicken"]` are held to it at the draft (400) and at publish (422). Changed from the review's fix: read so, the library's "Concentrated beef stock" (porchetta) and "Burger buns" (smash burger draft) named beef and burger, and the library test failed. A tag or name holding the words stock, broth, bouillon or bun names a thing made with a food, not the food, and finds no standard. `belowStandard` still reads tags exactly (the cook's note, not the rule). The `targetProblems` unit test's parsnip is named "Parsnip", as its name now counts.
+
 ## Cold read
 
 Cold read: 2026-12-09, 2 fresh readers (the plan is over 300 lines; one took each half). Blocker 6, major 31, nit 14. Fixed 49, contested 0, for the person 0, declined 2: "the review gate is undefined" (`builder:review` defines it), and "`missing` in grams against the spec's '3 eggs'" (the spec's text was an example; noted under Lens findings).

@@ -341,6 +341,24 @@ describe("the owner publishes drafts on /admin", () => {
     expect(await (await rest(`/recipe_versions?select=status&recipe_id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
   });
 
+  it("refuses a draft whose food is tagged \"Chicken\", capitalised, and heated with no target (422)", async () => {
+    const id = await straightDraft(async (body) => ({
+      ...body,
+      ingredients: (body.ingredients as Record<string, unknown>[]).map((ingredient) =>
+        ingredient.id === "beef-sirloin" ? { ...ingredient, name: "Thigh", tags: ["Chicken"] } : ingredient,
+      ),
+      steps: (body.steps as Record<string, unknown>[]).map((step, n) => {
+        if (n !== 4) return step;
+        const { target: _, ...rest } = step;
+        return rest;
+      }),
+    }));
+    const refused = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", id), slug: `straight-${crypto.randomUUID().slice(0, 8)}` }));
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("Step 5 (sear) heats chicken and states no target");
+    expect(await (await rest(`/recipe_versions?select=status&recipe_id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
+  });
+
   it("refuses a recipe draft written straight to PostgREST without the steps' ingredient_ids (422), and it stays a draft", async () => {
     const id = await straightDraft(async (body) => ({
       ...body,
