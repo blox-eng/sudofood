@@ -5,21 +5,23 @@ import { readHosts } from "../config.ts";
 import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
 import { addCatalogRoutes, catalogRoutes } from "./routes/catalog.ts";
+import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
 import { addKitchenRoutes, kitchenRoutes } from "./routes/kitchen.ts";
 import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 
 // The route registry: the REST API and the MCP tools are both built from it.
-export const routes = [...recipeRoutes, ...catalogRoutes, ...kitchenRoutes, ...kitchensRoutes, ...meRoutes];
+export const routes = [...recipeRoutes, ...catalogRoutes, ...kitchenRoutes, ...kitchensRoutes, ...cookRoutes, ...meRoutes];
 
 // An anonymous read is kept at the edge for a minute, keyed by its full URL; a signed-in one holds
-// the cook's fit and drafts, so it is never stored nor served from the cache.
+// the cook's fit, drafts and own cooks, so it is never stored nor served from the cache. The key holds
+// no Accept header, so a Markdown export is never stored either.
 const edgeCache: MiddlewareHandler = async (c, next) => {
-  if (c.req.header("authorization") !== undefined) {
+  if (c.req.header("authorization") !== undefined || /\btext\/markdown\b/.test(c.req.header("accept") ?? "")) {
     await next();
     c.header("cache-control", "private, no-store");
-    c.header("vary", "Authorization");
+    c.header("vary", "Authorization", { append: true });
     return;
   }
   const key = new Request(c.req.url);
@@ -32,7 +34,7 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
   await next();
   if (!c.res.ok) return;
   c.header("cache-control", "public, max-age=60");
-  c.header("vary", "Authorization");
+  c.header("vary", "Authorization", { append: true });
   if (c.res.status === 200) await caches.default.put(key, c.res.clone());
 };
 
@@ -45,7 +47,7 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
   if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), edgeCache);
 }
 app.get("/v1/openapi.json", readLimit);
-export const api = addMeRoutes(addKitchensRoutes(addKitchenRoutes(addCatalogRoutes(addRecipeRoutes(app)))));
+export const api = addMeRoutes(addCookRoutes(addKitchensRoutes(addKitchenRoutes(addCatalogRoutes(addRecipeRoutes(app))))));
 
 api.onError(onError);
 

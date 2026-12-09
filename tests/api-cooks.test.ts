@@ -1,0 +1,293 @@
+import { env, exports } from "cloudflare:workers";
+import { decodeJwt } from "jose";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { problem } from "./problem.ts";
+
+const fixture = inject("auth");
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+const cookD = decodeJwt(fixture.cookD).sub!;
+const cookE = decodeJwt(fixture.cookE).sub!;
+
+async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
+  const res = await exports.default.fetch(`http://localhost${path}`, {
+    method,
+    headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  const text = await res.text();
+  let json: any;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = undefined;
+  }
+  return { status: res.status, headers: res.headers, text, body: json };
+}
+
+const as = (token: string) => (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+  call(method, path, { ...bearer(token), ...headers }, body);
+const asD = as(fixture.cookD);
+const asB = as(fixture.cookB);
+const asE = as(fixture.cookE);
+const asA = as(fixture.cookA);
+
+async function service(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+    ...init,
+    headers: { apikey: fixture.secretKey, "content-type": "application/json", prefer: "resolution=merge-duplicates" },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+  return res;
+}
+
+async function forget() {
+  for (const user of [cookD, cookE]) {
+    await service(`/cooks?user_id=eq.${user}`, { method: "DELETE" });
+    await service(`/kitchens?user_id=eq.${user}`, { method: "DELETE" });
+  }
+}
+
+// Cook D's kitchen is the test kitchen: an oven and a cast-iron pan, no grill, no thermometer.
+beforeAll(async () => {
+  await forget();
+  await service("/kitchens", { method: "POST", body: JSON.stringify({ user_id: cookD, equipment_ids: ["oven", "cast-iron-pan"] }) });
+});
+afterAll(forget);
+
+const start = (body: Record<string, unknown>, id: string = crypto.randomUUID()) => asD("PUT", `/v1/cooks/${id}`, body);
+
+async function started(recipe_id: string, servings = 2) {
+  const res = await start({ recipe_id, servings });
+  expect(res.status, res.text).toBe(201);
+  return res.body;
+}
+
+describe("a cook is its cook's alone, and never less safe than its recipe", () => {
+  it("answers another cook's change, step or delete with 404", async () => {
+    const cook = await started("carbonara");
+    const notFound = problem(404, "not-found", `No cook '${cook.id}'.`);
+    expect(await asB("PATCH", `/v1/cooks/${cook.id}`, { status: "abandoned" })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("DELETE", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
+    expect((await asD("GET", `/v1/cooks/${cook.id}`)).body).toMatchObject({ status: "cooking", current_step: 1 });
+
+    expect((await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect(await asB("PATCH", `/v1/cooks/${cook.id}`, { rating: 1 })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("DELETE", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
+    expect((await call("GET", `/v1/cooks/${cook.id}`)).body).toMatchObject({ status: "done", rating: 4 });
+  });
+
+  it("refuses the porchetta in the test kitchen, saying what it lacks and what fits", async () => {
+    const id = crypto.randomUUID();
+    const res = await start({ recipe_id: "porchetta", servings: 8 }, id);
+    const roast = (await call("GET", "/v1/recipes/porchetta/versions/1")).body.body.steps.find((s: any) => s.technique === "roast");
+    const alternatives = [
+      { id: "carbonara", title: expect.any(String), total_minutes: 35 },
+      { id: "salmon", title: expect.any(String), total_minutes: 55 },
+    ];
+    expect(res).toMatchObject({
+      status: 422,
+      body: {
+        ...problem(
+          422,
+          "kitchen-cannot-cook",
+          `The porchetta must reach ${roast.target.core_c} °C core, then rest ${roast.target.rest_minutes} minutes, ` +
+            "and your kitchen can't measure core temperature. Add one with 'I have a meat thermometer', or try: carbonara, salmon.",
+        ),
+        missing: [{ capability: "core-reading", ask: "a meat thermometer" }],
+        alternatives,
+      },
+    });
+    expect((await asD("GET", `/v1/cooks/${id}`)).status).toBe(404);
+  });
+
+  it("refuses the 21st start in an hour", async () => {
+    for (let n = 1; n <= 20; n++) {
+      const res = await asE("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+      expect(res.status, `start ${n}: ${res.text}`).toBe(201);
+    }
+    const res = await asE("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+    expect(res).toMatchObject({ status: 429, body: { type: "https://sudo.food/problems/rate-limited" } });
+    expect(res.body.detail).toMatch(/^You've started 20 cooks in the last hour\. Try again in (59|60) minutes\.$/);
+  });
+
+  it("answers a second PUT of the same id with another body, or of another cook's id, with 409", async () => {
+    const id = crypto.randomUUID();
+    expect((await start({ recipe_id: "carbonara", servings: 2 }, id)).status).toBe(201);
+    const inUse = { type: "https://sudo.food/problems/id-in-use" };
+    expect(await start({ recipe_id: "carbonara", servings: 4 }, id)).toMatchObject({ status: 409, body: inUse });
+    expect(await start({ recipe_id: "salmon", servings: 2 }, id)).toMatchObject({ status: 409, body: inUse });
+    expect(await asA("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).toMatchObject({ status: 409, body: inUse });
+  });
+
+  it("takes a retry only of the cook's own cooks", async () => {
+    const others = await asE("GET", "/v1/cooks?filter=status:cooking&limit=1");
+    const theirs = others.body.items[0].id;
+    expect(await start({ recipe_id: "carbonara", servings: 2, retry_of: theirs })).toMatchObject({
+      status: 400,
+      body: problem(400, "bad-request", "retry_of names none of your cooks."),
+    });
+    expect((await start({ recipe_id: "carbonara", servings: 2, retry_of: crypto.randomUUID() })).status).toBe(400);
+  });
+
+  it("never starts a cook from a draft", async () => {
+    expect(await start({ recipe_id: "smash-burger", servings: 2 })).toMatchObject({ status: 404 });
+  });
+});
+
+describe("starting a cook", () => {
+  it("swaps the salmon's grill for the pan, and the same PUT again returns the same cook", async () => {
+    const id = crypto.randomUUID();
+    const first = await start({ recipe_id: "salmon", servings: 2 }, id);
+    expect(first.status, first.text).toBe(201);
+    expect(first.body).toMatchObject({
+      id,
+      handle: fixture.handleD,
+      recipe_id: "salmon",
+      version: 1,
+      servings: 2,
+      status: "cooking",
+      current_step: 1,
+      retry_of: null,
+      body: { swaps: [{ step: 5, from: ["grill"], to: ["cast-iron-pan"], reason: expect.stringContaining("high-direct-heat") }] },
+    });
+    expect(first.body.body.steps[5].equipment_ids).toEqual(["cast-iron-pan"]);
+    expect(first.body).not.toHaveProperty("user_id");
+
+    const again = await start({ recipe_id: "salmon", servings: 2 }, id);
+    expect(again.status).toBe(200);
+    expect(again.body).toEqual(first.body);
+  });
+
+  it("shows which cook a retry redoes to its cook alone", async () => {
+    const first = await started("carbonara");
+    const retry = await start({ recipe_id: "carbonara", servings: 2, retry_of: first.id });
+    expect(retry).toMatchObject({ status: 201, body: { retry_of: first.id } });
+    expect((await asD("PATCH", `/v1/cooks/${retry.body.id}`, { status: "done", rating: 5 })).body).toMatchObject({ retry_of: first.id });
+
+    const read = await call("GET", `/v1/cooks/${retry.body.id}`);
+    expect(read.status).toBe(200);
+    expect(read.body).not.toHaveProperty("retry_of");
+    expect(read.body).not.toHaveProperty("user_id");
+    expect((await asB("GET", `/v1/cooks/${retry.body.id}`)).body).not.toHaveProperty("retry_of");
+  });
+
+  it("keeps the steps of version 1 after version 2 is published", async () => {
+    const cook = await started("calamari");
+    const v1 = (await call("GET", "/v1/recipes/calamari/versions/1")).body.body;
+    const v2 = structuredClone(v1);
+    v2.steps[0].text = "A rewritten first step.";
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
+    try {
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2/publish`, { method: "POST" })).status).toBe(204);
+      const current = (await asD("GET", "/v1/recipes/calamari")).body;
+      expect(current.version).toBe(2);
+      expect(current.steps[0].text).toBe("A rewritten first step.");
+
+      const read = await asD("GET", `/v1/cooks/${cook.id}`);
+      expect(read.body.version).toBe(1);
+      expect(read.body.body.steps).toEqual(cook.body.steps);
+      expect(read.body.body.steps[0].text).toBe(v1.steps[0].text);
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2`, { method: "DELETE" })).status).toBe(204);
+    }
+  });
+});
+
+describe("cooking", () => {
+  it("lists only done cooks to anyone", async () => {
+    const done = await started("carbonara");
+    const cooking = await started("carbonara");
+    expect((await asD("PATCH", `/v1/cooks/${done.id}`, { status: "done", rating: 5 })).status).toBe(200);
+
+    const { status, body } = await call("GET", "/v1/cooks?filter=recipe_id:carbonara&limit=100");
+    expect(status).toBe(200);
+    const ids = body.items.map((item: any) => item.id);
+    expect(ids).toContain(done.id);
+    expect(ids).not.toContain(cooking.id);
+    for (const item of body.items) expect(item).toMatchObject({ recipe_id: "carbonara", status: "done" });
+
+    expect((await asD("GET", "/v1/cooks?filter=recipe_id:carbonara AND status:cooking&limit=100")).body.items.map((i: any) => i.id)).toContain(
+      cooking.id,
+    );
+  });
+
+  it("finds a done cook by a word of its notes", async () => {
+    const cook = await started("salmon");
+    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3, notes: "The skin went crackly." });
+    expect((await call("GET", "/v1/cooks?filter=crackly")).body.items.map((item: any) => item.id)).toEqual([cook.id]);
+  });
+
+  it("moves the cook on when a step is done", async () => {
+    const cook = await started("carbonara");
+    const res = await asD("PATCH", `/v1/cooks/${cook.id}/steps/2`, { state: "done" });
+    expect(res).toMatchObject({ status: 200, body: { current_step: 3 } });
+    const steps = await asD("GET", `/v1/cooks/${cook.id}/steps?filter=state:done`);
+    expect(steps.body).toEqual({ items: [expect.objectContaining({ n: 2, state: "done", label: cook.body.steps[1].label })], next: "" });
+    expect((await asD("GET", `/v1/cooks/${cook.id}/steps?limit=3`)).body.items.map((step: any) => step.n)).toEqual([1, 2, 3]);
+    expect((await asD("PATCH", `/v1/cooks/${cook.id}/steps/99`, { state: "done" })).status).toBe(404);
+  });
+
+  it("makes a done cook public, and keeps its steps once it is done", async () => {
+    const cook = await started("carbonara");
+    expect((await call("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
+    const done = await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
+    expect(done).toMatchObject({ status: 200, body: { status: "done", rating: 5 } });
+    expect(await call("GET", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 200, body: { id: cook.id, status: "done", rating: 5 } });
+    expect(await asD("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({
+      status: 409,
+      body: { type: "https://sudo.food/problems/cook-not-cooking" },
+    });
+  });
+
+  it("refuses a change under an old ETag", async () => {
+    const cook = await started("carbonara");
+    const etag = (await asD("GET", `/v1/cooks/${cook.id}`)).headers.get("etag")!;
+    expect(etag).toMatch(/^W\/"[0-9a-f]{16}"$/);
+    expect((await asD("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" }, { "if-match": etag })).status).toBe(200);
+    expect(await asD("PATCH", `/v1/cooks/${cook.id}`, { notes: "late" }, { "if-match": etag })).toMatchObject({
+      status: 412,
+      body: { type: "https://sudo.food/problems/precondition-failed" },
+    });
+  });
+
+  it("exports a cook as Markdown and as JSON", async () => {
+    const cook = await started("carbonara");
+    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5, notes: "Silky." });
+
+    const markdown = await call("GET", `/v1/cooks/${cook.id}`, { accept: "text/markdown" });
+    expect(markdown.status).toBe(200);
+    expect(markdown.headers.get("content-type")).toMatch(/^text\/markdown/);
+    expect(markdown.text).toContain(`# ${cook.body.title}`);
+    expect(markdown.text).toContain(`@${fixture.handleD}`);
+    expect(markdown.text).toContain("Silky.");
+    expect(markdown.text).toContain(`1. ${cook.body.steps[0].label}`);
+
+    const json = await call("GET", `/v1/cooks/${cook.id}`, { accept: "application/json" });
+    expect(json.headers.get("content-type")).toMatch(/^application\/json/);
+    expect(json.body).toMatchObject({ id: cook.id, status: "done", body: { title: cook.body.title } });
+  });
+
+  it("deletes a cook", async () => {
+    const cook = await started("carbonara");
+    expect((await asD("DELETE", `/v1/cooks/${cook.id}`)).status).toBe(204);
+    expect((await asD("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
+  });
+});
+
+describe("what anyone reads", () => {
+  it("shows no cook's email address on any public read", async () => {
+    const cook = await started("carbonara");
+    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
+    const ids: Record<string, string> = { recipes: "carbonara", techniques: "sear", equipment: "oven", cooks: cook.id };
+    const spec = (await call("GET", "/v1/openapi.json")).body;
+    const reads = Object.entries(spec.paths).filter(([, ops]: [string, any]) => ops.get?.["x-access"] === "public");
+    expect(reads.map(([path]) => path)).toContain("/v1/cooks/{id}/steps");
+    for (const [path] of reads) {
+      const url = path.replace(/^\/v1\/(\w+)\/\{id\}/, (_, noun: string) => `/v1/${noun}/${ids[noun]}`).replace("{version}", "1");
+      const res = await call("GET", url);
+      expect([200, 400], url).toContain(res.status);
+      expect(res.text, url).not.toMatch(/@example\.test/);
+    }
+  });
+});

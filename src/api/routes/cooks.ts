@@ -1,0 +1,531 @@
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
+import { type ApiEnv, readerCook } from "../../auth/verify.ts";
+import { readConfig } from "../../config.ts";
+import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
+import { type Refusal, resolve } from "../../domain/resolve.ts";
+import { forDisplay, servingsMessage } from "../../domain/scale.ts";
+import type { Capability, Equipment, Ingredient, Technique, Version } from "../../domain/version.ts";
+import { writeRefusal } from "../../limits.ts";
+import { db } from "../../store/db.ts";
+import { privileged } from "../../store/privileged.ts";
+import { etagOf, ifMatches } from "../etag.ts";
+import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import type { FieldList } from "../filter.ts";
+import { listItems, listQuery, listSchema } from "../list.ts";
+import { listResponses, notFound, type Read, readList, readRows, slug } from "./catalog.ts";
+import { missing, swap } from "./recipes.ts";
+
+const cooks: FieldList = {
+  noun: "cooks",
+  search: "search",
+  fields: {
+    id: { column: "id", type: "uuid" },
+    recipe_id: { column: "recipe_id", type: "enum" },
+    version: { column: "version", type: "integer" },
+    handle: { column: "handle", type: "enum" },
+    status: { column: "status", type: "enum" },
+    servings: { column: "servings", type: "integer", sort: true },
+    rating: { column: "rating", type: "integer", sort: true },
+    created_at: { column: "created_at", type: "date", sort: true },
+    updated_at: { column: "updated_at", type: "date", sort: true },
+  },
+};
+
+// In memory: a bare word looks in each step's label and text.
+const steps: FieldList = {
+  noun: "steps",
+  key: "n",
+  search: "text",
+  fields: {
+    n: { column: "n", type: "integer", sort: true },
+    label: { column: "label", type: "text" },
+    text: { column: "text", type: "text" },
+    technique: { column: "technique", type: "enum" },
+    state: { column: "state", type: "enum" },
+    part: { column: "part", type: "enum" },
+    equipment_ids: { column: "equipment_ids", type: "array" },
+    ingredient_ids: { column: "ingredient_ids", type: "array" },
+    minutes: { column: "minutes", type: "integer", sort: true },
+  },
+};
+
+const stepState = z.enum(["todo", "done"]).openapi({ description: "todo, or done once the cook finished the step." });
+
+const stepSchema = z
+  .looseObject({
+    label: z.string(),
+    text: z.string(),
+    technique: z.string(),
+    equipment_ids: z.array(z.string()).openapi({ description: "The equipment of this kitchen the step uses." }),
+    ingredient_ids: z.array(z.string()),
+    state: stepState,
+    notes: z.array(z.string()).optional().openapi({ description: "What to know about this step in this kitchen." }),
+  })
+  .openapi("CookStep");
+
+const cookFields = {
+  id: z.uuid(),
+  handle: z.string().openapi({ description: "The cook's handle when the cook started." }),
+  recipe_id: z.string(),
+  version: z.int().openapi({ description: "The recipe version the cook started from. A later version never changes the cook." }),
+  servings: z.int(),
+  status: z.enum(["cooking", "done", "abandoned"]).openapi({ description: "A done cook is public; a cook in progress is its cook's alone." }),
+  current_step: z.int().openapi({ description: "The step to cook next, from 1; one past the last once every step is done." }),
+  rating: z.int().nullable(),
+  notes: z.string().nullable(),
+  attachment_ids: z.array(z.uuid()),
+  created_at: z.string(),
+  updated_at: z.string(),
+};
+
+const cookSchema = z
+  .object({
+    ...cookFields,
+    retry_of: z.uuid().nullable().optional().openapi({ description: "Only to the cook's own cook: the earlier cook this one redoes." }),
+    body: z
+      .looseObject({
+        title: z.string(),
+        ingredients: z.array(z.looseObject({ id: z.string(), grams: z.number().optional() })),
+        steps: z.array(stepSchema),
+        swaps: z.array(swap),
+        notes: z.array(z.string()).openapi({ description: "What the cook should read before starting." }),
+      })
+      .openapi({ description: "The recipe resolved for the kitchen: its own copy of the steps and the weights, and every swap with its reason." }),
+  })
+  .openapi("Cook");
+
+const summarySchema = z.object({ ...cookFields, title: z.string() }).openapi("CookSummary");
+
+type CookRow = z.infer<typeof cookSchema>;
+
+const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at,body";
+const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at";
+
+const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
+const stepNumber = z.coerce
+  .number({ error: "A step is a whole number from 1." })
+  .int({ error: "A step is a whole number from 1." })
+  .min(1, { error: "A step is a whole number from 1." })
+  .openapi({ param: { name: "n", in: "path" }, description: "The step's number, from 1.", example: 2 });
+const ifMatch = z.object({
+  "if-match": z.string().optional().openapi({ description: "The ETag the cook last read; 412 when the cook changed since." }),
+});
+
+const putBody = z.strictObject({
+  recipe_id: z.string().regex(slug, "recipe_id is a recipe's id, such as carbonara.").openapi({ example: "salmon" }),
+  servings: z
+    .int({ error: servingsMessage })
+    .min(1, { error: servingsMessage })
+    .max(100, { error: servingsMessage })
+    .optional()
+    .openapi({ description: "Servings, 1 to 100. Defaults to the recipe's base servings.", example: 2 }),
+  retry_of: z.uuid({ error: "retry_of is a cook id, a UUID." }).optional().openapi({ description: "One of your earlier cooks that this one redoes." }),
+});
+
+const ratingMessage = "rating is a whole number from 1 to 5.";
+
+const patchBody = z.strictObject({
+  status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),
+  rating: z
+    .int({ error: ratingMessage })
+    .min(1, { error: ratingMessage })
+    .max(5, { error: ratingMessage })
+    .nullable()
+    .optional()
+    .openapi({ description: "1 to 5." }),
+  notes: z.string().max(4000, "Notes are at most 4,000 characters.").nullable().optional(),
+});
+
+const stepBody = z.strictObject({ state: stepState });
+
+const etagHeader = { ETag: { description: "The cook's version; send it back as If-Match.", schema: { type: "string" as const } } };
+const cookResponse = (description: string) => ({ description, headers: etagHeader, content: { "application/json": { schema: cookSchema } } });
+
+const cookResponses = {
+  401: errorResponse("No sign-in, or one that is not valid for sudo.food. The WWW-Authenticate header says where to sign in."),
+  404: errorResponse("No cook of yours has that id."),
+  500: serverErrorResponse,
+  503: errorResponse("Sign-in is unavailable, or sudo.food is not answering. Try again in a few minutes."),
+};
+const conditional = {
+  409: errorResponse("The cook is done or abandoned: its status and steps stay as they are."),
+  412: errorResponse("The cook changed since the ETag in If-Match. Read it again and send the change again."),
+  415: errorResponse("The body is not JSON."),
+};
+const cookWrite = { "x-access": "cook", "x-effect": "write" } as const;
+const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
+
+export const putCook = createRoute({
+  ...cookWrite,
+  method: "put",
+  path: "/v1/cooks/{id}",
+  operationId: "put_cook",
+  summary: "Start a cook",
+  description:
+    "Starts a cook of a published recipe, resolved for the signed-in cook's kitchen and servings, under an id you choose (a new UUID). " +
+    "Sending the same body again under the same id returns the same cook, so a retry is safe. " +
+    "When the kitchen lacks what the recipe needs, the cook does not start: the answer names what is missing and up to two recipes that fit. " +
+    "Without a saved kitchen the recipe is cooked as written. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: cookId }),
+    body: { required: true, content: { "application/json": { schema: putBody } } },
+  },
+  responses: {
+    200: cookResponse("This cook was already started with this body."),
+    201: cookResponse("The cook, started."),
+    400: errorResponse("The body is not a cook to start, or retry_of names none of your cooks."),
+    404: errorResponse("No published recipe has that id. The detail names the closest ids."),
+    409: errorResponse("The id is in use by another cook, or you have no handle yet."),
+    415: conditional[415],
+    422: errorResponse("Your kitchen cannot cook this recipe: missing says what it lacks, alternatives what fits."),
+    429: errorResponse("You started too many cooks in the last hour. The detail says when to try again."),
+    401: cookResponses[401],
+    500: cookResponses[500],
+    503: cookResponses[503],
+  },
+});
+
+export const listCooks = createRoute({
+  ...publicRead,
+  path: "/v1/cooks",
+  operationId: "list_cooks",
+  summary: "List cooks",
+  description:
+    "Lists the done cooks of everyone and, signed in, your own cooks too. Filter with Lucene, for example recipe_id:carbonara AND rating:[4 TO 5].",
+  request: { query: strictQuery(listQuery(cooks).shape) },
+  responses: { 200: { description: "A page of cooks.", content: { "application/json": { schema: listSchema(summarySchema) } } }, ...listResponses },
+});
+
+export const getCook = createRoute({
+  ...publicRead,
+  path: "/v1/cooks/{id}",
+  operationId: "get_cook",
+  summary: "Get a cook",
+  description:
+    "Returns a cook: a done one to anyone, one in progress to its cook alone. With Accept: text/markdown it is exported as Markdown.",
+  request: { params: z.object({ id: cookId }) },
+  responses: {
+    200: {
+      description: "The cook.",
+      headers: etagHeader,
+      content: { "application/json": { schema: cookSchema }, "text/markdown": { schema: z.string() } },
+    },
+    400: listResponses[400],
+    401: listResponses[401],
+    404: errorResponse("No cook you can read has that id."),
+    429: listResponses[429],
+    500: listResponses[500],
+    503: listResponses[503],
+  },
+});
+
+export const updateCook = createRoute({
+  ...cookWrite,
+  method: "patch",
+  path: "/v1/cooks/{id}",
+  operationId: "update_cook",
+  summary: "Change a cook",
+  description:
+    "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes. " +
+    "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: cookId }),
+    headers: ifMatch,
+    body: { required: true, content: { "application/merge-patch+json": { schema: patchBody }, "application/json": { schema: patchBody } } },
+  },
+  responses: { 200: cookResponse("The changed cook."), 400: errorResponse("The body is not a cook patch."), ...conditional, ...cookResponses },
+});
+
+export const deleteCook = createRoute({
+  method: "delete",
+  "x-access": "cook",
+  "x-effect": "destroy",
+  path: "/v1/cooks/{id}",
+  operationId: "delete_cook",
+  summary: "Delete a cook",
+  description: "Deletes one of your cooks, done or not, with its observations. Needs a sudo.food sign-in.",
+  request: { params: z.object({ id: cookId }) },
+  responses: { 204: { description: "Deleted." }, 400: errorResponse("The id is not a UUID."), ...cookResponses },
+});
+
+export const listCookSteps = createRoute({
+  ...publicRead,
+  path: "/v1/cooks/{id}/steps",
+  operationId: "list_cook_steps",
+  summary: "List a cook's steps",
+  description: "Lists a cook's steps as resolved for its kitchen, each with its number n and state. Filter with Lucene, for example state:todo.",
+  request: { params: z.object({ id: cookId }), query: strictQuery(listQuery(steps).shape) },
+  responses: {
+    200: { description: "A page of steps.", content: { "application/json": { schema: listSchema(stepSchema.extend({ n: z.int() })) } } },
+    ...listResponses,
+    404: errorResponse("No cook you can read has that id."),
+  },
+});
+
+export const updateCookStep = createRoute({
+  ...cookWrite,
+  method: "patch",
+  path: "/v1/cooks/{id}/steps/{n}",
+  operationId: "update_cook_step",
+  summary: "Mark a step",
+  description:
+    "Marks a step of your cook done (the cook moves on to the next step) or todo again (the cook goes back to it). " +
+    "Returns the cook. With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: cookId, n: stepNumber }),
+    headers: ifMatch,
+    body: { required: true, content: { "application/merge-patch+json": { schema: stepBody }, "application/json": { schema: stepBody } } },
+  },
+  responses: {
+    200: cookResponse("The cook, with the step marked."),
+    400: errorResponse("The body is not a step state."),
+    ...conditional,
+    ...cookResponses,
+    404: errorResponse("No cook of yours has that id, or it has no such step."),
+  },
+});
+
+export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep];
+
+const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
+const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
+const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
+
+async function dbError(res: Response, where: string): Promise<ApiError> {
+  const refused = await writeRefusal(res);
+  if (refused) return refused;
+  const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+  if (code === "PT409" && message?.startsWith("Choose a handle")) return new ApiError(409, "handle-required", message);
+  if (code === "PT409" && message) return new ApiError(409, "cook-not-cooking", message);
+  if (code === "23505") return idInUse();
+  console.error(`cooks: the database answered ${where}`, res.status, code, message);
+  return unavailable();
+}
+
+async function written(res: Response, where: string): Promise<Omit<CookRow, "retry_of">[]> {
+  if (!res.ok) throw await dbError(res, where);
+  return (await res.json()) as Omit<CookRow, "retry_of">[];
+}
+
+// The caller's own cook with retry_of, which no API role reads: through the service key, filtered to
+// the caller. user_id is never selected.
+async function ownCook(env: Env, id: string, userId: string): Promise<CookRow | undefined> {
+  const res = await privileged(env, `/cooks?select=${columns},retry_of&id=eq.${id}&user_id=eq.${userId}`);
+  if (!res.ok) {
+    console.error("cooks: the database answered an owner read", res.status, await res.text());
+    throw unavailable();
+  }
+  return ((await res.json()) as CookRow[])[0];
+}
+
+// A cook as the caller may see it: retry_of only for its own cook.
+async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; cook: CookRow; own: boolean }> {
+  const caller = await readerCook(c);
+  const read = db(c.env, caller?.token);
+  const [row] = await readRows<CookRow>(read, `/cooks?select=${columns}&id=eq.${id}`);
+  if (row === undefined) throw noCook(id);
+  const own = caller === undefined ? undefined : await ownCook(c.env, id, caller.userId);
+  return { read, cook: own ?? row, own: own !== undefined };
+}
+
+async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
+  c.header("etag", await etagOf(cook));
+  return c.json(cook, 200);
+}
+
+async function readCatalog(read: Read): Promise<Catalog> {
+  const [recipes, techniques, equipment, capabilities, ingredients] = await Promise.all([
+    readRows<Catalog["recipes"][number] & { version: number }>(read, "/recipes_current?select=id,status,version,body&status=eq.published"),
+    readRows<Technique>(read, "/techniques?select=id,name,needs,grade_hints&status=eq.published"),
+    readRows<Equipment>(read, "/equipment?select=id,name,capability_ids,basic&status=eq.published"),
+    readRows<Capability>(read, "/capabilities?select=id,name,ask"),
+    readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale"),
+  ]);
+  return { recipes, techniques, equipment, capabilities, ingredients };
+}
+
+const and = (items: string[]) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`);
+
+// "The porchetta must reach 70 °C core, then rest 20 minutes, and your kitchen can't measure core
+// temperature. Add one with 'I have a meat thermometer', or try: carbonara, salmon."
+function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalog: Catalog): ApiError {
+  const name = recipeId.replaceAll("-", " ");
+  const asks = refusal.missing.flatMap((m) => ("capability" in m ? [m] : []));
+  const sentences: string[] = [];
+  const subject = () => (sentences.length === 0 ? `The ${name}` : "It also");
+  if (asks.some((m) => m.capability === "core-reading")) {
+    const target = version.steps.find((step) => step.target && stepNeeds(step, catalog).includes("core-reading"))?.target;
+    sentences.push(
+      target
+        ? `The ${name} must reach ${target.core_c} °C core, then rest ${target.rest_minutes} minutes, and your kitchen can't measure core temperature.`
+        : `The ${name} needs its core temperature read, and your kitchen can't measure core temperature.`,
+    );
+  }
+  const others = asks.filter((m) => m.capability !== "core-reading").map((m) => m.ask);
+  if (others.length > 0) sentences.push(`${subject()} needs ${and(others)}, which your kitchen lacks.`);
+  for (const m of refusal.missing) if ("technique" in m) sentences.push(`${subject()} ${m.reason}.`);
+
+  const add = asks.length === 0 ? "" : `Add ${asks.length === 1 ? "one" : "them"} with ${and(asks.map((m) => `'I have ${m.ask}'`))}`;
+  const ids = refusal.alternatives.map((a) => a.id).join(", ");
+  const offer =
+    ids === "" ? `${add ? `${add}. ` : ""}No other recipe fits your kitchen yet.` : add ? `${add}, or try: ${ids}.` : `Try: ${ids}.`;
+  return new ApiError(422, "kitchen-cannot-cook", `${sentences.join(" ")} ${offer}`, {
+    missing: refusal.missing,
+    alternatives: refusal.alternatives,
+  });
+}
+
+const grams = (value: number | undefined) => (value === undefined ? "" : `${forDisplay(value)} g `);
+
+function markdown(cook: CookRow): string {
+  const { body } = cook;
+  const lines = [
+    `# ${body.title}`,
+    "",
+    `Cooked by @${cook.handle}: ${cook.servings} servings of ${cook.recipe_id}, version ${cook.version}. ` +
+      `Status: ${cook.status}.${cook.rating === null ? "" : ` Rating: ${cook.rating}/5.`}`,
+    ...(cook.notes ? ["", cook.notes] : []),
+    "",
+    "## Ingredients",
+    "",
+    ...body.ingredients.map((ingredient) => `- ${grams(ingredient.grams)}${String(ingredient.name ?? ingredient.id)}`),
+    "",
+    "## Steps",
+    "",
+    ...body.steps.flatMap((step, n) => [
+      `${n + 1}. ${step.label}${step.state === "done" ? " (done)" : ""}`,
+      `   ${step.text}`,
+      ...(step.notes ?? []).map((note) => `   ${note}`),
+    ]),
+    ...(body.swaps.length > 0
+      ? ["", "## Swaps", "", ...body.swaps.map((s) => `- Step ${s.step + 1}: ${s.from.join(", ")} to ${s.to.join(", ")}. ${s.reason}`)]
+      : []),
+    ...(body.notes.length > 0 ? ["", "## Notes", "", ...body.notes.map((note) => `- ${note}`)] : []),
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
+const wantsMarkdown = (c: Context) => /\btext\/markdown\b/.test(c.req.header("accept") ?? "");
+
+export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
+  return app
+    .openapi(putCook, async (c) => {
+      const { userId, token } = c.get("cook");
+      const { id } = c.req.valid("param");
+      const wanted = c.req.valid("json");
+      const same = (cook: CookRow) =>
+        cook.recipe_id === wanted.recipe_id &&
+        (wanted.servings === undefined || wanted.servings === cook.servings) &&
+        (wanted.retry_of ?? null) === cook.retry_of;
+      const startedBefore = (cook: CookRow | undefined) => {
+        if (cook === undefined || !same(cook)) throw idInUse();
+        return withEtag(c, cook);
+      };
+
+      const existing = await ownCook(c.env, id, userId);
+      if (existing) return startedBefore(existing);
+      if (wanted.retry_of !== undefined && !(await ownCook(c.env, wanted.retry_of, userId))) {
+        throw new ApiError(400, "bad-request", "retry_of names none of your cooks.");
+      }
+      const read = db(c.env, token);
+      const [catalog, [kitchen]] = await Promise.all([
+        readCatalog(read),
+        readRows<Kitchen>(read, "/kitchens?select=equipment_ids,pantry,avoided_technique_ids"),
+      ]);
+      const recipe = catalog.recipes.find((r) => r.id === wanted.recipe_id) as (Catalog["recipes"][number] & { version: number }) | undefined;
+      if (recipe === undefined) {
+        throw await notFound(read, "recipes", "recipe", wanted.recipe_id, `See all recipes at ${readConfig(c.env).publicOrigin}/recipes/.`);
+      }
+      const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
+      if (!result.ok) throw cannotCook(recipe.id, recipe.body, result, catalog);
+
+      const body = { ...result.cook, steps: result.cook.steps.map((step) => ({ ...step, state: "todo" })) };
+      const res = await read(`/cooks?select=${columns}`, {
+        method: "POST",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify({ id, recipe_id: recipe.id, version: recipe.version, servings: body.servings, body, retry_of: wanted.retry_of ?? null }),
+      });
+      if (!res.ok) {
+        const refused = await dbError(res, "a start");
+        if (refused.slug === "id-in-use") return startedBefore(await ownCook(c.env, id, userId));
+        throw refused;
+      }
+      const [row] = (await res.json()) as Omit<CookRow, "retry_of">[];
+      if (row === undefined) throw unavailable();
+      const cook = { ...row, retry_of: wanted.retry_of ?? null };
+      c.header("etag", await etagOf(cook));
+      return c.json(cook, 201);
+    })
+    .openapi(listCooks, async (c) => {
+      const caller = await readerCook(c);
+      const page = await readList<z.infer<typeof summarySchema>>(db(c.env, caller?.token), "cooks", c.req.valid("query"), cooks, {
+        select: summaryColumns,
+      });
+      return c.json(page, 200);
+    })
+    .openapi(getCook, async (c) => {
+      const { cook } = await readCook(c, c.req.valid("param").id);
+      c.header("vary", "Accept", { append: true });
+      if (wantsMarkdown(c)) return c.body(markdown(cook), 200, { "content-type": "text/markdown; charset=utf-8" });
+      return withEtag(c, cook);
+    })
+    .openapi(updateCook, async (c) => {
+      const { id } = c.req.valid("param");
+      const patch = c.req.valid("json");
+      const wanted = c.req.valid("header")["if-match"];
+      const { read, cook: before, own } = await readCook(c, id);
+      if (!own) throw noCook(id);
+      if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
+      if (Object.keys(patch).length === 0) return withEtag(c, before);
+
+      const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
+      const [row] = await written(
+        await read(`/cooks?id=eq.${id}${unchanged}&select=${columns}`, {
+          method: "PATCH",
+          headers: { prefer: "return=representation" },
+          body: JSON.stringify(patch),
+        }),
+        "a change",
+      );
+      if (row === undefined) throw wanted === undefined ? noCook(id) : changed();
+      return withEtag(c, { ...row, retry_of: before.retry_of });
+    })
+    .openapi(deleteCook, async (c) => {
+      const { id } = c.req.valid("param");
+      const read = db(c.env, c.get("cook").token);
+      const rows = await written(
+        await read(`/cooks?id=eq.${id}&select=id`, { method: "DELETE", headers: { prefer: "return=representation" } }),
+        "a delete",
+      );
+      if (rows.length === 0) throw noCook(id);
+      return c.body(null, 204);
+    })
+    .openapi(listCookSteps, async (c) => {
+      const { cook } = await readCook(c, c.req.valid("param").id);
+      const items = cook.body.steps.map((step, n) => ({ n: n + 1, ...step }));
+      return c.json(listItems(items, c.req.valid("query"), steps), 200);
+    })
+    .openapi(updateCookStep, async (c) => {
+      const { id, n } = c.req.valid("param");
+      const { state } = c.req.valid("json");
+      const wanted = c.req.valid("header")["if-match"];
+      const { read, cook: before, own } = await readCook(c, id);
+      if (!own) throw noCook(id);
+      if (n > before.body.steps.length) throw new ApiError(404, "not-found", `The cook has ${before.body.steps.length} steps, not ${n}.`);
+      if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
+
+      const body = { ...before.body, steps: before.body.steps.map((step, at) => (at === n - 1 ? { ...step, state } : step)) };
+      // The whole body is written, so the write goes through only if nobody changed the cook since it was read.
+      const [row] = await written(
+        await read(`/cooks?id=eq.${id}&updated_at=eq.${encodeURIComponent(before.updated_at)}&select=${columns}`, {
+          method: "PATCH",
+          headers: { prefer: "return=representation" },
+          body: JSON.stringify({ body, current_step: state === "done" ? n + 1 : n }),
+        }),
+        "a step",
+      );
+      if (row === undefined) throw changed();
+      return withEtag(c, { ...row, retry_of: before.retry_of });
+    });
+}

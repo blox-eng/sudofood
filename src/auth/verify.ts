@@ -172,14 +172,16 @@ const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {
 
 // A public read takes an optional sign-in. With a live one it reads as the cook; while sign-in is
 // unavailable it reads as anyone, since reading still works. A token that is not valid is refused.
-export async function readerToken(c: Context<ApiEnv>): Promise<string | undefined> {
+export async function readerCook(c: Context<ApiEnv>): Promise<Cook | undefined> {
   const authorization = c.req.header("authorization");
   if (authorization === undefined) return undefined;
   const access = await authenticate(authorization, c.env, true);
-  if ("cook" in access) return access.cook.token;
+  if ("cook" in access) return access.cook;
   if (access.refused === "unavailable") return undefined;
   throw refusal(c.env, access.refused);
 }
+
+export const readerToken = async (c: Context<ApiEnv>) => (await readerCook(c))?.token;
 
 type AccessRoute = { method: string; path: string; "x-access": string; "x-effect": string };
 

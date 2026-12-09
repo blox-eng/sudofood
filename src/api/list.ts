@@ -2,6 +2,7 @@ import { z } from "@hono/zod-openapi";
 import { ApiError, clip, unavailable } from "./errors.ts";
 import { compile, type FieldList, isDate, isInteger, isNumber, isUuid, quote } from "./filter.ts";
 import { parse } from "./lucene.ts";
+import { match } from "./match.ts";
 
 export type Page<T> = { items: T[]; next_cursor: string | null };
 
@@ -117,6 +118,30 @@ export function listPage<Row extends Record<string, unknown>>(rows: Row[], query
   const keys = sortKeys(query.sort, list);
   const next = last ? toCursor(JSON.stringify([query.sort ?? "", ...keys.map(({ column }) => last[column] ?? null)])) : "";
   return { items: rows.slice(0, query.limit), next };
+}
+
+// The list contract over items the Worker holds, such as a cook's steps: the same filter, sort and
+// next as a database list, nulls last.
+export function listItems<Item extends Record<string, unknown>>(items: Item[], query: ListQuery, list: FieldList) {
+  const keys = sortKeys(query.sort, list);
+  const valuesOfItem = (item: Item) => keys.map(({ column }) => item[column]);
+  const matched = query.filter === undefined ? items : match(parse(query.filter), list, items);
+  const sorted = [...matched].sort((a, b) => compareKeys(keys, valuesOfItem(a), valuesOfItem(b)));
+  const after = query.next ? valuesOf(query.next, query.sort, keys) : undefined;
+  const rest = after ? sorted.filter((item) => compareKeys(keys, valuesOfItem(item), after) > 0) : sorted;
+  return listPage(rest.slice(0, query.limit + 1), query, list);
+}
+
+function compareKeys(keys: SortKey[], a: unknown[], b: unknown[]): number {
+  for (const [at, { desc }] of keys.entries()) {
+    const [x, y] = [a[at] ?? null, b[at] ?? null];
+    if (x === y) continue;
+    if (x === null) return 1;
+    if (y === null) return -1;
+    const order = (x as string | number) < (y as string | number) ? -1 : 1;
+    return desc ? -order : order;
+  }
+  return 0;
 }
 
 export async function listRows<Row>(res: Response): Promise<Row[]> {

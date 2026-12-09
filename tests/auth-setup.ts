@@ -29,6 +29,13 @@ export type AuthFixture = {
   cookAFirstParty: string;
   revocableFirstParty: string;
   handleA: string;
+  // Cooks with handles that only tests/api-cooks.test.ts starts cooks as: D for the cook's life, E
+  // for the hourly start limit, so each count is the file's own.
+  cookD: string;
+  handleD: string;
+  cookE: string;
+  // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts).
+  setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
@@ -121,8 +128,34 @@ export default async function setup(project: TestProject) {
   const accessKid = `access-${randomBytes(4).toString("hex")}`;
   const accessCerts = JSON.stringify({ keys: [{ ...(await exportJWK(accessKeys.publicKey)), kid: accessKid, alg: "RS256", use: "sig" }] });
 
+  // Publishing runs only inside private.publish_version, which no API role reaches in tests, and a
+  // published version is removed only with its triggers off: the stack's database user does both.
+  const versionSql = (recipe: string, version: number, sql: string) =>
+    execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-v", `recipe=${recipe}`, "-v", `version=${version}`], {
+      input: sql,
+      stdio: ["pipe", "ignore", "inherit"],
+    });
+  const publish = `select private.publish_version(:'recipe', :'version',
+      private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), :'recipe')
+    from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = :'recipe' and v.version = :'version';`;
+  const remove = `begin;
+    set local session_replication_role = replica;
+    delete from public.recipe_versions where recipe_id = :'recipe' and version = :'version';
+    update public.recipes r set current_version = (select max(v.version) from public.recipe_versions v
+      where v.recipe_id = r.id and v.status = 'published') where r.id = :'recipe';
+    commit;`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
+    const version = /^\/versions\/([a-z0-9-]+)\/([0-9]+)(\/publish)?$/.exec(req.url ?? "");
+    const job = version && (req.method === "POST" && version[3] ? publish : req.method === "DELETE" && !version[3] ? remove : undefined);
+    if (version && job) {
+      try {
+        versionSql(version[1]!, Number(version[2]), job);
+        return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
   });
 
@@ -165,6 +198,18 @@ export default async function setup(project: TestProject) {
       });
       limitCooks.push(await forResource(firstParty));
     }
+    const withHandle = async (handle: string) => {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle }),
+      });
+      return forResource(firstParty);
+    };
+    const handleD = `cook-d-${randomBytes(2).toString("hex")}`;
+    const cookD = await withHandle(handleD);
+    const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -172,6 +217,7 @@ export default async function setup(project: TestProject) {
       issuer: auth,
       stackJwksUrl,
       testJwksUrl: `http://127.0.0.1:${port}/jwks.json`,
+      setupUrl: `http://127.0.0.1:${port}`,
       testKey: { ...(await exportJWK(privateKey)), kid: testKid, alg: "ES256" },
       cookA: await forResource(cookAFirstParty),
       cookB: await forResource(cookBFirstParty),
@@ -181,6 +227,9 @@ export default async function setup(project: TestProject) {
       cookAFirstParty,
       revocableFirstParty,
       handleA,
+      cookD,
+      handleD,
+      cookE,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,

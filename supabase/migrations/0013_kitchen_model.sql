@@ -676,11 +676,14 @@ create table public.cooks (
   retry_of uuid references public.cooks (id) on delete set null,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now(),
+  search tsvector generated always as
+    (to_tsvector('pg_catalog.english'::regconfig, coalesce(body ->> 'title', '') || ' ' || coalesce(notes, ''))) stored,
   foreign key (recipe_id, version) references public.recipe_versions (recipe_id, version) on update cascade
 );
 
 create index cooks_recipe_idx on public.cooks (recipe_id, created_at);
 create index cooks_user_idx on public.cooks (user_id, created_at);
+create index cooks_search_idx on public.cooks using gin (search);
 create index cooks_attachments_idx on public.cooks using gin (attachment_ids);
 
 -- What happened at one step of a cook. The client names it, so a retry stores it once.
@@ -869,7 +872,7 @@ grant select, delete, insert (equipment_ids, pantry, avoided_technique_ids),
 -- the same person's), so a person's cooks do not link across handle changes.
 grant select on public.observations to anon, authenticated;
 grant select (id, handle, recipe_id, version, servings, body, current_step, status, rating, notes, hidden,
-  attachment_ids, created_at, updated_at) on public.cooks to anon, authenticated;
+  attachment_ids, created_at, updated_at, search) on public.cooks to anon, authenticated;
 grant select (id, status, content_type, bytes, storage_key, created_at) on public.attachments to anon, authenticated;
 -- TRUNCATE skips row triggers, so no API role may run it.
 revoke truncate on public.kitchens, public.cooks, public.observations, public.attachments, public.reports

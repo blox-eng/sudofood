@@ -42,8 +42,8 @@ const versions: FieldList = {
 };
 
 const capabilityAsk = z.object({ capability: z.string(), ask: z.string().openapi({ description: "What to tell the cook they lack." }) });
-const missing = z.union([capabilityAsk, z.object({ technique: z.string(), reason: z.string() })]);
-const swap = z.object({
+export const missing = z.union([capabilityAsk, z.object({ technique: z.string(), reason: z.string() })]);
+export const swap = z.object({
   step: z.int().openapi({ description: "The step's index, from 0." }),
   from: z.array(z.string()),
   to: z.array(z.string()),
