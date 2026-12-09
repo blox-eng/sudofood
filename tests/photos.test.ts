@@ -224,6 +224,8 @@ describe("the photo link", () => {
     const html = await res.text();
     expect(html).toContain('class="cf-turnstile"');
     expect(html).toContain('data-action="photo"');
+    expect(html).toContain(`data-sitekey="${env.TURNSTILE_SITE_KEY}"`);
+    expect(html).not.toContain(env.TURNSTILE_SIGNIN_SITE_KEY);
     expect(html).toContain('enctype="multipart/form-data"');
   });
 

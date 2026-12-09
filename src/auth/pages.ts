@@ -125,7 +125,7 @@ ${message(text)}
 <label for="email">email</label>
 <input id="email" name="email" type="email" autocomplete="email" required value="${email}">
 <input type="hidden" name="next" value="${next}">
-<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SITE_KEY}" data-action="sign-in"></div>
+<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SIGNIN_SITE_KEY}" data-action="sign-in"></div>
 <button type="submit">Send code</button>
 </form>`,
     )}

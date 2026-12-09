@@ -13,8 +13,11 @@
     // The local Supabase stack (`pnpm db:start`). Its auth issues the tokens; the JWKS checks them.
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
-    // Cloudflare's always-pass Turnstile test site key; the live widget's key replaces it at go-live.
+    // Two Turnstile widgets, Cloudflare's always-pass test site keys here; the live keys replace them at
+    // go-live. The sign-in widget's tokens go only to Supabase, whose captcha holds that widget's secret;
+    // the other widget's tokens (code, report, suggest, photo forms) the Worker checks with TURNSTILE_SECRET.
     "TURNSTILE_SITE_KEY": "1x00000000000000000000AA",
+    "TURNSTILE_SIGNIN_SITE_KEY": "1x00000000000000000000BB",
     // How long cook_next waits for the cook to answer a checkpoint form before it gives the question as text.
     "ELICIT_TIMEOUT_SECONDS": "300",
     // Cook photos: the largest upload taken (5 MB), and the most photos added a day across all cooks.
@@ -86,7 +89,8 @@
         "SUPABASE_URL": "GO-LIVE: the Supabase project URL, https://<project-ref>.supabase.co",
         "AUTH_JWKS_URL": "GO-LIVE: https://<project-ref>.supabase.co/auth/v1/.well-known/jwks.json",
         "SUPABASE_PUBLISHABLE_KEY": "GO-LIVE: the Supabase project's publishable key (sb_publishable_...)",
-        "TURNSTILE_SITE_KEY": "GO-LIVE: the live Turnstile widget's site key",
+        "TURNSTILE_SITE_KEY": "GO-LIVE: the site key of the Turnstile widget sudofood-forms",
+        "TURNSTILE_SIGNIN_SITE_KEY": "GO-LIVE: the site key of the Turnstile widget sudofood-signin",
         "ELICIT_TIMEOUT_SECONDS": "300",
         "PHOTO_MAX_BYTES": "5242880",
         "UPLOADS_PER_DAY": "300",

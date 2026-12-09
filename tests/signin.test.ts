@@ -170,12 +170,24 @@ describe("sending a sign-in code", () => {
     expect(await mailCount(email)).toBe(0);
   });
 
-  it("sends a 6-digit code and asks for it", async () => {
+  it("shows the sign-in widget, whose tokens only Supabase's captcha takes, apart from every other form's", async () => {
+    expect(env.TURNSTILE_SIGNIN_SITE_KEY).toBeTruthy();
+    expect(env.TURNSTILE_SIGNIN_SITE_KEY).not.toBe(env.TURNSTILE_SITE_KEY);
+    const html = await (await page("/auth/sign-in")).text();
+    expect(html).toContain(`data-sitekey="${env.TURNSTILE_SIGNIN_SITE_KEY}"`);
+    expect(html).not.toContain(env.TURNSTILE_SITE_KEY);
+  });
+
+  it("sends a 6-digit code and asks for it, on a code form with the Worker's own widget", async () => {
     const email = newEmail();
     const res = await sendCode(email);
 
     expect(res.status).toBe(200);
-    expect(await res.text()).toContain('name="code"');
+    const html = await res.text();
+    expect(html).toContain('name="code"');
+    // Supabase's captcha does not cover the code check, so the Worker checks this widget's token.
+    expect(html).toContain(`data-sitekey="${env.TURNSTILE_SITE_KEY}"`);
+    expect(html).not.toContain(env.TURNSTILE_SIGNIN_SITE_KEY);
     expect(await codeFor(email)).toMatch(/^\d{6}$/);
   });
 

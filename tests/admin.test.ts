@@ -217,6 +217,9 @@ describe("the report form", () => {
     const html = await form.text();
     expect(html).toContain('name="reason"');
     expect(html).toContain('data-action="report"');
+    // The Worker checks this widget's tokens itself; the sign-in widget's go only to Supabase.
+    expect(html).toContain(`data-sitekey="${env.TURNSTILE_SITE_KEY}"`);
+    expect(html).not.toContain(env.TURNSTILE_SIGNIN_SITE_KEY);
     expect(form.headers.get("content-security-policy")).toContain("https://challenges.cloudflare.com");
   });
 
