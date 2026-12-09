@@ -37,10 +37,10 @@ const kitchenSchema = z
   .object({ ...fields, updated_at: z.string() })
   .openapi("Kitchen", { description: "The signed-in cook's kitchen. Only its cook reads or changes it." });
 
-type KitchenRow = z.infer<typeof kitchenSchema>;
+export type KitchenRow = z.infer<typeof kitchenSchema>;
 type KitchenFields = Partial<Omit<KitchenRow, "updated_at">>;
 
-const columns = "equipment_ids,pantry,avoided_technique_ids,updated_at";
+export const kitchenColumns = "equipment_ids,pantry,avoided_technique_ids,updated_at";
 
 const putBody = z.strictObject({
   equipment_ids: fields.equipment_ids.default([]),
@@ -143,7 +143,7 @@ function unknownId(noun: string, table: string, wanted: string, ids: string[]): 
 }
 
 // Every id the cook sends must be in the published catalog, and a grade on its ingredient's scale.
-async function checkIds(read: Read, kitchen: KitchenFields): Promise<void> {
+export async function checkIds(read: Read, kitchen: KitchenFields): Promise<void> {
   const [equipment, techniques, ingredients] = await Promise.all([
     readRows<{ id: string }>(read, "/equipment?select=id&status=eq.published"),
     readRows<{ id: string }>(read, "/techniques?select=id&status=eq.published"),
@@ -167,7 +167,7 @@ async function checkIds(read: Read, kitchen: KitchenFields): Promise<void> {
 }
 
 // An id sent twice is held once.
-function once<Fields extends KitchenFields>(kitchen: Fields): Fields {
+export function once<Fields extends KitchenFields>(kitchen: Fields): Fields {
   return {
     ...kitchen,
     ...(kitchen.equipment_ids && { equipment_ids: [...new Set(kitchen.equipment_ids)] }),
@@ -192,7 +192,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
   // Row-level security keeps each cook to their own row; the user_id filter says so again.
   const own = (c: Context<ApiEnv>) => ({ read: db(c.env, c.get("cook").token), userId: c.get("cook").userId });
   const current = async (read: Read, userId: string) => {
-    const [row] = await readRows<KitchenRow>(read, `/kitchens?select=${columns}&user_id=eq.${userId}`);
+    const [row] = await readRows<KitchenRow>(read, `/kitchens?select=${kitchenColumns}&user_id=eq.${userId}`);
     if (row === undefined) throw new ApiError(404, "not-found", "You have no kitchen saved yet. Save one with PUT /v1/kitchens/me.");
     return row;
   };
@@ -207,7 +207,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
       const kitchen = once(c.req.valid("json"));
       await checkIds(read, kitchen);
       const [row] = await written(
-        await read(`/kitchens?on_conflict=user_id&select=${columns}`, {
+        await read(`/kitchens?on_conflict=user_id&select=${kitchenColumns}`, {
           method: "POST",
           headers: { prefer: "resolution=merge-duplicates,return=representation" },
           body: JSON.stringify(kitchen),
@@ -228,7 +228,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
       // With If-Match, the write goes through only if nobody changed the kitchen since it was read.
       const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
       const [row] = await written(
-        await read(`/kitchens?user_id=eq.${userId}${unchanged}&select=${columns}`, {
+        await read(`/kitchens?user_id=eq.${userId}${unchanged}&select=${kitchenColumns}`, {
           method: "PATCH",
           headers: { prefer: "return=representation" },
           body: JSON.stringify(patch),

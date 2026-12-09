@@ -29,4 +29,4 @@ pnpm db:stop    # stop the stack
 
 ## Licences
 
-Code: MIT (`LICENSE`). Recipes: CC BY-SA 4.0 (`recipes/LICENSE`).
+Code: MIT (`LICENSE`). Recipes: CC BY-SA 4.0 (`library/LICENSE`).

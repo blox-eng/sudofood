@@ -1,10 +1,9 @@
-import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, it } from "vitest";
 
 const root = join(import.meta.dirname, "..");
-const photosDir = join(root, "recipes", "photos");
+const photosDir = join(root, "library", "photos");
 const MAX_SIDE = 2000;
 
 type Problem = string;
@@ -52,17 +51,6 @@ it("spots an EXIF block in a JPEG", () => {
   expect(jpegProblems(jpeg)).toEqual(["has an EXIF/APP1 block"]);
 });
 
-function referencedPhotos(): Set<string> {
-  const paths = readdirSync(join(root, "recipes"))
-    .filter((file) => file.endsWith(".json"))
-    .flatMap((file) => {
-      const recipe = JSON.parse(readFileSync(join(root, "recipes", file), "utf8"));
-      return [recipe.cover, ...(recipe.steps ?? []).map((step: { photo?: string }) => step.photo)];
-    })
-    .filter((path): path is string => typeof path === "string");
-  return new Set(paths);
-}
-
 it("spots IPTC and comment blocks in a JPEG", () => {
   const iptc = [0xff, 0xed, 0x00, 0x04, 0x00, 0x00];
   const comment = [0xff, 0xfe, 0x00, 0x04, 0x68, 0x69];
@@ -70,12 +58,10 @@ it("spots IPTC and comment blocks in a JPEG", () => {
   expect(jpegProblems(jpeg)).toEqual(["has an IPTC/APP13 block", "has a comment block"]);
 });
 
-it("keeps only photos that a recipe uses", () => {
-  const used = referencedPhotos();
-  const unused = photoFiles(photosDir)
-    .map((file) => relative(root, file))
-    .filter((path) => !used.has(path));
-  expect(unused).toEqual([]);
+// Photos sit under their recipe's id until they are linked as attachments.
+it("keeps photos only of the library's recipes", () => {
+  const recipes = readdirSync(join(root, "library", "recipes")).map((file) => file.replace(/\.json$/, ""));
+  expect(readdirSync(photosDir).filter((id) => !recipes.includes(id))).toEqual([]);
 });
 
 it("keeps every recipe photo a metadata-free JPEG of at most 2000 px", () => {
@@ -85,13 +71,4 @@ it("keeps every recipe photo a metadata-free JPEG of at most 2000 px", () => {
     jpegProblems(readFileSync(file)).map((problem) => `${relative(root, file)} ${problem}`),
   );
   expect(problems).toEqual([]);
-});
-
-// The API links recipe photos as <origin>/photos/recipes/<id>/<file>; static assets serve them from dist/.
-it("puts every recipe photo in the static assets at photos/recipes/<id>/<file>", () => {
-  execFileSync("node", ["scripts/ensure-dist.mjs"], { cwd: root });
-  for (const file of photoFiles(photosDir)) {
-    const served = join(root, "dist", "photos", "recipes", relative(photosDir, file));
-    expect(readFileSync(served).equals(readFileSync(file)), relative(root, served)).toBe(true);
-  }
 });

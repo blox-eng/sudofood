@@ -92,6 +92,18 @@ test("Add to ChatGPT shows the address and ChatGPT's connector steps, with the h
   );
 });
 
+test("the landing page names the kitchen, cooks and the open data in one line each, and links the API docs", async ({ page }) => {
+  await open(page);
+  const lines = page.locator(".pitch li");
+  await expect(lines).toHaveCount(3);
+  for (const [i, words] of ["your kitchen", "your cooks", "open data"].entries()) {
+    await expect(lines.nth(i)).toContainText(words);
+    expect(await lines.nth(i).innerText(), words).toMatch(/^[^.]+\.$/);
+  }
+  await expect(page.getByRole("link", { name: "read the API docs" })).toHaveAttribute("href", "/docs/");
+  await expect(page.locator("main")).not.toContainText("cookbook");
+});
+
 test("the generic instruction names the MCP address for any other assistant", async ({ page }) => {
   await open(page);
   await expect(page.locator(".generic")).toContainText(`Add ${mcp} as a remote MCP server, then sign in when your assistant asks.`);

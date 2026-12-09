@@ -34,7 +34,7 @@ async function call(path: string, init: RequestInit = {}, overrides: Partial<Env
 
 const page = (path: string, cookie?: string) => call(path, cookie ? { headers: { cookie } } : {});
 
-function post(path: string, fields: Record<string, string>, { cookie, from = origin, overrides }: Options = {}) {
+function post(path: string, fields: Record<string, string> | [string, string][], { cookie, from = origin, overrides }: Options = {}) {
   const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded", origin: from };
   if (cookie) headers.cookie = cookie;
   return call(path, { method: "POST", headers, body: new URLSearchParams(fields) }, overrides);
@@ -599,6 +599,67 @@ describe("the account page", () => {
     const { cookie } = await signInWithHandle();
     const res = await post("/auth/account/revoke", { client_id: crypto.randomUUID(), csrf: "forged" }, { cookie });
     expect(res.status).toBe(403);
+  });
+
+  const ticked = (html: string, name: string) => [...html.matchAll(new RegExp(`name="${name}" value="([^"]+)" checked`, "g"))].map((m) => m[1]).sort();
+  const updatedAt = (html: string) => /name="updated_at" value="([^"]*)"/.exec(html)?.[1] ?? "missing";
+  const kitchenForm = (html: string, equipment: string[], avoided: string[], since = updatedAt(html)): [string, string][] => [
+    ["csrf", csrfOf(html)],
+    ["updated_at", since],
+    ...equipment.map((id): [string, string] => ["equipment_ids", id]),
+    ...avoided.map((id): [string, string] => ["avoided_technique_ids", id]),
+  ];
+
+  it("shows the cook's kitchen and saves an edit, with no Turnstile", async () => {
+    const { cookie } = await signInWithHandle();
+    const empty = await (await page("/auth/account", cookie)).text();
+    expect(empty).toContain("No kitchen saved yet.");
+    expect(empty).toContain('value="meat-thermometer"');
+    const form = /<form method="post" action="\/auth\/account\/kitchen">[\s\S]*?<\/form>/.exec(empty)?.[0] ?? "";
+    expect(form).toContain("Save kitchen");
+    expect(form).not.toContain("cf-turnstile");
+    expect(empty).not.toContain("data-sitekey");
+
+    const saved = await post("/auth/account/kitchen", kitchenForm(empty, ["oven", "cast-iron-pan"], ["deep-fry"]), { cookie });
+    expect(saved.status).toBe(303);
+    expect(saved.headers.get("location")).toBe("/auth/account");
+    const first = await (await page("/auth/account", cookie)).text();
+    expect(ticked(first, "equipment_ids")).toEqual(["cast-iron-pan", "oven"]);
+    expect(ticked(first, "avoided_technique_ids")).toEqual(["deep-fry"]);
+
+    // "I bought a probe thermometer."
+    const edited = await post("/auth/account/kitchen", kitchenForm(first, ["oven", "cast-iron-pan", "meat-thermometer"], []), { cookie });
+    expect(edited.status).toBe(303);
+    const second = await (await page("/auth/account", cookie)).text();
+    expect(ticked(second, "equipment_ids")).toEqual(["cast-iron-pan", "meat-thermometer", "oven"]);
+    expect(ticked(second, "avoided_technique_ids")).toEqual([]);
+  });
+
+  it("refuses a kitchen form from a page opened before the kitchen changed, and keeps the change", async () => {
+    const { cookie } = await signInWithHandle();
+    const opened = await (await page("/auth/account", cookie)).text();
+    expect((await post("/auth/account/kitchen", kitchenForm(opened, ["oven"], []), { cookie })).status).toBe(303);
+    const read = await (await page("/auth/account", cookie)).text();
+    expect((await post("/auth/account/kitchen", kitchenForm(read, ["oven", "grill"], []), { cookie })).status).toBe(303);
+
+    for (const stale of [read, opened]) {
+      const res = await post("/auth/account/kitchen", kitchenForm(stale, ["frying-pan"], []), { cookie });
+      expect(res.status).toBe(409);
+      expect(await res.text()).toContain("Your kitchen changed since you opened this page.");
+    }
+    expect(ticked(await (await page("/auth/account", cookie)).text(), "equipment_ids")).toEqual(["grill", "oven"]);
+  });
+
+  it("refuses a kitchen form without the form's token, without sign-in, or with an id the catalog lacks", async () => {
+    const { cookie } = await signInWithHandle();
+    const html = await (await page("/auth/account", cookie)).text();
+    expect((await post("/auth/account/kitchen", [["csrf", "forged"], ["updated_at", ""], ["equipment_ids", "oven"]], { cookie })).status).toBe(403);
+    expect((await post("/auth/account/kitchen", kitchenForm(html, ["oven"], []))).status).toBe(403);
+
+    const unknown = await post("/auth/account/kitchen", kitchenForm(html, ["<b>laser</b>"], []), { cookie });
+    expect(unknown.status).toBe(400);
+    expect(await unknown.text()).not.toContain("<b>laser</b>");
+    expect(await (await page("/auth/account", cookie)).text()).toContain("No kitchen saved yet.");
   });
 
   it("asks for sign-in first", async () => {

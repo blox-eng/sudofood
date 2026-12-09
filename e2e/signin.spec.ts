@@ -61,6 +61,16 @@ test("a cook signs in with an email code, picks a handle, adds a passkey and sig
   await expect(page.getByText(`handle ${handle}`)).toBeVisible();
   await expect(page.locator("body")).not.toContainText(email);
 
+  // The account page holds the kitchen: no Turnstile, the sign-in is enough.
+  await expect(page.getByText("No kitchen saved yet.")).toBeVisible();
+  await page.getByRole("checkbox", { name: "Oven", exact: true }).check();
+  await page.getByRole("checkbox", { name: "Deep-fry", exact: true }).check();
+  await page.getByRole("button", { name: "Save kitchen" }).click();
+  await expect(page).toHaveURL(`${origin}/auth/account`);
+  await expect(page.getByRole("checkbox", { name: "Oven", exact: true })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "Deep-fry", exact: true })).toBeChecked();
+  await expect(page.getByText("No kitchen saved yet.")).toHaveCount(0);
+
   // Chromium's virtual authenticator stands in for a phone or a security key.
   const cdp = await context.newCDPSession(page);
   await cdp.send("WebAuthn.enable");

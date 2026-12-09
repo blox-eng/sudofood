@@ -12,7 +12,7 @@ export type ScaledIngredient = ScaledWeight & { pct: number | null; swaps: Scale
 
 export type Scaled = { serves: number; ingredients: ScaledIngredient[] };
 
-// What scaling reads of a recipe: the bundled catalog's recipes and library versions alike.
+// What scaling reads of a recipe version.
 type Weighed = {
   base_servings: number;
   main: string;

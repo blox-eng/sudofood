@@ -150,7 +150,7 @@ describe("get_recipe", () => {
       body: problem(404, "not-found", "No recipe 'porchetto'. Did you mean 'porchetta'?"),
     });
     expect((await get("/v1/recipes/x%22%29%2Cor%3D(status.eq.draft")).body.detail).toBe(
-      "No recipe 'x\"),or=(status.eq.draft'. See all recipes at http://localhost:8787/recipes/.",
+      "No recipe 'x\"),or=(status.eq.draft'. See them all at /v1/recipes.",
     );
   });
 

@@ -5,7 +5,6 @@ dist/
 .env
 .venv/
 venv/
-src/generated/
 
 # The site build (scripts/build-site.ts)
 site/docs/

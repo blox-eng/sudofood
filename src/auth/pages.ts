@@ -3,6 +3,9 @@
 // except in the sign-in form field the cook typed it into.
 import { Hono } from "hono";
 import knownAssistants from "../../data/assistant-hosts.json";
+import { ApiError } from "../api/errors.ts";
+import { readRows } from "../api/routes/catalog.ts";
+import { checkIds, kitchenColumns, type KitchenRow, once } from "../api/routes/kitchens.ts";
 import { readConfig } from "../config.ts";
 import { writeRefusal } from "../limits.ts";
 import { db } from "../store/db.ts";
@@ -372,6 +375,34 @@ function destination(uri: string | undefined): { shown: string; source: string; 
 type Grant = { client: { id: string; name?: string }; granted_at: string };
 type Passkey = { id: string; friendly_name?: string; created_at?: string };
 
+type Named = { id: string; name: string };
+
+// The cook's kitchen as boxes to tick: the equipment they have and the techniques they avoid. The pantry
+// is shown and kept; their assistant changes it.
+async function kitchenPanel(env: Env, session: Session, csrf: string): Promise<Markup> {
+  const read = db(env, session.token);
+  const [[kitchen], equipment, techniques] = await Promise.all([
+    readRows<KitchenRow>(read, `/kitchens?select=${kitchenColumns}&user_id=eq.${session.userId}`),
+    readRows<Named>(read, "/equipment?select=id,name&status=eq.published&order=name"),
+    readRows<Named>(read, "/techniques?select=id,name&status=eq.published&order=name"),
+  ]);
+  const boxes = (name: string, options: Named[], ticked: string[] = []) =>
+    options.map(
+      (option) => html`<label><input type="checkbox" name="${name}" value="${option.id}"${ticked.includes(option.id) ? html` checked` : ""}> ${option.name}</label>`,
+    );
+  const pantry = kitchen?.pantry.length
+    ? html`<p>pantry: ${kitchen.pantry.map((item) => (item.grade ? `${item.ingredient_id} (${item.grade})` : item.ingredient_id)).join(", ")} <span class="dim">Your assistant keeps it.</span></p>`
+    : "";
+  return panel(
+    "[2] kitchen",
+    html`${kitchen ? "" : html`<p class="dim">No kitchen saved yet. Tick what you cook with, or tell your assistant.</p>`}
+<form method="post" action="/auth/account/kitchen"><input type="hidden" name="csrf" value="${csrf}"><input type="hidden" name="updated_at" value="${kitchen?.updated_at ?? ""}">
+<fieldset><legend>equipment you have</legend>${boxes("equipment_ids", equipment, kitchen?.equipment_ids)}</fieldset>
+<fieldset><legend>techniques you avoid</legend>${boxes("avoided_technique_ids", techniques, kitchen?.avoided_technique_ids)}</fieldset>
+${pantry}<button type="submit">Save kitchen</button></form>`,
+  );
+}
+
 async function listOf<T>(env: Env, path: string, session: Session): Promise<T[]> {
   const res = await auth(env, path, { token: session.token });
   if (!res.ok) throw new Error(`Supabase Auth answered ${res.status} to ${path}.`);
@@ -383,11 +414,12 @@ authPages.get("/auth/account", async (c) => {
   if (!session) return signInFirst(c);
   const handle = await handleOf(c.env, session);
   if (!handle) return c.redirect(`/auth/handle?next=${enc("/auth/account")}`, 303);
-  const [grants, passkeys] = await Promise.all([
+  const csrf = await formToken(c.env, "account", session);
+  const [grants, passkeys, kitchen] = await Promise.all([
     listOf<Grant>(c.env, "/user/oauth/grants", session),
     listOf<Passkey>(c.env, "/passkeys", session),
+    kitchenPanel(c.env, session, csrf),
   ]);
-  const csrf = await formToken(c.env, "account", session);
   const day = (iso?: string) => iso?.slice(0, 10) ?? "";
 
   const assistants: Markup = grants.length
@@ -405,15 +437,52 @@ authPages.get("/auth/account", async (c) => {
       html`<div class="row"><span>handle <b>${handle}</b></span><a href="/auth/handle?next=${enc("/auth/account")}">Change</a></div>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${csrf}"><button type="submit" class="quiet">Sign out</button></form>`,
     )}
-${panel("[2] connected assistants", assistants)}
+${kitchen}
+${panel("[3] connected assistants", assistants)}
 ${panel(
-  "[3] passkeys",
+  "[4] passkeys",
   html`${passkeys.map((key) => html`<p>${key.friendly_name || "passkey"} <span class="dim">added ${day(key.created_at)}</span></p>`)}
 ${passkeys.length ? "" : html`<p class="dim">No passkey yet. Add one to sign in without a code.</p>`}
 <button id="passkey" type="button" hidden data-mode="add" data-failed="That passkey was not added. Try again.">Add a passkey</button>
 <p id="passkey-message" class="message" role="status"></p>`,
 )}`,
   });
+});
+
+const kitchenChanged = "Your kitchen changed since you opened this page. Open your account again and make the change again.";
+// What PostgREST gives back as updated_at, so a form's value goes into the filter as it was read.
+const timestamp = /^[0-9T:.+ -]{10,40}$/;
+
+// The lists ticked replace the kitchen's; the pantry stays. As with If-Match on the API, a form read
+// before the kitchen last changed is refused, so a second tab or the assistant's change is never lost.
+authPages.post("/auth/account/kitchen", async (c) => {
+  const session = await currentSession(c);
+  if (!session) return notice(c, 403, "refused", words.expired);
+  const form = await c.req.parseBody({ all: true });
+  if (!(await checkFormToken(c.env, "account", session, "", form.csrf))) return notice(c, 403, "refused", words.expired);
+  const ticked = (name: string) => [form[name] ?? []].flat().filter((value): value is string => typeof value === "string");
+  const lists = once({ equipment_ids: ticked("equipment_ids"), avoided_technique_ids: ticked("avoided_technique_ids") });
+  const read = db(c.env, session.token);
+  try {
+    await checkIds(read, lists);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400) return notice(c, 400, "kitchen", err.message);
+    throw err;
+  }
+
+  const since = field(form, "updated_at");
+  if (since !== "" && !timestamp.test(since)) return notice(c, 409, "kitchen", kitchenChanged);
+  const write = { method: since === "" ? "POST" : "PATCH", headers: { prefer: "return=representation" }, body: JSON.stringify(lists) };
+  const res = await read(
+    since === ""
+      ? `/kitchens?select=${kitchenColumns}`
+      : `/kitchens?user_id=eq.${session.userId}&updated_at=eq.${encodeURIComponent(since)}&select=${kitchenColumns}`,
+    write,
+  );
+  if (res.status === 409) return notice(c, 409, "kitchen", kitchenChanged);
+  if (!res.ok) throw new Error(`kitchens answered ${res.status} to the account page: ${await res.text()}`);
+  if (((await res.json()) as KitchenRow[]).length === 0) return notice(c, 409, "kitchen", kitchenChanged);
+  return c.redirect("/auth/account", 303);
 });
 
 authPages.post("/auth/account/revoke", async (c) => {

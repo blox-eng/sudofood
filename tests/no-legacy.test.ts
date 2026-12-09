@@ -90,8 +90,8 @@ it("finds a template image nested under public/images", () => {
 });
 
 const oldModel = ["GITHUB_APP", "cook_sessions", "cook_logs", "/v1/logs", "suggest_recipe"];
-// site/docs and site/.cache are build output (scripts/build-site.ts); src/generated comes from recipes/.
-const builtDirs = ["site/docs", "site/.cache", "src/generated"];
+// site/docs and site/.cache are build output (scripts/build-site.ts).
+const builtDirs = ["site/docs", "site/.cache"];
 
 function filesUnder(dir: string): string[] {
   return readdirSync(join(root, dir), { recursive: true, encoding: "utf8", withFileTypes: false })

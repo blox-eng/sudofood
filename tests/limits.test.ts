@@ -208,7 +208,7 @@ describe("limits per minute on every other GET", () => {
 
   it("count a page's files apart from its pages, against a higher limit", async () => {
     const address = newAddress();
-    const file = () => call("/photos/recipes/porchetta/cover.jpg", {}, address);
+    const file = () => call("/assets/fonts/JetBrainsMono-Regular.woff2", {}, address);
     await times(readsPerMinute, () => call("/", {}, address), 200);
     expect((await statuses(1, () => call("/", {}, address)))[0]).toBe(429);
     expect(await statuses(assetsPerMinute, file)).toEqual(Array(assetsPerMinute).fill(200));

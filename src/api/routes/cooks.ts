@@ -1,7 +1,6 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerCook } from "../../auth/verify.ts";
-import { readConfig } from "../../config.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { type Refusal, resolve } from "../../domain/resolve.ts";
 import { forDisplay, servingsMessage } from "../../domain/scale.ts";
@@ -598,7 +597,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       ]);
       const recipe = catalog.recipes.find((r) => r.id === wanted.recipe_id) as (Catalog["recipes"][number] & { version: number }) | undefined;
       if (recipe === undefined) {
-        throw await notFound(read, "recipes", "recipe", wanted.recipe_id, `See all recipes at ${readConfig(c.env).publicOrigin}/recipes/.`);
+        throw await notFound(read, "recipes", "recipe", wanted.recipe_id, "See them all at /v1/recipes.");
       }
       const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
       if (!result.ok) throw cannotCook(recipe.id, recipe.body, result, catalog);

@@ -6,8 +6,6 @@ const nodeTests = [
   "tests/photos-metadata.test.ts",
   "tests/privileged-guard.test.ts",
   "tests/free-plan.test.ts",
-  "tests/recipe-schema.test.ts",
-  "tests/recipes-content.test.ts",
   "tests/scale.test.ts",
   "tests/jwks.test.ts",
   "tests/site-build.test.ts",

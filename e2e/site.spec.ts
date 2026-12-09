@@ -1,8 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
-import { catalog } from "../src/domain/catalog.ts";
-import { scale } from "../src/domain/scale.ts";
 import { call } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
@@ -13,24 +11,6 @@ declare const document: {
 };
 
 const origin = local.site;
-
-// The site's recipe pages are built from the bundled recipes, not the library the API serves, until
-// the site moves to the library: the pages are checked against what they were built from.
-function bundled(id: string, serves?: number) {
-  const recipe = catalog.get(id)!;
-  const weights = scale(recipe, serves ?? recipe.base_servings).ingredients;
-  return {
-    ...recipe,
-    ingredients: recipe.ingredients.map((ingredient, i) => ({
-      ...ingredient,
-      grams: weights[i]!.grams,
-      pct: weights[i]!.pct,
-      swaps: ingredient.swaps.map((swap, j) => ({ ...swap, grams: weights[i]!.swaps[j]!.grams })),
-    })),
-    steps: recipe.steps.map((step) => ({ ...step, photo: step.photo?.replace(/^recipes\/photos\//, "/photos/recipes/") })),
-  };
-}
-const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
 
 // Every page: no script, style or font refused by the CSP, nothing fetched from anywhere but the site
 // and its API, and no serious accessibility issue.
@@ -62,19 +42,19 @@ async function noSideScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
-test("the build writes a page for each published recipe and none for the draft", async ({ page }) => {
-  await open(page, "/recipes/");
-  await expect(page.locator(".cookbook a.card")).toHaveCount(published.length);
-  for (const id of published) {
-    const res = await open(page, `/recipes/${id}/`);
-    expect(res.status(), id).toBe(200);
+test("sudo.food serves no cookbook, recipe or cook page: the 404 page leads home and to the API docs", async ({ page }) => {
+  for (const path of ["/recipes/", "/recipes/porchetta/", "/recipes/smash-burger/", "/cooks/"]) {
+    const res = await open(page, path);
+    expect(res.status(), path).toBe(404);
   }
-  const draft = await open(page, "/recipes/smash-burger/");
-  expect(draft.status()).toBe(404);
+  await expect(page.getByRole("heading", { name: "404: dinner not found. sudo make me dinner?" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "back home" })).toHaveAttribute("href", "/");
+  await expect(page.getByRole("link", { name: "read the API docs" })).toHaveAttribute("href", "/docs/");
+  await clean(page);
 });
 
 test("static pages carry the site's CSP and load fonts from sudo.food itself", async ({ page }) => {
-  const res = await open(page, "/recipes/porchetta/");
+  const res = await open(page, "/docs/filters/");
   expect(res.headers()["content-security-policy"]).toContain("default-src 'none'");
   expect(res.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
   expect(await page.evaluate(() => document.fonts.check("14px 'JetBrains Mono'"))).toBe(true);
@@ -82,89 +62,18 @@ test("static pages carry the site's CSP and load fonts from sudo.food itself", a
   await clean(page);
 });
 
-test("the cookbook shows covers or the placeholder, and name and time on hover", async ({ page }) => {
-  await open(page, "/recipes/");
-  for (const id of ["salmon", "carbonara"]) {
-    await expect(page.locator(`a.card[href$="/recipes/${id}/"] .placeholder`)).toBeVisible();
+test("/docs/filters shows the spec's filter examples, and each one answers from the API", async ({ page }) => {
+  await open(page, "/docs/filters/");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("filters");
+  for (const filter of ["total_minutes:[* TO 40] AND ingredients.tags:egg", "symptom:chewy", "recipe_id:carbonara"]) {
+    const example = page.getByRole("link", { name: filter });
+    await expect(example).toBeVisible();
+    const answer = await call(await example.getAttribute("href") as string);
+    expect(answer.items, filter).toBeInstanceOf(Array);
   }
-  await expect(page.locator('a.card[href$="/recipes/porchetta/"] img')).toBeVisible();
-
-  const card = page.locator('a.card[href$="/recipes/carbonara/"]');
-  const caption = card.locator(".caption");
-  await expect(caption).toHaveCSS("opacity", "0");
-  await card.hover();
-  await expect(caption).toHaveCSS("opacity", "1");
-  await expect(caption).toContainText("35m");
-  await expect(card).toHaveAccessibleName(/Carbonara.* 35m$/);
+  const recipes = await call(await page.getByRole("link", { name: "total_minutes:[* TO 40] AND ingredients.tags:egg" }).getAttribute("href") as string);
+  expect(recipes.items.map((recipe: { id: string }) => recipe.id)).toContain("carbonara");
   await clean(page);
-
-  await page.setViewportSize({ width: 390, height: 800 });
-  await page.reload();
-  await page.mouse.move(0, 0);
-  for (const id of published) await expect(page.locator(`a.card[href$="/recipes/${id}/"] .caption`)).toHaveCSS("opacity", "1");
-  await noSideScroll(page);
-});
-
-test("a recipe page shows grams with percentages, swaps, equipment icons, preparation and integration", async ({ page }) => {
-  const recipe = bundled("porchetta");
-  await open(page, "/recipes/porchetta/");
-  await expect(page.getByRole("heading", { level: 1 })).toContainText(recipe.title);
-
-  const main = recipe.ingredients.find((ingredient) => ingredient.id === recipe.main)!;
-  await expect(page.locator(`[data-ingredient="${main.id}"] .pct`)).toHaveText("100%");
-  for (const ingredient of recipe.ingredients) {
-    const row = page.locator(`[data-ingredient="${ingredient.id}"]`);
-    await expect(row).toContainText(ingredient.name);
-    await expect(row.locator(".grams")).toHaveText(`${ingredient.grams} g`);
-    await expect(row.locator(".pct")).toHaveText(`${ingredient.pct}%`);
-    for (const swap of ingredient.swaps) await expect(page.locator(`[data-swap="${ingredient.id}/${swap.id}"]`)).toContainText(swap.name);
-  }
-  await expect(page.locator(".equipment li svg")).toHaveCount(recipe.equipment.length);
-  await expect(page.getByRole("heading", { name: /preparation/ })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /integration/ })).toBeVisible();
-  await clean(page);
-});
-
-test("every flagged figure says it is not yet verified", async ({ page }) => {
-  const recipe = bundled("porchetta");
-  await open(page, "/recipes/porchetta/");
-  for (const ingredient of recipe.ingredients) {
-    const grams = page.locator(`[data-ingredient="${ingredient.id}"] .figure`);
-    if (ingredient.verify) await expect(grams).toContainText("not yet verified");
-    else await expect(grams).not.toContainText("not yet verified");
-  }
-  const flaggedSteps = recipe.steps.filter((step) => step.verify).length;
-  await expect(page.locator(".step .unverified")).toHaveCount(flaggedSteps);
-  if (recipe.verify_fields.includes("times")) await expect(page.locator(".meta .time")).toContainText("not yet verified");
-});
-
-test("steps without photos show the placeholder", async ({ page }) => {
-  const recipe = bundled("porchetta");
-  await open(page, "/recipes/porchetta/");
-  await expect(page.locator(".step")).toHaveCount(recipe.steps.length);
-  for (const [i, step] of recipe.steps.entries()) {
-    const visual = page.locator(`#step-${i + 1} .visual`);
-    if (step.photo) await expect(visual.locator("img")).toHaveAttribute("src", step.photo);
-    else await expect(visual.locator(".placeholder")).toBeVisible();
-  }
-  await open(page, "/recipes/salmon/");
-  await expect(page.locator(".cover .placeholder")).toBeVisible();
-});
-
-test("the scale control's weights for porchetta x2 equal the API's for 16 servings", async ({ page }) => {
-  const api = bundled("porchetta", 16);
-  await open(page, "/recipes/porchetta/");
-  await page.locator("body").press("s");
-  await expect(page.getByLabel("serves")).toBeFocused();
-  await page.getByRole("button", { name: "double" }).click();
-  await expect(page.getByLabel("serves")).toHaveValue("16");
-  for (const ingredient of api.ingredients) {
-    await expect(page.locator(`[data-ingredient="${ingredient.id}"] .grams`)).toHaveText(`${ingredient.grams} g`);
-    await expect(page.locator(`[data-ingredient="${ingredient.id}"] .pct`)).toHaveText(`${ingredient.pct}%`);
-    for (const swap of ingredient.swaps) await expect(page.locator(`[data-swap="${ingredient.id}/${swap.id}"] .grams`)).toHaveText(`${swap.grams} g`);
-  }
-  await page.getByLabel("serves").fill("101");
-  await expect(page.getByRole("status")).toHaveText("Servings must be between 1 and 100.");
 });
 
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {
@@ -181,98 +90,18 @@ test("/docs lists every operation and the MCP instructions", async ({ page }) =>
   await clean(page);
 });
 
-test("keys: enter walks the steps, s scales, d opens debug help, q opens the 404 page", async ({ page }) => {
-  await open(page, "/recipes/porchetta/");
-  await page.locator("body").press("Enter");
-  await expect(page.locator("#step-1")).toHaveAttribute("aria-current", "step");
-  await page.locator("body").press("Enter");
-  await expect(page.locator("#step-2")).toHaveAttribute("aria-current", "step");
-  await expect(page.locator("#step-1")).not.toHaveAttribute("aria-current", "step");
-
-  await page.locator("body").press("s");
-  await expect(page.getByLabel("serves")).toBeFocused();
-  await page.getByLabel("serves").press("d");
-  await expect(page.locator("#debug")).not.toHaveAttribute("open");
-
-  await page.getByLabel("serves").blur();
-  await page.locator("body").press("d");
-  await expect(page.locator("#debug")).toHaveAttribute("open");
-  await expect(page.locator("#debug .mode").first()).toBeVisible();
-
-  // q leaves the page, so it asks first: no, then yes.
-  page.once("dialog", (dialog) => dialog.dismiss());
-  await page.locator("body").press("q");
-  await expect(page).toHaveURL(/\/recipes\/porchetta\/$/);
-  page.once("dialog", (dialog) => dialog.accept());
-  await page.locator("body").press("q");
-  await expect(page.getByRole("heading", { name: "404: dinner not found. sudo make me dinner?" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "back home" })).toHaveAttribute("href", "/");
-  await clean(page);
-});
-
-test("the key bar works with a mouse too", async ({ page }) => {
-  await open(page, "/recipes/porchetta/");
-  await page.getByRole("button", { name: "next step" }).click();
-  await expect(page.locator("#step-1")).toHaveAttribute("aria-current", "step");
-  await page.getByRole("link", { name: "debug my dinner" }).click();
-  await expect(page.locator("#debug")).toHaveAttribute("open");
-  await page.getByRole("link", { name: "order pizza" }).click();
-  await expect(page.getByRole("heading", { name: /404/ })).toBeVisible();
-});
-
-test("the single-key shortcuts can be switched off, and stay off", async ({ page }) => {
-  await open(page, "/recipes/porchetta/");
-  const toggle = page.getByRole("button", { name: "shortcut keys" });
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-
-  await page.reload();
-  await expect(toggle).toHaveAttribute("aria-pressed", "false");
-  await page.locator("body").press("s");
-  await expect(page.getByLabel("serves")).not.toBeFocused();
-  await page.locator("body").press("d");
-  await expect(page.locator("#debug")).not.toHaveAttribute("open");
-  await page.locator("body").press("Enter");
-  await expect(page.locator("#step-1")).not.toHaveAttribute("aria-current", "step");
-  // The key bar still works with a pointer or Tab while the keys are off.
-  await page.getByRole("link", { name: "debug my dinner" }).click();
-  await expect(page.locator("#debug")).toHaveAttribute("open");
-
-  await toggle.click();
-  await expect(toggle).toHaveAttribute("aria-pressed", "true");
-  await page.locator("body").press("s");
-  await expect(page.getByLabel("serves")).toBeFocused();
-});
-
-test("a control reached with Tab is never hidden behind the key bar", async ({ page }) => {
-  await open(page, "/recipes/porchetta/");
-  // Park the debug panel's title under the bar, still inside the viewport, then Tab to it.
-  await page.getByRole("button", { name: "double" }).evaluate((button: { focus(options: object): void }) => button.focus({ preventScroll: true }));
-  await page.locator("#debug > summary").evaluate((summary: any) => {
-    const view = summary.ownerDocument.defaultView;
-    view.scrollTo(0, view.scrollY + summary.getBoundingClientRect().bottom - view.innerHeight + 4);
-  });
-  await page.keyboard.press("Tab");
-  const summary = page.locator("#debug > summary");
-  await expect(summary).toBeFocused();
-  const target = (await summary.boundingBox())!;
-  const bar = (await page.locator(".keys").boundingBox())!;
-  expect(target.y + target.height).toBeLessThanOrEqual(bar.y);
-});
-
 test("pages fit a 360 px phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  for (const path of ["/", "/recipes/", "/recipes/porchetta/", "/docs/", "/no-such-page"]) {
+  for (const path of ["/", "/docs/", "/docs/filters/", "/no-such-page"]) {
     await open(page, path);
     await noSideScroll(page);
   }
 });
 
 test("every internal link and src on every built page and Worker page answers 200", async ({ request }) => {
-  const queue = ["/", "/recipes/", "/docs/", "/auth/sign-in", "/no-such-page"];
-  // The 404 page is a start on purpose, so its own links are checked; "q order pizza" is the joke that leads to it.
-  const meantToMiss = new Set(["/no-such-page", "/order-pizza"]);
+  const queue = ["/", "/docs/", "/docs/filters/", "/auth/sign-in", "/no-such-page"];
+  // The 404 page is a start on purpose, so its own links are checked.
+  const meantToMiss = new Set(["/no-such-page"]);
   const seenPaths = new Set(queue);
   const broken: string[] = [];
   while (queue.length > 0) {
@@ -291,8 +120,7 @@ test("every internal link and src on every built page and Worker page answers 20
     }
   }
   expect(broken).toEqual([]);
-  // The crawl reached the cookbook's recipes, so the links above were followed.
-  for (const path of published.map((id) => `/recipes/${id}/`)) expect(seenPaths, path).toContain(path);
-  // Scripts and photos were followed too, through their src.
-  for (const path of ["/assets/site.js", "/photos/recipes/porchetta/cover.jpg"]) expect(seenPaths, path).toContain(path);
+  // The crawl reached the pages and scripts the links name, so the links above were followed.
+  for (const path of ["/docs/", "/docs/filters/", "/auth/account", "/assets/hero.js"]) expect(seenPaths, path).toContain(path);
+  expect([...seenPaths].filter((path) => /^\/(recipes|cooks|photos)\//.test(path))).toEqual([]);
 });

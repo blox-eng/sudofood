@@ -43,6 +43,9 @@ img{display:block;max-width:100%;height:auto;margin:0 0 10px}
 label{display:block;color:#959083}
 input{width:100%;box-sizing:border-box;margin:2px 0 12px;padding:6px 8px;background:#0f1110;color:#d9d4c7;border:1px solid #3b3b33;font:inherit}
 input:focus{outline:1px solid #9ccf6e}
+input[type=checkbox]{width:auto;margin:0 6px 0 0;accent-color:#9ccf6e}
+fieldset{border:0;padding:0;margin:0 0 12px}
+legend{padding:0;color:#e6c06a}
 :focus-visible{outline:2px solid #e6c06a;outline-offset:2px}
 button,.button{font:inherit;cursor:pointer;border:0;padding:2px 10px;background:#9ccf6e;color:#0f1110;font-weight:700;text-decoration:none;display:inline-block}
 button.quiet{background:none;color:#e8845a;padding:0;font-weight:400}

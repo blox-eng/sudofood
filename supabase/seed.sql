@@ -5,7 +5,6 @@ insert into private.settings (key, value) values ('mcp_resource', 'http://localh
 -- tests/signin.test.ts reads limit_handle_per_day and goes one past.
 insert into private.settings (key, value) values
   ('limit_cook_log_per_hour', '50'),
-  ('limit_cook_session_per_hour', '50'),
   ('limit_suggestion_per_hour', '50'),
   ('limit_account_writes_per_day', '80'),
   ('limit_photo_per_day', '20'),

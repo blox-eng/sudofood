@@ -1,6 +1,6 @@
-# Built by scripts/build-site.ts, which writes docs/ from the catalog and the OpenAPI spec first.
+# Built by scripts/build-site.ts, which writes docs/ from the OpenAPI spec first.
 site_name: sudo.food
-site_description: Recipes in grams that scale, step by step, for cooks and their assistants.
+site_description: Recipes fitted to your kitchen, step by step, for cooks and their assistants.
 # scripts/build-site.ts sets both; tests build into temporary folders.
 docs_dir: !ENV [SITE_DOCS, docs]
 site_dir: !ENV [SITE_OUT, ../dist]
@@ -15,7 +15,7 @@ theme:
   language: en
   features: []
 
-# No search: the worker it loads is weight for five recipes and one API page.
+# No search: the worker it loads is weight for three pages.
 plugins:
   - neoteroi.mkdocsoad:
       use_pymdownx: true

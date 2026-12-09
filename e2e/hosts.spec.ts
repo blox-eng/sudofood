@@ -51,19 +51,20 @@ test("a cook's token for the MCP host opens a session", { tag: "@hosts" }, async
 test("the API and MCP hosts never serve the site's pages", { tag: "@hosts" }, async ({ hosts }) => {
   const api = new URL(hosts.api).origin;
   const mcp = new URL(hosts.mcp).origin;
-  for (const url of [`${mcp}/`, `${api}/`, `${api}/recipes/`, `${mcp}/recipes/`, `${api}/assets/site.js`, `${mcp}/docs/`]) {
+  for (const url of [`${mcp}/`, `${api}/`, `${api}/docs/`, `${mcp}/docs/filters/`, `${api}/assets/hero.js`, `${mcp}/docs/`]) {
     const res = await fetch(url);
     const body = await res.text();
     expect(isPage(res, body), url).toBe(false);
-    if (url.endsWith("/recipes/") || url.endsWith(".js")) expect(res.status, url).toBe(404);
+    if (url.startsWith(api) || url.endsWith(".js")) expect(res.status, url).toBe(404);
   }
 });
 
-test("the site host serves its pages, each with the site's CSP", { tag: "@hosts" }, async ({ hosts }) => {
-  for (const path of ["/", "/recipes/", "/recipes/carbonara/", "/docs/"]) {
+test("the site host serves its pages, each with the site's CSP, and no recipe page", { tag: "@hosts" }, async ({ hosts }) => {
+  for (const path of ["/", "/docs/", "/docs/filters/"]) {
     const res = await fetch(`${hosts.site}${path}`);
     expect(res.status, path).toBe(200);
     expect(isPage(res, await res.text()), path).toBe(true);
     expect(res.headers.get("content-security-policy"), path).toContain(`connect-src 'self' ${new URL(hosts.api).origin};`);
   }
+  for (const path of ["/recipes/", "/recipes/carbonara/"]) expect((await fetch(`${hosts.site}${path}`)).status, path).toBe(404);
 });

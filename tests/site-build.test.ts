@@ -1,41 +1,9 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite, headers } from "../scripts/build-site.ts";
 import { readHosts } from "../src/config.ts";
-import type { Recipe } from "../src/domain/recipe.ts";
-import { recipes } from "../src/generated/recipes.ts";
-
-// A recipe that skipped the schema: every text field carries markup, template syntax or a plugin tag.
-const script = "</title><script>alert(document.domain)</script><title>";
-const attribute = '"><img src=x onerror=alert(1)>';
-const jinja = "{{ config.site_name }}{% if true %}jinja ran{% endif %}";
-const plugin = "[OAD(./.cache/openapi.json)]";
-const carbonara = recipes.find((recipe) => recipe.id === "carbonara")!;
-const hostile = {
-  ...carbonara,
-  id: "hostile",
-  title: `Carbonara${script}${jinja}`,
-  ingredients: carbonara.ingredients.map((ingredient, i) => ({
-    ...ingredient,
-    name: i === 0 ? `${attribute}${jinja}` : ingredient.name,
-    part: i === 0 ? `${script}` : ingredient.part,
-    swaps: ingredient.swaps.map((swap) => ({ ...swap, name: attribute, note: script })),
-  })),
-  equipment: carbonara.equipment.map((item) => ({ ...item, name: attribute })),
-  // A fence opened in one step's text and closed in a later one, with backticks and with tildes.
-  steps: carbonara.steps.map((step, i) =>
-    i === 0
-      ? { ...step, label: `${script}${jinja}`, text: `${plugin} ${attribute}\n\`\`\`\n`, done_when: jinja, part: script }
-      : i === 1
-        ? { ...step, text: `${step.text}\n~~~\n` }
-        : i === 3
-          ? { ...step, text: `\n\`\`\`\n${step.text}\n~~~\n` }
-          : step,
-  ),
-  failure_modes: carbonara.failure_modes.map((mode) => ({ ...mode, cause: script, fix: plugin, symptoms: [attribute] })),
-} as Recipe;
 
 const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
 const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
@@ -44,46 +12,35 @@ const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
     code.startsWith("#") ? String.fromCharCode(Number(code.slice(1))) : { lt: "<", gt: ">", quot: '"', amp: "&" }[code]!,
   );
-// The markup the browser parses: tags with their attributes, never escaped text.
-const tags = (page: string) => page.match(/<[a-zA-Z][^>]*>/g) ?? [];
 
-describe("a hostile recipe", () => {
+describe("the built site", () => {
   let dir: string;
-  let page: string;
-  let cookbook: string;
+  let out: string;
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "sudofood-site-"));
-    await buildSite({ recipes: [hostile], hosts: local, docs: join(dir, "docs"), out: join(dir, "out"), cache: join(dir, "cache") });
-    page = readFileSync(join(dir, "out", "recipes", "hostile", "index.html"), "utf8");
-    cookbook = readFileSync(join(dir, "out", "recipes", "index.html"), "utf8");
+    out = join(dir, "out");
+    await buildSite({ hosts: local, docs: join(dir, "docs"), out, cache: join(dir, "cache") });
   }, 300_000);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-  it("adds no tag, attribute or script to the pages", () => {
-    for (const html of [page, cookbook]) {
-      expect(html).not.toContain("<script>alert");
-      expect(tags(html).filter((tag) => /^<img src=x|\son[a-z]+=/i.test(tag))).toEqual([]);
-      expect(html.match(/<title>/g)).toHaveLength(1);
+  it("has no cookbook, recipe or cook folder", () => {
+    const folders = readdirSync(out, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => relative(out, join(entry.parentPath, entry.name)));
+    expect(folders.filter((folder) => /(^|\/)(recipes|cooks|photos)(\/|$)/.test(folder))).toEqual([]);
+  });
+
+  it("shows the spec's filter examples at /docs/filters, each a link to the API", () => {
+    const page = decode(readFileSync(join(out, "docs", "filters", "index.html"), "utf8"));
+    for (const [path, filter] of [
+      ["/recipes", "total_minutes:[* TO 40] AND ingredients.tags:egg"],
+      ["/recipes/porchetta/failure-modes", "symptom:chewy"],
+      ["/cooks", "recipe_id:carbonara"],
+    ]) {
+      expect(page).toContain(filter);
+      expect(page).toContain(`href="${local.api}${path}?filter=${encodeURIComponent(filter!)}"`);
     }
-  });
-
-  it("shows the title as text in <title> and the heading", () => {
-    const title = /<title>([\s\S]*?)<\/title>/.exec(page)![1]!;
-    expect(decode(title)).toContain(`Carbonara${script}${jinja}`);
-    expect(decode(/<h1>([\s\S]*?)<\/h1>/.exec(page)![1]!)).toBe(`Carbonara${script}${jinja}`);
-  });
-
-  it("renders every step heading when step texts open and close code fences", () => {
-    expect(page.match(/<h4>/g)).toHaveLength(carbonara.steps.length);
-    expect(page).not.toMatch(/<pre|<code/);
-  });
-
-  it("runs no template syntax and no plugin tag from recipe text", () => {
-    expect(decode(page).replaceAll(jinja, "")).not.toContain("jinja ran");
-    expect(page).not.toContain("Endpoints");
-    expect(decode(page)).toContain(plugin);
-    expect(decode(page)).toContain(jinja);
   });
 });
 

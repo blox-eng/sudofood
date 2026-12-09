@@ -1,6 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ApiEnv } from "../../auth/verify.ts";
-import { readConfig } from "../../config.ts";
 import { convert, parseQuantity } from "../../domain/convert.ts";
 import { failureModes, type Observed, type StatedTechnique } from "../../domain/debug.ts";
 import { standards } from "../../domain/standards.ts";
@@ -159,7 +158,7 @@ export function addReferenceRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(listFailureModes, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      const { recipe, row } = await currentVersion(c.env, read, id, readConfig(c.env).publicOrigin);
+      const { recipe, row } = await currentVersion(c.env, read, id);
       // A draft's step may name anything; only an id can name a technique. A draft technique is read
       // by the exact id the recipe names, as a draft is by its link.
       const ids = [...new Set(row.body.steps.map((step) => step.technique))].filter((technique) => slug.test(technique));

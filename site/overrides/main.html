@@ -5,18 +5,18 @@
   <link rel="stylesheet" href="{{ 'assets/stylesheets/tui.css' | url }}">
 {% endblock %}
 
-{# Recipe titles are data: escaped here, never trusted as markup. #}
+{# A page title is escaped here, never trusted as markup. #}
 {% block htmltitle %}
   <title>{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}</title>
 {% endblock %}
 
 {% block header %}
-  {% set sections = [("recipes/", "[1] cookbook"), ("docs/", "[2] api docs")] %}
+  {% set sections = [("docs/", "[1] api docs"), ("docs/filters/", "[2] filters"), ("auth/account", "[3] account")] %}
   <header class="tui-bar" data-md-component="header">
     <a class="tui-home" href="/"><b>sudo.food</b></a>
     <nav aria-label="Site">
       {% for path, label in sections %}
-        <a href="/{{ path }}"{% if page and page.url.startswith(path) %} aria-current="page"{% endif %}>{{ label }}</a>
+        <a href="/{{ path }}"{% if page and page.url == path %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}
     </nav>
   </header>
@@ -32,7 +32,3 @@
   </footer>
 {% endblock %}
 
-{% block scripts %}
-  {{ super() }}
-  <script src="{{ 'assets/site.js' | url }}"></script>
-{% endblock %}

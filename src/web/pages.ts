@@ -17,10 +17,10 @@ export function notFoundPage(c: Context) {
     title: "404",
     status: 404,
     body: panel(
-      "[q] order pizza",
+      "[?] not found",
       html`<h1>404: dinner not found. sudo make me dinner?</h1>
 <p>Nothing is cooking at this address.</p>
-<p class="actions"><a href="/">back home</a><a href="/recipes/">open the cookbook</a></p>`,
+<p class="actions"><a href="/">back home</a><a href="/docs/">read the API docs</a></p>`,
     ),
   });
 }

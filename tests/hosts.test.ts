@@ -137,6 +137,15 @@ describe("the site host never handles REST or MCP", () => {
   });
 });
 
+describe("the site is the marketing site", () => {
+  it.each(["/recipes/porchetta", "/recipes/porchetta/", "/recipes/", "/cooks/"])("serves no cookbook, recipe or cook page at %s", async (path) => {
+    const res = await at(`${site}${path}`);
+
+    expect(res.status).toBe(404);
+    expect(await res.text()).toContain("404: dinner not found");
+  });
+});
+
 describe("a host the Worker does not expect", () => {
   it("is never handled as REST or MCP", async () => {
     for (const path of ["/v1/recipes", "/mcp"]) {
