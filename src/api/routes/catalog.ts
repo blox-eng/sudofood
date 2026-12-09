@@ -183,7 +183,7 @@ const ingredients: FieldList = {
 const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,verify,created_at,updated_at";
 const equipmentColumns = "id,name,status,capability_ids,basic,verify,created_at,updated_at";
 
-const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
+export const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
 
 export const listTechniques = createRoute({
   ...publicRead,

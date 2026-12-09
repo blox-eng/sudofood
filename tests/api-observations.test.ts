@@ -184,6 +184,15 @@ describe("an observation is recorded once per id", () => {
     expect(items).toEqual([first.body]);
   });
 
+  it("takes a body operation's fields through MCP as its body", async () => {
+    const cook = await started();
+    const { client } = await connect(fixture.cookG);
+    const result: any = await client.callTool({ name: "put_observation", arguments: { id: cook.id, obsId: "obs-1", step: 1, answer: "yes" } });
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    expect(JSON.parse(result.content[0].text)).toMatchObject({ cook_id: cook.id, step: 1, untrusted_text: { id: "obs-1", answer: "yes" } });
+    expect((await asG("GET", `/v1/cooks/${cook.id}/observations`)).body.items).toMatchObject([{ id: "obs-1", answer: "yes" }]);
+  });
+
   it("lists a cook's observations by failure mode", async () => {
     const cook = await started();
     const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;

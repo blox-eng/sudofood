@@ -38,6 +38,8 @@ export type AuthFixture = {
   cookF: string;
   // A cook with a handle that only tests/api-observations.test.ts starts cooks as.
   cookG: string;
+  // A cook with a handle that only tests/reference.test.ts starts cooks as.
+  cookH: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
@@ -216,6 +218,7 @@ export default async function setup(project: TestProject) {
     const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
     const cookF = await withHandle(`cook-f-${randomBytes(2).toString("hex")}`);
     const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
+    const cookH = await withHandle(`cook-h-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -238,6 +241,7 @@ export default async function setup(project: TestProject) {
       cookE,
       cookF,
       cookG,
+      cookH,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,

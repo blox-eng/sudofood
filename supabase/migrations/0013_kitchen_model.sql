@@ -968,6 +968,22 @@ create policy "own cooks: record" on public.observations for insert to authentic
     select 1 from public.cooks c
     where c.id = cook_id and c.status in ('cooking', 'done') and not c.hidden));
 
+-- How many observations of a recipe's done, public cooks name each failure mode at each step. It
+-- runs as its caller, so it counts only rows the caller's role reads; grouping in the database keeps
+-- PostgREST's row cap from cutting a count short.
+create function public.observed_failure_modes(recipe text)
+returns table (step integer, failure_mode_id text, observed integer)
+language sql stable security invoker set search_path = ''
+as $$
+  select o.step, o.failure_mode_id, count(*)::integer
+  from public.observations o
+  join public.cooks c on c.id = o.cook_id
+  where c.recipe_id = recipe and c.status = 'done' and not c.hidden and o.failure_mode_id is not null
+  group by o.step, o.failure_mode_id
+$$;
+revoke execute on function public.observed_failure_modes(text) from public;
+grant execute on function public.observed_failure_modes(text) to anon, authenticated;
+
 -- A file is readable by its owner, and by anyone who can read an entity that lists it.
 create policy "own or linked" on public.attachments for select to anon, authenticated
   using (user_id = (select auth.uid())

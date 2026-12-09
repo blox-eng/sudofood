@@ -38,12 +38,13 @@ describe("MCP errors", () => {
       ["list_recipes", { limit: 1000 }],
       ["list_recipes", { next: 5 }],
       ["get_recipe_version", { id: "carbonara", version: 0 }],
-      ["get_standards", { food: 5 }],
-      ["convert", {}],
-      ["convert", { amount: "two", unit: "cups" }],
-      ["convert", { unit: "x".repeat(41), amount: 1 }],
-      ["debug_dinner", { id: "porchetta" }],
-      ["debug_dinner", { id: "porchetta", symptom: "" }],
+      ["list_standards", { filter: "colour:red" }],
+      ["list_standards", { food: "pork" }],
+      ["get_conversion", {}],
+      ["get_conversion", { from: 2 }],
+      ["get_conversion", { from: "x".repeat(201) }],
+      ["list_failure_modes", { id: "porchetta", limit: 0 }],
+      ["list_failure_modes", { id: "porchetta", sort: "cause" }],
     ];
 
     for (const [name, args] of cases) {

@@ -623,6 +623,14 @@ Surface: an agent's tools, uploads
   - An observation id is text its author chose that reached other people's assistants outside `untrusted_text`. It is now a short slug, `^[a-z0-9][a-z0-9-]{0,63}$`, in the route (400 `bad-request`) and in the check on `observations.id` (0013, every role), and MCP moves an observation's `id` into `untrusted_text` with its answer, measures and note.
   - A lone UTF-16 surrogate in an observation's `answer` or `note`, or a cook's `notes`, answered 503 because Postgres refuses it. Each field now refuses it with a 400 that names it, beside the NUL check. The kitchen has no free text (its fields are slugs and numbers); Task 17's draft fields take the same check.
   - `409 cook-hidden` has an API test.
+- Task 14, as built:
+  - Spec answer 9's "and the recipe's own": a recipe version has no `failure_modes` (the version schema, Task 8), so `list_failure_modes` lists its techniques' modes only.
+  - One item per step and mode, in step order, keyed `n`: a technique on two steps lists its modes on each, and mode ids repeat across techniques (`overcooked`, `lumps`). Fields: `n`, `step`, `step_label`, `technique_id`, `id`, `symptoms` (filter `symptom`), `cause`, `fix`, `verify` (the technique's), `observed`.
+  - `observed` comes from `public.observed_failure_modes(recipe)` (0013, security invoker, execute for anon and authenticated): observations of the recipe's done, unhidden cooks, by step and `failure_mode_id`, across its versions. It groups in the database because PostgREST's `max_rows` (1000) would cut a count read as rows.
+  - `list_standards`: `kind` maps to `names` (an exact name), so the old lookup's partial matches ("Chicken Thighs") and its hottest-first order go; `sort=-core_c` puts the hottest first, and an unknown kind is an empty list, not 404.
+  - `get_conversion` takes `from` and an optional `ingredient`, which wins over one inside `from`; the amount-and-unit body form goes.
+  - `src/domain/debug.ts` builds the list; its word-stem matching goes, since the filter matches symptoms. `src/api/list.ts` loses `page`, `pageQuery` and `pageSchema`; `recipes.ts` loses `unknownRecipe` and shares `currentVersion` with the failure modes; `publicRead` is exported from `catalog.ts`.
+  - MCP: the operations are `list_failure_modes`, `list_standards` and `get_conversion`. Every body operation left needs sign-in, so the MCP body test moves to `put_observation` as cook G (`connect(token)` in `tests/mcp-client.ts`). Cook H in `tests/auth-setup.ts` starts the porchetta cook that `observed` counts.
 
 ## Cold read
 

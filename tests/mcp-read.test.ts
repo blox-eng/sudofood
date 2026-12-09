@@ -40,13 +40,7 @@ describe("/mcp", () => {
     expect(body).toEqual(await rest("/v1/recipes/porchetta?servings=4"));
   });
 
-  it("sends a body operation's fields as its body", async () => {
-    const { client } = await connect();
-    const args = { id: "porchetta", symptom: "skin went chewy" };
-    const body = json(await client.callTool({ name: "debug_dinner", arguments: args }));
 
-    expect(body.causes[0].cause).toEqual(expect.any(String));
-  });
 
   it("returns the API's error message as a tool error", async () => {
     const { client } = await connect();

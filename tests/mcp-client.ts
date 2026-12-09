@@ -7,9 +7,11 @@ export const mcpUrl = new URL("http://localhost/mcp");
 
 export const workerFetch = (input: string | URL | Request, init?: RequestInit) => exports.default.fetch(input, init);
 
-// The SDK's own client, talking streamable HTTP to the Worker in this test runtime.
-export async function connect(): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
-  const transport = new StreamableHTTPClientTransport(mcpUrl, { fetch: workerFetch });
+// The SDK's own client, talking streamable HTTP to the Worker in this test runtime, signed in when
+// given a cook's token.
+export async function connect(token?: string): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
+  const requestInit = token === undefined ? undefined : { headers: { authorization: `Bearer ${token}` } };
+  const transport = new StreamableHTTPClientTransport(mcpUrl, { fetch: workerFetch, requestInit });
   const client = new Client({ name: "test", version: "1" }, { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
   await client.connect(transport);
   return { client, transport };

@@ -10,7 +10,7 @@ import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
-import { listResponses, missingDetail, notFound, type Read, reader, readList, readRows, slug } from "./catalog.ts";
+import { listResponses, notFound, publicRead, type Read, reader, readList, readRows, slug } from "./catalog.ts";
 
 const recipes: FieldList = {
   noun: "recipes",
@@ -98,7 +98,6 @@ const versionBodySchema = versionSchema
 const recipeId = z.string().openapi({ param: { name: "id", in: "path" }, description: "The recipe id.", example: "carbonara" });
 const versionMessage = "version must be a whole number, 1 or more.";
 
-const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
 const { 400: badRequest, 401: badSignIn, 429: tooMany, 500: failed, 503: down } = listResponses;
 
 export const listRecipes = createRoute({
@@ -188,10 +187,6 @@ export const getRecipeVersion = createRoute({
 
 export const recipeRoutes = [listRecipes, getRecipe, listRecipeVersions, getRecipeVersion];
 
-export function unknownRecipe(id: string, near: string[], origin: string): string {
-  return missingDetail("recipe", id, near, `See all recipes at ${origin}/recipes/.`);
-}
-
 type RecipeRow = { id: string; status: "published" | "draft"; current_version: number | null };
 
 async function findRecipe(read: Read, id: string, origin: string): Promise<RecipeRow> {
@@ -200,6 +195,18 @@ async function findRecipe(read: Read, id: string, origin: string): Promise<Recip
     : [];
   if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, `See all recipes at ${origin}/recipes/.`);
   return rows[0];
+}
+
+// A published recipe's current version, or a draft's newest.
+export async function currentVersion(read: Read, id: string, origin: string) {
+  const recipe = await findRecipe(read, id, origin);
+  const which = recipe.current_version === null ? "order=version.desc&limit=1" : `version=eq.${recipe.current_version}`;
+  const [row] = await readRows<{ version: number; body: Version }>(
+    read,
+    `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
+  );
+  if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
+  return { recipe, row };
 }
 
 // What each recipe is matched against: a signed-in cook's saved kitchen gives fit, else needs.
@@ -233,13 +240,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getRecipe, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      const recipe = await findRecipe(read, id, readConfig(c.env).publicOrigin);
-      const which = recipe.current_version === null ? "order=version.desc&limit=1" : `version=eq.${recipe.current_version}`;
-      const [row] = await readRows<{ version: number; body: Version }>(
-        read,
-        `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
-      );
-      if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
+      const { recipe, row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
       const servings = c.req.valid("query").servings ?? row.body.base_servings;
       const ingredients = scaledIngredients(row.body, servings);
       const body = { ...row.body, id, status: recipe.status, version: row.version, servings, ingredients };
