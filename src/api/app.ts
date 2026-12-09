@@ -51,6 +51,13 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
   if (c.res.status === 200) await caches.default.put(key, c.res.clone());
 };
 
+// The shopping list's URL holds `near`, where the cook is: no cache keeps it, whatever it answers.
+const neverKept = new Set(["get_shopping_list"]);
+const noStore: MiddlewareHandler = async (c, next) => {
+  await next();
+  c.header("cache-control", "private, no-store");
+};
+
 const app = new OpenAPIHono<ApiEnv>({ defaultHook: validationHook });
 // A browser never reads an answer, a Markdown export or a problem as anything but its content type.
 app.use(async (c, next) => {
@@ -63,7 +70,7 @@ addCookAccess(app, routes);
 // their writes have the database's limits.
 for (const route of routes.filter((candidate) => candidate["x-access"] === "public")) {
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
-  if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), edgeCache);
+  if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), neverKept.has(route.operationId) ? noStore : edgeCache);
 }
 app.get("/v1/openapi.json", readLimit);
 export const api = addMeRoutes(

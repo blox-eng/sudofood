@@ -93,4 +93,25 @@ describe("MCP errors", () => {
       "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com",
     );
   });
+
+  it("still says sudo.food is not answering on a 503 with a problem body", async () => {
+    const { client } = await connect();
+    const problem = { type: "https://sudo.food/problems/unavailable", title: "Unavailable", status: 503, detail: "The database is down." };
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(problem, { status: 503 }));
+
+    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      { type: "text", text: "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com" },
+    ]);
+  });
+
+  it("passes a 501 on: list_exports says what is not built yet", async () => {
+    const { client } = await connect();
+    const result: any = await client.callTool({ name: "list_exports", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(result.content).toEqual([
+      { type: "text", text: "Data exports aren't ready yet. Every list of the API reads the same data meanwhile." },
+    ]);
+  });
 });

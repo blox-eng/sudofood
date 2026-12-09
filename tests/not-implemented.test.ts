@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
+import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
 const origin = "http://localhost:8787";
@@ -80,6 +81,31 @@ describe("the shopping list never keeps where the cook is", () => {
       expect(await res.text(), near).not.toContain(near);
     }
   });
+
+  it("never repeats a location typed as a query key", async () => {
+    const id = await started();
+    const res = await call(`/v1/cooks/${id}/shopping-list?42.69,23.32=1`, as(owner));
+    expect(res.status).toBe(400);
+    const { detail } = (await res.json()) as { detail: string };
+    expect(detail).toBe("Unknown query parameter. This operation takes: near.");
+    const typo = (await (await call("/v1/recipes?serves=4")).json()) as { detail: string };
+    expect(typo.detail).toMatch(/^Unknown query parameter 'serves'\. /);
+  });
+
+  it("is never kept at the edge, even once it answers 200", async () => {
+    const id = await started(true);
+    const path = `/v1/cooks/${id}/shopping-list?near=42.69,23.32`;
+    const key = new Request(`${origin}${path}`);
+    await caches.default.put(key, new Response("{}", { headers: { "cache-control": "public, max-age=60" } }));
+    try {
+      const res = await call(path);
+      expect(res.status).toBe(501);
+      expect(res.headers.get("x-cache")).toBeNull();
+      expect(res.headers.get("cache-control")).toBe("private, no-store");
+    } finally {
+      await caches.default.delete(key);
+    }
+  });
 });
 
 describe("the shopping list", () => {
@@ -113,6 +139,25 @@ describe("the shopping list", () => {
     expect((await call(`/v1/cooks/${cooking}/shopping-list`)).status).toBe(404);
     expect((await call(`/v1/cooks/${cooking}/shopping-list`, as(fixture.cookB))).status).toBe(404);
     expect((await call(`/v1/cooks/${cooking}/shopping-list`, as(owner))).status).toBe(501);
+  });
+
+  it("over MCP, says what is not built yet and carries the missing ingredients as data", async () => {
+    expect((await send(owner, "PUT", "/v1/kitchens/me", kitchen)).status).toBe(200);
+    const { client } = await connect(owner);
+    const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle/);
+    const { missing } = JSON.parse(result.content[1].text) as { missing: { ingredient_id: string; grams?: number }[] };
+    expect(missing.map((item) => item.ingredient_id)).toEqual([
+      "tagliatelle",
+      "beef-sirloin",
+      "pancetta",
+      "asparagus",
+      "butter",
+      "olive-oil",
+      "salt",
+      "black-pepper",
+    ]);
   });
 
   it("documents the 200 it will answer: shops in route order, and per item the price, currency and grade", async () => {

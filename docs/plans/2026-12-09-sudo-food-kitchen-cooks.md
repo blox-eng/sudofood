@@ -681,6 +681,10 @@ Surface: an agent's tools, uploads
   - `near` is optional, so an assistant without the cook's location still gets what is missing. It is checked by the query schema (latitude within 90, longitude within 180, degrees as decimals), whose refusal never repeats it, and the handler never reads it. A 501 is never kept at the edge, so no cache holds a URL with it.
   - `list_exports` is `GET /v1/exports` in `src/api/routes/exports.ts`, with the list contract's query (so Task 19's guard sees a list), and answers `501 not-implemented`. Its 200 is a page of `Export` files: id, name, format, bytes, url, created_at.
   - The 501's schema extends `Problem` (`ShoppingListNotReady`), which the OpenAPI document writes as an `allOf`. Cook O in `tests/auth-setup.ts` is `tests/not-implemented.test.ts`'s own. `tests/api-cooks.test.ts`, which reads every public GET and finds no email address, accepts a 501 beside 200 and 400.
+- Fix after Task 18 (its check, before Task 19):
+  - The edge cache never keeps `GET /v1/cooks/{id}/shopping-list`, whatever it answers: its URL holds `near`. The route answers `cache-control: private, no-store` and never reads `caches.default` (`src/api/app.ts`).
+  - MCP read every 5xx but the daily limit as "sudo.food is not answering", so `get_shopping_list` told the cook the site was down and lost `missing`. A 501 now passes its detail on, and the shopping list's `missing` follows as a second text item, `{"missing": [...]}`. Other 5xx answers keep the down words.
+  - "Unknown query parameter" repeated any unknown key, so `?42.69,23.32=1` echoed a location. A key is repeated only when it reads as a parameter name (letters, digits, `_` and `.`, up to 40); otherwise the message names no key.
 
 ## Cold read
 

@@ -107,17 +107,32 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
   return api.request(url, init, env);
 }
 
-// A server error reads as the down words, except the daily limit, whose words say when to come back.
-async function errorMessage(res: Response): Promise<string> {
+type Problem = { type?: string; detail?: string; missing?: unknown };
+
+// A server error reads as the down words, except the daily limit, whose words say when to come back,
+// and a 501, whose words say what is not built yet.
+async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
   const text = await res.text();
-  let problem: { type?: string; detail?: string } | undefined;
+  let problem: Problem | undefined;
   try {
-    problem = JSON.parse(text) as { type?: string; detail?: string };
+    problem = JSON.parse(text) as Problem;
   } catch {
     problem = undefined;
   }
-  if (res.status >= 500 && problem?.type !== problemType("daily-limit")) return downMessage;
-  return problem?.detail ?? text;
+  if (res.status >= 500 && res.status !== 501 && problem?.type !== problemType("daily-limit")) return { message: downMessage };
+  return { message: problem?.detail ?? text, problem };
+}
+
+const errorMessage = async (res: Response) => (await readProblem(res)).message;
+
+// A 501 that already knows something (the shopping list's missing ingredients) passes it on as data.
+async function errorResult(res: Response): Promise<CallToolResult> {
+  const { message, problem } = await readProblem(res);
+  const result = toolError(message);
+  if (res.status === 501 && problem?.missing !== undefined) {
+    result.content.push({ type: "text", text: JSON.stringify({ missing: problem.missing }) });
+  }
+  return result;
 }
 
 export function createServer(env: Env): McpServer {
@@ -153,7 +168,7 @@ export function createServer(env: Env): McpServer {
         const res = await callRoute(route, parsed.data, env, caller);
         // A download answers with a redirect; an assistant gets the address itself.
         if (res.status === 302) return { content: [{ type: "text", text: JSON.stringify({ download_url: res.headers.get("location") }) }] };
-        if (!res.ok) return toolError(await errorMessage(res));
+        if (!res.ok) return errorResult(res);
         return { content: [{ type: "text", text: untrusted(route.operationId, await res.text()) }] };
       },
     );
