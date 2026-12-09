@@ -47,7 +47,7 @@ async function upload(recipe: string, file: string): Promise<string> {
   const bytes = readFileSync(path);
   const id = idOf(`${recipe}/${file}`, bytes);
   let [row] = await rows<Row>(`/attachments?select=${columns}&id=eq.${id}&user_id=is.null`);
-  row ??= (await rows<Row>(`/attachments?select=${columns}`, { method: "POST", body: JSON.stringify({ id, content_type: "image/jpeg" }) }))[0]!;
+  row ??= (await rows<Row>(`/attachments?select=${columns}`, { method: "POST", body: JSON.stringify({ id, content_type: "image/jpeg", bytes: bytes.length }) }))[0]!;
   if (row.status === "uploaded") return id;
   // Only a seed confirms the library's files, and deploys run one at a time: a confirming file is a killed run's.
   if (row.status === "confirming") {

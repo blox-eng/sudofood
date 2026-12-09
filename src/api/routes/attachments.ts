@@ -331,7 +331,7 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       const res = await db(c.env, c.get("cook").token)(`/attachments?select=id`, {
         method: "POST",
         headers: { prefer: "return=representation" },
-        body: JSON.stringify({ content_type }),
+        body: JSON.stringify({ content_type, bytes }),
       });
       if (!res.ok) {
         const refused = await writeRefusal(res);

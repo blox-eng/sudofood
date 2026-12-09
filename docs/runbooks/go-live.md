@@ -97,14 +97,14 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
 4. Set the token audience to the MCP host, exactly (no trailing slash). In the dashboard **SQL Editor**, run:
    `insert into private.settings (key, value) values ('mcp_resource', 'https://mcp.sudo.food') on conflict (key) do update set value = excluded.value;`
    Check: `select value from private.settings where key = 'mcp_resource';` shows `https://mcp.sudo.food`. Tokens for another audience are refused from then on.
-5. Create the private bucket `attachments`, 10 MiB a file, any type: the Worker checks each file's type and its 5 MB limit when the upload is confirmed, so a file that fails gets its answer there. `supabase/config.toml` makes it for local runs only. Run this SQL through the Management API:
+5. Create the private bucket `attachments`, 5 MiB a file (the photo limit), any type: the Worker checks each file's type when the upload is confirmed, so a file that fails gets its answer there. The storage ceiling counts an upload on its way at the size it declared, at most 5 MiB, so the bucket must take no more. `supabase/config.toml` makes it for local runs only. Run this SQL through the Management API:
    ```sh
    curl -sS --fail-with-body -X POST "https://api.supabase.com/v1/projects/$REF/database/query" \
      -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<'JSON'
-   {"query": "insert into storage.buckets (id, name, public, file_size_limit) values ('attachments', 'attachments', false, 10485760);"}
+   {"query": "insert into storage.buckets (id, name, public, file_size_limit) values ('attachments', 'attachments', false, 5242880);"}
    JSON
    ```
-   Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `10485760`.
+   Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `5242880`.
 6. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
    Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses a placeholder.
    Check: the page lists the key, and its endpoint is `https://$REF.supabase.co/storage/v1/s3` (or `https://$REF.storage.supabase.co/storage/v1/s3`). The Worker signs addresses for `<SUPABASE_URL>/storage/v1/s3`.
@@ -303,7 +303,7 @@ The restriction stops at the start of the next billing cycle. A second time over
   Source: <https://supabase.com/docs/guides/platform/database-size>.
   Watch: Supabase dashboard, the organisation's **Usage** page, **Database size**.
 - **Storage:** 1 GB. Attachments use it: photos of cooks, observations, recipes, techniques and equipment, each at most 5 MB once stored. At 30 uploads an hour for each account (the database's limit), a flood of several accounts fills it in about a day.
-  An upload waits at `uploads/<id>` until its confirm copies it, stripped, to `files/<id>`. The hourly cron deletes every upload older than an hour, every attachment still pending after an hour, and every file that no attachment names, up to 40 files a run.
+  An upload waits at `uploads/<id>` until its confirm copies it, stripped, to `files/<id>`. The hourly cron deletes every upload older than an hour, every attachment still pending after an hour, and every file that no attachment names, up to 40 files a run. The storage ceiling (`limit_storage_bytes`, 800 MiB) counts the stored files and every upload on its way at the size it declared, or 5 MiB when it declared none.
   Watch: the organisation's **Usage** page, **Storage size**. Look at the **attachments** bucket in **Storage** too.
 - **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
   Every `download_url` is the Worker's own address, `https://api.sudo.food/v1/attachments/<id>/content`; Storage's signed addresses never leave the Worker. The Worker checks who may read the file, then reads it from Storage with a signed address of its own. A file anyone may read (a done public cook's, a published recipe's, technique's or equipment's, the library's) is kept in the Cloudflare cache of each data center for a year under its id alone (`files/<id>` never changes), so Storage serves it once per data center, whatever query string a download adds. A private file (a cook in progress, a draft's) is read from Storage on every download, by its own cook alone. Every download, from the cache too, counts against `READ_LIMIT`.

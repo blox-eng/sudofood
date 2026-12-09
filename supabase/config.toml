@@ -29,15 +29,15 @@ port = 54324
 
 # Attachments: a private bucket that only the Worker reaches, with its S3 keys. A file arrives at
 # uploads/<id> through a signed address and is served from files/<id> once the Worker checked its type
-# and size and removed its metadata. The bucket takes up to 10 MiB, so a file over the 5 MB photo
-# limit reaches that check and gets its answer there.
+# and removed its metadata. The bucket takes 5 MiB a file, the photo limit (PHOTO_MAX_BYTES), so an
+# upload on its way holds at most what the storage ceiling counts for it (migration 0019).
 [storage]
 enabled = true
-file_size_limit = "10MiB"
+file_size_limit = "5MiB"
 
 [storage.buckets.attachments]
 public = false
-file_size_limit = "10MiB"
+file_size_limit = "5MiB"
 
 [realtime]
 enabled = false

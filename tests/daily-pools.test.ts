@@ -127,4 +127,19 @@ describe("the storage ceiling", () => {
     expect(result.isError).toBe(true);
     expect(result.content[0].text).toBe(storageFull);
   });
+
+  it("counts the bytes an upload on its way declared, before it is confirmed", async () => {
+    const rows = (await (await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?select=status,bytes`, { headers: { apikey: env.SUPABASE_SECRET_KEY } })).json()) as {
+      status: string;
+      bytes: number | null;
+    }[];
+    const held = rows.reduce((sum, row) => sum + (row.status === "uploaded" ? row.bytes! : (row.bytes ?? 5 * 1024 * 1024)), 0);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    await lower("limit_storage_bytes", String(held + 1000));
+    expect((await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 4000 })).status).toBe(201);
+    expect(await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 1 })).toMatchObject({
+      status: 507,
+      body: { type: "https://sudo.food/problems/storage-full", detail: storageFull },
+    });
+  });
 });

@@ -95,11 +95,16 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
     expect((await asI("GET", `/v1/attachments/${id}`)).body).toMatchObject({ id, status: "pending", download_url: null });
   });
 
-  it("answers a 6 MB file with 422 too-large", async () => {
+  it("never stores a 6 MB file: the bucket takes 5 MiB, and the confirm finds nothing sent", async () => {
     const { id, upload_url } = await prepare();
-    expect((await put(upload_url, concat(jpeg, new Uint8Array(6 * 1024 * 1024)))).status).toBe(200);
+    expect((await put(upload_url, concat(jpeg, new Uint8Array(6 * 1024 * 1024)))).status).toBe(413);
 
-    expect(await confirm(id)).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/too-large", detail: photoMessage } });
+    expect(await confirm(id)).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/not-uploaded" } });
+  });
+
+  it("answers a declared size over 5 MB with 422 too-large", async () => {
+    const res = await call("POST", "/v1/attachments", fixture.cookI, { content_type: "image/jpeg", bytes: 5 * 1024 * 1024 + 1 });
+    expect(res).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/too-large", detail: photoMessage } });
   });
 
   it("answers a header of more than 8000 pixels a side or 40 megapixels with 422 image-too-large, in each format", async () => {

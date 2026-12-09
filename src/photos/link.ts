@@ -106,11 +106,11 @@ async function readCapped(body: ReadableStream<Uint8Array> | null, limit: number
   return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
 
-async function prepare(env: Env, userId: string): Promise<Row> {
+async function prepare(env: Env, userId: string, bytes: number): Promise<Row> {
   const res = await privileged(env, `/attachments?select=${columns}`, {
     method: "POST",
     headers: { prefer: "return=representation", "content-type": "application/json" },
-    body: JSON.stringify({ user_id: userId }),
+    body: JSON.stringify({ user_id: userId, bytes }),
   });
   if (!res.ok) {
     const refused = await writeRefusal(res);
@@ -185,7 +185,7 @@ photoPages.post("/photos/add/:link", async (c) => {
 
   let pending: Row;
   try {
-    pending = await prepare(c.env, linked.userId);
+    pending = await prepare(c.env, linked.userId, file.size);
   } catch (err) {
     // The hourly limit: the form again, with the reason.
     if (err instanceof ApiError && err.status < 500) return uploadPage(c, err.message, err.status);
