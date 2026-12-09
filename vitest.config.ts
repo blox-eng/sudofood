@@ -16,6 +16,7 @@ const nodeTests = [
   "tests/captcha-check.test.ts",
   "tests/lucene.test.ts",
   "tests/filter.test.ts",
+  "tests/list.test.ts",
 ];
 
 // Tests that run on their own after the rest, one file at a time, in their own project (its setup

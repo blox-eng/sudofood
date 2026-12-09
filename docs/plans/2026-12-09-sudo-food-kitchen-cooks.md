@@ -514,6 +514,10 @@ Surface: an agent's tools, uploads
 - Task 3, arrays: a value holding `{` or `}` is refused. PostgREST's logic-tree parser ends an array at the first `}`, so a brace would let a value add conditions of its own.
 - Task 3, output: `compile` always returns one `and=(…)` parameter, so a list's own parameters (`status`, the keyset) never meet the filter's.
 - Task 3, `match`: items are read by column, as the task's own example (`symptom` against `symptoms`) does, with SQL's null logic: `NOT symptom:dry` keeps no item without symptoms.
+- Task 3 (fix after its check): `match` runs ilike with a two-pointer wildcard matcher instead of a backtracking RegExp; a date filter refuses a day that does not exist (`2026-02-31`); a `*` inside a phrase means any one character in memory too, as through PostgREST.
+- Task 4, signatures: `listPage(rows, query, list)`, because the next cursor holds the last row's sort values and needs the sort keys. `listRows(res)` maps `57014` to `422 filter-too-slow` and every other database error to 503; `errors.ts` did not change.
+- Task 4, the keyset: it goes in its own `or` parameter, since the filter owns `and`. `listParams` refuses an extra condition on `and`, `or`, `order` or `limit`. Sort columns order with nulls last, and the keyset follows that. A next names its sort, and is refused under another sort.
+- Task 4, no probe table (answer 3): the keyset is tested through the parameters it builds. The database run of `next` across an inserted row moves to Task 10's list tests.
 
 ## Cold read
 

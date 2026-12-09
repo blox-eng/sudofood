@@ -154,7 +154,7 @@ const pattern = (value: string) => likeEscape(value).replaceAll("*", "%").replac
 // matched as any one character, in the database and in memory alike.
 const phrasePattern = (value: string) => likeEscape(value).replaceAll("*", "_");
 
-const quote = (value: string) => `"${value.replace(/[\\"]/g, "\\$&")}"`;
+export const quote = (value: string) => `"${value.replace(/[\\"]/g, "\\$&")}"`;
 
 function render(condition: Condition): string {
   if (condition.kind !== "leaf") {
