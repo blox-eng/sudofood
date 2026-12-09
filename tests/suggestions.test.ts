@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import { githubErrorText, type Mode, type Recorded } from "./fake-github.ts";
+import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
 const { github } = fixture;
@@ -59,7 +60,6 @@ async function count(token: string): Promise<number> {
   const res = await fetch(fixture.ledgerUrl, { method: "POST", body: JSON.stringify({ user_id: sub, kind: "suggestion" }) });
   return ((await res.json()) as { count: number }).count;
 }
-const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error;
 
 async function reset(mode: Mode = "ok") {
   const res = await fetch(`${github.controlUrl}/reset`, { method: "POST", body: JSON.stringify({ mode }) });
@@ -132,10 +132,7 @@ describe("a stranger's suggestion (hostile)", () => {
     });
     const res = await suggest(fixture.suggestCook, sent);
     expect(res.status).toBe(400);
-    expect(await errorOf(res)).toEqual({
-      code: "bad_request",
-      message: "title must not contain < or >; ingredients[0].name must not contain < or >",
-    });
+    expect(await res.json()).toEqual(problem(400, "bad-request", "title must not contain < or >; ingredients[0].name must not contain < or >"));
     expect(await issuesOpened()).toEqual([]);
   });
 
@@ -185,7 +182,7 @@ describe("a stranger's suggestion (hostile)", () => {
 
     const res = await suggest(fixture.fullCook, recipe(newId()));
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.account });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", words.account));
     expect(await received()).toEqual([]);
   });
 });
@@ -201,7 +198,7 @@ describe("a stranger's suggestion that GitHub cannot take (hostile)", () => {
     const before = await count(fixture.suggestCook);
     const res = await suggest(fixture.suggestCook, sent);
     expect(res.status).toBe(400);
-    expect(await errorOf(res)).toEqual({ code: "bad_request", message: words.tooLong });
+    expect(await res.json()).toEqual(problem(400, "bad-request", words.tooLong));
     expect(await received()).toEqual([]);
     expect(await count(fixture.suggestCook)).toBe(before);
   });
@@ -213,7 +210,7 @@ describe("a stranger's suggestion that GitHub cannot take (hostile)", () => {
     for (const sent of [perHour - 1, perHour]) {
       const res = await suggest(cook, recipe(newId()));
       expect(res.status).toBe(503);
-      expect(await errorOf(res)).toEqual({ code: "unavailable", message: words.unconfirmed });
+      expect(await res.json()).toEqual(problem(503, "unavailable", words.unconfirmed));
       expect(await count(cook)).toBe(sent);
     }
     await reset();
@@ -227,7 +224,7 @@ describe("a stranger's suggestion that GitHub cannot take (hostile)", () => {
     await reset("issue-hang");
     const res = await suggest(fixture.suggestCook, recipe(newId()));
     expect(res.status).toBe(503);
-    expect(await errorOf(res)).toEqual({ code: "unavailable", message: words.unconfirmed });
+    expect(await res.json()).toEqual(problem(503, "unavailable", words.unconfirmed));
     expect(await count(fixture.suggestCook)).toBe(before + 1);
   });
 
@@ -286,28 +283,25 @@ describe("suggest_recipe", () => {
     delete (sent.ingredients[0] as { grams?: number }).grams;
     const res = await suggest(fixture.suggestCook, sent);
     expect(res.status).toBe(400);
-    expect(await errorOf(res)).toEqual({ code: "bad_request", message: "ingredients[0].grams is required" });
+    expect(await res.json()).toEqual(problem(400, "bad-request", "ingredients[0].grams is required"));
 
     const notAnObject = await suggest(fixture.suggestCook, ["porchetta"]);
     expect(notAnObject.status).toBe(400);
-    expect((await errorOf(notAnObject)).message).toBe("recipe is the recipe as a JSON object, in the format of the example.");
+    expect(((await notAnObject.json()) as { detail: string }).detail).toBe("recipe is the recipe as a JSON object, in the format of the example.");
     expect(await received()).toEqual([]);
   });
 
   it("sends a recipe that exists to its cook logs", async () => {
     const res = await suggest(fixture.suggestCook, recipe("porchetta"));
     expect(res.status).toBe(409);
-    expect(await errorOf(res)).toEqual({ code: "conflict", message: "A recipe 'porchetta' exists. Log a cook with your changes instead." });
+    expect(await res.json()).toEqual(problem(409, "conflict", "A recipe 'porchetta' exists. Log a cook with your changes instead."));
     expect(await received()).toEqual([]);
   });
 
   it("asks a cook without a handle to pick one first", async () => {
     const res = await suggest(fixture.cookB, recipe(newId()));
     expect(res.status).toBe(409);
-    expect(await errorOf(res)).toEqual({
-      code: "conflict",
-      message: `Pick a handle first at ${origin}/auth/handle, then send the suggestion again.`,
-    });
+    expect(await res.json()).toEqual(problem(409, "conflict", `Pick a handle first at ${origin}/auth/handle, then send the suggestion again.`));
     expect(await received()).toEqual([]);
   });
 
@@ -317,7 +311,7 @@ describe("suggest_recipe", () => {
       await reset(mode);
       const res = await suggest(fixture.suggestCook, recipe(newId()));
       expect(res.status).toBe(503);
-      expect(await errorOf(res)).toEqual({ code: "unavailable", message: words.githubDown });
+      expect(await res.json()).toEqual(problem(503, "unavailable", words.githubDown));
     }
     expect(await count(fixture.suggestCook)).toBe(before);
   });

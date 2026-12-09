@@ -157,10 +157,10 @@ export async function authenticate(authorization: string | undefined, env: Env, 
 
 // What the API answers a request it cannot take as a cook's: 401 with the challenge, or 503.
 export function refusal(env: Env, refused: "missing" | "invalid" | "unavailable"): ApiError {
-  if (refused === "unavailable") return new ApiError(503, "sign_in_unavailable", signInUnavailable);
+  if (refused === "unavailable") return new ApiError(503, "sign-in-unavailable", signInUnavailable);
   const invalid = refused === "invalid";
   const message = invalid ? signInInvalid : signInRequired;
-  return new ApiError(401, "sign_in_required", message, { "www-authenticate": challenge(env, invalid) });
+  return new ApiError(401, "sign-in-required", message, {}, { "www-authenticate": challenge(env, invalid) });
 }
 
 const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {

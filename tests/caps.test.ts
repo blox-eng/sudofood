@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
+import { problem } from "./problem.ts";
 
 // Runs alone (the "serial" project in vitest.config.ts): it lowers a cap that every cook shares.
 const fixture = inject("auth");
@@ -25,7 +26,7 @@ describe("the cap on public writes for everyone, end to end", () => {
 
       const res = await exports.default.fetch(new Request("http://localhost/v1/logs", { method: "POST", headers: asCook, body }));
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({ error: { code: "daily_limit", message: breather } });
+      expect(await res.json()).toEqual(problem(503, "daily-limit", breather));
       expect(logged.mock.calls.flat().join(" ")).toContain("daily cap");
     } finally {
       await setLimit("limit_public_writes_per_day", fixture.limits.limit_public_writes_per_day!);

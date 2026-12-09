@@ -203,7 +203,7 @@ export function addKitchenRoutes(app: OpenAPIHono<ApiEnv>) {
       const found = findStandards(food ?? "");
       if (found.length === 0) {
         const known = [...new Set(standards.flatMap((standard) => standard.names))].sort().join(", ");
-        throw new ApiError(404, "not_found", `No safe core temperature for '${clip(food ?? "")}'. Ask for one of: ${known}.`);
+        throw new ApiError(404, "not-found", `No safe core temperature for '${clip(food ?? "")}'. Ask for one of: ${known}.`);
       }
       return c.json(page(found, limit, cursor), 200);
     })
@@ -215,7 +215,7 @@ export function addKitchenRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(debugRoute, (c) => {
       const { id } = c.req.valid("param");
       const recipe = catalog.get(id);
-      if (!recipe) throw new ApiError(404, "not_found", unknownRecipe(id, catalog.closest(id), readConfig(c.env).publicOrigin));
+      if (!recipe) throw new ApiError(404, "not-found", unknownRecipe(id, catalog.closest(id), readConfig(c.env).publicOrigin));
       return c.json(debugDinner(recipe, c.req.valid("json").symptom), 200);
     });
 }

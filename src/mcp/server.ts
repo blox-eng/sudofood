@@ -3,7 +3,7 @@ import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mc
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
 import { type CallToolResult, type ElicitResult, ErrorCode, type RequestId } from "@modelcontextprotocol/sdk/types.js";
 import { api, routes } from "../api/app.ts";
-import { downMessage } from "../api/errors.ts";
+import { downMessage, problemType } from "../api/errors.ts";
 import { readConfig } from "../config.ts";
 import { catalog } from "../domain/catalog.ts";
 import { clip } from "../domain/text.ts";
@@ -117,14 +117,14 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
 // A server error reads as the down words, except the daily limit, whose words say when to come back.
 async function errorMessage(res: Response): Promise<string> {
   const text = await res.text();
-  let error: { code?: string; message?: string } | undefined;
+  let problem: { type?: string; detail?: string } | undefined;
   try {
-    error = (JSON.parse(text) as { error?: { code?: string; message?: string } }).error;
+    problem = JSON.parse(text) as { type?: string; detail?: string };
   } catch {
-    error = undefined;
+    problem = undefined;
   }
-  if (res.status >= 500 && error?.code !== "daily_limit") return downMessage;
-  return error?.message ?? text;
+  if (res.status >= 500 && problem?.type !== problemType("daily-limit")) return downMessage;
+  return problem?.detail ?? text;
 }
 
 const cookAnswer = toolRoutes.find((route) => route.operationId === "cook_answer")!;

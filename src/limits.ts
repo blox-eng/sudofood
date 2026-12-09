@@ -43,7 +43,7 @@ export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
   const cookId = access && "cook" in access ? access.cook.userId : undefined;
-  if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate_limited", readLimitMessage(cookId));
+  if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
   return next();
 };
 
@@ -55,10 +55,10 @@ export async function writeRefusal(res: Response): Promise<ApiError | undefined>
     .clone()
     .json()
     .catch(() => ({}))) as { code?: string; message?: string };
-  if (code === "PT429" && message) return new ApiError(429, "rate_limited", message);
+  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message);
   if (code !== "PT503") return undefined;
   console.error("daily cap: a public write was refused; a daily pool in private.settings is reached");
-  return new ApiError(503, "daily_limit", breatherMessage);
+  return new ApiError(503, "daily-limit", breatherMessage);
 }
 
 // Whether a photo may be added to this log now: the day's uploads for everyone, then the cook's shares.

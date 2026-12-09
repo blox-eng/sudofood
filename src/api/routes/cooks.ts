@@ -357,7 +357,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>, suffix: () => string = r
       const { recipe: id, serves } = c.req.valid("json");
       const origin = readConfig(c.env).publicOrigin;
       const recipe = catalog.get(id);
-      if (!recipe) throw new ApiError(404, "not_found", unknownRecipe(id, catalog.closest(id), origin));
+      if (!recipe) throw new ApiError(404, "not-found", unknownRecipe(id, catalog.closest(id), origin));
       if (recipe.status === "draft") throw draftRecipe();
       const session = await sessionWriter(c.env, c.get("cook").userId).insert(recipe, serves ?? recipe.base_servings, suffix);
       return c.json(view(session, recipe, origin), 201);

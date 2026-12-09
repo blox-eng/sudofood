@@ -113,7 +113,7 @@ export async function suggest(env: Env, cook: Cook, input: unknown): Promise<z.i
     throw new ApiError(409, "conflict", `A recipe '${id}' exists. Log a cook with your changes instead.`);
   }
   const parsed = parseSuggestion(input);
-  if (!parsed.ok) throw new ApiError(400, "bad_request", parsed.errors.slice(0, 3).join("; ").slice(0, 500));
+  if (!parsed.ok) throw new ApiError(400, "bad-request", parsed.errors.slice(0, 3).join("; ").slice(0, 500));
 
   const db = cookDb(env, cook.token);
   const profiles = await reach(db("/profiles?select=handle"), "the handle");
@@ -125,7 +125,7 @@ export async function suggest(env: Env, cook: Cook, input: unknown): Promise<z.i
   if (!handle) throw new ApiError(409, "conflict", `Pick a handle first at ${origin}/auth/handle, then send the suggestion again.`);
   // The issue as GitHub will get it, checked against GitHub's limits before anything is claimed or sent.
   const issueToOpen = suggestionIssue(parsed.recipe, handle);
-  if (!fitsGitHub(issueToOpen)) throw new ApiError(400, "bad_request", tooLong);
+  if (!fitsGitHub(issueToOpen)) throw new ApiError(400, "bad-request", tooLong);
 
   const claim = await reach(db("/rpc/claim_suggestion", { method: "POST", body: "{}" }), "the claim");
   const refused = await writeRefusal(claim);

@@ -218,7 +218,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const { id } = c.req.valid("param");
       const origin = readConfig(c.env).publicOrigin;
       const recipe = catalog.get(id);
-      if (!recipe) throw new ApiError(404, "not_found", unknownRecipe(id, catalog.closest(id), origin));
+      if (!recipe) throw new ApiError(404, "not-found", unknownRecipe(id, catalog.closest(id), origin));
       return c.json(scaled(recipe, c.req.valid("query").serves ?? recipe.base_servings, origin), 200);
     });
 }

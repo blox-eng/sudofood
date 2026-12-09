@@ -2,6 +2,7 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 import standards from "../data/standards.json";
 import units from "../data/units.json";
+import { problem } from "./problem.ts";
 
 async function get(path: string) {
   const res = await exports.default.fetch(`http://localhost${path}`);
@@ -69,7 +70,7 @@ describe("convert", () => {
     for (const body of [{ text: "0 cups flour" }, { text: "-2 cups flour" }, { amount: -1, unit: "g" }]) {
       expect(await convert(body)).toEqual({
         status: 422,
-        body: { error: { code: "cannot_convert", message: "The amount must be more than 0." } },
+        body: problem(422, "cannot-convert", "The amount must be more than 0."),
       });
     }
   });
@@ -77,38 +78,35 @@ describe("convert", () => {
   it("asks for grams when it doesn't know the density", async () => {
     expect(await convert({ text: "2 cups unobtainium" })).toEqual({
       status: 422,
-      body: { error: { code: "cannot_convert", message: "I don't know the density of 'unobtainium'. Weigh it, or give grams." } },
+      body: problem(422, "cannot-convert", "I don't know the density of 'unobtainium'. Weigh it, or give grams."),
     });
   });
 
   it("asks what a volume is before weighing it", async () => {
-    expect((await convert({ text: "2 cups" })).body.error.message).toBe(
+    expect((await convert({ text: "2 cups" })).body.detail).toBe(
       "Say what it is, like '2 cups flour', so I can weigh it.",
     );
   });
 
   it("names the units it knows when it gets another", async () => {
-    expect((await convert({ text: "2 handfuls flour" })).body).toEqual({
-      error: {
-        code: "cannot_convert",
-        message: "I don't know the unit 'handfuls'. Use cup, tbsp, tsp, ml, l, g, kg, oz, lb, °F or °C.",
-      },
-    });
+    expect((await convert({ text: "2 handfuls flour" })).body).toEqual(
+      problem(422, "cannot-convert", "I don't know the unit 'handfuls'. Use cup, tbsp, tsp, ml, l, g, kg, oz, lb, °F or °C."),
+    );
   });
 
   it("refuses text it can't read, an empty body and bad JSON in plain words", async () => {
-    expect((await convert({ text: "some flour" })).body.error.message).toBe(
+    expect((await convert({ text: "some flour" })).body.detail).toBe(
       "I can't read 'some flour'. Write it like '2 cups flour' or '350 F'.",
     );
     expect(await convert({})).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "Give text, like '2 cups flour', or an amount and a unit." } },
+      body: problem(400, "bad-request", "Give text, like '2 cups flour', or an amount and a unit."),
     });
     expect(await convert("{not json")).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "The request body is not valid JSON." } },
+      body: problem(400, "bad-request", "The request body is not valid JSON."),
     });
-    expect((await convert({ amount: "two", unit: "cups" })).body.error.message).toBe("amount must be a number.");
+    expect((await convert({ amount: "two", unit: "cups" })).body.detail).toBe("amount must be a number.");
   });
 });
 
@@ -175,7 +173,7 @@ describe("get_standards", () => {
   it("names the foods it knows for one it doesn't", async () => {
     const { status, body } = await get("/v1/standards?food=tofu");
     expect(status).toBe(404);
-    expect(body.error.message).toMatch(/^No safe core temperature for 'tofu'\. Ask for one of: .*chicken/);
+    expect(body.detail).toMatch(/^No safe core temperature for 'tofu'\. Ask for one of: .*chicken/);
   });
 });
 
@@ -222,13 +220,13 @@ describe("debug_dinner", () => {
   it("answers an unknown recipe with the recipe 404", async () => {
     expect(await debug("porchetto", "skin went chewy")).toEqual({
       status: 404,
-      body: { error: { code: "not_found", message: "No recipe 'porchetto'. Did you mean 'porchetta'?" } },
+      body: problem(404, "not-found", "No recipe 'porchetto'. Did you mean 'porchetta'?"),
     });
   });
 
   it("asks what went wrong when the symptom is missing", async () => {
     for (const symptom of [undefined, "", "   ", 7]) {
-      expect((await debug("porchetta", symptom)).body.error.message).toBe("Say what went wrong, like 'skin went chewy'.");
+      expect((await debug("porchetta", symptom)).body.detail).toBe("Say what went wrong, like 'skin went chewy'.");
     }
   });
 });

@@ -63,7 +63,7 @@ function decode(cursor: string): number {
   return Number(match[1]);
 }
 
-const invalidCursor = () => new ApiError(400, "bad_request", "That cursor is not valid. Leave it out to start from the first page.");
+const invalidCursor = () => new ApiError(400, "bad-request", "That cursor is not valid. Leave it out to start from the first page.");
 
 function safeAtob(text: string): string {
   try {

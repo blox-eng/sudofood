@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { jpeg } from "./fixtures/images.ts";
+import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
 const [cookD, cookE, cookF] = fixture.limitCooks as [string, string, string];
@@ -42,7 +43,6 @@ const rest = (path: string, init: RequestInit, token?: string) =>
   });
 const startCook = (token: string, address?: string) =>
   call("/v1/cooks", { method: "POST", headers: asCook(token), body: JSON.stringify({ recipe: "carbonara" }) }, address);
-const errorOf = async (res: Response) => ((await res.json()) as { error: { code: string; message: string } }).error;
 
 async function times(n: number, send: () => Promise<Response>, status: number) {
   for (let i = 0; i < n; i++) {
@@ -118,7 +118,7 @@ describe("hourly limits per cook", () => {
     const res = await logCook(cookD, address);
     expect(res.status).toBe(429);
     const message = `You've sent ${limit} cook logs in the last hour. Try again in 60 minutes.`;
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", message));
 
     const direct = await fetch(`${env.SUPABASE_URL}/rest/v1/cook_logs`, {
       method: "POST",
@@ -138,10 +138,7 @@ describe("hourly limits per cook", () => {
     await times(limit, () => startCook(cookD), 201);
     const res = await startCook(cookD);
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({
-      code: "rate_limited",
-      message: `You've started ${limit} cooks in the last hour. Try again in 60 minutes.`,
-    });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", `You've started ${limit} cooks in the last hour. Try again in 60 minutes.`));
   });
 
   it("hold suggestions claimed straight at the database to theirs", async () => {
@@ -190,7 +187,7 @@ describe("each cook's share of the day", () => {
 
     const res = await logCook(cookD);
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.account });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", words.account));
     const suggestion = await rest("/rpc/claim_suggestion", { method: "POST", body: "{}" }, cookD);
     expect(suggestion.status).toBe(429);
     expect(((await suggestion.json()) as { message: string }).message).toBe(words.account);
@@ -249,7 +246,7 @@ describe("limits per minute", () => {
     await times(readsPerMinute, () => call("/v1/recipes/carbonara", {}, address), 200);
     const res = await call("/v1/recipes/carbonara", {}, address);
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.network });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", words.network));
 
     const elsewhere = await call("/v1/recipes/carbonara", {}, newAddress());
     expect(elsewhere.status).toBe(200);
@@ -279,7 +276,7 @@ describe("limits per minute", () => {
     await times(readsPerMinute, () => read(cookD), 200);
     const res = await read(cookD);
     expect(res.status).toBe(429);
-    expect(await errorOf(res)).toEqual({ code: "rate_limited", message: words.cookReads });
+    expect(await res.json()).toEqual(problem(429, "rate-limited", words.cookReads));
 
     for (const other of [await read(), await read(cookE)]) {
       expect(other.status).toBe(200);
@@ -407,7 +404,7 @@ describe("daily caps", () => {
 
     const res = await logCook(cookF);
     expect(res.status).toBe(503);
-    expect(await errorOf(res)).toEqual({ code: "daily_limit", message: words.breather });
+    expect(await res.json()).toEqual(problem(503, "daily-limit", words.breather));
     expect(logged.mock.calls.flat().join(" ")).toContain("daily cap");
   });
 

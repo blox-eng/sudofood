@@ -359,7 +359,7 @@ export function addLogRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(logCook, async (c) => {
       const { recipe_id, ...input } = c.req.valid("json");
       const recipe = catalog.get(recipe_id);
-      if (!recipe) throw new ApiError(404, "not_found", unknownRecipe(recipe_id, catalog.closest(recipe_id), readConfig(c.env).publicOrigin));
+      if (!recipe) throw new ApiError(404, "not-found", unknownRecipe(recipe_id, catalog.closest(recipe_id), readConfig(c.env).publicOrigin));
       if (recipe.status === "draft") throw new ApiError(409, "conflict", "That recipe is still a draft, so it can't be logged yet.");
       const { status, body } = await writeLog(c.env, c.get("cook"), recipe.id, input);
       return c.json(body, status);
@@ -367,7 +367,7 @@ export function addLogRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(listCookLogs, async (c) => {
       const { id } = c.req.valid("param");
       const { limit, cursor } = c.req.valid("query");
-      if (!catalog.get(id)) throw new ApiError(404, "not_found", unknownRecipe(id, catalog.closest(id), readConfig(c.env).publicOrigin));
+      if (!catalog.get(id)) throw new ApiError(404, "not-found", unknownRecipe(id, catalog.closest(id), readConfig(c.env).publicOrigin));
       return c.json(await publicPage(c.env, `&recipe_id=eq.${encodeURIComponent(id)}`, limit, cursor), 200);
     })
     .openapi(latestCooks, async (c) => {

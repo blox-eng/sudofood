@@ -7,6 +7,7 @@ import { onError } from "../src/api/errors.ts";
 import { addCookAccess, type ApiEnv, TokenRefused, verifyToken } from "../src/auth/verify.ts";
 import { readAuthConfig } from "../src/config.ts";
 import worker from "../src/index.ts";
+import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
 const origin = "http://localhost:8787";
@@ -42,7 +43,7 @@ async function expectRefused(res: Response, wwwAuthenticate = invalidChallenge) 
   expect(res.status).toBe(401);
   expect(res.headers.get("www-authenticate")).toBe(wwwAuthenticate);
   const body = (await res.json()) as any;
-  expect(body.error.code).toBe("sign_in_required");
+  expect(body.type).toBe("https://sudo.food/problems/sign-in-required");
 }
 
 describe("a cook route without a good token", () => {
@@ -198,7 +199,7 @@ describe("when the JWKS cannot be fetched", () => {
     const res = await down("/v1/me", bearer(await mint()));
 
     expect(res.status).toBe(503);
-    expect(await res.json()).toEqual({ error: { code: "sign_in_unavailable", message: unavailable } });
+    expect(await res.json()).toEqual(problem(503, "sign-in-unavailable", unavailable));
   });
 
   it("still answers reads, with or without a token", async () => {

@@ -25,7 +25,7 @@ async function ok(res: Response, status = 200): Promise<any> {
 async function error(res: Response, status: number): Promise<string> {
   const body = (await res.json()) as any;
   expect(res.status, JSON.stringify(body)).toBe(status);
-  return body.error.message;
+  return body.detail;
 }
 
 const logCook = (body: unknown, token = fixture.cookA) => call("POST", "/v1/logs", token, body);

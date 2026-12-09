@@ -4,6 +4,7 @@ import { catalog } from "../src/domain/catalog.ts";
 import { scale } from "../src/domain/scale.ts";
 import { unknownRecipe } from "../src/api/routes/recipes.ts";
 import worker from "../src/index.ts";
+import { problem } from "./problem.ts";
 
 async function get(path: string) {
   const res = await exports.default.fetch(`http://localhost${path}`);
@@ -94,7 +95,7 @@ describe("find_recipes", () => {
   it("refuses a repeated query key in plain words", async () => {
     expect(await get("/v1/recipes?ingredients=pasta&ingredients=eggs")).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "Give 'ingredients' once, as a comma-separated list." } },
+      body: problem(400, "bad-request", "Give 'ingredients' once, as a comma-separated list."),
     });
   });
 
@@ -114,20 +115,15 @@ describe("find_recipes", () => {
   it("refuses a limit above 100, a bad cursor and an unknown query key", async () => {
     expect(await get("/v1/recipes?limit=101")).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "limit must be a whole number from 1 to 100." } },
+      body: problem(400, "bad-request", "limit must be a whole number from 1 to 100."),
     });
     expect(await get("/v1/recipes?cursor=nonsense")).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "That cursor is not valid. Leave it out to start from the first page." } },
+      body: problem(400, "bad-request", "That cursor is not valid. Leave it out to start from the first page."),
     });
     expect(await get("/v1/recipes?colour=red")).toEqual({
       status: 400,
-      body: {
-        error: {
-          code: "bad_request",
-          message: "Unknown query parameter 'colour'. This operation takes: max_total, ingredients, limit, cursor.",
-        },
-      },
+      body: problem(400, "bad-request", "Unknown query parameter 'colour'. This operation takes: max_total, ingredients, limit, cursor."),
     });
   });
 });
@@ -181,12 +177,12 @@ describe("get_recipe", () => {
   it("suggests the closest recipe for an unknown id", async () => {
     expect(await get("/v1/recipes/porchetto")).toEqual({
       status: 404,
-      body: { error: { code: "not_found", message: "No recipe 'porchetto'. Did you mean 'porchetta'?" } },
+      body: problem(404, "not-found", "No recipe 'porchetto'. Did you mean 'porchetta'?"),
     });
   });
 
   it.each(["karbonera", "karbonero"])("suggests the carbonara for %s, two or three edits away", async (id) => {
-    expect((await get(`/v1/recipes/${id}`)).body.error.message).toBe(`No recipe '${id}'. Did you mean 'carbonara'?`);
+    expect((await get(`/v1/recipes/${id}`)).body.detail).toBe(`No recipe '${id}'. Did you mean 'carbonara'?`);
   });
 
   it("lists several close ids as 'a', 'b' or 'c'", () => {
@@ -198,7 +194,7 @@ describe("get_recipe", () => {
     const id = "z".repeat(200);
     const { status, body } = await get(`/v1/recipes/${id}`);
     expect(status).toBe(404);
-    expect(body.error.message).toBe(`No recipe '${"z".repeat(60)}…'. See all recipes at http://localhost:8787/recipes/.`);
+    expect(body.detail).toBe(`No recipe '${"z".repeat(60)}…'. See all recipes at http://localhost:8787/recipes/.`);
   });
 
   it("gives photos as absolute links, and null when a step has none", async () => {
@@ -212,26 +208,24 @@ describe("get_recipe", () => {
   it("points at the cookbook when nothing is close", async () => {
     expect(await get("/v1/recipes/zzzz")).toEqual({
       status: 404,
-      body: {
-        error: { code: "not_found", message: "No recipe 'zzzz'. See all recipes at http://localhost:8787/recipes/." },
-      },
+      body: problem(404, "not-found", "No recipe 'zzzz'. See all recipes at http://localhost:8787/recipes/."),
     });
   });
 
   it.each(["0", "101", "2.5", "abc"])("refuses serves=%s", async (serves) => {
     expect(await get(`/v1/recipes/porchetta?serves=${serves}`)).toEqual({
       status: 400,
-      body: { error: { code: "bad_request", message: "Servings must be between 1 and 100." } },
+      body: problem(400, "bad-request", "Servings must be between 1 and 100."),
     });
   });
 });
 
 describe("errors", () => {
-  it.each(["/v1/nothing", "/v1/recipes/carbonara/", "/v1"])("answers an unknown API path %s with JSON", async (path) => {
+  it.each(["/v1/nothing", "/v1/recipes/carbonara/", "/v1"])("answers an unknown API path %s with a Problem", async (path) => {
     const res = await exports.default.fetch(`http://localhost${path}`);
     expect(res.status).toBe(404);
-    expect(res.headers.get("content-type")).toContain("application/json");
-    expect(await res.json()).toEqual({ error: { code: "not_found", message: expect.stringContaining("openapi.json") } });
+    expect(res.headers.get("content-type")).toBe("application/problem+json");
+    expect(await res.json()).toEqual(problem(404, "not-found", expect.stringContaining("openapi.json")));
   });
 
   it("never sends a raw validation message", async () => {
@@ -251,35 +245,25 @@ describe("errors", () => {
     for (const path of bad) {
       const { status, body } = await get(path);
       expect(status, path).toBe(400);
-      expect(body.error.message, path).not.toMatch(/Invalid input|expected/);
+      expect(body.detail, path).not.toMatch(/Invalid input|expected/);
     }
   });
 
   it("caps an echoed query key at 60 characters", async () => {
     const { body } = await get(`/v1/recipes?${"k".repeat(100)}=1`);
-    expect(body.error.message).toContain(`'${"k".repeat(60)}…'`);
-    expect(body.error.message).not.toContain("k".repeat(61));
+    expect(body.detail).toContain(`'${"k".repeat(60)}…'`);
+    expect(body.detail).not.toContain("k".repeat(61));
   });
 });
 
 describe("/v1/openapi.json", () => {
-  it("documents the error codes and a 500", async () => {
+  it("documents the Problem body and a 500 on every operation", async () => {
     const { body } = await get("/v1/openapi.json");
-    expect(body.components.schemas.Error.properties.error.properties.code.enum).toEqual([
-      "bad_request",
-      "not_found",
-      "cannot_convert",
-      "conflict",
-      "session_expired",
-      "rate_limited",
-      "daily_limit",
-      "sign_in_required",
-      "sign_in_unavailable",
-      "unavailable",
-      "internal",
-    ]);
+    expect(body.components.schemas.Problem.required).toEqual(["type", "title", "status", "detail"]);
     for (const path of Object.values(body.paths) as any[]) {
-      for (const op of Object.values(path) as any[]) expect(op.responses["500"], op.operationId).toBeDefined();
+      for (const op of Object.values(path) as any[]) {
+        expect(op.responses["500"].content["application/problem+json"], op.operationId).toBeDefined();
+      }
     }
   });
 

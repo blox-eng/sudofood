@@ -10,32 +10,22 @@ import { clip } from "../domain/text.ts";
 
 export { clip };
 
-const errorCodes = [
-  "bad_request",
-  "not_found",
-  "cannot_convert",
-  "conflict",
-  "session_expired",
-  "rate_limited",
-  "daily_limit",
-  "sign_in_required",
-  "sign_in_unavailable",
-  "unavailable",
-  "internal",
-] as const;
-
-export type ErrorCode = (typeof errorCodes)[number];
-
+// An RFC 9457 type slug, in hyphens: bad-request, not-found, sign-in-required.
 export class ApiError extends Error {
   constructor(
     readonly status: ContentfulStatusCode,
-    readonly code: ErrorCode,
-    message: string,
+    readonly slug: string,
+    detail: string,
+    readonly extra: Record<string, unknown> = {},
     readonly headers: Record<string, string> = {},
   ) {
-    super(message);
+    super(detail);
   }
 }
+
+export const problemType = (slug: string) => `https://sudo.food/problems/${slug}`;
+
+const problemTitle = (slug: string) => slug.charAt(0).toUpperCase() + slug.slice(1).replaceAll("-", " ");
 
 export const downMessage =
   "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com";
@@ -43,15 +33,26 @@ export const downMessage =
 // The database did not answer, or answered with an error the request cannot fix.
 export const unavailable = () => new ApiError(503, "unavailable", downMessage);
 
-export const errorSchema = z
-  .object({ error: z.object({ code: z.enum(errorCodes), message: z.string() }) })
-  .openapi("Error", {
-    example: { error: { code: "not_found", message: "No recipe 'porchetto'. Did you mean 'porchetta'?" } },
+export const problemSchema = z
+  .looseObject({
+    type: z.url(),
+    title: z.string(),
+    status: z.int(),
+    detail: z.string(),
+  })
+  .openapi("Problem", {
+    description: "An RFC 9457 problem. The last segment of type names the problem; detail says what to do.",
+    example: {
+      type: problemType("not-found"),
+      title: "Not found",
+      status: 404,
+      detail: "No recipe 'porchetto'. Did you mean 'porchetta'?",
+    },
   });
 
 export const errorResponse = (description: string) => ({
   description,
-  content: { "application/json": { schema: errorSchema } },
+  content: { "application/problem+json": { schema: problemSchema } },
 });
 
 export const serverErrorResponse = errorResponse("sudo.food failed to answer. Try again in a few minutes.");
@@ -64,38 +65,46 @@ export const writeLimitResponses = {
   503: errorResponse("Sign-in or the database is unavailable, or sudo.food reached its daily limit on public writes."),
 };
 
-function errorJson(c: Context, status: ContentfulStatusCode, code: ErrorCode, message: string, headers: Record<string, string> = {}) {
-  return c.json({ error: { code, message } }, status, headers);
+function problemJson(
+  c: Context,
+  status: ContentfulStatusCode,
+  slug: string,
+  detail: string,
+  extra: Record<string, unknown> = {},
+  headers: Record<string, string> = {},
+) {
+  const body = { type: problemType(slug), title: problemTitle(slug), status, detail, ...extra };
+  return c.body(JSON.stringify(body), status, { ...headers, "content-type": "application/problem+json" });
 }
 
 export function onError(err: Error, c: Context) {
-  if (err instanceof ApiError) return errorJson(c, err.status, err.code, err.message, err.headers);
-  if (err instanceof ServingsError) return errorJson(c, 400, "bad_request", err.message);
-  if (err instanceof ConvertError) return errorJson(c, 422, "cannot_convert", err.message);
-  if (err instanceof CookError) return errorJson(c, ...cookStatus[err.kind], err.message);
+  if (err instanceof ApiError) return problemJson(c, err.status, err.slug, err.message, err.extra, err.headers);
+  if (err instanceof ServingsError) return problemJson(c, 400, "bad-request", err.message);
+  if (err instanceof ConvertError) return problemJson(c, 422, "cannot-convert", err.message);
+  if (err instanceof CookError) return problemJson(c, ...cookStatus[err.kind], err.message);
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
-    return errorJson(c, 400, "bad_request", "The request body is not valid JSON.");
+    return problemJson(c, 400, "bad-request", "The request body is not valid JSON.");
   }
   console.error(err);
-  return errorJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
+  return problemJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
 
-const cookStatus: Record<CookError["kind"], [ContentfulStatusCode, ErrorCode]> = {
-  not_found: [404, "not_found"],
-  expired: [410, "session_expired"],
+const cookStatus: Record<CookError["kind"], [ContentfulStatusCode, string]> = {
+  not_found: [404, "not-found"],
+  expired: [410, "session-expired"],
   no_question: [409, "conflict"],
   draft: [409, "conflict"],
-  bad_answer: [400, "bad_request"],
+  bad_answer: [400, "bad-request"],
   broken: [409, "conflict"],
 };
 
 export function apiNotFound(c: Context<{ Bindings: Env }>) {
-  return errorJson(c, 404, "not_found", `No API path '${clip(c.req.path)}'. See the operations at ${readHosts(c.env).api}/openapi.json.`);
+  return problemJson(c, 404, "not-found", `No API path '${clip(c.req.path)}'. See the operations at ${readHosts(c.env).api}/openapi.json.`);
 }
 
 // Every field carries its own plain-words message, so the first issue is the answer.
 export function validationHook(result: { success: true } | { success: false; error: z.ZodError }, c: Context) {
-  if (!result.success) return errorJson(c, 400, "bad_request", result.error.issues[0]?.message ?? "That request is not valid.");
+  if (!result.success) return problemJson(c, 400, "bad-request", result.error.issues[0]?.message ?? "That request is not valid.");
 }
 
 // A query that names the keys it takes when it gets one it doesn't.
