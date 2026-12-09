@@ -2,13 +2,12 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ApiEnv } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
 import { convert, parseQuantity } from "../../domain/convert.ts";
-import { failureModes, type Observed } from "../../domain/debug.ts";
+import { failureModes, type Observed, type StatedTechnique } from "../../domain/debug.ts";
 import { standards } from "../../domain/standards.ts";
-import type { Technique } from "../../domain/version.ts";
 import { errorResponse, networkLimitResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
-import { listResponses, publicRead, reader, readRows } from "./catalog.ts";
+import { listResponses, publicRead, reader, readRows, slug } from "./catalog.ts";
 import { currentVersion } from "./recipes.ts";
 
 const verify = z.boolean().openapi({ description: "true: not yet verified against its source; say so to the cook." });
@@ -40,6 +39,7 @@ const failureModeSchema = z
     cause: z.string(),
     fix: z.string(),
     verify,
+    draft: z.boolean().openapi({ description: "true when the recipe or the step's technique is a draft: its words are its author's, not reviewed." }),
     observed: z.int().openapi({ description: "How many observations of done, public cooks of this recipe named it at this step." }),
   })
   .openapi("FailureMode");
@@ -158,13 +158,15 @@ export function addReferenceRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(listFailureModes, async (c) => {
       const read = await reader(c);
       const { id } = c.req.valid("param");
-      const { row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
-      const ids = [...new Set(row.body.steps.map((step) => step.technique))];
+      const { recipe, row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
+      // A draft's step may name anything; only an id can name a technique.
+      const ids = [...new Set(row.body.steps.map((step) => step.technique))].filter((technique) => slug.test(technique));
       const [techniques, observed] = await Promise.all([
-        readRows<Technique>(read, `/techniques?select=id,failure_modes,verify&id=in.(${ids.join(",")})&status=in.(published,draft)`),
+        readRows<StatedTechnique>(read, `/techniques?select=id,failure_modes,verify,status&id=in.(${ids.join(",")})&status=in.(published,draft)`),
         readRows<Observed>(read, `/rpc/observed_failure_modes?recipe=${id}`),
       ]);
-      return c.json(listItems(failureModes(row.body, techniques, observed), c.req.valid("query"), failureModeList), 200);
+      const modes = failureModes(row.body, recipe.status === "draft", techniques, observed);
+      return c.json(listItems(modes, c.req.valid("query"), failureModeList), 200);
     })
     .openapi(listStandards, (c) => c.json(listItems(standards, c.req.valid("query"), standardList), 200))
     .openapi(getConversion, (c) => {

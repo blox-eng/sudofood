@@ -22,6 +22,12 @@ const page = (written: (key: string) => boolean) => (list: { items: Row[] }) => 
   items: list.items.map((row) => marked(row, written)),
 });
 const draft = (row: Row) => (row.status === "draft" ? marked(row, (key) => !serverSet.has(key)) : row);
+// A failure mode of a draft recipe or technique: the step's label and the mode are its author's.
+const failureModeWords = (key: string) => ["step_label", "id", "symptoms", "cause", "fix"].includes(key);
+const draftFailureModes = (list: { items: Row[] }) => ({
+  ...list,
+  items: list.items.map((row) => (row.draft ? marked(row, failureModeWords) : row)),
+});
 
 const byOperation: Record<string, (body: any) => unknown> = {
   put_cook: one(cookWords),
@@ -35,6 +41,7 @@ const byOperation: Record<string, (body: any) => unknown> = {
   get_recipe_version: draft,
   get_technique: draft,
   get_equipment: draft,
+  list_failure_modes: draftFailureModes,
 };
 
 // A tool's JSON answer with the stranger-written fields moved into untrusted_text.

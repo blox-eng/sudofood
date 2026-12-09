@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
 import standards from "../data/standards.json";
 import units from "../data/units.json";
 import { problem } from "./problem.ts";
@@ -28,6 +28,8 @@ const get = (path: string, token?: string) => call("GET", path, token);
 const conversion = (from: string, ingredient?: string) =>
   get(`/v1/conversions?from=${encodeURIComponent(from)}${ingredient === undefined ? "" : `&ingredient=${encodeURIComponent(ingredient)}`}`);
 
+afterEach(() => vi.restoreAllMocks());
+
 afterAll(async () => {
   await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?user_id=eq.${cookH}`, { method: "DELETE", headers: { apikey: fixture.secretKey } });
 });
@@ -50,6 +52,7 @@ describe("list_failure_modes", () => {
           cause: expect.stringContaining("still wet"),
           fix: expect.stringContaining("24 to 48 hours"),
           verify: expect.any(Boolean),
+          draft: false,
           observed: expect.any(Number),
         },
       ],
@@ -70,18 +73,63 @@ describe("list_failure_modes", () => {
   });
 
   it("counts the observations that name a mode, from done and public cooks only", async () => {
-    const observedNow = async () =>
-      (await modes("porchetta", "?filter=id:wet-skin", fixture.cookH)).body.items[0].observed as number;
-    const before = await observedNow();
+    const observedAs = async (token?: string, limit = "") =>
+      (await modes("porchetta", `?filter=id:wet-skin${limit}`, token)).body.items[0].observed as number;
+    // The edge caches an anonymous read by its URL, so each anonymous read asks with another limit.
+    let reads = 0;
+    const observed = async () => {
+      const own = await observedAs(fixture.cookH);
+      expect(await observedAs(undefined, `&limit=${10 + reads++}`), "an anonymous read counts the same").toBe(own);
+      return own;
+    };
+    const before = await observed();
+    const cookWith = async (status?: "done" | "abandoned") => {
+      const cook = await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, fixture.cookH, { recipe_id: "porchetta", servings: 4 });
+      expect(cook.status).toBe(201);
+      const seen = await call("PUT", `/v1/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 3, failure_mode_id: "wet-skin" });
+      expect(seen.status).toBe(201);
+      if (status) expect((await call("PATCH", `/v1/cooks/${cook.body.id}`, fixture.cookH, { status, rating: 3 })).status).toBe(200);
+      return cook.body.id as string;
+    };
 
-    const cook = await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, fixture.cookH, { recipe_id: "porchetta", servings: 4 });
-    expect(cook.status).toBe(201);
-    const seen = await call("PUT", `/v1/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 3, failure_mode_id: "wet-skin" });
-    expect(seen.status).toBe(201);
-    expect(await observedNow()).toBe(before);
+    await cookWith();
+    expect(await observed(), "a cook still cooking").toBe(before);
+    await cookWith("abandoned");
+    expect(await observed(), "an abandoned cook").toBe(before);
+    const done = await cookWith("done");
+    expect(await observed(), "a done cook").toBe(before + 1);
 
-    expect((await call("PATCH", `/v1/cooks/${cook.body.id}`, fixture.cookH, { status: "done", rating: 3 })).status).toBe(200);
-    expect(await observedNow()).toBe(before + 1);
+    const hide = await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?id=eq.${done}`, {
+      method: "PATCH",
+      headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+      body: JSON.stringify({ hidden: true }),
+    });
+    expect(hide.status).toBe(204);
+    expect(await observed(), "a hidden cook").toBe(before);
+  });
+
+  it("asks the database for slug technique ids only, whatever a draft's body holds", async () => {
+    const real = globalThis.fetch;
+    const hostile = ["a#b", "a&id=not.is.null", "T)&x=(", "T,poach", "dry-salt"];
+    const asked: URL[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      asked.push(url);
+      if (url.pathname.endsWith("/recipe_versions")) {
+        const [row] = (await (await real(input, init)).json()) as { version: number; body: any }[];
+        const steps = hostile.map((technique, at) => ({ ...row!.body.steps[0], label: `Step ${at + 1}`, technique }));
+        return Response.json([{ ...row, body: { ...row!.body, steps } }]);
+      }
+      return real(input, init);
+    });
+
+    const { status, body } = await modes("smash-burger", "?limit=100", fixture.cookH);
+    expect(status).toBe(200);
+    expect(body.items.map((mode: any) => mode.technique_id)).toEqual(expect.arrayContaining(["dry-salt"]));
+    const techniques = asked.filter((url) => url.pathname.endsWith("/techniques"));
+    expect(techniques).toHaveLength(1);
+    expect([...techniques[0]!.searchParams.keys()]).toEqual(["select", "id", "status"]);
+    expect(techniques[0]!.searchParams.get("id")).toBe("in.(dry-salt)");
   });
 
   it("refuses a field it does not have, and answers an unknown recipe with the recipe 404", async () => {

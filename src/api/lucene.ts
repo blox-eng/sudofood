@@ -34,7 +34,7 @@ class Parser {
   query(): Node {
     const node = this.or();
     this.skipSpace();
-    if (this.at < this.text.length) this.fail(`unexpected \`${this.text[this.at]}\``);
+    if (this.at < this.text.length) this.fail(`\`${this.text[this.at]}\` is out of place`);
     return node;
   }
 
@@ -80,7 +80,7 @@ class Parser {
     if (char === '"') return { kind: "phrase", value: this.phrase() };
     const start = this.at;
     const word = this.word();
-    if (word === "") this.fail(char === undefined ? "expected a term" : `unexpected \`${char}\``);
+    if (word === "") this.fail(char === undefined ? "a term is missing" : `\`${char}\` is out of place`);
     if (this.text[this.at] === ":") {
       if (!fieldName.test(word)) {
         this.at = start;
@@ -91,7 +91,7 @@ class Parser {
     }
     if (keywords.has(word)) {
       this.at = start;
-      this.fail("expected a term");
+      this.fail("a term is missing");
     }
     return { kind: "term", value: word };
   }
@@ -102,7 +102,7 @@ class Parser {
     if (char === "[") {
       this.at++;
       const from = this.bound();
-      if (!this.keyword("TO")) this.fail("expected `TO`");
+      if (!this.keyword("TO")) this.fail("`TO` is missing");
       const to = this.bound();
       this.skipSpace();
       if (this.text[this.at] !== "]") this.fail("missing `]`");
@@ -128,7 +128,7 @@ class Parser {
 
   private value(): string {
     const value = this.word();
-    if (value === "") this.fail("expected a value");
+    if (value === "") this.fail("a value is missing");
     return value;
   }
 

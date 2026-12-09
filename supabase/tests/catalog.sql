@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(64);
+select plan(73);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -229,6 +229,19 @@ select throws_ok(
   $$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-draft', 2, jsonb_set(probe.body('Slow'), '{total_minutes}', '"soon"')) $$,
   '23514', null, 'a body whose total_minutes is not a whole number is refused'
 );
+-- A step's technique and equipment ids reach PostgREST filters as text: only slugs are ids.
+select throws_ok(
+  format($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-draft', 2, jsonb_set(probe.body('Hostile'), '{steps,0,technique}', %L)) $$, to_jsonb(t)),
+  '23514', null, format('a step whose technique is %s is refused', t)
+) from unnest(array['a#b', 'a&id=not.is.null', 'T)&x=(', 'T,poach']) t;
+select throws_ok(
+  format($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-draft', 2, jsonb_set(probe.body('Hostile'), '{steps,1,equipment_ids}', %L)) $$, jsonb_build_array('pan', e)),
+  '23514', null, format('a step whose equipment is %s is refused', e)
+) from unnest(array['Pot', 'pot,pan']) e;
+select is(
+  private.recipe_body_problem(jsonb_set(probe.body('Draft ids'), '{steps,0,technique}', to_jsonb('draft-' || gen_random_uuid()))),
+  null, 'a step may name a draft technique by its generated id'
+);
 select throws_ok(
   $$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-live', 2, probe.body('Not mine')) $$,
   '42501', null, 'A cannot add a version to a recipe that is not theirs'
@@ -444,6 +457,16 @@ update public.techniques set failure_modes = '[{"id": "grey", "symptoms": ["grey
   where id = 'pgtap-sear';
 select is((select symptoms from public.techniques where id = 'pgtap-sear'), array['grey', 'steamed', 'bitter'], 'a technique lists the symptoms of its failure modes');
 select is((select name from public.techniques where id = 'pgtap-sear'), 'Sear', 'and B''s rename of A''s technique changed nothing');
+
+-- observed_failure_modes counts as its caller, so row-level security decides what it counts.
+select is(
+  (select prosecdef from pg_proc where oid = 'public.observed_failure_modes(text)'::regprocedure),
+  false, 'observed_failure_modes is not security definer'
+);
+select is(
+  (select proconfig from pg_proc where oid = 'public.observed_failure_modes(text)'::regprocedure),
+  array['search_path=""'], 'observed_failure_modes runs with an empty search_path'
+);
 
 select * from finish();
 rollback;

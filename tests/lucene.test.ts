@@ -48,12 +48,12 @@ describe("a hostile filter", () => {
   it.each([
     ["(a OR b", "missing `)` at position 7"],
     ['title:"carb', 'missing `"` at position 11'],
-    ["a)", "unexpected `)` at position 1"],
-    ["level:", "expected a value at position 6"],
-    ["a AND", "expected a term at position 5"],
-    ["", "expected a term at position 0"],
-    ["total_minutes:[1 40]", "expected `TO` at position 17"],
-    ["total_minutes:>", "expected a value at position 15"],
+    ["a)", "`)` is out of place at position 1"],
+    ["level:", "a value is missing at position 6"],
+    ["a AND", "a term is missing at position 5"],
+    ["", "a term is missing at position 0"],
+    ["total_minutes:[1 40]", "`TO` is missing at position 17"],
+    ["total_minutes:>", "a value is missing at position 15"],
     ['created_at:>"2026', 'missing `"` at position 17'],
   ])("names the position in `%s`", (text, reason) => {
     const err = failure(text);

@@ -143,6 +143,11 @@ as $$
         or jsonb_typeof(s -> 'equipment_ids') is distinct from 'array'
         or exists (select 1 from jsonb_array_elements(s -> 'equipment_ids') e where jsonb_typeof(e) <> 'string')
     ) then 'each step must have a `technique` and a list of `equipment_ids`'
+    when exists (
+      select 1 from jsonb_array_elements(body -> 'steps') s
+      where s ->> 'technique' !~ '^[a-z0-9]+(-[a-z0-9]+)*$'
+        or exists (select 1 from jsonb_array_elements_text(s -> 'equipment_ids') e where e !~ '^[a-z0-9]+(-[a-z0-9]+)*$')
+    ) then 'a step''s `technique` and `equipment_ids` must be ids: lowercase letters and digits, joined by hyphens'
   end
 $$;
 

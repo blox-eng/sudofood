@@ -2,7 +2,8 @@ import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { connect } from "./mcp-client.ts";
 
-const machineWords = /MCP error|Invalid input|expected| at /;
+// " at <field>" is how the SDK names a field; a filter's error names a position in plain words.
+const machineWords = /MCP error|Invalid input|expected| at (?!position \d+\.)/;
 
 async function toolError(name: string, args: Record<string, unknown>): Promise<string> {
   const { client } = await connect();
@@ -31,8 +32,12 @@ describe("MCP errors", () => {
       ["get_recipe", { id: "porchetta", servings: 0 }],
       ["get_recipe", { id: "porchetta", servings: "many" }],
       ["get_recipe", { id: "porchetta", serves: 4 }],
+      ["get_recipe", { id: "\ud800" }],
       ["list_recipes", { filter: "secret:1" }],
       ["list_recipes", { filter: "total_minutes:1.5" }],
+      ["list_recipes", { filter: "level:" }],
+      ["list_recipes", { filter: "a)" }],
+      ["list_recipes", { filter: "total_minutes:[1 40]" }],
       ["list_recipes", { filter: ["pasta"] }],
       ["list_recipes", { sort: "secret" }],
       ["list_recipes", { limit: 1000 }],
@@ -57,6 +62,9 @@ describe("MCP errors", () => {
     expect(await toolError("get_recipe", {})).toBe("id is required.");
     expect(await toolError("get_recipe", { id: "porchetta", servings: 0 })).toBe("Servings must be between 1 and 100.");
     expect(await toolError("list_recipes", { filter: "total_minutes:1.5" })).toBe("`total_minutes` takes a whole number, not `1.5`.");
+    expect(await toolError("list_recipes", { filter: "level:" })).toBe("The filter `level:` is not valid Lucene: a value is missing at position 6.");
+    expect(await toolError("get_recipe", { id: "a\udc00" })).toBe("id is not valid.");
+    expect(await toolError("list_failure_modes", { id: "\ud800b" })).toBe("id is not valid.");
   });
 
   it("takes a filter as the REST API does", async () => {

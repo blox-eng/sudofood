@@ -143,6 +143,9 @@ export function createServer(env: Env): McpServer {
       async (args, extra): Promise<CallToolResult> => {
         const parsed = parseInput(input, args);
         if (!parsed.success) return toolError(parsed.error.issues[0]!.message);
+        // A path value with a lone UTF-16 surrogate has no URL encoding.
+        const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
+        if (broken !== undefined) return toolError(`${broken} is not valid.`);
         // A token the Worker could not check while sign-in was down reads as anyone, as the API does.
         const { authorization, [subjectHeader]: subject } = extra.requestInfo?.headers ?? {};
         const checked = typeof authorization === "string" && subject !== unverified;

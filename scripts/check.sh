@@ -4,15 +4,12 @@ cd "$(dirname "$0")/.."
 
 pnpm gen
 pnpm typecheck
-pnpm test
 
-if [ -f supabase/config.toml ]; then
-  pnpm db:start
-  pnpm db:reset
-  pnpm test:db
-else
-  echo "skip test:db: no supabase/config.toml yet"
-fi
+# Vitest runs against the database, so a changed migration applies before it.
+pnpm db:start
+pnpm db:reset
+pnpm test
+pnpm test:db
 
 if [ -f site/requirements.txt ]; then
   pnpm build:site

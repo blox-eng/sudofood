@@ -631,6 +631,13 @@ Surface: an agent's tools, uploads
   - `get_conversion` takes `from` and an optional `ingredient`, which wins over one inside `from`; the amount-and-unit body form goes.
   - `src/domain/debug.ts` builds the list; its word-stem matching goes, since the filter matches symptoms. `src/api/list.ts` loses `page`, `pageQuery` and `pageSchema`; `recipes.ts` loses `unknownRecipe` and shares `currentVersion` with the failure modes; `publicRead` is exported from `catalog.ts`.
   - MCP: the operations are `list_failure_modes`, `list_standards` and `get_conversion`. Every body operation left needs sign-in, so the MCP body test moves to `put_observation` as cook G (`connect(token)` in `tests/mcp-client.ts`). Cook H in `tests/auth-setup.ts` starts the porchetta cook that `observed` counts.
+- Fix after Task 14 (its check, before Task 15):
+  - A draft's words reached assistants outside `untrusted_text` through `list_failure_modes`: a draft recipe's `step_label`, and a draft technique's mode `id`, `symptoms`, `cause` and `fix`. Each failure mode now carries `draft` (true when its recipe or its technique is a draft), and MCP moves those five fields of a draft mode into `untrusted_text`. The other operations were audited: lists show published rows only, a cook starts only from published recipes and techniques, and the get operations already wrap a draft whole.
+  - `list_failure_modes` put a draft step's `technique` into `id=in.(...)` as it was (`a#b`, `a&id=not.is.null`, `T)&x=(`, `T,poach`: 503 or a wider query). The Worker keeps only slug ids, and `private.recipe_body_problem` (0013) refuses a version body whose step names a technique or equipment that is not a slug (`draft-<uuid>` is one).
+  - The `observed` test covers a cook still cooking, an abandoned cook, a hidden cook and an anonymous read; pgTAP checks that `observed_failure_modes` is not security definer and has `search_path=""`.
+  - An MCP path value holding a lone UTF-16 surrogate answered "URI malformed"; it now answers "<name> is not valid.".
+  - `scripts/check.sh` starts and resets the database before Vitest, so a changed migration applies before the Worker tests read it.
+  - The Lucene errors say "a value is missing", "a term is missing", "`TO` is missing" and "`x` is out of place" in place of "expected …"; the MCP plain-words test has bad filters again, and its " at " pattern allows " at position N.".
 
 ## Cold read
 
