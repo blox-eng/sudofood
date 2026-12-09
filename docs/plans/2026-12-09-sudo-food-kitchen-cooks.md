@@ -507,6 +507,14 @@ Surface: an agent's tools, uploads
 
 ## Changes during build
 
+- Task 2 (fix after its check): a compare value and a range bound may be a quoted phrase, so a timestamp parses; each `NOT` counts as one level toward the limit of 8.
+- Task 3, `search.fts`: PostgREST's `fts` runs `to_tsquery`, which fails on free text such as `'; drop`. A bare word compiles to `search.plfts` and a phrase to `search.phfts`. A bare `*` adds no condition; `NOT *` is refused with "`NOT *` matches nothing. Leave it out."
+- Task 3, the field list: `FieldSpec` became `FieldList = {noun, search?, fields}`, because the unknown-field error names the list ("recipes") and answer 10 needs to know which lists have a search column. In memory, a bare word looks for its words in the text fields.
+- Task 3, `title:carb*`: gives `title.ilike."carb%"`, as answer 10 says (the task text said `carb*`; PostgREST reads both alike). PostgREST turns every `*` of an ilike value into `%`, so a literal `*` inside a phrase compiles to `_` (any one character).
+- Task 3, arrays: a value holding `{` or `}` is refused. PostgREST's logic-tree parser ends an array at the first `}`, so a brace would let a value add conditions of its own.
+- Task 3, output: `compile` always returns one `and=(…)` parameter, so a list's own parameters (`status`, the keyset) never meet the filter's.
+- Task 3, `match`: items are read by column, as the task's own example (`symptom` against `symptoms`) does, with SQL's null logic: `NOT symptom:dry` keeps no item without symptoms.
+
 ## Cold read
 
 Cold read: 2026-12-09, 2 fresh readers (the plan is over 300 lines; one took each half). Blocker 6, major 31, nit 14. Fixed 49, contested 0, for the person 0, declined 2: "the review gate is undefined" (`builder:review` defines it), and "`missing` in grams against the spec's '3 eggs'" (the spec's text was an example; noted under Lens findings).
