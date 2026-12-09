@@ -50,14 +50,14 @@ function paidOrMissing(config: Config): string[] {
   for (const [name, env] of Object.entries(config.env ?? {})) {
     problems.push(...[...paid(env), ...missingCaps(env)].map((problem) => `env.${name}: ${problem}`));
   }
-  if (!config.triggers?.crons?.length) problems.push("the daily cron that keeps the database awake is missing");
+  if (!config.triggers?.crons?.length) problems.push("the hourly cron that keeps the database awake is missing");
   return problems;
 }
 
 const good: Config = {
   migrations: [{ new_classes: [] }],
   vars: { PHOTO_MAX_BYTES: String(fiveMegabytes), UPLOADS_PER_DAY: "300" },
-  triggers: { crons: ["17 4 * * *"] },
+  triggers: { crons: ["17 * * * *"] },
 };
 
 // The raw file, because the resolved config drops the env blocks.

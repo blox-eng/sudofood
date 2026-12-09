@@ -13,8 +13,9 @@ import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
+import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { listResponses, notFound, type Read, readList, readRows, slug } from "./catalog.ts";
-import { missing, swap } from "./recipes.ts";
+import { swap } from "./recipes.ts";
 
 const cooks: FieldList = {
   noun: "cooks",
@@ -141,6 +142,11 @@ const patchBody = z.strictObject({
     .refine((notes) => notes.isWellFormed(), "Notes cannot hold a broken character (a lone UTF-16 surrogate).")
     .nullable()
     .optional(),
+  attachment_ids: z
+    .array(z.uuid({ error: "attachment_ids holds attachment ids, UUIDs." }))
+    .max(50, "A cook holds at most 50 files.")
+    .optional()
+    .openapi({ description: "The cook's files: ids of your confirmed uploads. The list replaces the one before." }),
 });
 
 const stepBody = z.strictObject({ state: stepState });
@@ -209,13 +215,17 @@ export const getCook = createRoute({
   operationId: "get_cook",
   summary: "Get a cook",
   description:
-    "Returns a cook: a done one to anyone, one in progress to its cook alone. With Accept: text/markdown it is exported as Markdown.",
-  request: { params: z.object({ id: cookId }) },
+    "Returns a cook: a done one to anyone, one in progress to its cook alone. With Accept: text/markdown it is exported as Markdown. " +
+    "expand=attachments adds its photos with short-lived download addresses.",
+  request: { params: z.object({ id: cookId }), query: strictQuery(expandQuery) },
   responses: {
     200: {
       description: "The cook.",
       headers: etagHeader,
-      content: { "application/json": { schema: cookSchema }, "text/markdown": { schema: z.string() } },
+      content: {
+        "application/json": { schema: cookSchema.extend({ attachments: z.array(attachmentSchema).optional() }) },
+        "text/markdown": { schema: z.string() },
+      },
     },
     400: listResponses[400],
     401: listResponses[401],
@@ -233,7 +243,8 @@ export const updateCook = createRoute({
   operationId: "update_cook",
   summary: "Change a cook",
   description:
-    "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes. " +
+    "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes, " +
+    "attachment_ids (your confirmed uploads). " +
     "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
@@ -300,7 +311,7 @@ const notCooking = () => new ApiError(409, "cook-not-cooking", "A cook that is n
 const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
 
 async function dbError(res: Response, where: string): Promise<ApiError> {
-  const refused = await writeRefusal(res);
+  const refused = (await writeRefusal(res)) ?? (await attachmentRefusal(res));
   if (refused) return refused;
   const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
   if (code === "PT409" && message?.startsWith("Choose a handle")) return new ApiError(409, "handle-required", message);
@@ -489,10 +500,12 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getCook, async (c) => {
-      const { cook } = await readCook(c, c.req.valid("param").id);
+      const { read, cook } = await readCook(c, c.req.valid("param").id);
       c.header("vary", "Accept", { append: true });
       if (wantsMarkdown(c)) return c.body(markdown(cook), 200, { "content-type": "text/markdown; charset=utf-8" });
-      return withEtag(c, cook);
+      if (c.req.valid("query").expand === undefined) return withEtag(c, cook);
+      c.header("etag", await etagOf(cook));
+      return c.json({ ...cook, attachments: await expandAttachments(c.env, read, cook.attachment_ids) }, 200);
     })
     .openapi(updateCook, async (c) => {
       const { id } = c.req.valid("param");

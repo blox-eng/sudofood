@@ -27,15 +27,17 @@ api_url = "http://127.0.0.1"
 enabled = true
 port = 54324
 
-# Cook photos (Task 13): a private bucket, read and written only by the Worker with the secret key.
+# Attachments: a private bucket that only the Worker reaches, with its S3 keys. A file arrives at
+# uploads/<id> through a signed address and is served from files/<id> once the Worker checked its type
+# and size and removed its metadata. The bucket takes up to 10 MiB, so a file over the 5 MB photo
+# limit reaches that check and gets its answer there.
 [storage]
 enabled = true
-file_size_limit = "5MiB"
+file_size_limit = "10MiB"
 
-[storage.buckets.photos]
+[storage.buckets.attachments]
 public = false
-file_size_limit = "5MiB"
-allowed_mime_types = ["image/jpeg", "image/png", "image/webp"]
+file_size_limit = "10MiB"
 
 [realtime]
 enabled = false

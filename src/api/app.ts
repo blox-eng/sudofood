@@ -4,6 +4,7 @@ import { addCookAccess, type ApiEnv } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
 import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
+import { addAttachmentRoutes, attachmentRoutes } from "./routes/attachments.ts";
 import { addCatalogRoutes, catalogRoutes } from "./routes/catalog.ts";
 import { addCookRoutes, cookRoutes } from "./routes/cooks.ts";
 import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
@@ -13,7 +14,16 @@ import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 import { addReferenceRoutes, referenceRoutes } from "./routes/reference.ts";
 
 // The route registry: the REST API and the MCP tools are both built from it.
-export const routes = [...recipeRoutes, ...catalogRoutes, ...referenceRoutes, ...kitchensRoutes, ...cookRoutes, ...observationRoutes, ...meRoutes];
+export const routes = [
+  ...recipeRoutes,
+  ...catalogRoutes,
+  ...referenceRoutes,
+  ...kitchensRoutes,
+  ...cookRoutes,
+  ...observationRoutes,
+  ...attachmentRoutes,
+  ...meRoutes,
+];
 
 // An anonymous read is kept at the edge for a minute, keyed by its full URL; a signed-in one holds
 // the cook's fit, drafts and own cooks, so it is never stored nor served from the cache. The key holds
@@ -55,7 +65,7 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
 }
 app.get("/v1/openapi.json", readLimit);
 export const api = addMeRoutes(
-  addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app)))))),
+  addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
 );
 
 api.onError(onError);

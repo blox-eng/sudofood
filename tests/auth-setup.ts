@@ -11,7 +11,16 @@ import type { TestProject } from "vitest/node";
 
 const resource = "http://localhost:8787/mcp";
 
-type Stack = { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string; MAILPIT_URL: string; DB_URL: string };
+type Stack = {
+  API_URL: string;
+  SERVICE_ROLE_KEY: string;
+  SECRET_KEY: string;
+  PUBLISHABLE_KEY: string;
+  MAILPIT_URL: string;
+  DB_URL: string;
+  S3_PROTOCOL_ACCESS_KEY_ID: string;
+  S3_PROTOCOL_ACCESS_KEY_SECRET: string;
+};
 
 export type AuthFixture = {
   issuer: string;
@@ -40,6 +49,10 @@ export type AuthFixture = {
   cookG: string;
   // A cook with a handle that only tests/reference.test.ts starts cooks as.
   cookH: string;
+  // A cook with a handle that only tests/api-attachments.test.ts uploads as, and its first-party
+  // token, which writes drafts straight through PostgREST.
+  cookI: string;
+  cookIFirstParty: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
@@ -50,6 +63,8 @@ export type AuthFixture = {
   secretKey: string;
   publishableKey: string;
   mailUrl: string;
+  // The stack's Storage S3 keys, which the Worker signs file addresses with.
+  s3: { accessKeyId: string; secretAccessKey: string };
   // Cloudflare Access, faked: the team's address (its certs are served under it), the application's
   // audience, the owner's address and the private key that signs the team's tokens (tests/admin.test.ts).
   access: { teamDomain: string; aud: string; ownerEmail: string; key: JWK };
@@ -82,7 +97,7 @@ async function call(url: string, init: RequestInit): Promise<any> {
 }
 
 export default async function setup(project: TestProject) {
-  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL } = stack();
+  const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = stack();
   const auth = `${API_URL}/auth/v1`;
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
   const userIds: string[] = [];
@@ -204,21 +219,23 @@ export default async function setup(project: TestProject) {
       });
       limitCooks.push(await forResource(firstParty));
     }
-    const withHandle = async (handle: string) => {
+    const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
         headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
         body: JSON.stringify({ handle }),
       });
-      return forResource(firstParty);
+      return firstParty;
     };
+    const withHandle = async (handle: string) => forResource(await firstPartyWithHandle(handle));
     const handleD = `cook-d-${randomBytes(2).toString("hex")}`;
     const cookD = await withHandle(handleD);
     const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
     const cookF = await withHandle(`cook-f-${randomBytes(2).toString("hex")}`);
     const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
     const cookH = await withHandle(`cook-h-${randomBytes(2).toString("hex")}`);
+    const cookIFirstParty = await firstPartyWithHandle(`cook-i-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -242,11 +259,14 @@ export default async function setup(project: TestProject) {
       cookF,
       cookG,
       cookH,
+      cookI: await forResource(cookIFirstParty),
+      cookIFirstParty,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
       mailUrl: MAILPIT_URL,
+      s3: { accessKeyId: S3_PROTOCOL_ACCESS_KEY_ID, secretAccessKey: S3_PROTOCOL_ACCESS_KEY_SECRET },
       access: {
         teamDomain: `http://127.0.0.1:${port}`,
         aud: randomBytes(32).toString("hex"),

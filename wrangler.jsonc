@@ -22,10 +22,13 @@
     "TURNSTILE_SIGNIN_SITE_KEY": "1x00000000000000000000BB",
     // Cook photos: the largest upload taken (5 MB), and the most photos added a day across all cooks.
     "PHOTO_MAX_BYTES": "5242880",
-    "UPLOADS_PER_DAY": "300"
+    "UPLOADS_PER_DAY": "300",
+    "SUPABASE_S3_REGION": "local",
+    "ATTACHMENT_DOWNLOAD_SECONDS": "300"
   },
   // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
-  // the privileged client's key. Locally they come from .dev.vars (scripts/dev-vars.mjs).
+  // the privileged client's key; SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY sign the
+  // Storage addresses of attachments. Locally they come from .dev.vars (scripts/dev-vars.mjs).
   // Cloudflare Access in front of /admin: the team's address (https://<team>.cloudflareaccess.com),
   // the application's audience tag, and the owner's email. Settings, so no name lands in the repository.
   "secrets": {
@@ -33,6 +36,8 @@
       "AUTH_SECRET",
       "TURNSTILE_SECRET",
       "SUPABASE_SECRET_KEY",
+      "SUPABASE_S3_ACCESS_KEY_ID",
+      "SUPABASE_S3_SECRET_ACCESS_KEY",
       "ACCESS_TEAM_DOMAIN",
       "ACCESS_AUD",
       "OWNER_EMAIL"
@@ -51,7 +56,7 @@
   ],
   // Daily: one query keeps the free Supabase project from pausing and prunes the wrong-code counter
   // (src/index.ts).
-  "triggers": { "crons": ["17 4 * * *"] },
+  "triggers": { "crons": ["17 * * * *"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }],
@@ -80,13 +85,17 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
-        "UPLOADS_PER_DAY": "300"
+        "UPLOADS_PER_DAY": "300",
+        "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1",
+        "ATTACHMENT_DOWNLOAD_SECONDS": "300"
       },
       "secrets": {
         "required": [
           "AUTH_SECRET",
           "TURNSTILE_SECRET",
           "SUPABASE_SECRET_KEY",
+          "SUPABASE_S3_ACCESS_KEY_ID",
+          "SUPABASE_S3_SECRET_ACCESS_KEY",
           "ACCESS_TEAM_DOMAIN",
           "ACCESS_AUD",
           "OWNER_EMAIL"

@@ -10,6 +10,7 @@ import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
+import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { listResponses, notFound, publicRead, type Read, reader, readList, readRows, slug } from "./catalog.ts";
 
 const recipes: FieldList = {
@@ -77,6 +78,8 @@ const recipeSchema = z
     status: z.enum(["published", "draft"]),
     version: z.int(),
     servings: z.int(),
+    attachment_ids: z.array(z.uuid()).openapi({ description: "The recipe's photos; expand=attachments adds them with download addresses." }),
+    attachments: z.array(attachmentSchema).optional(),
     title: z.string(),
     base_servings: z.int(),
     main: z.string(),
@@ -131,6 +134,7 @@ export const getRecipe = createRoute({
         .max(100, { error: servingsMessage })
         .optional()
         .openapi({ description: "Servings, 1 to 100. Defaults to the recipe's base servings.", example: 4 }),
+      ...expandQuery,
     }),
   },
   responses: {
@@ -187,11 +191,11 @@ export const getRecipeVersion = createRoute({
 
 export const recipeRoutes = [listRecipes, getRecipe, listRecipeVersions, getRecipeVersion];
 
-type RecipeRow = { id: string; status: "published" | "draft"; current_version: number | null };
+type RecipeRow = { id: string; status: "published" | "draft"; current_version: number | null; attachment_ids: string[] };
 
 async function findRecipe(read: Read, id: string, origin: string): Promise<RecipeRow> {
   const rows = slug.test(id)
-    ? await readRows<RecipeRow>(read, `/recipes?select=id,status,current_version&id=eq.${id}&status=in.(published,draft)`)
+    ? await readRows<RecipeRow>(read, `/recipes?select=id,status,current_version,attachment_ids&id=eq.${id}&status=in.(published,draft)`)
     : [];
   if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, `See all recipes at ${origin}/recipes/.`);
   return rows[0];
@@ -241,11 +245,12 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const read = await reader(c);
       const { id } = c.req.valid("param");
       const { recipe, row } = await currentVersion(read, id, readConfig(c.env).publicOrigin);
-      const servings = c.req.valid("query").servings ?? row.body.base_servings;
+      const { servings = row.body.base_servings, expand } = c.req.valid("query");
       const ingredients = scaledIngredients(row.body, servings);
-      const body = { ...row.body, id, status: recipe.status, version: row.version, servings, ingredients };
+      const body = { ...row.body, id, status: recipe.status, version: row.version, servings, ingredients, attachment_ids: recipe.attachment_ids };
       c.header("etag", await etagOf(body));
-      return c.json(body, 200);
+      if (expand === undefined) return c.json(body, 200);
+      return c.json({ ...body, attachments: await expandAttachments(c.env, read, recipe.attachment_ids) }, 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);

@@ -14,7 +14,7 @@ pnpm dev     # http://localhost:8787
 pnpm check   # generate, typecheck, test, database tests, browser tests
 ```
 
-`pnpm dev` needs `.dev.vars` (git-ignored) with the Worker's secrets. `node scripts/dev-vars.mjs` writes one for the local stack when it is missing: the stack's secret key, a random `AUTH_SECRET` and Cloudflare's always-pass Turnstile test secret. Sign in at http://localhost:8787/auth/sign-in; the code arrives in the mail catcher at http://localhost:54324.
+`pnpm dev` needs `.dev.vars` (git-ignored) with the Worker's secrets. `node scripts/dev-vars.mjs` writes one for the local stack when it is missing: the stack's secret key and Storage S3 keys, a random `AUTH_SECRET` and Cloudflare's always-pass Turnstile test secret. Sign in at http://localhost:8787/auth/sign-in; the code arrives in the mail catcher at http://localhost:54324.
 
 Browser tests (`pnpm test:e2e`, Playwright) start the stack and `wrangler dev` themselves: one Worker as above on port 8787, and one on port 8788 with the API and MCP on hosts of their own (`api.localhost:8788`, `mcp.localhost:8788`), for the tests tagged `@hosts`. They need Chromium once: `pnpm exec playwright install --only-shell chromium`.
 

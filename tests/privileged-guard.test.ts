@@ -4,10 +4,11 @@ import { describe, expect, it } from "vitest";
 
 // The files that may use the service client, which row-level security does not stop. Each has its reason.
 const allowed = [
-  // The daily cron: the keep-alive query and the wrong-code counter's old rows.
+  // The hourly cron: the keep-alive query, the wrong-code counter's old rows and the files no attachment needs.
   "src/index.ts",
   "src/auth/pages.ts", // the wrong-code counter
   "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone; the resolved body and step marks, which only the Worker writes
+  "src/api/routes/attachments.ts", // the caller's own file, read for them alone; the confirm, which only the Worker writes after its checks
 ];
 
 function sources(dir: string): string[] {

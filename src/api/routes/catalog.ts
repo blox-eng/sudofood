@@ -7,6 +7,7 @@ import { etagOf } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
+import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 
 export const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -93,6 +94,7 @@ const techniqueSchema = z
     heats: z.boolean().openapi({ description: "Its steps heat food." }),
     failure_modes: z.array(failureMode),
     grade_hints: z.record(z.string(), z.string()).openapi({ description: "A hint per ingredient kind, read when the pantry's grade is below the recipe's." }),
+    attachment_ids: z.array(z.uuid()).openapi({ description: "Its photos; expand=attachments adds them with download addresses." }),
     verify: z.boolean().openapi({ description: "true: not yet checked by the owner." }),
     created_at: z.string(),
     updated_at: z.string(),
@@ -106,6 +108,7 @@ const equipmentSchema = z
     status: z.enum(["published", "draft"]),
     capability_ids: z.array(z.string()),
     basic: z.boolean().openapi({ description: "true: every kitchen has it, so a kitchen holds it without listing it." }),
+    attachment_ids: z.array(z.uuid()).openapi({ description: "Its photos; expand=attachments adds them with download addresses." }),
     verify: z.boolean().openapi({ description: "true: not yet checked by the owner." }),
     created_at: z.string(),
     updated_at: z.string(),
@@ -180,10 +183,12 @@ const ingredients: FieldList = {
   },
 };
 
-const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,verify,created_at,updated_at";
-const equipmentColumns = "id,name,status,capability_ids,basic,verify,created_at,updated_at";
+const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,attachment_ids,verify,created_at,updated_at";
+const equipmentColumns = "id,name,status,capability_ids,basic,attachment_ids,verify,created_at,updated_at";
 
 export const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
+
+const expanded = <Schema extends z.ZodObject>(schema: Schema) => schema.extend({ attachments: z.array(attachmentSchema).optional() });
 
 export const listTechniques = createRoute({
   ...publicRead,
@@ -202,9 +207,9 @@ export const getTechnique = createRoute({
   path: "/v1/techniques/{id}",
   operationId: "get_technique",
   summary: "Get a technique",
-  description: "Returns one technique by id, published or draft.",
-  request: { params: idParam("sear") },
-  responses: { 200: { description: "The technique.", content: { "application/json": { schema: techniqueSchema } } }, ...oneResponses },
+  description: "Returns one technique by id, published or draft. expand=attachments adds its photos with short-lived download addresses.",
+  request: { params: idParam("sear"), query: strictQuery(expandQuery) },
+  responses: { 200: { description: "The technique.", content: { "application/json": { schema: expanded(techniqueSchema) } } }, ...oneResponses },
 });
 
 export const listEquipment = createRoute({
@@ -222,9 +227,10 @@ export const getEquipment = createRoute({
   path: "/v1/equipment/{id}",
   operationId: "get_equipment",
   summary: "Get a piece of equipment",
-  description: "Returns one piece of equipment by id, published or draft, with its capabilities.",
-  request: { params: idParam("cast-iron-pan") },
-  responses: { 200: { description: "The equipment.", content: { "application/json": { schema: equipmentSchema } } }, ...oneResponses },
+  description:
+    "Returns one piece of equipment by id, published or draft, with its capabilities. expand=attachments adds its photos with short-lived download addresses.",
+  request: { params: idParam("cast-iron-pan"), query: strictQuery(expandQuery) },
+  responses: { 200: { description: "The equipment.", content: { "application/json": { schema: expanded(equipmentSchema) } } }, ...oneResponses },
 });
 
 export const listCapabilities = createRoute({
@@ -261,9 +267,11 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getTechnique, async (c) => {
-      const row = await readOne<z.infer<typeof techniqueSchema>>(await reader(c), "techniques", techniqueColumns, "technique", c.req.valid("param").id);
+      const read = await reader(c);
+      const row = await readOne<z.infer<typeof techniqueSchema>>(read, "techniques", techniqueColumns, "technique", c.req.valid("param").id);
       c.header("etag", await etagOf(row));
-      return c.json(row, 200);
+      if (c.req.valid("query").expand === undefined) return c.json(row, 200);
+      return c.json({ ...row, attachments: await expandAttachments(c.env, read, row.attachment_ids) }, 200);
     })
     .openapi(listEquipment, async (c) => {
       const page = await readList<z.infer<typeof equipmentSchema>>(await reader(c), "equipment", c.req.valid("query"), equipment, {
@@ -273,9 +281,11 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getEquipment, async (c) => {
-      const row = await readOne<z.infer<typeof equipmentSchema>>(await reader(c), "equipment", equipmentColumns, "equipment", c.req.valid("param").id);
+      const read = await reader(c);
+      const row = await readOne<z.infer<typeof equipmentSchema>>(read, "equipment", equipmentColumns, "equipment", c.req.valid("param").id);
       c.header("etag", await etagOf(row));
-      return c.json(row, 200);
+      if (c.req.valid("query").expand === undefined) return c.json(row, 200);
+      return c.json({ ...row, attachments: await expandAttachments(c.env, read, row.attachment_ids) }, 200);
     })
     .openapi(listCapabilities, async (c) => {
       const page = await readList<z.infer<typeof capabilitySchema>>(await reader(c), "capabilities", c.req.valid("query"), capabilities, {

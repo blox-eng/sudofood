@@ -197,10 +197,10 @@ reset role;
 -- The upkeep is the cron's alone (the service role)
 set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
-select throws_ok($$ select public.upkeep() $$, '42501', null, 'anon cannot run the upkeep');
+select throws_ok($$ select public.upkeep(40) $$, '42501', null, 'anon cannot run the upkeep');
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-select throws_ok($$ select public.upkeep() $$, '42501', null, 'a cook cannot run the upkeep');
+select throws_ok($$ select public.upkeep(40) $$, '42501', null, 'a cook cannot run the upkeep');
 reset role;
 
 select hasnt_function('public', 'count_my_writes', array['text', 'timestamp with time zone'], 'count_my_writes is gone: the database enforces write limits itself');

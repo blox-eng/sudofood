@@ -44,6 +44,8 @@ const workers = (name: string, include: string[], exclude: string[]) => ({
         bindings: {
           AUTH_JWKS_URL: inject("auth").testJwksUrl,
           SUPABASE_SECRET_KEY: inject("auth").secretKey,
+          SUPABASE_S3_ACCESS_KEY_ID: inject("auth").s3.accessKeyId,
+          SUPABASE_S3_SECRET_ACCESS_KEY: inject("auth").s3.secretAccessKey,
           AUTH_SECRET: "test-only-auth-secret-0123456789abcdef",
           // Cloudflare Access in front of /admin, faked by tests/auth-setup.ts.
           ACCESS_TEAM_DOMAIN: inject("auth").access.teamDomain,

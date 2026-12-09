@@ -48,6 +48,8 @@ describe("env.production", () => {
       "AUTH_SECRET",
       "TURNSTILE_SECRET",
       "SUPABASE_SECRET_KEY",
+      "SUPABASE_S3_ACCESS_KEY_ID",
+      "SUPABASE_S3_SECRET_ACCESS_KEY",
       "ACCESS_TEAM_DOMAIN",
       "ACCESS_AUD",
       "OWNER_EMAIL",

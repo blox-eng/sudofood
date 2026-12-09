@@ -1042,3 +1042,36 @@ create policy "live session only: delete" on public.attachments as restrictive
   for delete to authenticated using ((select private.session_live()));
 create policy "live session only: create" on public.reports as restrictive
   for insert to authenticated with check ((select private.session_live()));
+
+-- The hourly cron (src/index.ts): it keeps the project awake, prunes the wrong-code counter, removes
+-- attachments still pending after an hour, and names the stored files to remove: every upload older
+-- than an hour (a confirmed one was copied to files/<id>; a late one is never read), and every file
+-- that no attachment names. The Worker deletes those through Storage, up to max_files a run.
+drop function public.upkeep();
+create function public.upkeep(max_files integer)
+returns table (key text)
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if max_files is null or max_files < 1 then
+    raise exception 'max_files must be at least 1.' using errcode = '22023';
+  end if;
+
+  -- Rows older than the counter's 15-minute window count for nothing. At most 50,000 a run.
+  delete from public.signin_failures
+  where ctid in (select f.ctid from public.signin_failures f where f.at < now() - interval '15 minutes' limit 50000);
+
+  delete from public.attachments where status = 'pending' and created_at < now() - interval '1 hour';
+
+  return query
+    select o.name from storage.objects o
+    where o.bucket_id = 'attachments'
+      and ((o.name like 'uploads/%' and o.created_at < now() - interval '1 hour')
+        or (o.name like 'files/%' and not exists (select 1 from public.attachments a where 'files/' || a.id = o.name)))
+    order by o.created_at
+    limit max_files;
+end $$;
+revoke all on function public.upkeep(integer) from public, anon, authenticated;
+grant execute on function public.upkeep(integer) to service_role;

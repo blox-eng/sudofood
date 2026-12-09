@@ -9,6 +9,7 @@ import { readHosts } from "./config.ts";
 import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { privileged } from "./store/privileged.ts";
+import { storageFetch } from "./storage.ts";
 import { subjectHeader, unverified } from "./mcp/server.ts";
 import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
 import { cookieCook } from "./auth/session.ts";
@@ -123,12 +124,23 @@ app.all("/mcp", mcpEndpoint);
 app.onError(pageError);
 app.notFound((c) => (apiPath.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 
-// The daily cron. Its one query keeps the free Supabase project from pausing and prunes the wrong-code
-// counter. Any failure is logged and thrown, so Cloudflare marks the run failed.
+// The hourly cron. Its query keeps the free Supabase project from pausing, prunes the wrong-code
+// counter and the attachments still pending after an hour, and names the stored files no attachment
+// needs, which it deletes here. Workers Free allows 50 subrequests a run: the query and 40 deletes.
+// Any failure is logged and thrown, so Cloudflare marks the run failed.
+const filesPerRun = 40;
+
 async function upkeep(env: Env): Promise<void> {
-  const res = await privileged(env, "/rpc/upkeep", { method: "POST" });
+  const res = await privileged(env, "/rpc/upkeep", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ max_files: filesPerRun }),
+  });
   if (!res.ok) throw new Error(`the database answered ${res.status}: ${await res.text()}`);
-  await res.body?.cancel();
+  for (const { key } of (await res.json()) as { key: string }[]) {
+    const removed = await storageFetch(env, "DELETE", key);
+    if (!removed.ok && removed.status !== 404) throw new Error(`Storage answered ${removed.status} to deleting ${key}`);
+  }
 }
 
 export default {
@@ -137,7 +149,7 @@ export default {
     try {
       await upkeep(env);
     } catch (err) {
-      console.error("cron: the daily upkeep failed", err);
+      console.error("cron: the hourly upkeep failed", err);
       throw err;
     }
   },

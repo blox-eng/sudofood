@@ -151,6 +151,8 @@ export function createServer(env: Env): McpServer {
         const checked = typeof authorization === "string" && subject !== unverified;
         const caller = { authorization: checked ? authorization : undefined };
         const res = await callRoute(route, parsed.data, env, caller);
+        // A download answers with a redirect; an assistant gets the address itself.
+        if (res.status === 302) return { content: [{ type: "text", text: JSON.stringify({ download_url: res.headers.get("location") }) }] };
         if (!res.ok) return toolError(await errorMessage(res));
         return { content: [{ type: "text", text: untrusted(route.operationId, await res.text()) }] };
       },

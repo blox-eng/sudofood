@@ -5,6 +5,7 @@ import { db } from "../../store/db.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
+import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { listResponses, type Read, reader, readList, readRows, slug } from "./catalog.ts";
 import { noCook, ownCook } from "./cooks.ts";
 
@@ -66,6 +67,11 @@ const putBody = z.strictObject({
     .refine(wellFormed, "A note cannot hold a broken character (a lone UTF-16 surrogate).")
     .optional()
     .openapi({ description: "What happened, in the cook's words." }),
+  attachment_ids: z
+    .array(z.uuid({ error: "attachment_ids holds attachment ids, UUIDs." }))
+    .max(50, "An observation holds at most 50 files.")
+    .optional()
+    .openapi({ description: "Photos of this step: ids of your confirmed uploads." }),
 });
 
 const params = z.object({
@@ -87,7 +93,7 @@ export const putObservation = createRoute({
   summary: "Record an observation",
   description:
     "Records what happened at one step of your cook, cooking or done: the answer to its checkpoint, what you measured, " +
-    "a failure mode of the step's technique, a note. You choose the id, so sending the same body again returns the same observation. " +
+    "a failure mode of the step's technique, a note, photos. You choose the id, so sending the same body again returns the same observation. " +
     "Needs a sudo.food sign-in.",
   request: { params, body: { required: true, content: { "application/json": { schema: putBody } } } },
   responses: {
@@ -98,6 +104,7 @@ export const putObservation = createRoute({
     404: errorResponse("No cook of yours has that id."),
     409: errorResponse("The id is in use by another observation of the cook, or the cook is abandoned or hidden."),
     415: errorResponse("The body is not JSON."),
+    422: errorResponse("An attachment is not yours, or its upload is not confirmed yet."),
     429: errorResponse("You recorded too many observations in the last hour. The detail says when to try again."),
     500: serverErrorResponse,
     503: errorResponse("Sign-in is unavailable, or sudo.food is not answering. Try again in a few minutes."),
@@ -111,10 +118,15 @@ export const listObservations = createRoute({
   path: "/v1/cooks/{id}/observations",
   operationId: "list_observations",
   summary: "List a cook's observations",
-  description: "Lists what happened at the steps of a cook you can read. Filter with Lucene, for example failure_mode_id:grey.",
-  request: { params: params.pick({ id: true }), query: strictQuery(listQuery(observations).shape) },
+  description:
+    "Lists what happened at the steps of a cook you can read. Filter with Lucene, for example failure_mode_id:grey. " +
+    "expand=attachments adds each observation's photos with short-lived download addresses.",
+  request: { params: params.pick({ id: true }), query: strictQuery({ ...listQuery(observations).shape, ...expandQuery }) },
   responses: {
-    200: { description: "A page of observations.", content: { "application/json": { schema: listSchema(observationSchema) } } },
+    200: {
+      description: "A page of observations.",
+      content: { "application/json": { schema: listSchema(observationSchema.extend({ attachments: z.array(attachmentSchema).optional() })) } },
+    },
     ...listResponses,
     404: errorResponse("No cook you can read has that id."),
   },
@@ -123,7 +135,7 @@ export const listObservations = createRoute({
 export const observationRoutes = [putObservation, listObservations];
 
 // jsonb keeps an object's keys in its own order, so a measure sent in another order is the same.
-const sameBody = (a: Observation, b: Omit<Observation, "cook_id" | "created_at" | "attachment_ids">) => {
+const sameBody = (a: Observation, b: Omit<Observation, "cook_id" | "created_at">) => {
   const sorted = (actual: Record<string, number> | null) => (actual === null ? null : Object.entries(actual).sort(([x], [y]) => (x < y ? -1 : 1)));
   return (
     a.id === b.id &&
@@ -131,6 +143,7 @@ const sameBody = (a: Observation, b: Omit<Observation, "cook_id" | "created_at" 
     a.answer === b.answer &&
     a.failure_mode_id === b.failure_mode_id &&
     a.note === b.note &&
+    JSON.stringify(a.attachment_ids) === JSON.stringify(b.attachment_ids) &&
     JSON.stringify(sorted(a.actual)) === JSON.stringify(sorted(b.actual))
   );
 };
@@ -152,6 +165,7 @@ export function addObservationRoutes(app: OpenAPIHono<ApiEnv>) {
         actual: sent.actual ?? null,
         failure_mode_id: sent.failure_mode_id ?? null,
         note: sent.note ?? null,
+        attachment_ids: sent.attachment_ids ?? [],
       };
       const recordedBefore = (row: Observation | undefined) => {
         if (row === undefined || !sameBody(row, wanted)) {
@@ -175,7 +189,7 @@ export function addObservationRoutes(app: OpenAPIHono<ApiEnv>) {
         body: JSON.stringify({ cook_id: cookId, ...wanted }),
       });
       if (!res.ok) {
-        const refused = await writeRefusal(res);
+        const refused = (await writeRefusal(res)) ?? (await attachmentRefusal(res));
         if (refused) throw refused;
         const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
         if (code === "23505") return recordedBefore(await stored(read, cookId, obsId));
@@ -191,10 +205,12 @@ export function addObservationRoutes(app: OpenAPIHono<ApiEnv>) {
       const read = await reader(c);
       const { id } = c.req.valid("param");
       if ((await readRows(read, `/cooks?select=id&id=eq.${id}`)).length === 0) throw noCook(id);
-      const page = await readList<Observation>(read, "observations", c.req.valid("query"), observations, {
-        select: columns,
-        cook_id: `eq.${id}`,
-      });
-      return c.json(page, 200);
+      const { expand, ...query } = c.req.valid("query");
+      const page = await readList<Observation>(read, "observations", query, observations, { select: columns, cook_id: `eq.${id}` });
+      if (expand === undefined) return c.json(page, 200);
+      const items = await Promise.all(
+        page.items.map(async (item) => ({ ...item, attachments: await expandAttachments(c.env, read, item.attachment_ids) })),
+      );
+      return c.json({ ...page, items }, 200);
     });
 }
