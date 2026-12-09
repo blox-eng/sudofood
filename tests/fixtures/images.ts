@@ -97,3 +97,21 @@ export const riff = (...chunks: Uint8Array[]) => {
 // The extended WebP header: flags, then the canvas width-1 and height-1 in 24 bits each.
 export const vp8x = (flags: number) => webpChunk("VP8X", concat(Uint8Array.of(flags, 0, 0, 0), Uint8Array.of(1, 0, 0), Uint8Array.of(1, 0, 0)));
 export const webpImageChunk = webp.subarray(12);
+
+// The same image with other dimensions written in its header (JPEG's first frame, PNG's IHDR, the
+// lossless WebP's VP8L header, at most 16384 a side); the pixels stay 2×2, as a decompression bomb's would.
+export function resized(image: Uint8Array, width: number, height: number): Uint8Array {
+  const out = image.slice();
+  const view = new DataView(out.buffer);
+  if (out[0] === 0x89) {
+    view.setUint32(16, width);
+    view.setUint32(20, height);
+  } else if (out[0] === 0xff) {
+    const frame = out.findIndex((byte, i) => byte === 0xff && out[i + 1]! >= 0xc0 && out[i + 1]! <= 0xc2);
+    view.setUint16(frame + 5, height);
+    view.setUint16(frame + 7, width);
+  } else {
+    view.setUint32(21, (view.getUint32(21, true) & 0xf0000000) | (width - 1) | ((height - 1) << 14), true);
+  }
+  return out;
+}

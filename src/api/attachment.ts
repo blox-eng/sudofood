@@ -6,12 +6,14 @@ import { type Read, readRows } from "./routes/catalog.ts";
 // What every entity with attachment_ids shares: the file as a reader sees it, and expand=attachments.
 
 export const columns = "id,status,content_type,bytes,created_at";
-export type Row = { id: string; status: "pending" | "uploaded"; content_type: string | null; bytes: number | null; created_at: string };
+export type Row = { id: string; status: "pending" | "confirming" | "uploaded"; content_type: string | null; bytes: number | null; created_at: string };
 
 export const attachmentSchema = z
   .object({
     id: z.uuid(),
-    status: z.enum(["pending", "uploaded"]).openapi({ description: "pending until the upload is confirmed; uploaded once checked." }),
+    status: z
+      .enum(["pending", "confirming", "uploaded"])
+      .openapi({ description: "pending until the upload is confirmed, confirming while it is checked, uploaded once checked." }),
     content_type: z.string().nullable(),
     bytes: z.int().nullable().openapi({ description: "The stored file's size, after its metadata was removed." }),
     created_at: z.string(),

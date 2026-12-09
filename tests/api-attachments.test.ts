@@ -3,7 +3,7 @@ import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test"
 import { decodeJwt } from "jose";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import worker from "../src/index.ts";
-import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png } from "./fixtures/images.ts";
+import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized, webp } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -84,6 +84,24 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
     expect(await confirm(id)).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/too-large", detail: photoMessage } });
   });
 
+  it("answers a header of more than 8000 pixels a side or 40 megapixels with 422 image-too-large, in each format", async () => {
+    const tooLarge = "Photos must be at most 8,000 pixels on a side and 40 megapixels.";
+    for (const [name, bomb] of [
+      ["jpeg", resized(jpeg, 65535, 65535)],
+      ["png", resized(png, 65535, 65535)],
+      ["webp", resized(webp, 16384, 16384)],
+      ["png of 49 megapixels", resized(png, 7000, 7000)],
+    ] as const) {
+      const { id, upload_url } = await prepare();
+      expect((await put(upload_url, bomb)).status).toBe(200);
+      expect(await confirm(id), name).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/image-too-large", detail: tooLarge } });
+      expect((await asI("GET", `/v1/attachments/${id}`)).body.status, name).toBe("pending");
+    }
+    const { id, upload_url } = await prepare();
+    await put(upload_url, resized(png, 8000, 5000));
+    expect((await confirm(id)).status).toBe(200);
+  });
+
   it("never lets an entity link a refused file", async () => {
     const { id, upload_url } = await prepare();
     await put(upload_url, new TextEncoder().encode("not a photo"));
@@ -131,6 +149,31 @@ describe("a stored photo", () => {
 
     await put(upload_url, png);
     expect(await served(download_url)).toEqual(before);
+  });
+
+  it("keeps the file of the first confirm that answered, against confirms that race a second PUT", async () => {
+    for (const stagger of [0, 3, 6]) {
+      const { id, upload_url } = await prepare();
+      expect((await put(upload_url, gpsJpeg)).status).toBe(200);
+      const answers = await Promise.all([
+        confirm(id),
+        put(upload_url, png).then((res) => res.body?.cancel()),
+        new Promise((resolve) => setTimeout(resolve, stagger)).then(() => confirm(id)),
+        confirm(id),
+      ]).then(([a, , b, c]) => [a!, b!, c!]);
+      // Storage fails a read that meets the second PUT (503), and that confirm leaves the file pending.
+      for (const answer of answers) expect([200, 409, 503], answer.text).toContain(answer.status);
+      const confirmed = answers.filter((answer) => answer.status === 200).map((answer) => answer.body);
+      if (confirmed.length === 0) confirmed.push((await confirm(id)).body);
+      const first = confirmed[0];
+      for (const other of confirmed) expect({ type: other.content_type, bytes: other.bytes }).toEqual({ type: first.content_type, bytes: first.bytes });
+
+      const file = await served((await asI("GET", `/v1/attachments/${id}`)).body.download_url);
+      expect(file.length).toBe(first.bytes);
+      await put(upload_url, first.content_type === "image/png" ? gpsJpeg : png);
+      expect(await confirm(id)).toMatchObject({ status: 200, body: { content_type: first.content_type, bytes: first.bytes } });
+      expect(await served((await asI("GET", `/v1/attachments/${id}`)).body.download_url)).toEqual(file);
+    }
   });
 
   it("on a cook still cooking is not found by anyone else", async () => {

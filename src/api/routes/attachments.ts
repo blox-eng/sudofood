@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { ApiEnv } from "../../auth/verify.ts";
 import { writeRefusal } from "../../limits.ts";
-import { stripMetadata } from "../../photos/strip.ts";
+import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
@@ -11,7 +11,7 @@ import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable 
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
 import { listResponses, reader, readList, readRows } from "./catalog.ts";
-import { addressed, attachmentSchema, columns, type Row } from "../attachment.ts";
+import { addressed, type Attachment, attachmentSchema, columns, type Row } from "../attachment.ts";
 
 const attachments: FieldList = {
   noun: "attachments",
@@ -23,8 +23,6 @@ const attachments: FieldList = {
     created_at: { column: "created_at", type: "date", sort: true },
   },
 };
-
-
 
 const photoTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
@@ -95,7 +93,7 @@ export const confirmAttachmentUpload = createRoute({
   summary: "Confirm a file upload",
   description:
     'The last of three steps: once the file is at its upload_url, send {"status": "uploaded"}. sudo.food checks that it is a JPEG, ' +
-    "PNG or WebP under 5 MB, removes its GPS and other metadata, and stores it. Then link it with attachment_ids on a cook or an observation. " +
+    "PNG or WebP under 5 MB and at most 8,000 pixels on a side and 40 megapixels, removes its GPS and other metadata, and stores it. Then link it with attachment_ids on a cook or an observation. " +
     "With If-Match, it confirms only the attachment of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: attachmentId }),
@@ -106,9 +104,12 @@ export const confirmAttachmentUpload = createRoute({
     200: { description: "The attachment, uploaded.", content: { "application/json": { schema: attachmentSchema } } },
     400: errorResponse("The body is not a confirm."),
     404: errorResponse("No file of yours has that id."),
+    409: errorResponse("Another confirm of this file is running. Read the file again in a moment."),
     412: errorResponse("The attachment changed since the ETag in If-Match."),
     415: errorResponse("The body is not JSON."),
-    422: errorResponse("Nothing was sent to upload_url, or the file is not a photo or is over 5 MB. The attachment stays pending."),
+    422: errorResponse(
+      "Nothing was sent to upload_url, or the file is not a photo, is over 5 MB, or is over 8,000 pixels on a side or 40 megapixels. The attachment stays pending.",
+    ),
     ...signedInResponses,
   },
 });
@@ -172,10 +173,6 @@ export const attachmentRoutes = [
 
 const noAttachment = (id: string) => new ApiError(404, "not-found", `No file '${id}'.`);
 
-
-
-
-
 async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
   const [row] = await readRows<Row>(await reader(c), `/attachments?select=${columns}&id=eq.${id}`);
   if (row === undefined) throw noAttachment(id);
@@ -193,6 +190,88 @@ async function own(env: Env, id: string, userId: string): Promise<Row | undefine
 }
 
 const photoProblem = (slug: "not-an-image" | "too-large") => new ApiError(422, slug, photoMessage);
+
+const maxSide = 8000;
+const maxPixels = 40_000_000;
+
+// Moves the caller's attachment from one status to another, only while it still has the first.
+async function moveStatus(env: Env, id: string, userId: string, from: Row["status"], to: Record<string, unknown>): Promise<Row | undefined> {
+  const res = await privileged(env, `/attachments?id=eq.${id}&user_id=eq.${userId}&status=eq.${from}&select=${columns}`, {
+    method: "PATCH",
+    headers: { prefer: "return=representation", "content-type": "application/json" },
+    body: JSON.stringify(to),
+  });
+  if (!res.ok) {
+    console.error("attachments: the database answered a status change", res.status, await res.text());
+    throw unavailable();
+  }
+  return ((await res.json()) as Row[])[0];
+}
+
+// The upload, checked and stripped: a photo under the size and dimension limits, or a Problem.
+async function checkedUpload(env: Env, id: string): Promise<Photo> {
+  const upload = await storageFetch(env, "GET", uploadKey(id));
+  if (upload.status === 404) {
+    await upload.body?.cancel();
+    throw new ApiError(422, "not-uploaded", "Nothing was sent to this file's upload_url yet. Send the bytes with PUT, then confirm.");
+  }
+  if (!upload.ok) {
+    console.error("attachments: Storage answered a read", upload.status, await upload.text());
+    throw unavailable();
+  }
+  const max = Number(env.PHOTO_MAX_BYTES);
+  if (Number(upload.headers.get("content-length")) > max) {
+    await upload.body?.cancel();
+    throw photoProblem("too-large");
+  }
+  const sent = new Uint8Array(await upload.arrayBuffer());
+  if (sent.length > max) throw photoProblem("too-large");
+  const photo = stripMetadata(sent);
+  if (photo === undefined) throw photoProblem("not-an-image");
+  if (photo.width > maxSide || photo.height > maxSide || photo.width * photo.height > maxPixels) {
+    throw new ApiError(422, "image-too-large", "Photos must be at most 8,000 pixels on a side and 40 megapixels.");
+  }
+  return photo;
+}
+
+// Checks the upload, stores it stripped at files/<id> and marks the attachment uploaded. The confirm
+// that claims the pending attachment is the only one that writes files/<id>; another answers with
+// the stored file once it is uploaded, or 409 while the claim runs. A refused or failed confirm
+// leaves the attachment pending.
+async function confirmUpload(env: Env, before: Row, userId: string): Promise<Attachment> {
+  const { id } = before;
+  if (before.status === "uploaded") return addressed(env, before);
+  if ((await moveStatus(env, id, userId, "pending", { status: "confirming" })) === undefined) {
+    const now = await own(env, id, userId);
+    if (now === undefined) throw noAttachment(id);
+    if (now.status === "uploaded") return addressed(env, now);
+    throw new ApiError(409, "confirm-in-progress", "This file is being confirmed now. Read it again in a moment.");
+  }
+  let row: Row | undefined;
+  try {
+    const photo = await checkedUpload(env, id);
+    const stored = await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": photo.type }, body: photo.bytes });
+    if (!stored.ok) {
+      console.error("attachments: Storage answered a write", stored.status, await stored.text());
+      throw unavailable();
+    }
+    await (await storageFetch(env, "DELETE", uploadKey(id))).body?.cancel();
+    row = await moveStatus(env, id, userId, "confirming", {
+      status: "uploaded",
+      content_type: photo.type,
+      bytes: photo.bytes.length,
+      storage_key: fileKey(id),
+    });
+  } catch (err) {
+    await moveStatus(env, id, userId, "confirming", { status: "pending" }).catch((release) =>
+      console.error("attachments: could not release a confirm", id, release),
+    );
+    throw err;
+  }
+  // Deleted while it was confirmed: the hourly cron removes files/<id>.
+  if (row === undefined) throw noAttachment(id);
+  return addressed(env, row);
+}
 
 export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
@@ -224,46 +303,7 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) {
         throw new ApiError(412, "precondition-failed", "The file changed since you read it. Read it again.");
       }
-      if (before.status === "uploaded") return c.json(await addressed(c.env, before), 200);
-
-      const upload = await storageFetch(c.env, "GET", uploadKey(id));
-      if (upload.status === 404) {
-        await upload.body?.cancel();
-        throw new ApiError(422, "not-uploaded", "Nothing was sent to this file's upload_url yet. Send the bytes with PUT, then confirm.");
-      }
-      if (!upload.ok) {
-        console.error("attachments: Storage answered a read", upload.status, await upload.text());
-        throw unavailable();
-      }
-      const max = Number(c.env.PHOTO_MAX_BYTES);
-      if (Number(upload.headers.get("content-length")) > max) {
-        await upload.body?.cancel();
-        throw photoProblem("too-large");
-      }
-      const sent = new Uint8Array(await upload.arrayBuffer());
-      if (sent.length > max) throw photoProblem("too-large");
-      const photo = stripMetadata(sent);
-      if (photo === undefined) throw photoProblem("not-an-image");
-
-      const stored = await storageFetch(c.env, "PUT", fileKey(id), { headers: { "content-type": photo.type }, body: photo.bytes });
-      if (!stored.ok) {
-        console.error("attachments: Storage answered a write", stored.status, await stored.text());
-        throw unavailable();
-      }
-      await (await storageFetch(c.env, "DELETE", uploadKey(id))).body?.cancel();
-
-      const res = await privileged(c.env, `/attachments?id=eq.${id}&user_id=eq.${userId}&select=${columns}`, {
-        method: "PATCH",
-        headers: { prefer: "return=representation", "content-type": "application/json" },
-        body: JSON.stringify({ status: "uploaded", content_type: photo.type, bytes: photo.bytes.length, storage_key: fileKey(id) }),
-      });
-      if (!res.ok) {
-        console.error("attachments: the database answered a confirm", res.status, await res.text());
-        throw unavailable();
-      }
-      const [row] = (await res.json()) as Row[];
-      if (row === undefined) throw noAttachment(id);
-      return c.json(await addressed(c.env, row), 200);
+      return c.json(await confirmUpload(c.env, before, userId), 200);
     })
     .openapi(getAttachment, async (c) => {
       const row = await readable(c, c.req.valid("param").id);

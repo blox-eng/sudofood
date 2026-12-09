@@ -732,11 +732,12 @@ create table public.observations (
 create index observations_attachments_idx on public.observations using gin (attachment_ids);
 
 -- One stored file. Its owner creates it pending; the Worker marks it uploaded after it checks the
--- bytes, so a cook's own token never confirms a file.
+-- bytes, so a cook's own token never confirms a file. A confirm first claims the file (pending to
+-- confirming), so only one confirm writes it.
 create table public.attachments (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
-  status text not null default 'pending' check (status in ('pending', 'uploaded')),
+  status text not null default 'pending' check (status in ('pending', 'confirming', 'uploaded')),
   content_type text check (char_length(content_type) <= 100),
   bytes integer check (bytes >= 0),
   storage_key text check (char_length(storage_key) <= 200),
@@ -1044,7 +1045,7 @@ create policy "live session only: create" on public.reports as restrictive
   for insert to authenticated with check ((select private.session_live()));
 
 -- The hourly cron (src/index.ts): it keeps the project awake, prunes the wrong-code counter, removes
--- attachments still pending after an hour, and names the stored files to remove: every upload older
+-- attachments not uploaded after an hour (pending, or a confirm that died), and names the stored files to remove: every upload older
 -- than an hour (a confirmed one was copied to files/<id>; a late one is never read), and every file
 -- that no attachment names. The Worker deletes those through Storage, up to max_files a run.
 drop function public.upkeep();
@@ -1063,7 +1064,7 @@ begin
   delete from public.signin_failures
   where ctid in (select f.ctid from public.signin_failures f where f.at < now() - interval '15 minutes' limit 50000);
 
-  delete from public.attachments where status = 'pending' and created_at < now() - interval '1 hour';
+  delete from public.attachments where status <> 'uploaded' and created_at < now() - interval '1 hour';
 
   return query
     select o.name from storage.objects o

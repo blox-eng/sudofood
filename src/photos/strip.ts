@@ -2,9 +2,12 @@
 // without decoding the image: the blocks that hold pixels are copied byte for byte. Anything that is
 // not exactly one of the three types, judged by its bytes, or whose blocks run past its end, is
 // refused (undefined). Bytes after the image's end (an appended zip or web page) are dropped.
+// The dimensions are the largest its headers declare, read without decoding, so a caller can refuse
+// a decompression bomb before anything decodes it.
 
 export type PhotoType = "image/jpeg" | "image/png" | "image/webp";
-export type Photo = { type: PhotoType; bytes: Uint8Array };
+export type Photo = { type: PhotoType; bytes: Uint8Array; width: number; height: number };
+type Parsed = { bytes: Uint8Array; width: number; height: number };
 
 export const extensions: Record<PhotoType, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 
@@ -14,7 +17,7 @@ export function stripMetadata(data: Uint8Array): Photo | undefined {
   return photo("image/webp", webp(data));
 }
 
-const photo = (type: PhotoType, bytes: Uint8Array | undefined) => bytes && { type, bytes };
+const photo = (type: PhotoType, parsed: Parsed | undefined) => parsed && { type, ...parsed };
 
 const ascii = (text: string) => Uint8Array.from(text, (char) => char.charCodeAt(0));
 const startsWith = (data: Uint8Array, prefix: Uint8Array, at = 0) =>
@@ -22,6 +25,8 @@ const startsWith = (data: Uint8Array, prefix: Uint8Array, at = 0) =>
 const u16be = (data: Uint8Array, at: number) => (data[at]! << 8) | data[at + 1]!;
 const u32be = (data: Uint8Array, at: number) => ((data[at]! << 24) | (data[at + 1]! << 16) | (data[at + 2]! << 8) | data[at + 3]!) >>> 0;
 const u32le = (data: Uint8Array, at: number) => ((data[at + 3]! << 24) | (data[at + 2]! << 16) | (data[at + 1]! << 8) | data[at]!) >>> 0;
+const u24le = (data: Uint8Array, at: number) => data[at]! | (data[at + 1]! << 8) | (data[at + 2]! << 16);
+const u16le = (data: Uint8Array, at: number) => data[at]! | (data[at + 1]! << 8);
 
 function concat(parts: Uint8Array[]): Uint8Array {
   const out = new Uint8Array(parts.reduce((sum, part) => sum + part.length, 0));
@@ -67,10 +72,12 @@ const knownMarker = (marker: number) => marker >= 0xc0 && marker !== 0xc8 && !(m
 
 const isFrame = (marker: number) => marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc;
 
-function jpeg(data: Uint8Array): Uint8Array | undefined {
+function jpeg(data: Uint8Array): Parsed | undefined {
   const out: Uint8Array[] = [data.subarray(0, 2)];
   let at = 2;
   let frame = false;
+  let width = 0;
+  let height = 0;
   // The minimal EXIF block goes where the first EXIF block was, with the first Orientation found.
   let exifSlot = -1;
   let orientation: number | undefined;
@@ -84,7 +91,7 @@ function jpeg(data: Uint8Array): Uint8Array | undefined {
     if (marker === EOI) {
       out.push(data.subarray(at, at + 2));
       if (exifSlot >= 0 && orientation !== undefined) out[exifSlot] = orientationSegment(orientation);
-      return frame ? concat(out) : undefined;
+      return frame ? { bytes: concat(out), width, height } : undefined;
     }
     if (!knownMarker(marker) || marker === SOI || (marker >= 0xd0 && marker <= 0xd7) || at + 4 > data.length) return undefined;
     const length = u16be(data, at + 2);
@@ -92,7 +99,13 @@ function jpeg(data: Uint8Array): Uint8Array | undefined {
     if (length < 2 || end > data.length) return undefined;
     const body = data.subarray(at + 4, end);
 
-    if (isFrame(marker)) frame = true;
+    if (isFrame(marker)) {
+      // A height of 0 is set later by a DNL marker: refused, so no frame hides its size.
+      if (body.length < 5 || u16be(body, 1) === 0 || u16be(body, 3) === 0) return undefined;
+      frame = true;
+      height = Math.max(height, u16be(body, 1));
+      width = Math.max(width, u16be(body, 3));
+    }
     if (marker === APP0) {
       const jfif = jfifSegment(body);
       if (jfif) out.push(jfif);
@@ -171,7 +184,7 @@ const pngKept = new Set([
   "acTL", "fcTL", "fdAT",
 ]);
 
-function png(data: Uint8Array): Uint8Array | undefined {
+function png(data: Uint8Array): Parsed | undefined {
   const out: Uint8Array[] = [pngSignature];
   let at = 8;
   let first = true;
@@ -182,9 +195,10 @@ function png(data: Uint8Array): Uint8Array | undefined {
     if (length > 0x7fffffff || end > data.length) return undefined;
     const type = String.fromCharCode(...data.subarray(at + 4, at + 8));
     if (!/^[A-Za-z]{4}$/.test(type) || first !== (type === "IHDR")) return undefined;
+    if (first && length < 13) return undefined;
     first = false;
     if (pngKept.has(type)) out.push(data.subarray(at, end));
-    if (type === "IEND") return concat(out);
+    if (type === "IEND") return { bytes: concat(out), width: u32be(data, 16), height: u32be(data, 20) };
     at = end;
   }
 }
@@ -196,12 +210,28 @@ const webpImages = new Set(["VP8 ", "VP8L", "ANMF"]);
 const EXIF_FLAG = 0x08;
 const XMP_FLAG = 0x04;
 
-function webp(data: Uint8Array): Uint8Array | undefined {
+// The canvas of VP8X, each frame of an animation (ANMF) and each still bitstream (VP8, VP8L).
+function webpSize(fourcc: string, data: Uint8Array, at: number, size: number): [number, number] | undefined {
+  const body = at + 8;
+  if (fourcc === "VP8X") return [1 + u24le(data, body + 4), 1 + u24le(data, body + 7)];
+  if (fourcc === "ANMF") return size < 12 ? undefined : [1 + u24le(data, body + 6), 1 + u24le(data, body + 9)];
+  if (fourcc === "VP8L") {
+    if (size < 5 || data[body] !== 0x2f) return undefined;
+    const bits = u32le(data, body + 1);
+    return [1 + (bits & 0x3fff), 1 + ((bits >>> 14) & 0x3fff)];
+  }
+  if (fourcc === "VP8 ") return size < 10 ? undefined : [u16le(data, body + 6) & 0x3fff, u16le(data, body + 8) & 0x3fff];
+  return [0, 0];
+}
+
+function webp(data: Uint8Array): Parsed | undefined {
   if (!startsWith(data, ascii("RIFF")) || !startsWith(data, ascii("WEBP"), 8)) return undefined;
   const riffEnd = 8 + u32le(data, 4);
   if (riffEnd > data.length || riffEnd < 12) return undefined;
   const chunks: Uint8Array[] = [];
   let image = false;
+  let width = 0;
+  let height = 0;
   let at = 12;
   while (at < riffEnd) {
     if (at + 8 > riffEnd) return undefined;
@@ -210,8 +240,12 @@ function webp(data: Uint8Array): Uint8Array | undefined {
     const end = at + 8 + size + (size % 2);
     if (end > riffEnd) return undefined;
     if (webpImages.has(fourcc)) image = true;
+    if (fourcc === "VP8X" && (at !== 12 || size < 10)) return undefined;
+    const dimensions = webpSize(fourcc, data, at, size);
+    if (dimensions === undefined) return undefined;
+    width = Math.max(width, dimensions[0]);
+    height = Math.max(height, dimensions[1]);
     if (fourcc === "VP8X") {
-      if (at !== 12 || size < 10) return undefined;
       const chunk = data.slice(at, end);
       chunk[8] = chunk[8]! & ~(EXIF_FLAG | XMP_FLAG);
       chunks.push(chunk);
@@ -223,5 +257,6 @@ function webp(data: Uint8Array): Uint8Array | undefined {
   if (!image) return undefined;
   const body = concat(chunks);
   const size = 4 + body.length;
-  return concat([ascii("RIFF"), Uint8Array.of(size & 0xff, (size >> 8) & 0xff, (size >> 16) & 0xff, size >>> 24), ascii("WEBP"), body]);
+  const bytes = concat([ascii("RIFF"), Uint8Array.of(size & 0xff, (size >> 8) & 0xff, (size >> 16) & 0xff, size >>> 24), ascii("WEBP"), body]);
+  return { bytes, width, height };
 }

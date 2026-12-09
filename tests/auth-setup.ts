@@ -53,7 +53,8 @@ export type AuthFixture = {
   // token, which writes drafts straight through PostgREST.
   cookI: string;
   cookIFirstParty: string;
-  // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts).
+  // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts), and
+  // backdates a stored file (tests/cron.test.ts).
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
@@ -165,8 +166,23 @@ export default async function setup(project: TestProject) {
     update public.recipes r set current_version = (select max(v.version) from public.recipe_versions v
       where v.recipe_id = r.id and v.status = 'published') where r.id = :'recipe';
     commit;`;
+  // Storage stamps an object when it lands; the cron test backdates one through the database.
+  const backdate = `update storage.objects set created_at = now() - make_interval(mins => :'minutes'::int)
+    where bucket_id = 'attachments' and name = :'name';`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
+    const aged = /^\/objects\/((?:uploads|files)\/[0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
+    if (aged && req.method === "POST") {
+      try {
+        execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-v", `name=${aged[1]}`, "-v", `minutes=${aged[2]}`], {
+          input: backdate,
+          stdio: ["pipe", "ignore", "inherit"],
+        });
+        return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     const version = /^\/versions\/([a-z0-9-]+)\/([0-9]+)(\/publish)?$/.exec(req.url ?? "");
     const job = version && (req.method === "POST" && version[3] ? publish : req.method === "DELETE" && !version[3] ? remove : undefined);
     if (version && job) {

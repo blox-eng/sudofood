@@ -14,6 +14,7 @@ import {
   png,
   pngChunk,
   progressiveJpeg,
+  resized,
   riff,
   startOfScan,
   vp8x,
@@ -122,5 +123,22 @@ describe("stripping metadata", () => {
   it("drops a malformed EXIF block and keeps the photo", () => {
     const broken = jpegSegment(0xe1, concat(ascii("Exif\0\0MM\0*"), Uint8Array.of(0, 0, 0xff, 0xff)));
     expect(stripMetadata(intoJpeg(jpeg, broken))!.bytes).toEqual(jpeg);
+  });
+});
+
+describe("reading a photo's dimensions from its headers", () => {
+  it("reads JPEG, PNG and WebP sizes without decoding", () => {
+    for (const image of [jpeg, png, webp]) {
+      expect(stripMetadata(resized(image, 6000, 4000))).toMatchObject({ width: 6000, height: 4000 });
+    }
+  });
+
+  it("takes the larger of a WebP canvas and its image", () => {
+    const canvas = webpChunk("VP8X", Uint8Array.of(0, 0, 0, 0, 0xff, 0xff, 0, 0x01, 0, 0));
+    expect(stripMetadata(riff(canvas, webpImageChunk))).toMatchObject({ width: 65536, height: 2 });
+  });
+
+  it("refuses a JPEG frame whose height comes later, so no size hides", () => {
+    expect(stripMetadata(resized(jpeg, 2, 0))).toBeUndefined();
   });
 });

@@ -54,8 +54,8 @@
     { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
     { "name": "ASSET_LIMIT", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } }
   ],
-  // Daily: one query keeps the free Supabase project from pausing and prunes the wrong-code counter
-  // (src/index.ts).
+  // Hourly: one query keeps the free Supabase project from pausing, prunes the wrong-code counter and
+  // the attachments not uploaded after an hour, and names the stored files to delete (src/index.ts).
   "triggers": { "crons": ["17 * * * *"] },
   // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
   "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
