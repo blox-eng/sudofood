@@ -29,6 +29,15 @@ describe("a hostile filter", () => {
     expect(parse(`${"(".repeat(8)}a${")".repeat(8)}`)).toEqual({ kind: "term", value: "a" });
   });
 
+  it("counts each NOT as a level of nesting", () => {
+    const err = failure(`${"NOT ".repeat(9)}a`);
+    expect(err.slug).toBe("invalid-filter");
+    expect(err.message).toBe("A filter can nest 8 levels at most.");
+    expect(failure(`${"NOT (".repeat(5)}a${")".repeat(5)}`).message).toBe("A filter can nest 8 levels at most.");
+    expect(failure(`${"NOT ".repeat(240)}a`).message).toBe("A filter can nest 8 levels at most.");
+    expect(parse(`${"NOT ".repeat(8)}a`)).toBeDefined();
+  });
+
   it("names the position of a broken range", () => {
     const err = failure("total_minutes:[* TO");
     expect(err.status).toBe(400);
@@ -45,6 +54,7 @@ describe("a hostile filter", () => {
     ["", "expected a term at position 0"],
     ["total_minutes:[1 40]", "expected `TO` at position 17"],
     ["total_minutes:>", "expected a value at position 15"],
+    ['created_at:>"2026', 'missing `"` at position 17'],
   ])("names the position in `%s`", (text, reason) => {
     const err = failure(text);
     expect(err.slug).toBe("invalid-filter");
@@ -101,6 +111,15 @@ describe("a filter", () => {
         ],
       },
     ],
+    [
+      'created_at:>"2026-01-01T10:00:00Z"',
+      { kind: "compare", field: "created_at", op: ">", value: "2026-01-01T10:00:00Z" },
+    ],
+    [
+      'created_at:["2026-01-01T10:00:00Z" TO *]',
+      { kind: "range", field: "created_at", from: "2026-01-01T10:00:00Z", to: null },
+    ],
+    ['title:["a" TO "*"]', { kind: "range", field: "title", from: "a", to: "*" }],
   ])("`%s` parses", (text, tree) => {
     expect(parse(text)).toEqual(tree);
   });

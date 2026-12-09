@@ -53,15 +53,22 @@ class Parser {
   }
 
   private unary(): Node {
-    if (this.keyword("NOT")) return { kind: "not", node: this.unary() };
-    return this.primary();
+    if (!this.keyword("NOT")) return this.primary();
+    this.enter();
+    const node = this.unary();
+    this.depth--;
+    return { kind: "not", node };
+  }
+
+  private enter() {
+    if (++this.depth > maxDepth) throw invalid("A filter can nest 8 levels at most.");
   }
 
   private primary(): Node {
     this.skipSpace();
     const char = this.text[this.at];
     if (char === "(") {
-      if (++this.depth > maxDepth) throw invalid("A filter can nest 8 levels at most.");
+      this.enter();
       this.at++;
       const node = this.or();
       this.skipSpace();
@@ -105,7 +112,7 @@ class Parser {
     const op = operators.find((candidate) => this.text.startsWith(candidate, this.at));
     if (op) {
       this.at += op.length;
-      return { kind: "compare", field, op, value: this.value() };
+      return { kind: "compare", field, op, value: this.text[this.at] === '"' ? this.phrase() : this.value() };
     }
     const value = this.value();
     return { kind: "field", field, value: value === "null" ? null : { kind: "term", value } };
@@ -114,6 +121,7 @@ class Parser {
   private bound(): string | null {
     this.skipSpace();
     if (this.at === this.text.length) this.fail("missing `]`");
+    if (this.text[this.at] === '"') return this.phrase();
     const value = this.value();
     return value === "*" ? null : value;
   }
