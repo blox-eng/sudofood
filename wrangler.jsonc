@@ -10,7 +10,9 @@
     "PUBLIC_ORIGIN": "http://localhost:8787",
     // Optional: API_URL and MCP_URL give REST and MCP hosts of their own (src/config.ts readHosts), as
     // env.production does. Unset, as here, REST and MCP stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
-    // The local Supabase stack (`pnpm db:start`). Its auth issues the tokens; the JWKS checks them.
+
+    // SUPABASE_URL and AUTH_JWKS_URL: the local Supabase stack (`pnpm db:start`). Its auth issues the
+    // tokens; the JWKS checks them.
     "SUPABASE_URL": "http://127.0.0.1:54321",
     "AUTH_JWKS_URL": "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json",
     // Two Turnstile widgets, Cloudflare's always-pass test site keys here; the live keys replace them at

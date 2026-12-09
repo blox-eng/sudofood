@@ -8,7 +8,6 @@ import { readConfig } from "../config.ts";
 import { catalog } from "../domain/catalog.ts";
 import { clip } from "../domain/text.ts";
 
-
 export const instructions = [
   "sudo.food is a cookbook for cooks and their assistants: recipes in grams that scale to any number of servings,",
   "step by step, with what each step looks like when it is done and what to do when it goes wrong.",
