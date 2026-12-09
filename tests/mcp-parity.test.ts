@@ -30,7 +30,8 @@ function toolFor(listed: Tool[], op: any): Tool {
 }
 
 function inputNames(op: any): string[] {
-  const params = (op.parameters ?? []).map((param: any) => param.name);
+  // A header, such as If-Match, is not a tool input.
+  const params = (op.parameters ?? []).filter((param: any) => param.in !== "header").map((param: any) => param.name);
   const body = Object.keys(op.requestBody?.content["application/json"].schema.properties ?? {});
   return [...params, ...body].sort();
 }

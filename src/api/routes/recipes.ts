@@ -6,6 +6,7 @@ import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
 import { scaledIngredients } from "../../domain/resolve.ts";
 import { servingsMessage } from "../../domain/scale.ts";
 import type { Capability, Equipment, Technique, Version } from "../../domain/version.ts";
+import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
@@ -241,7 +242,9 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
       const servings = c.req.valid("query").servings ?? row.body.base_servings;
       const ingredients = scaledIngredients(row.body, servings);
-      return c.json({ id, status: recipe.status, version: row.version, servings, ...row.body, ingredients }, 200);
+      const body = { id, status: recipe.status, version: row.version, servings, ...row.body, ingredients };
+      c.header("etag", await etagOf(body));
+      return c.json(body, 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);
@@ -263,6 +266,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
       );
       if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);
+      c.header("etag", await etagOf(row));
       return c.json(row, 200);
     });
 }

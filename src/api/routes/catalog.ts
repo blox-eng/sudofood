@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { closest } from "../../domain/text.ts";
 import { db } from "../../store/db.ts";
+import { etagOf } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
@@ -248,6 +249,7 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(getTechnique, async (c) => {
       const row = await readOne<z.infer<typeof techniqueSchema>>(await reader(c), "techniques", techniqueColumns, "technique", c.req.valid("param").id);
+      c.header("etag", await etagOf(row));
       return c.json(row, 200);
     })
     .openapi(listEquipment, async (c) => {
@@ -259,6 +261,7 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(getEquipment, async (c) => {
       const row = await readOne<z.infer<typeof equipmentSchema>>(await reader(c), "equipment", equipmentColumns, "equipment", c.req.valid("param").id);
+      c.header("etag", await etagOf(row));
       return c.json(row, 200);
     })
     .openapi(listCapabilities, async (c) => {

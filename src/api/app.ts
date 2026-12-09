@@ -6,11 +6,12 @@ import { readLimit } from "../limits.ts";
 import { onError, validationHook } from "./errors.ts";
 import { addCatalogRoutes, catalogRoutes } from "./routes/catalog.ts";
 import { addKitchenRoutes, kitchenRoutes } from "./routes/kitchen.ts";
+import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 
 // The route registry: the REST API and the MCP tools are both built from it.
-export const routes = [...recipeRoutes, ...catalogRoutes, ...kitchenRoutes, ...meRoutes];
+export const routes = [...recipeRoutes, ...catalogRoutes, ...kitchenRoutes, ...kitchensRoutes, ...meRoutes];
 
 // An anonymous read is kept at the edge for a minute, keyed by its full URL; a signed-in one holds
 // the cook's fit and drafts, so it is never stored nor served from the cache.
@@ -42,7 +43,7 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
   if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), edgeCache);
 }
 app.get("/v1/openapi.json", readLimit);
-export const api = addMeRoutes(addKitchenRoutes(addCatalogRoutes(addRecipeRoutes(app))));
+export const api = addMeRoutes(addKitchensRoutes(addKitchenRoutes(addCatalogRoutes(addRecipeRoutes(app)))));
 
 api.onError(onError);
 

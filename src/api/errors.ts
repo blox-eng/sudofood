@@ -79,6 +79,9 @@ export function onError(err: Error, c: Context) {
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
     return problemJson(c, 400, "bad-request", "The request body is not valid JSON.");
   }
+  if (err instanceof HTTPException && err.status === 415) {
+    return problemJson(c, 415, "unsupported-media-type", "Send the body as JSON, with Content-Type: application/json.");
+  }
   console.error(err);
   return problemJson(c, 500, "internal", "Something went wrong on sudo.food. Try again in a few minutes.");
 }

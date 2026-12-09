@@ -583,6 +583,12 @@ Surface: an agent's tools, uploads
   - A step relies on `core-reading` when its technique needs it, or when the step has a `target` and lists equipment that reads the core (`stepNeeds` in `src/domain/fit.ts`). Such a step keeps held equipment that reads the core, or the cook is refused with `missing` core-reading; `safety.check` uses the same definition. A doner with a thermometer on its seared-slices step is refused in the test kitchen; the carbonara (targets, no thermometer listed) still fits.
   - Other equipment the kitchen lacks, whose capabilities the step does not need, is optional: the resolved step drops it and gets `notes: ["Not in your kitchen, and not needed: <name>."]`. The calamari's deep-fry step 6 drops the oven in a kitchen without one; the calamari is still refused only for `deep-oil`. The pot on the boil steps drops the same way, so the test kitchen's carbonara and salmon carry that note on their boil steps.
   - Edge cache: an anonymous `GET` of a public `/v1` read is stored in `caches.default`, keyed by its full URL, for its `max-age=60`, and served from there with `x-cache: hit`. A request with `Authorization` is never stored nor served from the cache.
+- Task 11, as built:
+  - The kitchen is one resource, `/v1/kitchens/me` (`get_kitchen`, `put_kitchen`, `update_kitchen`); no path takes a user id. `PUT` saves the whole kitchen (a list left out is saved empty) and answers 200 with the row and its ETag. `PATCH` takes `application/merge-patch+json` and also `application/json`, since the MCP tool sends JSON. With `If-Match`, the write is conditional on the row's `updated_at` as read, so a change between the check and the write also answers 412.
+  - Beyond the equipment ids the task names, `avoided_technique_ids` and pantry `ingredient_id`s must be in the catalog and a pantry `grade` on its ingredient's scale (400, naming it); an unknown avoided technique would otherwise be saved and never avoided.
+  - `src/api/errors.ts`: a body that is not JSON (the 415 of `@hono/zod-openapi`'s media-type gate) answers `415 unsupported-media-type` instead of a 500. The first write route made this reachable.
+  - `tests/mcp-parity.test.ts`: a header parameter (`If-Match`) is not a tool input, so the parity check compares path, query and body names only.
+  - `etagOf` hashes the JSON the response sends; `get_recipe`, `get_recipe_version`, `get_technique` and `get_equipment` send it.
 
 ## Cold read
 

@@ -1,0 +1,129 @@
+import { env, exports } from "cloudflare:workers";
+import { decodeJwt } from "jose";
+import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { problem } from "./problem.ts";
+
+const fixture = inject("auth");
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+// Cook B's kitchen: tests/api-recipes.test.ts writes cook A's.
+const cookA = decodeJwt(fixture.cookA).sub!;
+const cookB = decodeJwt(fixture.cookB).sub!;
+
+async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
+  const res = await exports.default.fetch(`http://localhost${path}`, {
+    method,
+    headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
+    ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
+  });
+  return { status: res.status, headers: res.headers, body: (await res.json()) as any };
+}
+
+const asB = (method: string, body?: unknown, headers: Record<string, string> = {}) =>
+  call(method, "/v1/kitchens/me", { ...bearer(fixture.cookB), ...headers }, body);
+
+async function kitchenRows(query: string): Promise<{ user_id: string; equipment_ids: string[] }[]> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/kitchens?select=user_id,equipment_ids&${query}`, {
+    headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+  return (await res.json()) as { user_id: string; equipment_ids: string[] }[];
+}
+
+async function forgetB() {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/kitchens?user_id=eq.${cookB}`, {
+    method: "DELETE",
+    headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+}
+
+beforeAll(forgetB);
+afterAll(forgetB);
+
+describe("a kitchen is its cook's alone", () => {
+  it.each(["GET", "PUT", "PATCH"])("answers %s without a token with the sign-in challenge", async (method) => {
+    const res = await call(method, "/v1/kitchens/me", {}, method === "GET" ? undefined : { equipment_ids: ["oven"] });
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toMatch(/^Bearer resource_metadata=/);
+    expect(res.body).toEqual(problem(401, "sign-in-required", "This needs a sudo.food sign-in."));
+  });
+
+  it("refuses an equipment id it does not know, and names it", async () => {
+    expect(await asB("PUT", { equipment_ids: ["oven", "grll"] })).toMatchObject({
+      status: 400,
+      body: problem(400, "bad-request", "No equipment 'grll'. Did you mean 'grill' or 'bowl'?"),
+    });
+    expect(await asB("PUT", { avoided_technique_ids: ["deep-fy"] })).toMatchObject({
+      status: 400,
+      body: { detail: expect.stringMatching(/^No technique 'deep-fy'\. Did you mean 'deep-fry'/) },
+    });
+    expect(await kitchenRows(`user_id=eq.${cookB}`)).toEqual([]);
+  });
+
+  it("offers no operation on another cook's kitchen", async () => {
+    const spec = (await call("GET", "/v1/openapi.json")).body;
+    expect(Object.keys(spec.paths).filter((path) => path.includes("kitchen"))).toEqual(["/v1/kitchens/me"]);
+    expect((await call("GET", `/v1/kitchens/${cookA}`, bearer(fixture.cookB))).status).toBe(404);
+
+    expect(await asB("PUT", { user_id: cookA, equipment_ids: ["mandoline"] })).toMatchObject({ status: 400 });
+    expect((await asB("PUT", { equipment_ids: ["mandoline"] })).status).toBe(200);
+    expect((await asB("PATCH", { user_id: cookA, equipment_ids: ["mandoline", "sieve"] })).status).toBe(400);
+    expect(await kitchenRows("equipment_ids=cs.{mandoline}")).toEqual([{ user_id: cookB, equipment_ids: ["mandoline"] }]);
+    await forgetB();
+  });
+});
+
+describe("the cook saves and edits their kitchen", () => {
+  const tag = /^W\/"[0-9a-f]{16}"$/;
+
+  it("answers 404 before a kitchen is saved", async () => {
+    expect(await asB("GET")).toMatchObject({ status: 404, body: { type: "https://sudo.food/problems/not-found" } });
+  });
+
+  it("saves it with PUT, edits it with PATCH under If-Match, and refuses an old ETag", async () => {
+    const saved = await asB("PUT", { equipment_ids: ["oven", "cast-iron-pan"], pantry: [{ ingredient_id: "egg", grade: "supermarket" }] });
+    expect(saved).toMatchObject({ status: 200, body: { equipment_ids: ["oven", "cast-iron-pan"], avoided_technique_ids: [] } });
+
+    const read = await asB("GET");
+    expect(read.status).toBe(200);
+    expect(read.body).toEqual(saved.body);
+    const first = read.headers.get("etag")!;
+    expect(first).toMatch(tag);
+    expect(saved.headers.get("etag")).toBe(first);
+
+    const patched = await asB("PATCH", { equipment_ids: ["oven", "cast-iron-pan", "meat-thermometer"] }, { "if-match": first });
+    expect(patched).toMatchObject({
+      status: 200,
+      body: { equipment_ids: ["oven", "cast-iron-pan", "meat-thermometer"], pantry: [{ ingredient_id: "egg", grade: "supermarket" }] },
+    });
+    const second = patched.headers.get("etag")!;
+    expect(second).toMatch(tag);
+    expect(second).not.toBe(first);
+
+    expect(await asB("PATCH", { avoided_technique_ids: ["deep-fry"] }, { "if-match": first })).toMatchObject({
+      status: 412,
+      body: { type: "https://sudo.food/problems/precondition-failed" },
+    });
+    expect((await asB("GET")).body.avoided_technique_ids).toEqual([]);
+
+    const blind = await asB("PATCH", { avoided_technique_ids: ["deep-fry"] });
+    expect(blind).toMatchObject({ status: 200, body: { avoided_technique_ids: ["deep-fry"], equipment_ids: ["oven", "cast-iron-pan", "meat-thermometer"] } });
+  });
+
+  it("refuses a pantry grade its ingredient does not have, and a body that is not JSON", async () => {
+    expect(await asB("PUT", { pantry: [{ ingredient_id: "egg", grade: "golden" }] })).toMatchObject({
+      status: 400,
+      body: { detail: expect.stringContaining("'golden'") },
+    });
+    expect(await asB("PATCH", "equipment_ids=oven", { "content-type": "text/plain" })).toMatchObject({
+      status: 415,
+      body: { type: "https://sudo.food/problems/unsupported-media-type" },
+    });
+  });
+
+  it("sends an ETag with every single-resource read", async () => {
+    for (const path of ["/v1/recipes/carbonara", "/v1/recipes/carbonara/versions/1", "/v1/techniques/sear", "/v1/equipment/oven"]) {
+      expect((await call("GET", path)).headers.get("etag"), path).toMatch(tag);
+    }
+  });
+});
