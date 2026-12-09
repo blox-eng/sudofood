@@ -31,7 +31,15 @@
     "/steps/2/minutes",
     "/steps/3/parameters",
     "/steps/3/target",
-    "/steps/3/minutes"
+    "/steps/3/minutes",
+    "/steps/0/text",
+    "/steps/1/text",
+    "/steps/2/text",
+    "/steps/2/done_when",
+    "/steps/3/text",
+    "/steps/3/done_when",
+    "/steps/3/checkpoint",
+    "/steps/4/text"
   ],
   "ingredients": [
     {

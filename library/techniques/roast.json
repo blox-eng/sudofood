@@ -12,6 +12,7 @@
     "dry-heat",
     "core-reading"
   ],
+  "heats": true,
   "failure_modes": [
     {
       "id": "overcooked",
@@ -23,5 +24,6 @@
       "fix": "Take it off the heat once the thickest part reads the target."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

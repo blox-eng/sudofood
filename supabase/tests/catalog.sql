@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(60);
+select plan(62);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -44,10 +44,22 @@ grant usage on schema probe to anon, authenticated, service_role;
 grant execute on function probe.body(text) to anon, authenticated, service_role;
 grant select on probe.reviewed to service_role;
 
--- The starter library (migration 0014) is published.
+-- The starter library (migration 0014): five recipes published, the smash burger a draft, and every
+-- capability, piece of equipment and technique flagged as not yet verified.
 select is(
-  (select count(*)::int from public.recipes_current where status = 'published'), 6,
-  'the six starter recipes are published'
+  (select count(*)::int from public.recipes_current where status = 'published'), 5,
+  'the five cooked starter recipes are published'
+);
+select results_eq(
+  $$ select r.status, v.status from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = 'smash-burger' $$,
+  $$ values ('draft', 'draft') $$,
+  'the smash burger, never cooked, is a draft'
+);
+select is(
+  (select count(*)::int from public.capabilities where not verify)
+    + (select count(*)::int from public.equipment where not verify)
+    + (select count(*)::int from public.techniques where not verify), 0,
+  'every library capability, piece of equipment and technique is flagged for verification'
 );
 
 -- Fixtures (as the table owner): A's draft recipe, and a published one.
@@ -316,7 +328,7 @@ insert into public.equipment (name, capability_ids) values ('Dutch oven', '{lidd
 reset role;
 insert into probe.reviewed
   select 'braise', encode(sha256(convert_to(jsonb_build_object('name', name, 'principle', principle, 'parameters', parameters,
-    'needs', needs, 'failure_modes', failure_modes, 'grade_hints', grade_hints, 'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
+    'needs', needs, 'heats', heats, 'failure_modes', failure_modes, 'grade_hints', grade_hints, 'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
   from public.techniques where name = 'Braise';
 insert into probe.reviewed
   select 'dutch-oven', encode(sha256(convert_to(jsonb_build_object('name', name, 'capability_ids', capability_ids,

@@ -27,7 +27,9 @@ create table public.capabilities (
   id text primary key check (id ~ '^[a-z0-9]+(-[a-z0-9]+)*$'),
   name text not null check (char_length(name) between 1 and 200),
   -- What the cook says they lack, such as "a meat thermometer".
-  ask text not null check (char_length(ask) between 1 and 200)
+  ask text not null check (char_length(ask) between 1 and 200),
+  -- Not yet checked by the owner; only the owner clears it.
+  verify boolean not null default true
 );
 
 create table public.ingredients (
@@ -43,6 +45,7 @@ create table public.equipment (
   name text not null check (char_length(name) between 1 and 200),
   capability_ids text[] not null default '{}' check (cardinality(capability_ids) <= 50),
   attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
+  verify boolean not null default true,
   status text not null default 'draft' check (status in ('draft', 'published', 'rejected')),
   author_id uuid default auth.uid() references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
@@ -69,10 +72,13 @@ create table public.techniques (
   principle text not null check (char_length(principle) between 1 and 4000),
   parameters jsonb not null default '{}' check (jsonb_typeof(parameters) = 'object'),
   needs text[] not null default '{}' check (cardinality(needs) <= 50),
+  -- Its steps heat food, so each lists the ingredients it heats.
+  heats boolean not null default false,
   failure_modes jsonb not null default '[]' check (jsonb_typeof(failure_modes) = 'array'),
   symptoms text[] generated always as (private.failure_symptoms(failure_modes)) stored,
   grade_hints jsonb not null default '{}' check (jsonb_typeof(grade_hints) = 'object'),
   attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
+  verify boolean not null default true,
   status text not null default 'draft' check (status in ('draft', 'published', 'rejected')),
   author_id uuid default auth.uid() references auth.users (id) on delete set null,
   created_at timestamptz not null default now(),
@@ -311,8 +317,8 @@ revoke truncate on public.capabilities, public.ingredients, public.equipment, pu
   public.recipes, public.recipe_versions from anon, authenticated, service_role;
 grant insert (name, capability_ids, attachment_ids), update (name, capability_ids, attachment_ids)
   on public.equipment to authenticated;
-grant insert (name, principle, parameters, needs, failure_modes, grade_hints, attachment_ids),
-  update (name, principle, parameters, needs, failure_modes, grade_hints, attachment_ids)
+grant insert (name, principle, parameters, needs, heats, failure_modes, grade_hints, attachment_ids),
+  update (name, principle, parameters, needs, heats, failure_modes, grade_hints, attachment_ids)
   on public.techniques to authenticated;
 grant insert (title, attachment_ids), update (title, attachment_ids) on public.recipes to authenticated;
 grant insert (recipe_id, version, body), update (body) on public.recipe_versions to authenticated;
@@ -460,7 +466,7 @@ begin
     raise exception 'No draft technique %.', id using errcode = 'PT404';
   end if;
   perform private.check_review(jsonb_build_object('name', draft.name, 'principle', draft.principle,
-    'parameters', draft.parameters, 'needs', draft.needs, 'failure_modes', draft.failure_modes,
+    'parameters', draft.parameters, 'needs', draft.needs, 'heats', draft.heats, 'failure_modes', draft.failure_modes,
     'grade_hints', draft.grade_hints, 'attachment_ids', draft.attachment_ids), expected_sha256);
   perform private.check_slug('public.techniques', slug);
   update public.techniques t set id = slug, status = 'published' where t.id = draft.id;
@@ -623,7 +629,7 @@ create trigger enforce_draft_limit before insert or update of title, attachment_
   for each row execute function private.enforce_write_limit('draft');
 create trigger enforce_draft_limit before insert or update of body on public.recipe_versions
   for each row execute function private.enforce_write_limit('draft');
-create trigger enforce_draft_limit before insert or update of name, principle, parameters, needs, failure_modes,
+create trigger enforce_draft_limit before insert or update of name, principle, parameters, needs, heats, failure_modes,
   grade_hints, attachment_ids on public.techniques
   for each row execute function private.enforce_write_limit('draft');
 create trigger enforce_draft_limit before insert or update of name, capability_ids, attachment_ids on public.equipment
@@ -696,7 +702,8 @@ create table public.attachments (
 -- A report of a done, public cook, for the owner. Nobody but the service role reads them.
 create table public.reports (
   id uuid primary key default gen_random_uuid(),
-  cook_id uuid not null references public.cooks (id) on delete cascade,
+  -- Null once the cook is deleted: the moderation record stays.
+  cook_id uuid references public.cooks (id) on delete set null,
   -- The signed-in reporter; null for the web form.
   user_id uuid default auth.uid() references auth.users (id) on delete set null,
   reason text not null check (char_length(reason) between 1 and 1000),

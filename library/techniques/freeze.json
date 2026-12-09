@@ -4,6 +4,7 @@
   "principle": "A frozen block keeps its shape under the knife, so it can be sliced thinner than raw meat.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "not-frozen",
@@ -16,5 +17,6 @@
       "fix": "Freeze it until it is solid before slicing."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

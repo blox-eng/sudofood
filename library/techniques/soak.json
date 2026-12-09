@@ -1,9 +1,10 @@
 {
   "id": "soak",
   "name": "Soak",
-  "principle": "Cold water carries loose starch off cut potatoes, so they crisp instead of sticking. With baking powder, it makes squid less acidic, so its proteins hold their water and stay tender.",
+  "principle": "Cold water carries loose starch off cut potatoes, so they crisp instead of sticking. An alkaline soak raises the pH of squid, so its proteins hold their water and stay tender: baking soda does this; baking powder, which carries its own acid, does it more gently.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "short-soak",
@@ -16,5 +17,6 @@
       "fix": "Soak it in the fridge for about 4 hours before cooking."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

@@ -4,6 +4,8 @@
   "principle": "Pieces of one size cook in one time. Cut to the size and shape the next step needs; across the grain, long muscle fibres become short ones, and the meat eats tender.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

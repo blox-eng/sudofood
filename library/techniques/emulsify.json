@@ -4,6 +4,7 @@
   "principle": "Fat and water bind into a smooth sauce when the liquid goes in a little at a time while you stir. Egg yolk thickens a sauce as it nears 65 °C and scrambles not far above, so the heat stays gentle and off the flame.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "scrambled",
@@ -28,5 +29,6 @@
   ],
   "grade_hints": {
     "egg": "Supermarket eggs: the sauce sets faster; take the pan off the heat sooner."
-  }
+  },
+  "verify": true
 }

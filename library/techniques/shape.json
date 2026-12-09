@@ -4,6 +4,7 @@
   "principle": "A tight, even shape cooks evenly and holds together when it is sliced or eaten.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "loose",
@@ -15,5 +16,6 @@
       "fix": "Roll it tightly, close the sides, and tie or wrap it."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

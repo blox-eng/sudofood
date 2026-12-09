@@ -4,6 +4,7 @@
   "principle": "Hot, tender, well-drained starch breaks smooth. Fat and warm milk added a little at a time make it creamy; cold milk or too much stirring makes it gluey.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "lumps",
@@ -15,5 +16,6 @@
       "fix": "Simmer them until tender, then mash while they are hot."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

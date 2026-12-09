@@ -4,6 +4,7 @@
   "principle": "Water holds food at no more than 100 °C, so grains and vegetables cook through evenly without browning. Salted water seasons them from the inside.",
   "parameters": {},
   "needs": [],
+  "heats": true,
   "failure_modes": [
     {
       "id": "underdone",
@@ -16,5 +17,6 @@
       "fix": "Simmer it until a fork slides in easily."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

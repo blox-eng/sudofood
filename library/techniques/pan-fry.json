@@ -15,6 +15,7 @@
   "needs": [
     "direct-heat"
   ],
+  "heats": true,
   "failure_modes": [
     {
       "id": "mushy",
@@ -26,5 +27,6 @@
       "fix": "Take it off the heat once it is just tender."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

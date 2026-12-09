@@ -15,6 +15,7 @@
   "needs": [
     "direct-heat"
   ],
+  "heats": true,
   "failure_modes": [
     {
       "id": "lumps",
@@ -26,5 +27,6 @@
       "fix": "Sift the sauce through a sieve. Next time, add the liquid a little at a time."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

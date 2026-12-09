@@ -44,10 +44,12 @@
     "/ingredients/14/role",
     "/steps/2/wait_hours",
     "/steps/5/parameters",
-    "/steps/5/target",
     "/steps/5/minutes",
     "/steps/6/parameters",
     "/steps/6/target",
+    "/steps/6/checkpoint",
+    "/steps/6/done_when",
+    "/steps/6/text",
     "/steps/6/minutes",
     "/steps/7/minutes",
     "/steps/8/minutes",
@@ -292,10 +294,6 @@
         "pork-belly",
         "pork-loin"
       ],
-      "target": {
-        "core_c": 65,
-        "rest_minutes": 20
-      },
       "minutes": 35,
       "done_when": "The outside of the skin sweats and starts to crisp.",
       "checkpoint": {
@@ -311,7 +309,7 @@
     {
       "part": "main",
       "label": "Roast to temperature",
-      "text": "Reduce the heat to 150 °C and roast until the core reaches 65–70 °C. Without a rotisserie, turn the roll every 30 minutes so the heat hits a different side.",
+      "text": "Reduce the heat to 150 °C and roast until the core reaches 70 °C. Without a rotisserie, turn the roll every 30 minutes so the heat hits a different side.",
       "technique": "roast",
       "parameters": {
         "heat_c": 150
@@ -325,13 +323,14 @@
         "pork-belly"
       ],
       "target": {
-        "core_c": 65,
-        "rest_minutes": 20
+        "core_c": 70,
+        "rest_minutes": 20,
+        "note": "a rolled joint: the outside of the loin and belly ends up inside the roll, so the core is taken to 70 °C"
       },
       "minutes": 95,
-      "done_when": "The thickest part reads 65–70 °C.",
+      "done_when": "The thickest part reads 70 °C.",
       "checkpoint": {
-        "question": "Does the thickest part read 65–70 °C?",
+        "question": "Does the thickest part read 70 °C?",
         "answers": [
           "yes",
           "no"

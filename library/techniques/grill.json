@@ -15,6 +15,7 @@
   "needs": [
     "high-direct-heat"
   ],
+  "heats": true,
   "failure_modes": [
     {
       "id": "sticks",
@@ -27,5 +28,6 @@
       "fix": "Preheat it fully and brush it with oil before the food goes on."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

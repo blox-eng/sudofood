@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(68);
+select plan(69);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -374,6 +374,14 @@ select throws_ok(
   'and the shared pool counts the web form''s reports alone'
 );
 reset role;
+
+-- The moderation record outlives the cook it names: deleting the cook keeps the report.
+delete from public.cooks where id = 'c1000000-0000-4000-8000-000000000002';
+select results_eq(
+  $$ select cook_id, reason from public.reports where reason = 'spam' and user_id is null and cook_id is null $$,
+  $$ values (null::uuid, 'spam') $$,
+  'a report stays when its cook is deleted, without the cook'
+);
 
 select * from finish();
 rollback;

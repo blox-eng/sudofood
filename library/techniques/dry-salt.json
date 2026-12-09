@@ -4,6 +4,7 @@
   "principle": "Salt draws water out of the surface, and cold air carries it off. A dry surface browns and crisps in the heat instead of steaming.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [
     {
       "id": "wet-skin",
@@ -16,5 +17,6 @@
       "fix": "Salt it and leave it uncovered on a rack in the fridge for 24 to 48 hours."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

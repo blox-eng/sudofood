@@ -4,6 +4,8 @@
   "principle": "Over hours in the cold, salt and aromatics move into thin pieces of meat, and the salt loosens the proteins so the layers stick together.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

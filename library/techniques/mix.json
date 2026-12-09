@@ -4,6 +4,8 @@
   "principle": "Salt, spices and coatings mixed before they meet the main ingredient spread evenly over it, so no bite is bland and none is too salty.",
   "parameters": {},
   "needs": [],
+  "heats": false,
   "failure_modes": [],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }

@@ -65,23 +65,39 @@ describe("the starter library", () => {
     }
   });
 
-  it("holds the six recipes, each with a main, and a part and a role on every ingredient", () => {
-    expect(library.recipes.map((r) => r.id)).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon", "smash-burger"]);
+  it("holds five published recipes and the smash burger as a draft, each with a main, and a part and a role on every ingredient", () => {
+    const ids = (status: string) => library.recipes.filter((r) => r.status === status).map((r) => r.id);
+    expect(ids("published")).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon"]);
+    expect(ids("draft")).toEqual(["smash-burger"]);
     for (const r of library.recipes) {
       expect(r.body.main, r.id).toBeTruthy();
       for (const i of r.body.ingredients) {
         expect(i.part, `${r.id} ${i.id}`).toBeTruthy();
         expect(i.role, `${r.id} ${i.id}`).toBeTruthy();
       }
-      for (const step of r.body.steps) expect(Array.isArray(step.ingredient_ids)).toBe(true);
     }
   });
 
-  it("states a target wherever a step heats a food that has a safe core temperature", () => {
+  it("lists what each heating step heats", () => {
+    for (const t of library.techniques) expect(typeof t.heats, t.id).toBe("boolean");
+    expect(library.techniques.filter((t) => t.heats).map((t) => t.id)).toEqual(
+      expect.arrayContaining(["boil", "deep-fry", "grill", "pan-fry", "roast", "sear"]),
+    );
     for (const r of library.recipes) {
       r.body.steps.forEach((step, n) => {
-        const heated = r.body.ingredients.filter((i) => step.ingredient_ids.includes(i.id));
-        const tags = heated.flatMap((i) => i.tags).filter((tag) => kinds.has(tag));
+        if (technique(step.technique)?.heats) expect(step.ingredient_ids, `${r.id} step ${n + 1} (${step.technique})`).not.toEqual([]);
+      });
+    }
+  });
+
+  it("states a target at the last step that heats a food with a safe core temperature", () => {
+    for (const r of library.recipes) {
+      r.body.steps.forEach((step, n) => {
+        const later = r.body.steps.slice(n + 1);
+        const finished = r.body.ingredients.filter(
+          (i) => step.ingredient_ids.includes(i.id) && !later.some((s) => s.ingredient_ids.includes(i.id)),
+        );
+        const tags = finished.flatMap((i) => i.tags).filter((tag) => kinds.has(tag));
         if (tags.length === 0) return;
         expect(step.target, `${r.id} step ${n + 1} heats ${tags.join(", ")}`).toBeDefined();
         // A target under the standard says so in its own words.
@@ -107,9 +123,43 @@ describe("the starter library", () => {
     }
   });
 
-  it("flags every capability and piece of equipment as not yet verified", () => {
+  it("flags the draft's method as not yet cooked: every step's text, done_when and checkpoint", () => {
+    for (const r of library.recipes.filter((r) => r.status === "draft")) {
+      const listed = new Set(r.body.verify_fields);
+      r.body.steps.forEach((step, n) => {
+        expect(listed, `${r.id} step ${n + 1} text`).toContain(`/steps/${n}/text`);
+        if (step.done_when !== undefined) expect(listed, `${r.id} step ${n + 1} done_when`).toContain(`/steps/${n}/done_when`);
+        if (step.checkpoint !== undefined) expect(listed, `${r.id} step ${n + 1} checkpoint`).toContain(`/steps/${n}/checkpoint`);
+      });
+    }
+  });
+
+  it("flags every capability, piece of equipment and technique as not yet verified", () => {
     for (const c of library.capabilities) expect(c.verify, c.id).toBe(true);
     for (const e of library.equipment) expect(e.verify, e.id).toBe(true);
+    for (const t of library.techniques) expect(t.verify, t.id).toBe(true);
+  });
+
+  it("measures the porchetta's core where it is read: 70 °C, since the rolled surface ends up inside", () => {
+    const steps = recipe("porchetta").body.steps;
+    expect(steps.find((s) => s.technique === "crackle")?.target).toBeUndefined();
+    const roast = steps.findIndex((s) => s.technique === "roast");
+    expect(steps[roast]?.target).toMatchObject({ core_c: 70, note: expect.stringMatching(/rolled/) });
+    expect(recipe("porchetta").body.verify_fields).toContain(`/steps/${roast}/target`);
+  });
+
+  it("fries the calamari to the fish and shellfish standard", () => {
+    const fish = standardsData.standards.find((s) => s.id === "fish");
+    expect(fish?.names).toEqual(expect.arrayContaining(["squid", "seafood"]));
+    const fry = recipe("calamari").body.steps.find((s) => s.technique === "deep-fry" && s.ingredient_ids.includes("calamari"));
+    expect(fry?.target).toMatchObject({ core_c: fish?.core_c });
+  });
+
+  it("says what the techniques do without contradicting a target or the chemistry", () => {
+    expect(technique("sear")?.failure_modes.map((m) => m.fix).join(" ")).not.toMatch(/only until the outside browns/);
+    expect(technique("sear")?.failure_modes.find((m) => m.id === "overcooked")?.fix).toMatch(/target/);
+    expect(technique("soak")?.principle).not.toMatch(/less acidic/);
+    expect(technique("soak")?.principle).toMatch(/baking soda/i);
   });
 
   it("grills the salmon with high direct heat and roasts the porchetta to a core reading", () => {
@@ -152,13 +202,23 @@ describe("the library migration", () => {
     expect(readFileSync(join(root, "supabase", "migrations", "0014_starter_library.sql"), "utf8")).toBe(sql);
   });
 
-  it("inserts published versions that never overwrite a stored one", () => {
+  it("inserts versions that never overwrite a stored one, the draft as a draft", () => {
     const sql = genLibrary(join(root, "library"));
-    const versions = sql.split("\n").filter((line) => line.startsWith("insert into public.recipe_versions"));
+    const lines = sql.split("\n");
+    const versions = lines.filter((line) => line.startsWith("insert into public.recipe_versions"));
     expect(versions).toHaveLength(6);
-    for (const line of versions) {
-      expect(line).toContain("'published'");
-      expect(line).toMatch(/on conflict do nothing;$/);
-    }
+    for (const line of versions) expect(line).toMatch(/on conflict do nothing;$/);
+    const published = versions.filter((line) => line.includes(", 1, 'published', "));
+    expect(published.map((line) => line.match(/values \('([a-z-]+)'/)?.[1])).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon"]);
+    expect(versions.find((line) => line.includes("('smash-burger', 1, 'draft', "))).toBeDefined();
+    expect(lines.find((line) => line.startsWith("insert into public.recipes ") && line.includes("'smash-burger'"))).toContain("'draft'");
+  });
+
+  it("writes each verify flag", () => {
+    const lines = genLibrary(join(root, "library")).split("\n");
+    const row = (table: string, id: string) => lines.find((line) => line.startsWith(`insert into public.${table} (`) && line.includes(`values ('${id}', `));
+    for (const c of library.capabilities) expect(row("capabilities", c.id), c.id).toMatch(new RegExp(`^insert into public\\.capabilities \\(id, name, ask, verify\\) .*, ${c.verify}\\) on conflict`));
+    for (const e of library.equipment) expect(row("equipment", e.id), e.id).toMatch(new RegExp(`\\(id, name, capability_ids, verify, status\\) .*, ${e.verify}, 'published'\\)`));
+    for (const t of library.techniques) expect(row("techniques", t.id), t.id).toMatch(new RegExp(`, verify, status\\) .*, ${t.verify}, 'published'\\)`));
   });
 });

@@ -28,7 +28,8 @@
     "/ingredients/6/role",
     "/ingredients/7/grams",
     "/ingredients/7/role",
-    "/steps/1/wait_hours"
+    "/steps/1/wait_hours",
+    "/steps/7/target"
   ],
   "ingredients": [
     {
@@ -230,6 +231,10 @@
         "calamari",
         "sunflower-oil"
       ],
+      "target": {
+        "core_c": 63,
+        "rest_minutes": 0
+      },
       "done_when": "The calamari is crisp but not orange.",
       "checkpoint": {
         "question": "Is the calamari crisp but not yet orange?",

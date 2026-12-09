@@ -116,7 +116,7 @@ export const versionSchema: Schema = {
 export const techniqueSchema: Schema = {
   type: "object",
   additionalProperties: false,
-  required: ["id", "name", "principle", "parameters", "needs", "failure_modes", "grade_hints"],
+  required: ["id", "name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints", "verify"],
   properties: {
     id: slug,
     name: plain,
@@ -139,6 +139,8 @@ export const techniqueSchema: Schema = {
     },
     // The capabilities the equipment of a step must have.
     needs: slugs,
+    // Whether its steps heat food, so each lists the ingredients it heats.
+    heats: { type: "boolean" },
     failure_modes: {
       type: "array",
       maxItems: 50,
@@ -156,6 +158,7 @@ export const techniqueSchema: Schema = {
     },
     // Ingredient id -> the note a cook gets when their pantry grade is below the recipe's min_grade.
     grade_hints: { type: "object", additionalProperties: text, maxProperties: 50 },
+    verify: { type: "boolean" },
   },
 };
 
@@ -240,8 +243,10 @@ export type Technique = {
   principle: string;
   parameters: Record<string, { description: string; unit?: "°C"; values?: string[] }>;
   needs: string[];
+  heats: boolean;
   failure_modes: { id: string; symptoms: string[]; cause: string; fix: string }[];
   grade_hints: Record<string, string>;
+  verify: boolean;
 };
 
 export type Equipment = { id: string; name: string; capability_ids: string[]; verify: boolean };

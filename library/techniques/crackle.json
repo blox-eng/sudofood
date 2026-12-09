@@ -11,6 +11,7 @@
   "needs": [
     "high-dry-heat"
   ],
+  "heats": true,
   "failure_modes": [
     {
       "id": "flare-up",
@@ -22,5 +23,6 @@
       "fix": "Set the heat to one side of the meat, or use a rotisserie or an oven rack."
     }
   ],
-  "grade_hints": {}
+  "grade_hints": {},
+  "verify": true
 }
