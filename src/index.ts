@@ -83,7 +83,9 @@ async function upkeep(env: Env): Promise<void> {
     body: JSON.stringify({ prefixes: orphans }),
   });
   if (!removed.ok) throw new Error(`storage answered ${removed.status}: ${await removed.text()}`);
-  await removed.body?.cancel();
+  // Storage answers with the objects it removed. Fewer means some stay; the next run names them again.
+  const count = ((await removed.json()) as unknown[]).length;
+  if (count < orphans.length) console.warn(`cron: storage removed ${count} of ${orphans.length} photos`);
 }
 
 export default {

@@ -154,66 +154,69 @@ export default async function setup(project: TestProject) {
     res.writeHead(200, { "content-type": "application/json" }).end(jwks);
   });
 
+  // Reads a JSON object and answers with what `answer` returns: 400 to a body that is not one, 500 when
+  // psql fails. The setup server serves every test, so no request may crash it.
+  type Answer = { status: number; json?: unknown };
+  function serve(req: IncomingMessage, res: ServerResponse, answer: (input: Record<string, unknown>) => Answer) {
+    let body = "";
+    req.on("data", (chunk) => (body += chunk));
+    req.on("end", () => {
+      let input: unknown;
+      try {
+        input = JSON.parse(body);
+      } catch {
+        res.writeHead(400).end();
+        return;
+      }
+      if (typeof input !== "object" || input === null || Array.isArray(input)) {
+        res.writeHead(400).end();
+        return;
+      }
+      let result: Answer;
+      try {
+        result = answer(input as Record<string, unknown>);
+      } catch (err) {
+        console.error("auth-setup:", req.url, err instanceof Error ? err.message : err);
+        res.writeHead(500).end();
+        return;
+      }
+      if (result.json === undefined) res.writeHead(result.status).end();
+      else res.writeHead(result.status, { "content-type": "application/json" }).end(JSON.stringify(result.json));
+    });
+  }
+  const psql = (sql: string) => execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atc", sql], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const badRequest: Answer = { status: 400 };
+  const done: Answer = { status: 204 };
+  // A backdate of more than a year is a test's mistake, not a case.
+  const daysInRange = (days: unknown): days is number => typeof days === "number" && Number.isFinite(days) && days >= 0 && days <= 365;
+
   // The database stamps every session write with now(), so only a write with triggers off can
   // backdate one; the values are checked before they reach the SQL.
-  function age(req: IncomingMessage, res: ServerResponse) {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      const { code, days } = JSON.parse(body) as { code: unknown; days: unknown };
-      if (typeof code !== "string" || !/^[a-z0-9-]+-[a-z2-7]{6}$/.test(code) || typeof days !== "number" || !Number.isFinite(days)) {
-        res.writeHead(400).end();
-        return;
-      }
-      const sql = `set session_replication_role = replica; update public.cook_sessions set last_activity = now() - interval '${days} days' where code = '${code}'`;
-      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
-      res.writeHead(204).end();
+  const age = (req: IncomingMessage, res: ServerResponse) =>
+    serve(req, res, ({ code, days }) => {
+      if (typeof code !== "string" || !/^[a-z0-9-]+-[a-z2-7]{6}$/.test(code) || !daysInRange(days)) return badRequest;
+      psql(`set session_replication_role = replica; update public.cook_sessions set last_activity = now() - interval '${days} days' where code = '${code}'`);
+      return done;
     });
-  }
   // Storage stamps every object with now(); the values are checked before they reach the SQL.
-  function photoAge(req: IncomingMessage, res: ServerResponse) {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      const { key, days } = JSON.parse(body) as { key: unknown; days: unknown };
-      if (typeof key !== "string" || !/^[0-9a-f]{32}\.(jpg|png|webp)$/.test(key) || typeof days !== "number" || !Number.isInteger(days)) {
-        res.writeHead(400).end();
-        return;
-      }
-      const sql = `update storage.objects set created_at = now() - interval '${days} days' where bucket_id = 'photos' and name = '${key}'`;
-      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
-      res.writeHead(204).end();
+  const photoAge = (req: IncomingMessage, res: ServerResponse) =>
+    serve(req, res, ({ key, days }) => {
+      if (typeof key !== "string" || !/^[0-9a-f]{32}\.(jpg|png|webp)$/.test(key) || !daysInRange(days) || !Number.isInteger(days)) return badRequest;
+      psql(`update storage.objects set created_at = now() - interval '${days} days' where bucket_id = 'photos' and name = '${key}'`);
+      return done;
     });
-  }
   // private.settings is not exposed over the API, so a limit is set with psql; checked before the SQL.
-  function setting(req: IncomingMessage, res: ServerResponse) {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      const { key, value } = JSON.parse(body) as { key: unknown; value: unknown };
-      if (typeof key !== "string" || !/^limit_[a-z_]+$/.test(key) || typeof value !== "number" || !Number.isInteger(value) || value < 0) {
-        res.writeHead(400).end();
-        return;
-      }
-      const sql = `update private.settings set value = '${value}' where key = '${key}'`;
-      execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-qc", sql], { stdio: "ignore" });
-      res.writeHead(204).end();
+  const setting = (req: IncomingMessage, res: ServerResponse) =>
+    serve(req, res, ({ key, value }) => {
+      if (typeof key !== "string" || !/^limit_[a-z_]+$/.test(key) || typeof value !== "number" || !Number.isInteger(value) || value < 0) return badRequest;
+      psql(`update private.settings set value = '${value}' where key = '${key}'`);
+      return done;
     });
-  }
-  function ledger(req: IncomingMessage, res: ServerResponse) {
-    let body = "";
-    req.on("data", (chunk) => (body += chunk));
-    req.on("end", () => {
-      const { user_id } = JSON.parse(body) as { user_id: unknown };
-      if (typeof user_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user_id)) {
-        res.writeHead(400).end();
-        return;
-      }
-      const sql = `select count(*) from private.write_ledger where user_id = '${user_id}'`;
-      const count = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atc", sql], { encoding: "utf8" }).trim();
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ count: Number(count) }));
+  const ledger = (req: IncomingMessage, res: ServerResponse) =>
+    serve(req, res, ({ user_id }) => {
+      if (typeof user_id !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(user_id)) return badRequest;
+      return { status: 200, json: { count: Number(psql(`select count(*) from private.write_ledger where user_id = '${user_id}'`).trim()) } };
     });
-  }
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
 

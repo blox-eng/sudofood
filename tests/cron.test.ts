@@ -115,6 +115,17 @@ describe("the daily cron", () => {
     expect(error).toHaveBeenCalled();
   });
 
+  it("warns when storage removes fewer photos than the sweep named", async () => {
+    await storedPhoto(3);
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+      urlOf(input).includes("/storage/v1/") && init?.method === "DELETE" ? Response.json([]) : real(input, init),
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await run();
+    expect(warn).toHaveBeenCalledWith(expect.stringMatching(/^cron: storage removed 0 of [1-9]\d* photos$/));
+  });
+
   it("deletes wrong-code rows older than 15 minutes and keeps newer ones", async () => {
     // Shaped like the HMAC the Worker stores, as tests/signin.test.ts expects of every row.
     const key = hex(32);
@@ -149,7 +160,9 @@ describe("the daily cron", () => {
       expect((await fetch(fixture.photoAgeUrl, { method: "POST", body: JSON.stringify({ key, days: 3 }) })).status).toBe(204);
     }
 
+    const warn = vi.spyOn(console, "warn");
     await run();
+    expect(warn).not.toHaveBeenCalled();
     expect(await exists(orphan)).toBe(false);
     expect(await exists(fresh)).toBe(true);
     for (const key of [live, hidden, deleted]) expect(await exists(key)).toBe(true);
