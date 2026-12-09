@@ -685,6 +685,10 @@ Surface: an agent's tools, uploads
   - The edge cache never keeps `GET /v1/cooks/{id}/shopping-list`, whatever it answers: its URL holds `near`. The route answers `cache-control: private, no-store` and never reads `caches.default` (`src/api/app.ts`).
   - MCP read every 5xx but the daily limit as "sudo.food is not answering", so `get_shopping_list` told the cook the site was down and lost `missing`. A 501 now passes its detail on, and the shopping list's `missing` follows as a second text item, `{"missing": [...]}`. Other 5xx answers keep the down words.
   - "Unknown query parameter" repeated any unknown key, so `?42.69,23.32=1` echoed a location. A key is repeated only when it reads as a parameter name (letters, digits, `_` and `.`, up to 40); otherwise the message names no key.
+- Task 19, as built:
+  - `checkContract(doc)` in `tests/api-contract.test.ts` returns one line per break. Answer 15 replaces the task's "a PUT on an existing resource": every `PUT` of the API creates or returns its record (cooks, observations, the kitchen), so only a `PATCH` must take `If-Match` and document 412. Spec answer 9's check (no request schema takes `status: published`) from Task 17 is now one of its rules, not a test of its own.
+  - The fixture breaks each rule once: a verb path (`/v1/cooks/{code}/next`), a bare-array list, a list answering `{count, items}` without `filter`, `sort` and `next`, a 404 in plain JSON, and a PATCH without `If-Match` that takes `status: published`. The test expects exactly those lines.
+  - The task expected the real document to fail until its gaps closed. It found none: the guard reads 11 lists, 6 PATCHes and every 4xx and 5xx of `/v1/openapi.json`, and all hold, so no API change was needed.
 
 ## Cold read
 

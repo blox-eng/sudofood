@@ -1,0 +1,60 @@
+{
+  "openapi": "3.1.0",
+  "info": { "title": "A contract breaker", "version": "1" },
+  "paths": {
+    "/v1/cooks/{code}/next": {
+      "post": {
+        "operationId": "next_step",
+        "parameters": [{ "name": "code", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The next step.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/tags": {
+      "get": {
+        "operationId": "list_tags",
+        "responses": {
+          "200": {
+            "description": "Every tag.",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "type": "string" } } } }
+          }
+        }
+      }
+    },
+    "/v1/notes": {
+      "get": {
+        "operationId": "list_notes",
+        "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer" } }],
+        "responses": {
+          "200": { "description": "A page of notes.", "content": { "application/json": { "schema": { "$ref": "#/components/schemas/NotePage" } } } },
+          "404": { "description": "No notes.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/notes/{id}": {
+      "patch": {
+        "operationId": "update_note",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": { "type": "object", "properties": { "status": { "type": "string", "enum": ["draft", "published"] } } }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "The note.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "NotePage": {
+        "type": "object",
+        "properties": { "items": { "type": "array", "items": { "type": "object" } }, "count": { "type": "integer" } }
+      }
+    }
+  }
+}
