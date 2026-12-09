@@ -198,7 +198,7 @@ describe("get_recipe", () => {
     const id = "z".repeat(200);
     const { status, body } = await get(`/v1/recipes/${id}`);
     expect(status).toBe(404);
-    expect(body.error.message).toBe(`No recipe '${"z".repeat(60)}…'. See all recipes at http://localhost:8787/cookbook/.`);
+    expect(body.error.message).toBe(`No recipe '${"z".repeat(60)}…'. See all recipes at http://localhost:8787/recipes/.`);
   });
 
   it("gives photos as absolute links, and null when a step has none", async () => {
@@ -213,7 +213,7 @@ describe("get_recipe", () => {
     expect(await get("/v1/recipes/zzzz")).toEqual({
       status: 404,
       body: {
-        error: { code: "not_found", message: "No recipe 'zzzz'. See all recipes at http://localhost:8787/cookbook/." },
+        error: { code: "not_found", message: "No recipe 'zzzz'. See all recipes at http://localhost:8787/recipes/." },
       },
     });
   });

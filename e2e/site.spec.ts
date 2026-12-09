@@ -280,3 +280,36 @@ test("pages fit a 360 px phone", async ({ page }) => {
     await noSideScroll(page);
   }
 });
+
+test("every internal link on every built page and Worker page answers 200", async ({ request }) => {
+  const token = await assistantToken(local.mcp);
+  const log = await call(`${local.api}/logs`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ recipe_id: "carbonara", rating: 5 }),
+  });
+  const queue = ["/", "/recipes/", "/cooks/", "/docs/", `/cooks/${log.id}`, "/auth/sign-in", "/no-such-page"];
+  // The 404 page is a start on purpose, so its own links are checked; "q order pizza" is the joke that leads to it.
+  const meantToMiss = new Set(["/no-such-page", "/order-pizza"]);
+  const seenPaths = new Set(queue);
+  const broken: string[] = [];
+  while (queue.length > 0) {
+    const path = queue.shift()!;
+    // A redirect is followed: /forms/suggest sends a signed-out visitor to sign-in, which answers 200.
+    const res = await request.get(path);
+    if (res.status() !== (meantToMiss.has(path) ? 404 : 200)) broken.push(`${res.status()} ${path}`);
+    if (!(res.headers()["content-type"] ?? "").includes("text/html")) continue;
+    for (const [, href] of (await res.text()).matchAll(/\bhref="([^"]*)"/g)) {
+      const url = new URL(href!.replaceAll("&amp;", "&"), res.url());
+      if (url.origin !== origin) continue;
+      const target = `${url.pathname}${url.search}`;
+      if (!seenPaths.has(target)) {
+        seenPaths.add(target);
+        queue.push(target);
+      }
+    }
+  }
+  expect(broken).toEqual([]);
+  // The crawl reached the cookbook's recipes and the log's report form, so the links above were followed.
+  for (const path of [...published.map((id) => `/recipes/${id}/`), `/forms/report/${log.id}`]) expect(seenPaths, path).toContain(path);
+});

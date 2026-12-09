@@ -78,7 +78,7 @@ ${log.photo_key ? html`<img src="/photos/${log.photo_key}" alt="The cook's photo
 <p class="dim">${log.created_at.slice(0, 10)}</p>
 ${notes ? html`<p>${notes}</p>` : ""}
 ${changes ? html`<p><span class="dim">changes:</span> ${changes}</p>` : ""}
-<p class="actions"><a href="/cookbook/">The cookbook</a><a href="/forms/report/${log.id}">Report</a></p>`,
+<p class="actions"><a href="/recipes/">The cookbook</a><a href="/forms/report/${log.id}">Report</a></p>`,
     ),
   });
 });

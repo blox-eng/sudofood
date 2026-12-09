@@ -421,6 +421,8 @@ describe("reading logs", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("content-security-policy")).toContain("default-src 'none'");
     for (const text of [fixture.handleA, "Crackling!", "Less salt.", catalog.get("porchetta")!.title, "4/5"]) expect(page).toContain(text);
+    // The site builds the cookbook at /recipes/; e2e/site.spec.ts fetches every internal link.
+    expect(page).toContain('<a href="/recipes/">The cookbook</a>');
 
     for (const path of ["/cooks/00000000-0000-4000-8000-000000000000", "/cooks/not-a-uuid"]) {
       const missing = await call("GET", path);

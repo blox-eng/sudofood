@@ -225,7 +225,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
 
 export function unknownRecipe(id: string, closest: string[], origin: string): string {
   const close = closest.map((candidate) => `'${candidate}'`);
-  if (close.length === 0) return `No recipe '${clip(id)}'. See all recipes at ${origin}/cookbook/.`;
+  if (close.length === 0) return `No recipe '${clip(id)}'. See all recipes at ${origin}/recipes/.`;
   const options = close.length === 1 ? close[0] : `${close.slice(0, -1).join(", ")} or ${close.at(-1)}`;
   return `No recipe '${clip(id)}'. Did you mean ${options}?`;
 }
