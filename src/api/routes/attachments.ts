@@ -238,7 +238,7 @@ async function checkedUpload(env: Env, id: string): Promise<Photo> {
 // that claims the pending attachment is the only one that writes files/<id>; another answers with
 // the stored file once it is uploaded, or 409 while the claim runs. A refused or failed confirm
 // leaves the attachment pending.
-async function confirmUpload(env: Env, before: Row, userId: string): Promise<Attachment> {
+export async function confirmUpload(env: Env, before: Row, userId: string): Promise<Attachment> {
   const { id } = before;
   if (before.status === "uploaded") return addressed(env, before);
   if ((await moveStatus(env, id, userId, "pending", { status: "confirming" })) === undefined) {

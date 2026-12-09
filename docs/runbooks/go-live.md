@@ -237,7 +237,7 @@ Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s 
 ### 13. The done-when checks
 
 1. Sign in on `https://sudo.food/auth/sign-in` with an email code, pick a handle, add a passkey, sign out and sign in with the passkey.
-2. A token from the forms widget is refused at sign-in. Get a token from the report form (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
+2. A token from the forms widget is refused at sign-in. After step 3, ask the assistant for the cook's photo link (`get_photo_link`), open it, and get a token from its form without sending it (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
 3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks, approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
 4. In Claude Code, add the MCP address and ask "what can I make in 40 minutes?" without signing in. Only recipes of 40 minutes or less come back.

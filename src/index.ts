@@ -8,6 +8,7 @@ import { authPages } from "./auth/pages.ts";
 import { readHosts } from "./config.ts";
 import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
+import { photoPages } from "./photos/link.ts";
 import { privileged } from "./store/privileged.ts";
 import { storageFetch } from "./storage.ts";
 import { subjectHeader, unverified } from "./mcp/server.ts";
@@ -112,12 +113,13 @@ app.use(async (c, next) => {
 // Pages on the site may read the API host: GET only, never with credentials.
 app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
 app.get("/health", (c) => c.json({ ok: true }));
-// Every web form, signed in or not: sign-in and consent.
-app.on("POST", "/auth/*", async (c, next) =>
-  (await formAllowed(c.env, c.req.raw)) ? next() : limitPage(c),
-);
+// Every web form, signed in or not: sign-in, consent and the photo link.
+for (const forms of ["/auth/*", "/photos/*"]) {
+  app.on("POST", forms, async (c, next) => ((await formAllowed(c.env, c.req.raw)) ? next() : limitPage(c)));
+}
 for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);
+app.route("/", photoPages);
 app.route("/", api);
 app.route("/", webPages);
 app.all("/mcp", mcpEndpoint);

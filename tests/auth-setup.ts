@@ -53,6 +53,8 @@ export type AuthFixture = {
   // token, which writes drafts straight through PostgREST.
   cookI: string;
   cookIFirstParty: string;
+  // A cook with a handle that only tests/photos.test.ts starts cooks and adds photos as.
+  cookJ: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts), and
   // backdates a stored file (tests/cron.test.ts).
   setupUrl: string;
@@ -252,6 +254,7 @@ export default async function setup(project: TestProject) {
     const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
     const cookH = await withHandle(`cook-h-${randomBytes(2).toString("hex")}`);
     const cookIFirstParty = await firstPartyWithHandle(`cook-i-${randomBytes(2).toString("hex")}`);
+    const cookJ = await withHandle(`cook-j-${randomBytes(2).toString("hex")}`);
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -277,6 +280,7 @@ export default async function setup(project: TestProject) {
       cookH,
       cookI: await forResource(cookIFirstParty),
       cookIFirstParty,
+      cookJ,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,

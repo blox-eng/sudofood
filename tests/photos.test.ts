@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { env } from "cloudflare:workers";
+import { decodeJwt } from "jose";
+import { afterAll, describe, expect, inject, it } from "vitest";
+import worker from "../src/index.ts";
+import { photoLink, photoLinkMs } from "../src/photos/link.ts";
 import { stripMetadata } from "../src/photos/strip.ts";
 import {
   commentSegment,
@@ -140,5 +144,121 @@ describe("reading a photo's dimensions from its headers", () => {
 
   it("refuses a JPEG frame whose height comes later, so no size hides", () => {
     expect(stripMetadata(resized(jpeg, 2, 0))).toBeUndefined();
+  });
+});
+
+const fixture = inject("auth");
+const cookJ = decodeJwt(fixture.cookJ).sub!;
+const origin = "http://localhost:8787";
+const service = { apikey: fixture.secretKey };
+// Cloudflare's documented test secret that fails every token, and the dummy token its test keys take.
+const alwaysFail = "2x0000000000000000000000000000000AA";
+const dummyToken = "XXXX.DUMMY.TOKEN.XXXX";
+const words = {
+  expired: "This photo link expired. Ask your assistant for a new one.",
+  person: "Confirm you&#39;re a person, then send again.",
+};
+
+const call = (path: string, init: RequestInit = {}, overrides: Partial<Env> = {}) =>
+  worker.fetch(new Request(`${origin}${path}`, { redirect: "manual", ...init }), { ...env, ...overrides });
+
+async function started(): Promise<string> {
+  const id = crypto.randomUUID();
+  const res = await call(`/v1/cooks/${id}`, {
+    method: "PUT",
+    headers: { authorization: `Bearer ${fixture.cookJ}`, "content-type": "application/json" },
+    body: JSON.stringify({ recipe_id: "carbonara", servings: 2 }),
+  });
+  expect(res.status, await res.text()).toBe(201);
+  return id;
+}
+
+const pathOf = async (cookId: string, now?: number) => new URL((await photoLink(env, cookId, now)).url).pathname;
+
+function send(path: string, fields: { photo?: Uint8Array; token?: string } = {}, { from = origin, overrides = {} as Partial<Env> } = {}) {
+  const form = new FormData();
+  if (fields.photo) form.set("photo", new File([fields.photo], "plate.jpg", { type: "image/jpeg" }));
+  if (fields.token !== undefined) form.set("cf-turnstile-response", fields.token);
+  return call(path, { method: "POST", headers: { origin: from }, body: form }, overrides);
+}
+
+async function filesOfJ(): Promise<{ id: string; status: string }[]> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${cookJ}&select=id,status`, { headers: service });
+  return (await res.json()) as { id: string; status: string }[];
+}
+
+async function attachmentIds(cookId: string): Promise<string[]> {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?id=eq.${cookId}&select=attachment_ids`, { headers: service });
+  return ((await res.json()) as { attachment_ids: string[] }[])[0]!.attachment_ids;
+}
+
+afterAll(async () => {
+  for (const table of ["cooks", "attachments"]) {
+    await fetch(`${env.SUPABASE_URL}/rest/v1/${table}?user_id=eq.${cookJ}`, { method: "DELETE", headers: service });
+  }
+});
+
+describe("the photo link page", () => {
+  it("refuses an upload without Turnstile, from another site, or through a link changed to name another cook", async () => {
+    const cook = await started();
+    const other = await started();
+    const path = await pathOf(cook);
+
+    for (const res of [await send(path, { photo: jpeg }), await send(path, { photo: jpeg, token: dummyToken }, { overrides: { TURNSTILE_SECRET: alwaysFail } })]) {
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(words.person);
+    }
+    expect((await send(path, { photo: jpeg, token: dummyToken }, { from: "https://evil.example" })).status).toBe(403);
+    const forged = path.replace(cook, other);
+    const res = await send(forged, { photo: jpeg, token: dummyToken });
+    expect(res.status).toBe(410);
+    expect(await res.text()).toContain(words.expired);
+
+    expect(await filesOfJ()).toEqual([]);
+    expect(await attachmentIds(cook)).toEqual([]);
+    expect(await attachmentIds(other)).toEqual([]);
+  });
+
+  it("shows the expired text for a link older than 24 hours", async () => {
+    const res = await call(await pathOf(await started(), Date.now() - photoLinkMs - 1000));
+    expect(res.status).toBe(410);
+    expect(await res.text()).toContain(words.expired);
+  });
+
+  it("uploads a photo that its cook's user owns, linked to that cook only, without its GPS data", async () => {
+    const cook = await started();
+    const other = await started();
+    const path = await pathOf(cook);
+    const page = await call(path);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toMatch(/<form method="post" enctype="multipart\/form-data">[\s\S]*data-action="photo"/);
+
+    const res = await send(path, { photo: intoJpeg(jpeg, exifWithGps()), token: dummyToken });
+    expect(res.status, await res.text()).toBe(200);
+
+    const files = await filesOfJ();
+    expect(files).toEqual([{ id: expect.any(String), status: "uploaded" }]);
+    expect(await attachmentIds(cook)).toEqual([files[0]!.id]);
+    expect(await attachmentIds(other)).toEqual([]);
+    const read = await call(`/v1/attachments/${files[0]!.id}/content`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
+    const served = new Uint8Array(await (await fetch(read.headers.get("location")!)).arrayBuffer());
+    expect(new TextDecoder("latin1").decode(served)).not.toContain(fakeGps);
+  });
+
+  it("is given to the cook's own assistant only, by get_photo_link", async () => {
+    const cook = await started();
+    const own = await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
+    expect(own.status).toBe(200);
+    const { url, expires_at } = (await own.json()) as { url: string; expires_at: string };
+    expect(new URL(url).pathname).toMatch(new RegExp(`^/photos/add/${cook}\\.`));
+    expect(Date.parse(expires_at) - Date.now()).toBeGreaterThan(photoLinkMs - 60_000);
+    expect((await call(url.replace(origin, ""))).status).toBe(200);
+
+    expect((await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookB}` } })).status).toBe(404);
+    expect((await call(`/v1/cooks/${cook}/photo-link`)).status).toBe(401);
+  });
+
+  it("leaves the old /photos/<key> path answering 404", async () => {
+    expect((await call(`/photos/${"ab".repeat(16)}.jpg`)).status).toBe(404);
   });
 });

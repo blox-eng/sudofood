@@ -7,6 +7,7 @@ import { type Refusal, resolve } from "../../domain/resolve.ts";
 import { forDisplay, servingsMessage } from "../../domain/scale.ts";
 import type { Capability, Equipment, Ingredient, Technique, Version } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
+import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
@@ -303,7 +304,28 @@ export const updateCookStep = createRoute({
   },
 });
 
-export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep];
+export const getPhotoLink = createRoute({
+  method: "get",
+  "x-access": "cook",
+  "x-effect": "read",
+  path: "/v1/cooks/{id}/photo-link",
+  operationId: "get_photo_link",
+  summary: "Get a cook's photo link",
+  description:
+    "Returns a private web page address, good for 24 hours, where the cook adds a photo of this cook from their phone or computer. " +
+    "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). Needs a sudo.food sign-in.",
+  request: { params: z.object({ id: cookId }) },
+  responses: {
+    200: {
+      description: "The link.",
+      content: { "application/json": { schema: z.object({ url: z.string(), expires_at: z.string() }).openapi("PhotoLink") } },
+    },
+    400: errorResponse("The id is not a UUID."),
+    ...cookResponses,
+  },
+});
+
+export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep, getPhotoLink];
 
 export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
@@ -573,5 +595,10 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       );
       if (row === undefined) throw changed();
       return withEtag(c, { ...row, retry_of: before.retry_of });
+    })
+    .openapi(getPhotoLink, async (c) => {
+      const { id } = c.req.valid("param");
+      if (!(await ownCook(c.env, id, c.get("cook").userId))) throw noCook(id);
+      return c.json(await photoLink(c.env, id), 200);
     });
 }

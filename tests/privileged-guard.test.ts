@@ -9,6 +9,7 @@ const allowed = [
   "src/auth/pages.ts", // the wrong-code counter
   "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone; the resolved body and step marks, which only the Worker writes
   "src/api/routes/attachments.ts", // the caller's own file, read for them alone; the confirm, which only the Worker writes after its checks
+  "src/photos/link.ts", // the photo link: a file for the user of the one cook its signed token names, linked to that cook alone
 ];
 
 function sources(dir: string): string[] {
