@@ -403,6 +403,7 @@ authPages.get("/auth/account", async (c) => {
     body: html`${panel(
       "[1] account",
       html`<div class="row"><span>handle <b>${handle}</b></span><a href="/auth/handle?next=${enc("/auth/account")}">Change</a></div>
+<p><a href="/forms/suggest">Suggest a recipe</a> <span class="dim">for the cookbook.</span></p>
 <form method="post" action="/auth/sign-out"><input type="hidden" name="csrf" value="${csrf}"><button type="submit" class="quiet">Sign out</button></form>`,
     )}
 ${panel("[2] connected assistants", assistants)}

@@ -178,7 +178,7 @@ function cookbook(list: Recipe[]): string {
   );
   return page(
     "Cookbook",
-    html`<section class="panel" aria-labelledby="cookbook-title"><h1 class="panel-title" id="cookbook-title">[1] cookbook</h1><ul class="cookbook">${cards}</ul></section>`,
+    html`<section class="panel" aria-labelledby="cookbook-title"><h1 class="panel-title" id="cookbook-title">[1] cookbook</h1><ul class="cookbook">${cards}</ul><p class="more">Missing a dish? <a href="/forms/suggest">Suggest a recipe</a>.</p></section>`,
   );
 }
 

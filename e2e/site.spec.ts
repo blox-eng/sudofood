@@ -313,3 +313,9 @@ test("every internal link on every built page and Worker page answers 200", asyn
   // The crawl reached the cookbook's recipes and the log's report form, so the links above were followed.
   for (const path of [...published.map((id) => `/recipes/${id}/`), `/forms/report/${log.id}`]) expect(seenPaths, path).toContain(path);
 });
+
+test("the cookbook links to the suggest form, which asks a visitor to sign in first", async ({ page }) => {
+  await open(page, "/recipes/");
+  await page.getByRole("link", { name: "Suggest a recipe" }).click();
+  await expect(page).toHaveURL(`${origin}/auth/sign-in?next=%2Fforms%2Fsuggest`);
+});
