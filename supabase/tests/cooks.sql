@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(66);
+select plan(68);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -293,6 +293,7 @@ select throws_ok(
 -- Hostile: nobody reads the account behind a cook or a file, so cooks do not link across handles.
 select throws_ok($$ select user_id from public.cooks $$, '42501', null, 'A cannot read cooks.user_id');
 select throws_ok($$ select user_id from public.attachments $$, '42501', null, 'nor attachments.user_id');
+select throws_ok($$ select retry_of from public.cooks $$, '42501', null, 'nor cooks.retry_of, which names the same person''s cook');
 select results_eq(
   $$ select id, status from public.cooks where id = 'c1000000-0000-4000-8000-000000000001' $$,
   $$ values ('c1000000-0000-4000-8000-000000000001'::uuid, 'cooking') $$,
@@ -302,6 +303,7 @@ reset role;
 set local role anon;
 set local request.jwt.claims to '{"role":"anon"}';
 select throws_ok($$ select user_id from public.cooks $$, '42501', null, 'anon cannot read cooks.user_id');
+select throws_ok($$ select retry_of from public.cooks $$, '42501', null, 'nor cooks.retry_of');
 select throws_ok($$ select user_id from public.attachments $$, '42501', null, 'nor attachments.user_id');
 reset role;
 

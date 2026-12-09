@@ -541,6 +541,7 @@ Surface: an agent's tools, uploads
   - A hidden cook takes no observation, not even from its owner.
   - `check_slug` takes `^[a-z0-9]+(-[a-z0-9]+)*$`, 2 to 63 characters, the form the tables check, so `ab-` and `a--b` answer `PT422`.
   - `cooks.user_id` and `attachments.user_id` are not readable by `anon` or `authenticated` (column grants; 42501). The policies that asked about another table's `user_id` call `private.owns_cook(id)` (security definer). Tasks 12, 13 and 15 must name their columns in PostgREST `select` (and in `return=representation`), since `select=*` now answers 42501.
+  - `cooks.retry_of` is not readable by `anon` or `authenticated` either (42501): it always names the same person's earlier cook, so it would link their cooks across handle changes. The insert policy still checks it, and Task 12 shows it to the cook's owner alone, read with the service key for the caller's own cook.
   - TRUNCATE is revoked on kitchens, cooks, observations, attachments and reports from `anon`, `authenticated` and `service_role`.
   - "A cook starts from a published version" is a trigger for every role (42501), no longer a clause of the insert policy.
   - Reports: `reports.user_id` (default `auth.uid()`, not insertable by a client, null for the web form), `unique (cook_id, user_id)`, and a signed-in reporter's own pool, `limit_report_per_day` = 10 (`PT429`). The shared pool of 0007 (`PT503`) counts only reports without an account. `rate_limits.sql` counts 14 limit settings.

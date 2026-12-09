@@ -846,11 +846,11 @@ alter table public.reports enable row level security;
 
 grant select, delete, insert (equipment_ids, pantry, avoided_technique_ids),
   update (equipment_ids, pantry, avoided_technique_ids) on public.kitchens to authenticated;
--- No API role reads the account behind a cook or a file, so a person's cooks do not link across
--- handle changes.
+-- No API role reads the account behind a cook or a file, nor the earlier cook a retry names (always
+-- the same person's), so a person's cooks do not link across handle changes.
 grant select on public.observations to anon, authenticated;
 grant select (id, handle, recipe_id, version, servings, body, current_step, status, rating, notes, hidden,
-  attachment_ids, retry_of, created_at, updated_at) on public.cooks to anon, authenticated;
+  attachment_ids, created_at, updated_at) on public.cooks to anon, authenticated;
 grant select (id, status, content_type, bytes, storage_key, created_at) on public.attachments to anon, authenticated;
 -- TRUNCATE skips row triggers, so no API role may run it.
 revoke truncate on public.kitchens, public.cooks, public.observations, public.attachments, public.reports
