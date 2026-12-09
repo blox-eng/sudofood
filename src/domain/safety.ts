@@ -1,10 +1,10 @@
-import type { Catalog, Kitchen } from "./fit.ts";
+import { type Catalog, type Kitchen, stepNeeds } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
 import type { Version } from "./version.ts";
 
 // The anti-goal, checked on every resolved cook: no step's technique or target differs from the
-// recipe's, no step drops an ingredient, and every step that needs a core reading keeps equipment
-// that reads it and, when a kitchen is given, that the kitchen holds.
+// recipe's, no step drops an ingredient, and every step that relies on a core reading (stepNeeds)
+// keeps equipment that reads it and, when a kitchen is given, that the kitchen holds.
 export function check(original: Version, cook: Cook, kitchen: Kitchen | null, catalog: Catalog): void {
   if (cook.steps.length !== original.steps.length) {
     throw new Error(`The cook has ${cook.steps.length} steps; the recipe has ${original.steps.length}.`);
@@ -17,13 +17,12 @@ export function check(original: Version, cook: Cook, kitchen: Kitchen | null, ca
     if (own.ingredient_ids.some((id) => !step.ingredient_ids.includes(id))) {
       throw new Error(`Step ${n + 1} lost one of its ingredients.`);
     }
-    const needs = catalog.techniques.find((t) => t.id === step.technique)?.needs ?? [];
     const reads = step.equipment_ids.some(
       (id) =>
         (kitchen === null || kitchen.equipment_ids.includes(id)) &&
         catalog.equipment.find((e) => e.id === id)?.capability_ids.includes("core-reading"),
     );
-    if (needs.includes("core-reading") && !reads) {
+    if (stepNeeds(own, catalog).includes("core-reading") && !reads) {
       throw new Error(`Step ${n + 1} needs core-reading and keeps no equipment ${kitchen ? "in the kitchen " : ""}that has it.`);
     }
   });

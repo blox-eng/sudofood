@@ -2,8 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import { describe, expect, inject, it } from "vitest";
 import { problem } from "./problem.ts";
 
-async function get(path: string) {
-  const res = await exports.default.fetch(`http://localhost${path}`);
+async function get(path: string, headers: Record<string, string> = {}) {
+  const res = await exports.default.fetch(`http://localhost${path}`, { headers });
   return { status: res.status, headers: res.headers, body: (await res.json()) as any };
 }
 
@@ -88,5 +88,38 @@ describe("capabilities and ingredients", () => {
   it("lists the ingredients with their grades", async () => {
     const { body } = await get("/v1/ingredients?filter=id:egg");
     expect(body.items).toEqual([expect.objectContaining({ id: "egg", grade_scale: expect.arrayContaining(["free-range"]) })]);
+  });
+});
+
+describe("the edge cache", () => {
+  const signedIn = { authorization: `Bearer ${fixture.cookA}` };
+  const names = (body: any) => body.items.map((item: { name: string }) => item.name);
+
+  it("serves an anonymous read again from the cache for a minute, and never a signed-in one", async () => {
+    await capabilities("POST", "", { id: "aaa-cache-probe", name: "Before", ask: "a probe" });
+    try {
+      const path = "/v1/capabilities?filter=id:aaa-cache-probe";
+      const signedInFirst = "/v1/capabilities?filter=id:aaa-cache-probe&limit=5";
+      expect(names((await get(signedInFirst, signedIn)).body)).toEqual(["Before"]);
+      const first = await get(path);
+      expect(first.headers.get("x-cache")).toBeNull();
+      expect(names(first.body)).toEqual(["Before"]);
+
+      await capabilities("PATCH", "?id=eq.aaa-cache-probe", { name: "After" });
+      const again = await get(path);
+      expect(again.headers.get("x-cache")).toBe("hit");
+      expect(again.headers.get("cache-control")).toBe("public, max-age=60");
+      expect(names(again.body)).toEqual(["Before"]);
+
+      const mine = await get(path, signedIn);
+      expect(mine.headers.get("x-cache")).toBeNull();
+      expect(mine.headers.get("cache-control")).toBe("private, no-store");
+      expect(names(mine.body)).toEqual(["After"]);
+      const afterSignedIn = await get(signedInFirst);
+      expect(afterSignedIn.headers.get("x-cache")).toBeNull();
+      expect(names(afterSignedIn.body)).toEqual(["After"]);
+    } finally {
+      await capabilities("DELETE", "?id=eq.aaa-cache-probe");
+    }
   });
 });

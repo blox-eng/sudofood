@@ -5,7 +5,12 @@ import type { Version } from "./version.ts";
 
 // One recipe version resolved for one kitchen and a number of servings: its own copy of the steps
 // and the weights, every swap with its reason, and the notes the cook should read.
-export type Cook = Omit<Version, "base_servings"> & { servings: number; swaps: Swap[]; notes: string[] };
+export type Cook = Omit<Version, "base_servings" | "steps"> & {
+  steps: (Version["steps"][number] & { notes?: string[] })[];
+  servings: number;
+  swaps: Swap[];
+  notes: string[];
+};
 
 export type Alternative = { id: string; title: string; total_minutes: number };
 
@@ -28,7 +33,11 @@ export function resolve(
     ...body,
     servings,
     ingredients,
-    steps: version.steps.map((step, n) => (matched ? { ...step, equipment_ids: matched.equipment_ids[n]! } : step)),
+    steps: version.steps.map((step, n) => {
+      if (!matched) return step;
+      const notes = matched.notes[n]!;
+      return { ...step, equipment_ids: matched.equipment_ids[n]!, ...(notes.length > 0 && { notes }) };
+    }),
     swaps: matched?.swaps ?? [],
     notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
   };

@@ -12,11 +12,25 @@ import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 // The route registry: the REST API and the MCP tools are both built from it.
 export const routes = [...recipeRoutes, ...catalogRoutes, ...kitchenRoutes, ...meRoutes];
 
-// An anonymous read may be kept for a minute; a signed-in one holds the cook's fit and drafts, so never.
-const cacheControl: MiddlewareHandler = async (c, next) => {
+// An anonymous read is kept at the edge for a minute, keyed by its full URL; a signed-in one holds
+// the cook's fit and drafts, so it is never stored nor served from the cache.
+const edgeCache: MiddlewareHandler = async (c, next) => {
+  if (c.req.header("authorization") !== undefined) {
+    await next();
+    c.header("cache-control", "private, no-store");
+    return;
+  }
+  const key = new Request(c.req.url);
+  const hit = await caches.default.match(key);
+  if (hit) {
+    const res = new Response(hit.body, hit);
+    res.headers.set("x-cache", "hit");
+    return res;
+  }
   await next();
-  if (c.req.header("authorization") !== undefined) c.header("cache-control", "private, no-store");
-  else if (c.res.ok) c.header("cache-control", "public, max-age=60");
+  if (!c.res.ok) return;
+  c.header("cache-control", "public, max-age=60");
+  if (c.res.status === 200) await caches.default.put(key, c.res.clone());
 };
 
 const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook }), routes);
@@ -25,7 +39,7 @@ const app = addCookAccess(new OpenAPIHono<ApiEnv>({ defaultHook: validationHook 
 // their writes have the database's limits.
 for (const route of routes.filter((candidate) => candidate["x-access"] === "public")) {
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
-  if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), cacheControl);
+  if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), edgeCache);
 }
 app.get("/v1/openapi.json", readLimit);
 export const api = addMeRoutes(addKitchenRoutes(addCatalogRoutes(addRecipeRoutes(app))));

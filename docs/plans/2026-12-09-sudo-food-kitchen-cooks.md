@@ -579,6 +579,10 @@ Surface: an agent's tools, uploads
   - `cache-control` is a header only (`public, max-age=60` on an anonymous 2xx GET, `private, no-store` with `Authorization`). The Worker keeps no copy itself, so nothing is cached at the edge yet: for the owner, whether to add the Cache API for anonymous reads.
   - The e2e recipe page checks compare the pages with the bundled recipes they are built from (until Task 21), not with the API, which now serves the library.
   - The MCP recipe resources are listed through `list_recipes` and read through `get_recipe`; the `ingredients` MCP input left with `find_recipes`.
+- Fix after Task 10 (the owner's builder's call on the Task 9 check, before Task 11):
+  - A step relies on `core-reading` when its technique needs it, or when the step has a `target` and lists equipment that reads the core (`stepNeeds` in `src/domain/fit.ts`). Such a step keeps held equipment that reads the core, or the cook is refused with `missing` core-reading; `safety.check` uses the same definition. A doner with a thermometer on its seared-slices step is refused in the test kitchen; the carbonara (targets, no thermometer listed) still fits.
+  - Other equipment the kitchen lacks, whose capabilities the step does not need, is optional: the resolved step drops it and gets `notes: ["Not in your kitchen, and not needed: <name>."]`. The calamari's deep-fry step 6 drops the oven in a kitchen without one; the calamari is still refused only for `deep-oil`. The pot on the boil steps drops the same way, so the test kitchen's carbonara and salmon carry that note on their boil steps.
+  - Edge cache: an anonymous `GET` of a public `/v1` read is stored in `caches.default`, keyed by its full URL, for its `max-age=60`, and served from there with `x-cache: hit`. A request with `Authorization` is never stored nor served from the cache.
 
 ## Cold read
 
