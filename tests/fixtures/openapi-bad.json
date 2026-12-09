@@ -22,7 +22,96 @@
         }
       }
     },
+    "/v1/cooks/{id}/steps:next": {
+      "post": {
+        "operationId": "next_cook_step",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The next step.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/search-recipes": {
+      "get": {
+        "operationId": "search_recipes",
+        "responses": {
+          "200": { "description": "The best recipe.", "content": { "application/json": { "schema": { "type": "object" } } } },
+          "default": { "description": "Anything else.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/cooks/{id}/Start": {
+      "post": {
+        "operationId": "start_cook",
+        "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The cook.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      }
+    },
+    "/v1/pages": {
+      "get": {
+        "operationId": "list_pages",
+        "responses": {
+          "200": {
+            "description": "A page of pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": { "data": { "type": "array", "items": { "type": "object" } }, "next": { "type": "string" } }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/labels": {
+      "get": {
+        "operationId": "list_labels",
+        "responses": {
+          "200": {
+            "description": "Every label, or none.",
+            "content": { "application/json": { "schema": { "type": ["array", "null"], "items": { "type": "string" } } } }
+          }
+        }
+      }
+    },
+    "/v1/folders": {
+      "get": {
+        "operationId": "list_folders",
+        "parameters": [
+          { "name": "filter", "in": "query", "schema": { "type": "string" } },
+          { "name": "sort", "in": "query", "schema": { "type": "string" } },
+          { "name": "limit", "in": "query", "schema": { "type": "integer" } },
+          { "name": "next", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of folders.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "type": "object", "properties": { "items": { "type": "array", "items": { "type": "object" } } } },
+                    { "properties": { "count": { "type": "integer" } } }
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/notes": {
+      "post": {
+        "operationId": "create_note",
+        "parameters": [{ "name": "status", "in": "query", "schema": { "type": "string" } }],
+        "responses": {
+          "200": { "description": "The note.", "content": { "application/json": { "schema": { "type": "object" } } } }
+        }
+      },
       "get": {
         "operationId": "list_notes",
         "parameters": [{ "name": "limit", "in": "query", "schema": { "type": "integer" } }],

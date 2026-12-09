@@ -89,7 +89,9 @@ describe("the shopping list never keeps where the cook is", () => {
     const { detail } = (await res.json()) as { detail: string };
     expect(detail).toBe("Unknown query parameter. This operation takes: near.");
     const typo = (await (await call("/v1/recipes?serves=4")).json()) as { detail: string };
-    expect(typo.detail).toMatch(/^Unknown query parameter 'serves'\. /);
+    expect(typo.detail).toMatch(/^Unknown query parameter\. This operation takes: /);
+    const named = (await (await call("/v1/recipes?x42.69=1")).json()) as { detail: string };
+    expect(named.detail).not.toContain("42.69");
   });
 
   it("is never kept at the edge, even once it answers 200", async () => {

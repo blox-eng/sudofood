@@ -95,17 +95,15 @@ export function validationHook(result: { success: true } | { success: false; err
   if (!result.success) return problemJson(c, 400, "bad-request", result.error.issues[0]?.message ?? "That request is not valid.");
 }
 
-// A query that names the keys it takes when it gets one it doesn't. An unknown key is repeated only
-// when it reads as a parameter name, so a location typed as a key (?42.69,23.32=1) is never echoed.
+// A query that names the keys it takes when it gets one it doesn't. The unknown key is never repeated:
+// it may be where the cook is (?42.69,23.32=1 or ?x42.69=1).
 export function strictQuery<Shape extends z.ZodRawShape>(shape: Shape) {
   const allowed = Object.keys(shape).join(", ");
   return z.strictObject(shape, {
     error: (issue) => {
       if (issue.code !== "unrecognized_keys") return undefined;
       const noun = issue.keys.length === 1 ? "parameter" : "parameters";
-      const named = issue.keys.every((key) => /^[a-z_][a-z0-9_.]{0,39}$/i.test(key));
-      const names = named ? ` ${issue.keys.map((key) => `'${key}'`).join(", ")}` : "";
-      return `Unknown query ${noun}${names}. This operation takes: ${allowed}.`;
+      return `Unknown query ${noun}. This operation takes: ${allowed}.`;
     },
   });
 }

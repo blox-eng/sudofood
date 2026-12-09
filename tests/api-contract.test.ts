@@ -4,7 +4,7 @@ import worker from "../src/index.ts";
 import bad from "./fixtures/openapi-bad.json";
 
 type Schema = { properties?: Record<string, Schema>; enum?: unknown[]; const?: unknown; type?: string | string[]; [key: string]: unknown };
-type Parameter = { name: string; in: string };
+type Parameter = { name: string; in: string; schema?: unknown };
 type Operation = {
   operationId: string;
   parameters?: Parameter[];
@@ -34,6 +34,14 @@ function statuses(schema: unknown, at: string, found: [string, Schema][] = []): 
 const takesPublished = (schema: Schema) =>
   schema.enum ? schema.enum.includes("published") : schema.const === undefined ? true : schema.const === "published";
 
+// One schema with its allOf parts merged in, as a client reads it.
+function flatten(schema: Schema): Schema {
+  const parts = [schema, ...((schema.allOf as Schema[] | undefined) ?? []).map(flatten)];
+  return { type: parts.find((part) => part.type !== undefined)?.type, properties: Object.assign({}, ...parts.map((part) => part.properties ?? {})) };
+}
+
+const isArray = (schema: Schema) => [schema.type].flat().includes("array");
+
 // Every way an OpenAPI document breaks the REST contract, one line each.
 function checkContract(doc: Doc): string[] {
   const resolve = (value: unknown): unknown => {
@@ -44,18 +52,22 @@ function checkContract(doc: Doc): string[] {
   };
   const failures: string[] = [];
   for (const [path, methods] of Object.entries(doc.paths)) {
-    for (const segment of path.split("/")) {
-      if (verbs.includes(segment)) failures.push(`${path}: '${segment}' is a verb`);
+    for (const word of path.split(/[/\-:._]/)) {
+      if (verbs.includes(word.toLowerCase())) failures.push(`${path}: '${word}' is a verb`);
     }
     for (const [method, operation] of Object.entries(methods)) {
       const at = `${method.toUpperCase()} ${path} (${operation.operationId})`;
       const parameters = operation.parameters ?? [];
 
-      const ok = resolve(operation.responses["200"]?.content?.["application/json"]?.schema) as Schema | undefined;
-      if (method === "get" && ok !== undefined) {
-        if (ok.type === "array") failures.push(`${at}: a list answers a bare array, not {items, next}`);
-        else if (ok.properties?.items !== undefined) {
-          const shape = Object.keys(ok.properties).sort().join(", ");
+      const answer = resolve(operation.responses["200"]?.content?.["application/json"]?.schema) as Schema | undefined;
+      if (method === "get" && answer !== undefined) {
+        const ok = flatten(answer);
+        const properties = ok.properties ?? {};
+        // One resource (get_*, or a path that ends in its id) may hold arrays; anything else that answers one is a list.
+        const one = operation.operationId.startsWith("get_") || path.endsWith("}");
+        if (isArray(ok)) failures.push(`${at}: a list answers a bare array, not {items, next}`);
+        else if (properties.items !== undefined || (!one && Object.values(properties).some(isArray))) {
+          const shape = Object.keys(properties).sort().join(", ");
           if (shape !== "items, next") failures.push(`${at}: a list answers {${shape}}, not {items, next}`);
           const query = parameters.filter((parameter) => parameter.in === "query").map((parameter) => parameter.name);
           const lacking = listParameters.filter((name) => !query.includes(name));
@@ -65,7 +77,7 @@ function checkContract(doc: Doc): string[] {
 
       for (const [status, response] of Object.entries(operation.responses)) {
         const types = Object.keys(response.content ?? {});
-        if (/^[45]/.test(status) && (types.length === 0 || types.some((type) => type !== "application/problem+json"))) {
+        if (/^([45]|default$)/.test(status) && (types.length === 0 || types.some((type) => type !== "application/problem+json"))) {
           failures.push(`${at}: ${status} is not application/problem+json`);
         }
       }
@@ -79,6 +91,12 @@ function checkContract(doc: Doc): string[] {
       // Spec answer 9: only the owner publishes, on /admin.
       for (const [field, schema] of statuses(resolve(operation.requestBody), operation.operationId)) {
         if (takesPublished(schema)) failures.push(`${at}: ${field} takes published`);
+      }
+      if (method !== "get") {
+        for (const parameter of parameters) {
+          const schema = (resolve(parameter.schema) ?? {}) as Schema;
+          if (parameter.in === "query" && parameter.name === "status" && takesPublished(schema)) failures.push(`${at}: query status takes published`);
+        }
       }
     }
   }
@@ -96,6 +114,15 @@ describe("the REST contract", () => {
     expect(checkContract(bad as Doc)).toEqual([
       "/v1/cooks/{code}/next: 'next' is a verb",
       "GET /v1/tags (list_tags): a list answers a bare array, not {items, next}",
+      "/v1/cooks/{id}/steps:next: 'next' is a verb",
+      "/v1/search-recipes: 'search' is a verb",
+      "GET /v1/search-recipes (search_recipes): default is not application/problem+json",
+      "/v1/cooks/{id}/Start: 'Start' is a verb",
+      "GET /v1/pages (list_pages): a list answers {data, next}, not {items, next}",
+      "GET /v1/pages (list_pages): a list lacks filter, sort, limit, next",
+      "GET /v1/labels (list_labels): a list answers a bare array, not {items, next}",
+      "GET /v1/folders (list_folders): a list answers {count, items}, not {items, next}",
+      "POST /v1/notes (create_note): query status takes published",
       "GET /v1/notes (list_notes): a list answers {count, items}, not {items, next}",
       "GET /v1/notes (list_notes): a list lacks filter, sort, next",
       "GET /v1/notes (list_notes): 404 is not application/problem+json",

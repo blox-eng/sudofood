@@ -59,6 +59,13 @@ describe("env.production", () => {
   it("holds no local address", () => {
     for (const [name, value] of Object.entries(vars)) expect(value, name).not.toMatch(/localhost|127\.0\.0\.1/);
   });
+
+  // The MCP SDK client gives up on a call after 60 s, so update_cook_step must stop waiting first.
+  it("waits for a checkpoint answer for less than a minute, locally and in production", () => {
+    for (const config of [local, production]) {
+      expect(Number((config.vars as Record<string, string>).ELICIT_TIMEOUT_SECONDS)).toBeLessThan(60);
+    }
+  });
 });
 
 describe("a production build", () => {
