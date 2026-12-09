@@ -498,11 +498,20 @@ grant execute on function private.content_sha256(jsonb), private.publish_version
 -- or a piece of equipment, 10 a day per account (one "draft" pool).
 insert into private.settings (key, value) values ('limit_draft_per_day', '10') on conflict (key) do nothing;
 
+-- A cook's own hourly pools: cooks started, observations recorded, files uploaded.
+insert into private.settings (key, value) values
+  ('limit_cook_per_hour', '20'),
+  ('limit_observation_per_hour', '300'),
+  ('limit_attachment_per_hour', '30')
+on conflict (key) do nothing;
+
 alter table private.write_ledger drop constraint write_ledger_kind_check;
 alter table private.write_ledger add constraint write_ledger_kind_check
-  check (kind in ('cook_log', 'cook_session', 'report', 'suggestion', 'photo', 'log_edit', 'handle', 'draft'));
+  check (kind in ('cook_log', 'cook_session', 'report', 'suggestion', 'photo', 'log_edit', 'handle', 'draft',
+    'cook', 'observation', 'attachment'));
 
--- 0007's refusal, with drafts in the daily pools of the account's own.
+-- 0007's refusal, with drafts in the daily pools of the account's own, and cooks, observations and
+-- files in hourly pools.
 -- Why one more write of this kind by this cook (none for a report) is refused, or nulls when it is not.
 -- PT503 is a pool for everyone; PT429 is the cook's own.
 create or replace function private.write_refusal(cook uuid, write_kind text, out code text, out message text)
@@ -565,16 +574,18 @@ begin
     minutes := greatest(1, ceil(extract(epoch from oldest + interval '1 hour' - now()) / 60))::integer;
     code := 'PT429';
     message := format('You''ve %s %s in the last hour. Try again in %s %s.',
-      case write_kind when 'cook_session' then 'started' else 'sent' end,
-      sent || ' ' || case write_kind when 'cook_log' then 'cook log' when 'cook_session' then 'cook' else 'suggestion' end
+      case when write_kind in ('cook_session', 'cook') then 'started' when write_kind = 'attachment' then 'uploaded' else 'sent' end,
+      sent || ' ' || case write_kind when 'cook_log' then 'cook log' when 'cook_session' then 'cook' when 'cook' then 'cook'
+        when 'observation' then 'observation' when 'attachment' then 'file' else 'suggestion' end
         || case when sent = 1 then '' else 's' end,
       minutes, case when minutes = 1 then 'minute' else 'minutes' end);
   end if;
 end $$;
 
 
--- 0012's trigger function: a draft counts against the signed-in author, as edits count against the
--- cook who makes them. The owner's changes and the library (the service role, migrations) count not.
+-- 0012's trigger function: a draft or an observation counts against the signed-in cook, as edits
+-- count against the cook who makes them. The owner's changes and the library (the service role,
+-- migrations) count not.
 create or replace function private.enforce_write_limit()
 returns trigger
 language plpgsql
@@ -583,10 +594,10 @@ set search_path = ''
 as $$
 declare
   write_kind text := tg_argv[0];
-  cook uuid := case write_kind when 'draft' then auth.uid() else (to_jsonb(new) ->> 'user_id')::uuid end;
+  cook uuid := case when write_kind in ('draft', 'observation') then auth.uid() else (to_jsonb(new) ->> 'user_id')::uuid end;
   refusal record;
 begin
-  if write_kind in ('log_edit', 'handle', 'draft') and (auth.uid() is null or cook is distinct from auth.uid()) then
+  if write_kind in ('log_edit', 'handle', 'draft', 'observation') and (auth.uid() is null or cook is distinct from auth.uid()) then
     return new;
   end if;
 
@@ -612,3 +623,195 @@ create trigger enforce_draft_limit before insert or update of name, principle, p
   for each row execute function private.enforce_write_limit('draft');
 create trigger enforce_draft_limit before insert or update of name, capability_ids, attachment_ids on public.equipment
   for each row execute function private.enforce_write_limit('draft');
+
+-- A cook's kitchen: their equipment, their pantry and the techniques they avoid. Their own alone.
+create table public.kitchens (
+  user_id uuid primary key default auth.uid() references auth.users (id) on delete cascade,
+  equipment_ids text[] not null default '{}' check (cardinality(equipment_ids) <= 200),
+  -- [{ingredient_id, grade?, grams?}]
+  pantry jsonb not null default '[]' check (jsonb_typeof(pantry) = 'array' and pg_column_size(pantry) <= 65536),
+  avoided_technique_ids text[] not null default '{}' check (cardinality(avoided_technique_ids) <= 50),
+  updated_at timestamptz not null default now()
+);
+
+-- One recipe version resolved for one kitchen. Private while it cooks; public once done, under the
+-- handle it was started with, unless the owner hides it. Step states live in body.steps[].state.
+create table public.cooks (
+  id uuid primary key,
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  handle text not null,
+  recipe_id text not null,
+  version integer not null,
+  servings integer not null check (servings between 1 and 100),
+  body jsonb not null check (jsonb_typeof(body) = 'object' and pg_column_size(body) <= 131072),
+  current_step integer not null default 1 check (current_step >= 1),
+  status text not null default 'cooking' check (status in ('cooking', 'done', 'abandoned')),
+  rating integer check (rating between 1 and 5),
+  notes text check (char_length(notes) <= 4000),
+  hidden boolean not null default false,
+  attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
+  retry_of uuid references public.cooks (id) on delete set null,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  foreign key (recipe_id, version) references public.recipe_versions (recipe_id, version) on update cascade
+);
+
+create index cooks_recipe_idx on public.cooks (recipe_id, created_at);
+create index cooks_user_idx on public.cooks (user_id, created_at);
+create index cooks_attachments_idx on public.cooks using gin (attachment_ids);
+
+-- What happened at one step of a cook. The client names it, so a retry stores it once.
+create table public.observations (
+  cook_id uuid not null references public.cooks (id) on delete cascade,
+  id text not null check (id ~ '^[A-Za-z0-9_-]{1,64}$'),
+  step integer not null check (step >= 1),
+  answer text check (char_length(answer) <= 200),
+  actual jsonb check (jsonb_typeof(actual) = 'object' and pg_column_size(actual) <= 4096),
+  failure_mode_id text check (char_length(failure_mode_id) <= 200),
+  note text check (char_length(note) <= 4000),
+  attachment_ids uuid[] not null default '{}' check (cardinality(attachment_ids) <= 50),
+  created_at timestamptz not null default now(),
+  primary key (cook_id, id)
+);
+
+create index observations_attachments_idx on public.observations using gin (attachment_ids);
+
+-- One stored file. Its owner creates it pending; the Worker marks it uploaded after it checks the
+-- bytes, so a cook's own token never confirms a file.
+create table public.attachments (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  status text not null default 'pending' check (status in ('pending', 'uploaded')),
+  content_type text check (char_length(content_type) <= 100),
+  bytes integer check (bytes >= 0),
+  storage_key text check (char_length(storage_key) <= 200),
+  created_at timestamptz not null default now()
+);
+
+-- A report of a done, public cook, for the owner. Nobody but the service role reads them.
+create table public.reports (
+  id uuid primary key default gen_random_uuid(),
+  cook_id uuid not null references public.cooks (id) on delete cascade,
+  reason text not null check (char_length(reason) between 1 and 1000),
+  created_at timestamptz not null default now()
+);
+
+-- A cook is shown under the handle its cook had when it started.
+create function private.stamp_cook_handle()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.handle := (select p.handle from public.profiles p where p.user_id = new.user_id);
+  if new.handle is null then
+    raise exception 'Choose a handle before you start a cook.' using errcode = 'PT409';
+  end if;
+  return new;
+end $$;
+
+-- Every role: only a done cook that is not hidden is reported.
+create function private.check_report()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not exists (select 1 from public.cooks c where c.id = new.cook_id and c.status = 'done' and not c.hidden) then
+    raise exception 'There is no public cook % to report.', new.cook_id using errcode = 'PT404';
+  end if;
+  return new;
+end $$;
+
+revoke all on function private.stamp_cook_handle(), private.check_report() from public, anon, authenticated;
+
+create trigger stamp_handle before insert on public.cooks
+  for each row execute function private.stamp_cook_handle();
+create trigger check_cook before insert on public.reports
+  for each row execute function private.check_report();
+create trigger touch before update on public.kitchens
+  for each row execute function private.touch();
+create trigger touch before update on public.cooks
+  for each row execute function private.touch();
+create trigger enforce_write_limit before insert on public.cooks
+  for each row execute function private.enforce_write_limit('cook');
+create trigger enforce_write_limit before insert on public.observations
+  for each row execute function private.enforce_write_limit('observation');
+create trigger enforce_write_limit before insert on public.attachments
+  for each row execute function private.enforce_write_limit('attachment');
+-- Reports come from the web form too, without an account: one pool for everyone (0007).
+create trigger enforce_write_limit before insert on public.reports
+  for each row execute function private.enforce_write_limit('report');
+
+alter table public.kitchens enable row level security;
+alter table public.cooks enable row level security;
+alter table public.observations enable row level security;
+alter table public.attachments enable row level security;
+alter table public.reports enable row level security;
+
+grant select, delete, insert (equipment_ids, pantry, avoided_technique_ids),
+  update (equipment_ids, pantry, avoided_technique_ids) on public.kitchens to authenticated;
+grant select on public.cooks, public.observations, public.attachments to anon, authenticated;
+grant delete, insert (id, recipe_id, version, servings, body, retry_of, attachment_ids),
+  update (body, current_step, status, rating, notes, attachment_ids) on public.cooks to authenticated;
+grant insert (cook_id, id, step, answer, actual, failure_mode_id, note, attachment_ids)
+  on public.observations to authenticated;
+grant delete, insert (content_type) on public.attachments to authenticated;
+grant insert (cook_id, reason) on public.reports to authenticated;
+
+create policy "own kitchen" on public.kitchens for all to authenticated
+  using (user_id = (select auth.uid())) with check (user_id = (select auth.uid()));
+
+create policy "own or public" on public.cooks for select to anon, authenticated
+  using (user_id = (select auth.uid()) or (status = 'done' and not hidden));
+-- A cook starts from a published version only.
+create policy "own cooks: start" on public.cooks for insert to authenticated
+  with check (user_id = (select auth.uid()) and exists (
+    select 1 from public.recipe_versions v
+    where v.recipe_id = cooks.recipe_id and v.version = cooks.version and v.status = 'published'));
+create policy "own cooks: edit" on public.cooks for update to authenticated
+  using (user_id = (select auth.uid()) and not hidden) with check (user_id = (select auth.uid()));
+create policy "own cooks: delete" on public.cooks for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+-- An observation is as readable as its cook, and is written only while its cook is cooking or done.
+create policy "with its cook" on public.observations for select to anon, authenticated
+  using (exists (select 1 from public.cooks c where c.id = cook_id));
+create policy "own cooks: record" on public.observations for insert to authenticated
+  with check (exists (
+    select 1 from public.cooks c
+    where c.id = cook_id and c.user_id = (select auth.uid()) and c.status in ('cooking', 'done')));
+
+-- A file is readable by its owner, and by anyone who can read an entity that lists it.
+create policy "own or linked" on public.attachments for select to anon, authenticated
+  using (user_id = (select auth.uid())
+    or exists (select 1 from public.cooks c where c.attachment_ids @> array[attachments.id])
+    or exists (select 1 from public.observations o where o.attachment_ids @> array[attachments.id])
+    or exists (select 1 from public.recipes r where r.attachment_ids @> array[attachments.id])
+    or exists (select 1 from public.techniques t where t.attachment_ids @> array[attachments.id])
+    or exists (select 1 from public.equipment e where e.attachment_ids @> array[attachments.id]));
+create policy "own files: create" on public.attachments for insert to authenticated
+  with check (user_id = (select auth.uid()));
+create policy "own files: delete" on public.attachments for delete to authenticated
+  using (user_id = (select auth.uid()));
+
+create policy "anyone signed in reports" on public.reports for insert to authenticated with check (true);
+
+create policy "live session only" on public.kitchens as restrictive
+  for all to authenticated using ((select private.session_live())) with check ((select private.session_live()));
+create policy "live session only: create" on public.cooks as restrictive
+  for insert to authenticated with check ((select private.session_live()));
+create policy "live session only: edit" on public.cooks as restrictive
+  for update to authenticated using ((select private.session_live()));
+create policy "live session only: delete" on public.cooks as restrictive
+  for delete to authenticated using ((select private.session_live()));
+create policy "live session only: create" on public.observations as restrictive
+  for insert to authenticated with check ((select private.session_live()));
+create policy "live session only: create" on public.attachments as restrictive
+  for insert to authenticated with check ((select private.session_live()));
+create policy "live session only: delete" on public.attachments as restrictive
+  for delete to authenticated using ((select private.session_live()));
+create policy "live session only: create" on public.reports as restrictive
+  for insert to authenticated with check ((select private.session_live()));

@@ -68,7 +68,7 @@ select is(
 -- The old cook model is gone (migration 0012)
 select hasnt_table('public', 'cook_sessions', 'cook_sessions is gone');
 select hasnt_table('public', 'cook_logs', 'cook_logs is gone');
-select hasnt_table('public', 'reports', 'the old reports table is gone');
+select hasnt_column('public', 'reports', 'log_id', 'the old reports of cook logs are gone');
 select hasnt_table('public', 'suggestions', 'suggestions is gone');
 select hasnt_view('public', 'public_cook_logs', 'public_cook_logs is gone');
 select hasnt_function('public', 'claim_suggestion', 'claim_suggestion is gone');
