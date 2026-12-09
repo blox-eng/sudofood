@@ -5,6 +5,7 @@ import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { readHosts } from "../config.ts";
 import { ConvertError } from "../domain/convert.ts";
 import { ServingsError } from "../domain/scale.ts";
+import { MalformedRecipe } from "../domain/version.ts";
 import { clip } from "../domain/text.ts";
 
 export { clip };
@@ -75,6 +76,10 @@ function problemJson(
 export function onError(err: Error, c: Context) {
   if (err instanceof ApiError) return problemJson(c, err.status, err.slug, err.message, err.extra, err.headers);
   if (err instanceof ServingsError) return problemJson(c, 400, "bad-request", err.message);
+  if (err instanceof MalformedRecipe) {
+    console.error("a published recipe is malformed:", err.message);
+    return problemJson(c, 422, "recipe-malformed", "This recipe cannot be cooked: its published text is not valid. Try another recipe.");
+  }
   if (err instanceof ConvertError) return problemJson(c, 422, "cannot-convert", err.message);
   if (err instanceof HTTPException && err.message.startsWith("Malformed JSON")) {
     return problemJson(c, 400, "bad-request", "The request body is not valid JSON.");

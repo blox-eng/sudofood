@@ -202,6 +202,15 @@ export function problems(schema: Schema, value: unknown): string[] {
   return result.errors.map((error) => `${error.instanceLocation.replace(/^#/, "") || "/"}: ${error.error}`);
 }
 
+// A version body the schema refuses: one written past the API, or published before publish checked
+// it. It refuses its own recipe, and never breaks another's.
+export class MalformedRecipe extends Error {}
+
+export function wellFormed(version: unknown): asserts version is Version {
+  const found = problems(versionSchema, version);
+  if (found.length > 0) throw new MalformedRecipe(`The recipe is not valid: ${found.slice(0, 3).join("; ")}.`);
+}
+
 export type Target = { core_c: number; rest_minutes: number; note?: string };
 
 export type Version = {

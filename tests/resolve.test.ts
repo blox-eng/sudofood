@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import { fit, type Kitchen, needs } from "../src/domain/fit.ts";
 import { resolve } from "../src/domain/resolve.ts";
+import { MalformedRecipe } from "../src/domain/version.ts";
 import { ServingsError } from "../src/domain/scale.ts";
 import { check } from "../src/domain/safety.ts";
 
@@ -253,5 +254,26 @@ describe("an id the published catalog does not hold", () => {
     const withBroken = { ...catalog, recipes: [...catalog.recipes, { id: "broken", status: "published" as const, body: broken }] };
     expect(resolve(recipe("porchetta"), home, 8, withBroken)).toEqual(resolve(recipe("porchetta"), home, 8, catalog));
     expect(resolve(recipe("carbonara"), home, 2, withBroken).ok).toBe(true);
+  });
+});
+
+describe("a malformed published body", () => {
+  const home = kitchen(["oven", "cast-iron-pan"]);
+  const malformed = structuredClone(recipe("carbonara")) as unknown as { steps: Record<string, unknown>[] };
+  for (const step of malformed.steps) delete step.ingredient_ids;
+  const body = malformed as unknown as ReturnType<typeof recipe>;
+
+  it("refuses that recipe with a reason, never a TypeError, in resolve and in the safety check", () => {
+    for (const run of [() => resolve(body, home, 2, catalog), () => resolve(body, null, 2, catalog)]) {
+      expect(run).toThrow(MalformedRecipe);
+      expect(run).toThrow(/ingredient_ids/);
+    }
+    expect(() => check(body, body as never, null, catalog)).toThrow(MalformedRecipe);
+  });
+
+  it("leaves every other recipe's cook and alternatives as they were", () => {
+    const withMalformed = { ...catalog, recipes: [...catalog.recipes, { id: "malformed", status: "published" as const, body }] };
+    expect(resolve(recipe("porchetta"), home, 8, withMalformed)).toEqual(resolve(recipe("porchetta"), home, 8, catalog));
+    expect(resolve(recipe("carbonara"), home, 2, withMalformed).ok).toBe(true);
   });
 });

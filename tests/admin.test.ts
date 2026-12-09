@@ -341,6 +341,37 @@ describe("the owner publishes drafts on /admin", () => {
     expect(await (await rest(`/recipe_versions?select=status&recipe_id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
   });
 
+  it("refuses a recipe draft written straight to PostgREST without the steps' ingredient_ids (422), and it stays a draft", async () => {
+    const id = await straightDraft(async (body) => ({
+      ...body,
+      steps: (body.steps as Record<string, unknown>[]).map(({ ingredient_ids: _, ...step }) => step),
+    }));
+    const refused = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", id), slug: `straight-${crypto.randomUUID().slice(0, 8)}` }));
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("The draft is not valid");
+    expect(await (await rest(`/recipe_versions?select=status&recipe_id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
+  });
+
+  it("refuses a technique draft written straight to PostgREST that the API would refuse (422)", async () => {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/techniques?select=id`, {
+      method: "POST",
+      headers: {
+        apikey: fixture.publishableKey,
+        authorization: `Bearer ${fixture.cookRFirstParty}`,
+        "content-type": "application/json",
+        prefer: "return=representation",
+      },
+      body: JSON.stringify({ name: "Loose", principle: "x", grade_hints: { eggs: 42 }, parameters: { heat: "high" } }),
+    });
+    const text = await res.text();
+    expect(res.status, text).toBe(201);
+    const id = (JSON.parse(text) as { id: string }[])[0]!.id;
+    const refused = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", id), slug: `loose-${crypto.randomUUID().slice(0, 8)}` }));
+    expect(refused.status).toBe(422);
+    expect(await refused.text()).toContain("The draft is not valid");
+    expect(await (await rest(`/techniques?select=status&id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
+  });
+
   it("rejects a draft, which leaves /admin and takes no new version", async () => {
     const draft = await sharedDraft();
     const res = await call("/admin/reject", await asOwnerForm(formFor(await adminPage(), "/admin/reject", draft.recipe_id)));

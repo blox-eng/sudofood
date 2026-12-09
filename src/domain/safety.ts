@@ -1,11 +1,12 @@
 import { type Catalog, holds, type Kitchen, stepNeeds } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
-import type { Version } from "./version.ts";
+import { type Version, wellFormed } from "./version.ts";
 
 // The anti-goal, checked on every resolved cook: no step's technique or target differs from the
 // recipe's, no step drops an ingredient, and every step that relies on a core reading (stepNeeds)
 // keeps equipment that reads it and, when a kitchen is given, that the kitchen holds (basics included).
 export function check(original: Version, cook: Cook, kitchen: Kitchen | null, catalog: Catalog): void {
+  wellFormed(original);
   if (cook.steps.length !== original.steps.length) {
     throw new Error(`The cook has ${cook.steps.length} steps; the recipe has ${original.steps.length}.`);
   }

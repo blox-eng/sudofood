@@ -1,7 +1,7 @@
 import { type Catalog, fit, type Kitchen, match, type Missing, type Swap, unknownIds } from "./fit.ts";
 import { check } from "./safety.ts";
 import { scale } from "./scale.ts";
-import type { Version } from "./version.ts";
+import { problems, type Version, versionSchema, wellFormed } from "./version.ts";
 
 // One recipe version resolved for one kitchen and a number of servings: its own copy of the steps
 // and the weights, every swap with its reason, and the notes the cook should read.
@@ -22,6 +22,7 @@ export function resolve(
   servings: number,
   catalog: Catalog,
 ): { ok: true; cook: Cook } | Refusal {
+  wellFormed(version);
   const ingredients = scaledIngredients(version, servings);
   const matched = kitchen ? match(version, kitchen, catalog) : null;
   const missing = matched?.missing ?? unknownIds(version, catalog);
@@ -65,7 +66,7 @@ export function scaledIngredients(version: Version, servings: number): Version["
 // Up to two published recipes that fit the kitchen: the same main ingredient first, then the quickest.
 function alternatives(version: Version, kitchen: Kitchen, catalog: Catalog): Alternative[] {
   return catalog.recipes
-    .filter((r) => r.status === "published" && r.body !== version && fit(r.body, kitchen, catalog).fit !== "missing")
+    .filter((r) => r.status === "published" && r.body !== version && problems(versionSchema, r.body).length === 0 && fit(r.body, kitchen, catalog).fit !== "missing")
     .sort((a, b) => Number(b.body.main === version.main) - Number(a.body.main === version.main) || a.body.total_minutes - b.body.total_minutes)
     .slice(0, 2)
     .map((r) => ({ id: r.id, title: r.body.title, total_minutes: r.body.total_minutes }));

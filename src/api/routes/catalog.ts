@@ -313,7 +313,7 @@ export const listIngredients = createRoute({
 
 // What an author writes of a technique; the server sets the rest.
 const authorFields = ["name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints", "attachment_ids"] as const;
-const draftTechniqueSchema: Schema = {
+export const draftTechniqueSchema: Schema = {
   ...techniqueJsonSchema,
   required: ["name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints"],
   properties: {

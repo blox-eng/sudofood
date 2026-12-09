@@ -180,6 +180,22 @@ describe("starting a cook", () => {
     expect((await asB("GET", `/v1/cooks/${retry.body.id}`)).body).not.toHaveProperty("retry_of");
   });
 
+  it("refuses only that recipe when its published body is malformed: 422, never a 500", async () => {
+    const v1 = (await call("GET", "/v1/recipes/calamari/versions/1")).body.body;
+    const v2 = structuredClone(v1);
+    for (const step of v2.steps) delete step.ingredient_ids;
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
+    try {
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2/publish`, { method: "POST" })).status).toBe(204);
+      const refused = await start({ recipe_id: "calamari", servings: 2 });
+      expect(refused.status, refused.text).toBe(422);
+      expect(refused.body).toMatchObject({ type: "https://sudo.food/problems/recipe-malformed" });
+      expect((await start({ recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2`, { method: "DELETE" })).status).toBe(204);
+    }
+  });
+
   it("keeps the steps of version 1 after version 2 is published", async () => {
     const cook = await started("calamari");
     const v1 = (await call("GET", "/v1/recipes/calamari/versions/1")).body.body;

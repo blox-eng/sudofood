@@ -6,6 +6,7 @@ import { writeRefusal } from "../../limits.ts";
 import { problems, type Version, versionSchema } from "../../domain/version.ts";
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, clip, unavailable } from "../errors.ts";
+import { draftTechniqueSchema } from "./catalog.ts";
 import { draftTargetProblems } from "./recipes.ts";
 
 // One cached key set per team, for the isolate's life; jose refetches on an unknown key id.
@@ -81,14 +82,16 @@ type Named = { kind: Draft["kind"]; id: string; version: number; sha256: string 
 // PostgREST, which checks only what the database reads. The content the owner saw, by its hash; a
 // draft that changed since or is gone is the database's to answer.
 async function unpublishable(env: Env, draft: Named): Promise<string | undefined> {
-  if (draft.kind !== "recipe") return undefined;
+  if (draft.kind === "equipment") return undefined;
   const shown = (await drafts(env)).find(
     (d) => d.kind === draft.kind && d.id === draft.id && (d.version ?? 0) === draft.version && d.sha256 === draft.sha256,
   );
   if (shown === undefined) return undefined;
+  const invalid = (found: string[]) => (found.length > 0 ? `The draft is not valid: ${found.slice(0, 5).map(clip).join("; ")}.` : undefined);
+  if (draft.kind === "technique") return invalid(problems(draftTechniqueSchema, shown.content));
   const { body } = shown.content as { body: unknown };
-  const found = problems(versionSchema, body);
-  if (found.length > 0) return `The draft is not valid: ${found.slice(0, 5).map(clip).join("; ")}.`;
+  const found = invalid(problems(versionSchema, body));
+  if (found !== undefined) return found;
   const unsafe = await draftTargetProblems((path) => privileged(env, path), body as Version);
   return unsafe.length > 0 ? `The draft is not safe: ${unsafe.join(" ")}` : undefined;
 }
