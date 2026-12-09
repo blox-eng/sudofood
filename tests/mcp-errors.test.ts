@@ -1,6 +1,5 @@
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { catalog } from "../src/domain/catalog.ts";
 import { connect } from "./mcp-client.ts";
 
 const machineWords = /MCP error|Invalid input|expected| at /;
@@ -29,15 +28,16 @@ describe("MCP errors", () => {
     const cases: [string, Record<string, unknown>][] = [
       ["get_recipe", {}],
       ["get_recipe", { id: 5 }],
-      ["get_recipe", { id: "porchetta", serves: 0 }],
-      ["get_recipe", { id: "porchetta", serves: "many" }],
-      ["get_recipe", { id: "porchetta", servings: 4 }],
-      ["find_recipes", { max_total: 0 }],
-      ["find_recipes", { max_total: "soon" }],
-      ["find_recipes", { ingredients: [1, 2] }],
-      ["find_recipes", { ingredients: { pasta: true } }],
-      ["find_recipes", { limit: 1000 }],
-      ["find_recipes", { cursor: 5 }],
+      ["get_recipe", { id: "porchetta", servings: 0 }],
+      ["get_recipe", { id: "porchetta", servings: "many" }],
+      ["get_recipe", { id: "porchetta", serves: 4 }],
+      ["list_recipes", { filter: "secret:1" }],
+      ["list_recipes", { filter: "total_minutes:1.5" }],
+      ["list_recipes", { filter: ["pasta"] }],
+      ["list_recipes", { sort: "secret" }],
+      ["list_recipes", { limit: 1000 }],
+      ["list_recipes", { next: 5 }],
+      ["get_recipe_version", { id: "carbonara", version: 0 }],
       ["get_standards", { food: 5 }],
       ["convert", {}],
       ["convert", { amount: "two", unit: "cups" }],
@@ -54,16 +54,15 @@ describe("MCP errors", () => {
 
   it("says which input is missing, and reuses the API's messages", async () => {
     expect(await toolError("get_recipe", {})).toBe("id is required.");
-    expect(await toolError("find_recipes", { max_total: 0 })).toBe("max_total must be a whole number of minutes, 1 or more.");
-    expect(await toolError("find_recipes", { ingredients: [1, 2] })).toBe(
-      'ingredients is a list of words, like ["pasta", "eggs"].',
-    );
+    expect(await toolError("get_recipe", { id: "porchetta", servings: 0 })).toBe("Servings must be between 1 and 100.");
+    expect(await toolError("list_recipes", { filter: "total_minutes:1.5" })).toBe("`total_minutes` takes a whole number, not `1.5`.");
   });
 
-  it("takes ingredients as a list", async () => {
+  it("takes a filter as the REST API does", async () => {
     const { client } = await connect();
-    const result: any = await client.callTool({ name: "find_recipes", arguments: { ingredients: ["pasta", "eggs"] } });
-    const rest = await (await exports.default.fetch("http://localhost/v1/recipes?ingredients=pasta,eggs")).json();
+    const filter = "total_minutes:[* TO 40] AND ingredients.tags:egg";
+    const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
+    const rest = await (await exports.default.fetch(`http://localhost/v1/recipes?filter=${encodeURIComponent(filter)}`)).json();
 
     expect(JSON.parse(result.content[0].text)).toEqual(rest);
   });
@@ -76,11 +75,12 @@ describe("MCP errors", () => {
   });
 
   it("tells the assistant sudo.food is not answering when a tool hits a server error", async () => {
-    vi.spyOn(catalog, "find").mockImplementation(() => {
-      throw new Error("the catalog broke");
-    });
+    const { client } = await connect();
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the database broke", { status: 500 }));
 
-    expect(await toolError("find_recipes", {})).toBe(
+    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(result.content[0].text).toBe(
       "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com",
     );
   });

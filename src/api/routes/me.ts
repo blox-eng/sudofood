@@ -1,6 +1,6 @@
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ApiEnv } from "../../auth/verify.ts";
-import { cookDb } from "../../store/db.ts";
+import { db } from "../../store/db.ts";
 import { errorResponse, serverErrorResponse } from "../errors.ts";
 
 export const me = createRoute({
@@ -34,7 +34,7 @@ export const meRoutes = [me];
 export function addMeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app.openapi(me, async (c) => {
     // Row-level security answers only the cook's own profile.
-    const res = await cookDb(c.env, c.get("cook").token)("/profiles?select=handle");
+    const res = await db(c.env, c.get("cook").token)("/profiles?select=handle");
     if (!res.ok) throw new Error(`profiles answered ${res.status}`);
     const rows = (await res.json()) as { handle: string }[];
     return c.json({ handle: rows[0]?.handle ?? null }, 200);

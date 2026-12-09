@@ -1,6 +1,6 @@
 import { recipes } from "../generated/recipes.ts";
 import type { Recipe } from "./recipe.ts";
-import { normalize } from "./text.ts";
+import { closest, normalize } from "./text.ts";
 
 export type Search = { maxTotal?: number; terms?: string[] };
 
@@ -30,13 +30,8 @@ export function createCatalog(all: readonly Recipe[]) {
       return { recipes: partial.map(({ recipe }) => recipe), match: "partial", unmatched };
     },
 
-    closest(id: string, limit = 3, maxDistance = 3): string[] {
-      return all
-        .map((recipe) => ({ id: recipe.id, distance: editDistance(id, recipe.id) }))
-        .filter((candidate) => candidate.distance <= maxDistance)
-        .sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id))
-        .slice(0, limit)
-        .map((candidate) => candidate.id);
+    closest(id: string): string[] {
+      return closest(id, all.map((recipe) => recipe.id));
     },
   };
 }
@@ -47,17 +42,4 @@ export const catalog = createCatalog(recipes);
 function searchWords(ingredient: Recipe["ingredients"][number]): Set<string> {
   const phrases = [ingredient.id, ingredient.name, ...ingredient.tags].map(normalize);
   return new Set([...phrases, ...phrases.flatMap((phrase) => phrase.split(" "))]);
-}
-
-function editDistance(a: string, b: string): number {
-  let previous = Array.from({ length: b.length + 1 }, (_, j) => j);
-  for (let i = 1; i <= a.length; i++) {
-    const current = [i];
-    for (let j = 1; j <= b.length; j++) {
-      const substitution = previous[j - 1]! + (a[i - 1] === b[j - 1] ? 0 : 1);
-      current.push(Math.min(previous[j]! + 1, current[j - 1]! + 1, substitution));
-    }
-    previous = current;
-  }
-  return previous[b.length]!;
 }

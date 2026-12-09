@@ -1,6 +1,8 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
+import { catalog } from "../src/domain/catalog.ts";
+import { scale } from "../src/domain/scale.ts";
 import { call } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
@@ -11,6 +13,23 @@ declare const document: {
 };
 
 const origin = local.site;
+
+// The site's recipe pages are built from the bundled recipes, not the library the API serves, until
+// the site moves to the library: the pages are checked against what they were built from.
+function bundled(id: string, serves?: number) {
+  const recipe = catalog.get(id)!;
+  const weights = scale(recipe, serves ?? recipe.base_servings).ingredients;
+  return {
+    ...recipe,
+    ingredients: recipe.ingredients.map((ingredient, i) => ({
+      ...ingredient,
+      grams: weights[i]!.grams,
+      pct: weights[i]!.pct,
+      swaps: ingredient.swaps.map((swap, j) => ({ ...swap, grams: weights[i]!.swaps[j]!.grams })),
+    })),
+    steps: recipe.steps.map((step) => ({ ...step, photo: step.photo?.replace(/^recipes\/photos\//, "/photos/recipes/") })),
+  };
+}
 const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
 
 // Every page: no script, style or font refused by the CSP, nothing fetched from anywhere but the site
@@ -87,11 +106,11 @@ test("the cookbook shows covers or the placeholder, and name and time on hover",
 });
 
 test("a recipe page shows grams with percentages, swaps, equipment icons, preparation and integration", async ({ page }) => {
-  const recipe = await call(`${origin}/v1/recipes/porchetta`);
+  const recipe = bundled("porchetta");
   await open(page, "/recipes/porchetta/");
   await expect(page.getByRole("heading", { level: 1 })).toContainText(recipe.title);
 
-  const main = recipe.ingredients.find((ingredient: any) => ingredient.id === recipe.main);
+  const main = recipe.ingredients.find((ingredient) => ingredient.id === recipe.main)!;
   await expect(page.locator(`[data-ingredient="${main.id}"] .pct`)).toHaveText("100%");
   for (const ingredient of recipe.ingredients) {
     const row = page.locator(`[data-ingredient="${ingredient.id}"]`);
@@ -107,25 +126,25 @@ test("a recipe page shows grams with percentages, swaps, equipment icons, prepar
 });
 
 test("every flagged figure says it is not yet verified", async ({ page }) => {
-  const recipe = await call(`${origin}/v1/recipes/porchetta`);
+  const recipe = bundled("porchetta");
   await open(page, "/recipes/porchetta/");
   for (const ingredient of recipe.ingredients) {
     const grams = page.locator(`[data-ingredient="${ingredient.id}"] .figure`);
     if (ingredient.verify) await expect(grams).toContainText("not yet verified");
     else await expect(grams).not.toContainText("not yet verified");
   }
-  const flaggedSteps = recipe.steps.filter((step: any) => step.verify).length;
+  const flaggedSteps = recipe.steps.filter((step) => step.verify).length;
   await expect(page.locator(".step .unverified")).toHaveCount(flaggedSteps);
   if (recipe.verify_fields.includes("times")) await expect(page.locator(".meta .time")).toContainText("not yet verified");
 });
 
 test("steps without photos show the placeholder", async ({ page }) => {
-  const recipe = await call(`${origin}/v1/recipes/porchetta`);
+  const recipe = bundled("porchetta");
   await open(page, "/recipes/porchetta/");
   await expect(page.locator(".step")).toHaveCount(recipe.steps.length);
   for (const [i, step] of recipe.steps.entries()) {
     const visual = page.locator(`#step-${i + 1} .visual`);
-    if (step.photo) await expect(visual.locator("img")).toHaveAttribute("src", new URL(step.photo).pathname);
+    if (step.photo) await expect(visual.locator("img")).toHaveAttribute("src", step.photo);
     else await expect(visual.locator(".placeholder")).toBeVisible();
   }
   await open(page, "/recipes/salmon/");
@@ -133,7 +152,7 @@ test("steps without photos show the placeholder", async ({ page }) => {
 });
 
 test("the scale control's weights for porchetta x2 equal the API's for 16 servings", async ({ page }) => {
-  const api = await call(`${origin}/v1/recipes/porchetta?serves=16`);
+  const api = bundled("porchetta", 16);
   await open(page, "/recipes/porchetta/");
   await page.locator("body").press("s");
   await expect(page.getByLabel("serves")).toBeFocused();

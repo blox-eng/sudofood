@@ -17,7 +17,7 @@ export function resolve(
   servings: number,
   catalog: Catalog,
 ): { ok: true; cook: Cook } | Refusal {
-  const weights = scale(version, servings).ingredients;
+  const ingredients = scaledIngredients(version, servings);
   const matched = kitchen ? match(version, kitchen, catalog) : null;
   if (kitchen && matched && matched.missing.length > 0) {
     return { ok: false, missing: matched.missing, alternatives: alternatives(version, kitchen, catalog) };
@@ -27,25 +27,31 @@ export function resolve(
   const cook: Cook = {
     ...body,
     servings,
-    ingredients: version.ingredients.map((ingredient, n) => {
-      const { grams_exact, swaps } = weights[n]!;
-      return {
-        ...ingredient,
-        ...(grams_exact !== null && { grams: grams_exact }),
-        ...(ingredient.swaps && {
-          swaps: ingredient.swaps.map((swap, k) => {
-            const exact = swaps[k]!.grams_exact;
-            return { ...swap, ...(exact !== null && { grams: exact }) };
-          }),
-        }),
-      };
-    }),
+    ingredients,
     steps: version.steps.map((step, n) => (matched ? { ...step, equipment_ids: matched.equipment_ids[n]! } : step)),
     swaps: matched?.swaps ?? [],
     notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
   };
   check(version, cook, kitchen, catalog);
   return { ok: true, cook };
+}
+
+// The recipe's ingredients and their swaps with exact grams for these servings.
+export function scaledIngredients(version: Version, servings: number): Version["ingredients"] {
+  const weights = scale(version, servings).ingredients;
+  return version.ingredients.map((ingredient, n) => {
+    const { grams_exact, swaps } = weights[n]!;
+    return {
+      ...ingredient,
+      ...(grams_exact !== null && { grams: grams_exact }),
+      ...(ingredient.swaps && {
+        swaps: ingredient.swaps.map((swap, k) => {
+          const exact = swaps[k]!.grams_exact;
+          return { ...swap, ...(exact !== null && { grams: exact }) };
+        }),
+      }),
+    };
+  });
 }
 
 // Up to two published recipes that fit the kitchen: the same main ingredient first, then the quickest.

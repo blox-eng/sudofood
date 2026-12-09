@@ -73,6 +73,12 @@ export function match(version: Version, kitchen: Kitchen, catalog: Catalog): Mat
   return result;
 }
 
+// Without a kitchen: every capability the recipe's techniques need, in step order.
+export function needs(version: Version, catalog: Catalog): { capability: string; ask: string }[] {
+  const ids = new Set(version.steps.flatMap((step) => byId(catalog.techniques, step.technique, "technique").needs));
+  return [...ids].map((id) => ({ capability: id, ask: byId(catalog.capabilities, id, "capability").ask }));
+}
+
 export function fit(version: Version, kitchen: Kitchen, catalog: Catalog): Fit {
   const { swaps, missing } = match(version, kitchen, catalog);
   if (missing.length > 0) return { fit: "missing", missing };

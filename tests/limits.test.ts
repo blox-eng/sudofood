@@ -112,7 +112,7 @@ describe("limits per minute", () => {
     const address = newAddress();
     const session = await open({ "cf-connecting-ip": address });
     // Batches of at most 20 messages fill the minute's reads exactly.
-    const reads = Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "find_recipes", { max_total: 40 }));
+    const reads = Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "list_recipes", { filter: "total_minutes:[* TO 40]" }));
     expect((await inBatches(reads, session)).filter((message) => message.result && !message.result.isError)).toHaveLength(reads.length);
 
     const over = await rpc(tool(999, "get_recipe", { id: "carbonara" }), session);
@@ -137,7 +137,7 @@ describe("limits per minute", () => {
 
   it("count a signed-in cook's public tool calls in a batch per cook; the cook's own tools are not counted", async () => {
     const session = await open({ authorization: `Bearer ${cookF}`, "cf-connecting-ip": newAddress() });
-    await inBatches(Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "find_recipes", { max_total: 40 })), session);
+    await inBatches(Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "list_recipes", { filter: "total_minutes:[* TO 40]" })), session);
     const over = await rpc([tool(500, "get_recipe", { id: "carbonara" }), tool(501, "me")], session);
     expect(over.status).toBe(429);
     expect((await over.json()) as unknown).toMatchObject({ error: { message: words.cookReads } });
@@ -164,7 +164,7 @@ describe("limits per minute", () => {
     expect((await res.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
 
     const anonymous = await open({ "cf-connecting-ip": newAddress() });
-    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "find_recipes", {})), anonymous);
+    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "list_recipes", {})), anonymous);
     expect(flood.status).toBe(400);
     expect((await flood.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
   });

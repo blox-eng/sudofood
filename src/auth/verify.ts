@@ -1,5 +1,5 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { createLocalJWKSet, createRemoteJWKSet, type JSONWebKeySet, jwtVerify, type JWTPayload, type JWTVerifyGetKey } from "jose";
 import { ApiError } from "../api/errors.ts";
 import { type AuthConfig, readAuthConfig } from "../config.ts";
@@ -169,6 +169,17 @@ const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {
   c.set("cook", access.cook);
   return next();
 };
+
+// A public read takes an optional sign-in. With a live one it reads as the cook; while sign-in is
+// unavailable it reads as anyone, since reading still works. A token that is not valid is refused.
+export async function readerToken(c: Context<ApiEnv>): Promise<string | undefined> {
+  const authorization = c.req.header("authorization");
+  if (authorization === undefined) return undefined;
+  const access = await authenticate(authorization, c.env, true);
+  if ("cook" in access) return access.cook.token;
+  if (access.refused === "unavailable") return undefined;
+  throw refusal(c.env, access.refused);
+}
 
 type AccessRoute = { method: string; path: string; "x-access": string; "x-effect": string };
 

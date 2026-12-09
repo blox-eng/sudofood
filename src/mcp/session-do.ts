@@ -2,7 +2,7 @@ import { DurableObject } from "cloudflare:workers";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ErrorCode, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import { signInUnavailable } from "../auth/verify.ts";
-import { createServer } from "./server.ts";
+import { createServer, subjectHeader, unverified } from "./server.ts";
 
 export function rpcError(status: number, code: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
@@ -12,11 +12,6 @@ export function rpcError(status: number, code: number, message: string): Respons
 export const sessionNotFound = () => rpcError(404, -32001, "Session not found");
 
 export const startWithInitialize = () => rpcError(400, ErrorCode.InvalidRequest, "Start with initialize.");
-
-// The Worker tells the session whose request it forwards (src/mcp/access.ts): a verified token's
-// subject, or "-" for a token it could not check while sign-in was down. A client's own value is dropped.
-export const subjectHeader = "x-sudofood-subject";
-export const unverified = "-";
 
 const otherCook = () => rpcError(403, -32001, "This session belongs to another sign-in. Start a new session.");
 

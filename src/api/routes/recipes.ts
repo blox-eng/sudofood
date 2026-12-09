@@ -1,231 +1,268 @@
-import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import type { ApiEnv } from "../../auth/verify.ts";
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
-import { catalog } from "../../domain/catalog.ts";
-import type { Recipe } from "../../domain/recipe.ts";
-import { scale, servingsMessage } from "../../domain/scale.ts";
-import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery } from "../errors.ts";
-import { page, pageQuery, pageSchema } from "../list.ts";
+import { db } from "../../store/db.ts";
+import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
+import { scaledIngredients } from "../../domain/resolve.ts";
+import { servingsMessage } from "../../domain/scale.ts";
+import type { Capability, Equipment, Technique, Version } from "../../domain/version.ts";
+import { ApiError, errorResponse, strictQuery } from "../errors.ts";
+import type { FieldList } from "../filter.ts";
+import { listQuery, listSchema } from "../list.ts";
+import { listResponses, missingDetail, notFound, type Read, reader, readList, readRows, slug } from "./catalog.ts";
 
-const weight = {
-  grams_exact: z.number().nullable().openapi({ description: "Grams for these servings, unrounded. null in a draft." }),
-  grams: z.number().nullable().openapi({ description: "Grams to weigh: whole grams from 10 g, one decimal below." }),
+const recipes: FieldList = {
+  noun: "recipes",
+  search: "search",
+  fields: {
+    id: { column: "id", type: "enum" },
+    title: { column: "title", type: "text", sort: true },
+    status: { column: "status", type: "enum" },
+    level: { column: "level", type: "enum" },
+    main: { column: "main", type: "enum" },
+    total_minutes: { column: "total_minutes", type: "integer", sort: true },
+    version: { column: "version", type: "integer" },
+    "ingredients.tags": { column: "ingredient_tags", type: "array" },
+    technique_ids: { column: "technique_ids", type: "array" },
+    equipment_ids: { column: "equipment_ids", type: "array" },
+    created_at: { column: "created_at", type: "date", sort: true },
+    updated_at: { column: "updated_at", type: "date", sort: true },
+  },
 };
-const photo = z.string().nullable().openapi({ description: "Absolute link to the photo; null when there is none." });
-const verify = z.boolean().openapi({ description: "true: not yet verified by cooking it." });
 
-export const stepSchema = z
-  .object({
-    group: z.enum(["preparation", "integration"]),
-    part: z.string().optional(),
-    label: z.string(),
-    text: z.string(),
-    uses: z.array(z.object({ id: z.string(), name: z.string(), ...weight })),
-    heat_c: z.number().optional(),
-    minutes: z.number().optional(),
-    done_when: z.string().optional(),
-    checkpoint: z
-      .object({ question: z.string(), answers: z.array(z.enum(["yes", "partly", "no"])), fix: z.string() })
-      .optional(),
-    wait_hours: z.object({ min: z.number(), max: z.number() }).optional(),
-    photo,
-    verify,
-  })
-  .openapi("Step");
+const versions: FieldList = {
+  noun: "versions",
+  key: "version",
+  fields: {
+    version: { column: "version", type: "integer", sort: true },
+    status: { column: "status", type: "enum" },
+    created_at: { column: "created_at", type: "date", sort: true },
+  },
+};
+
+const capabilityAsk = z.object({ capability: z.string(), ask: z.string().openapi({ description: "What to tell the cook they lack." }) });
+const missing = z.union([capabilityAsk, z.object({ technique: z.string(), reason: z.string() })]);
+const swap = z.object({
+  step: z.int().openapi({ description: "The step's index, from 0." }),
+  from: z.array(z.string()),
+  to: z.array(z.string()),
+  reason: z.string(),
+});
 
 const summarySchema = z
   .object({
     id: z.string(),
     title: z.string(),
+    version: z.int(),
     level: z.enum(["easy", "medium", "hard"]),
-    total_minutes: z.number().openapi({ description: "Minutes from the first step to the plate, waiting included." }),
-    active_minutes: z.number().openapi({ description: "Minutes of hands-on work." }),
-    base_servings: z.number(),
-    cover: photo,
-    verify_fields: z.array(z.string()).openapi({ description: "Which of these figures are estimates." }),
+    main: z.string().openapi({ description: "The main ingredient's id." }),
+    total_minutes: z.int().openapi({ description: "Minutes from the first step to the plate, waiting included." }),
+    base_servings: z.int(),
+    created_at: z.string(),
+    updated_at: z.string(),
+    fit: z
+      .enum(["fits", "swaps", "missing"])
+      .optional()
+      .openapi({ description: "Signed in with a saved kitchen: the recipe fits it, fits with swaps, or needs something it lacks." }),
+    swaps: z.array(swap).optional().openapi({ description: "With fit: swaps, each swap and why." }),
+    missing: z.array(missing).optional().openapi({ description: "With fit: missing, what the kitchen lacks." }),
+    needs: z.array(capabilityAsk).optional().openapi({ description: "Without a saved kitchen: every capability the recipe needs." }),
   })
   .openapi("RecipeSummary");
 
-const recipeSchema = summarySchema
-  .extend({
+const recipeSchema = z
+  .looseObject({
+    id: z.string(),
     status: z.enum(["published", "draft"]),
-    main: z.string().openapi({ description: "The ingredient that is 100% in the percentages." }),
-    serves: z.number(),
-    ingredients: z.array(
-      z.object({
-        id: z.string(),
-        name: z.string(),
-        tags: z.array(z.string()),
-        part: z.string(),
-        ...weight,
-        pct: z.number().nullable().openapi({ description: "Weight as a percentage of the main ingredient." }),
-        swaps: z.array(z.object({ id: z.string(), name: z.string(), ...weight, note: z.string().optional(), verify })),
-        verify,
-      }),
-    ),
-    equipment: z.array(z.object({ id: z.string(), name: z.string(), icon: z.string(), verify })),
-    steps: z.array(stepSchema),
-    failure_modes: z.array(
-      z.object({ symptoms: z.array(z.string()), step: z.number(), cause: z.string(), fix: z.string(), verify }),
-    ),
+    version: z.int(),
+    servings: z.int(),
+    title: z.string(),
+    base_servings: z.int(),
+    main: z.string(),
+    verify_fields: z.array(z.string()).openapi({ description: "JSON pointers to the figures that are estimates." }),
+    ingredients: z.array(z.looseObject({ id: z.string(), grams: z.number().optional().openapi({ description: "Exact grams for these servings." }) })),
+    steps: z.array(z.looseObject({ technique: z.string(), equipment_ids: z.array(z.string()) })),
   })
-  .openapi("Recipe");
+  .openapi("Recipe", { description: "A recipe's current version, its ingredients weighed for the servings asked for." });
 
-const findSchema = pageSchema(summarySchema).extend({
-  match: z.enum(["all", "partial"]).openapi({
-    description: "all: every recipe uses every ingredient asked for. partial: none does, so these use some, most first.",
-  }),
-  unmatched_terms: z.array(z.string()).openapi({ description: "Ingredients asked for that no recipe uses." }),
-});
+const versionSchema = z
+  .object({ recipe_id: z.string(), version: z.int(), status: z.enum(["published", "draft"]), title: z.string(), created_at: z.string() })
+  .openapi("RecipeVersion");
 
-// Stored as recipes/photos/<id>/<file>; served by the site build under /photos/recipes/<id>/<file>.
-function photoUrl(origin: string, path: string | undefined): string | null {
-  return path === undefined ? null : `${origin}/photos/recipes/${path.replace(/^recipes\/photos\//, "")}`;
-}
+const versionBodySchema = versionSchema
+  .omit({ title: true })
+  .extend({ body: z.looseObject({}).openapi({ description: "The version as written, at its base servings." }) })
+  .openapi("RecipeVersionBody");
 
-function summary(recipe: Recipe, origin: string): z.infer<typeof summarySchema> {
-  const { id, title, level, total_minutes, active_minutes, base_servings, cover, verify_fields } = recipe;
-  return { id, title, level, total_minutes, active_minutes, base_servings, cover: photoUrl(origin, cover), verify_fields };
-}
+const recipeId = z.string().openapi({ param: { name: "id", in: "path" }, description: "The recipe id.", example: "carbonara" });
+const versionMessage = "version must be a whole number, 1 or more.";
 
-export function scaled(recipe: Recipe, serves: number, origin: string): z.infer<typeof recipeSchema> {
-  const weights = scale(recipe, serves).ingredients;
-  const byId = new Map(recipe.ingredients.map((ingredient, i) => [ingredient.id, { ingredient, weight: weights[i]! }]));
+const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
+const { 400: badRequest, 401: badSignIn, 429: tooMany, 500: failed, 503: down } = listResponses;
 
-  return {
-    ...recipe,
-    cover: photoUrl(origin, recipe.cover),
-    serves,
-    ingredients: recipe.ingredients.map((ingredient, i) => {
-      const { grams_exact, grams, pct, swaps } = weights[i]!;
-      return {
-        ...ingredient,
-        grams_exact,
-        grams,
-        pct,
-        swaps: ingredient.swaps.map((swap, j) => ({ ...swap, grams_exact: swaps[j]!.grams_exact, grams: swaps[j]!.grams })),
-      };
-    }),
-    steps: recipe.steps.map((step) => ({
-      ...step,
-      photo: photoUrl(origin, step.photo),
-      uses: step.uses.map((id) => {
-        const { ingredient, weight } = byId.get(id)!;
-        return { id, name: ingredient.name, grams_exact: weight.grams_exact, grams: weight.grams };
-      }),
-    })),
-  };
-}
-
-const exampleOrigin = "https://sudo.food";
-
-function findBody(search: { maxTotal?: number; terms?: string[] }, limit: number, origin: string, cursor?: string) {
-  const { recipes, match, unmatched } = catalog.find(search);
-  const found = page(recipes.map((recipe) => summary(recipe, origin)), limit, cursor);
-  return { ...found, match, unmatched_terms: unmatched };
-}
-
-export const findRecipes = createRoute({
-  method: "get",
+export const listRecipes = createRoute({
+  ...publicRead,
   path: "/v1/recipes",
-  operationId: "find_recipes",
-  summary: "Find recipes",
+  operationId: "list_recipes",
+  summary: "List recipes",
   description:
-    "Lists the published recipes that are done within a total time and use every ingredient named. " +
-    "Ingredients match by name, id or tag, singular or plural (\"eggs\" finds \"egg\", \"pasta\" finds tagliatelle). " +
-    "When no recipe uses them all, it lists the recipes that use some, most first, with match: partial and the " +
-    "ingredients no recipe uses in unmatched_terms. Leave both out to list every recipe.",
-  "x-access": "public",
-  "x-effect": "read",
-  request: {
-    query: strictQuery({
-      max_total: z.coerce
-        .number({ error: "max_total must be a whole number of minutes, 1 or more." })
-        .int()
-        .min(1)
-        .optional()
-        .openapi({ description: "Most minutes from the first step to the plate, waiting included.", example: 40 }),
-      ingredients: z
-        .string({ error: "Give 'ingredients' once, as a comma-separated list." })
-        .optional()
-        .openapi({ description: "Ingredients the recipe must use, separated by commas.", example: "pasta,eggs" }),
-      ...pageQuery,
-    }),
-  },
-  responses: {
-    200: {
-      description: "The recipes that match, in pages.",
-      content: {
-        "application/json": {
-          schema: findSchema,
-          example: findBody({ maxTotal: 40, terms: ["pasta", "eggs"] }, 20, exampleOrigin),
-        },
-      },
-    },
-    400: errorResponse("A query value is not valid, or the query has a key this operation does not take."),
-    429: networkLimitResponse,
-    500: serverErrorResponse,
-  },
+    "Lists the published recipes. Filter with Lucene, for example total_minutes:[* TO 40] AND ingredients.tags:egg. " +
+    "Signed in with a saved kitchen, each recipe says whether it fits it (fit, with swaps or missing); without one, " +
+    "each recipe lists the capabilities it needs.",
+  request: { query: strictQuery(listQuery(recipes).shape) },
+  responses: { 200: { description: "A page of recipes.", content: { "application/json": { schema: listSchema(summarySchema) } } }, ...listResponses },
 });
 
 export const getRecipe = createRoute({
-  method: "get",
+  ...publicRead,
   path: "/v1/recipes/{id}",
   operationId: "get_recipe",
   summary: "Get a recipe",
   description:
-    "Returns one recipe scaled to the servings asked for: ingredients in grams with their percentage of the main " +
-    "ingredient, swaps, equipment, preparation and integration steps with the weights each step uses, and the " +
-    "failure modes. A figure with verify: true is not yet verified; say so to the cook.",
-  "x-access": "public",
-  "x-effect": "read",
+    "Returns a recipe's current version with its ingredients weighed for the servings asked for, in exact grams. " +
+    "A draft is returned to anyone with its id, with status: draft. A figure listed in verify_fields is not yet verified; say so to the cook.",
   request: {
-    params: z.object({
-      id: z.string().openapi({ param: { name: "id", in: "path" }, description: "The recipe id.", example: "carbonara" }),
-    }),
+    params: z.object({ id: recipeId }),
     query: strictQuery({
-      serves: z.coerce
+      servings: z.coerce
         .number({ error: servingsMessage })
-        .int()
-        .min(1)
-        .max(100)
+        .int({ error: servingsMessage })
+        .min(1, { error: servingsMessage })
+        .max(100, { error: servingsMessage })
         .optional()
         .openapi({ description: "Servings, 1 to 100. Defaults to the recipe's base servings.", example: 4 }),
     }),
   },
   responses: {
-    200: {
-      description: "The recipe, scaled.",
-      content: { "application/json": { schema: recipeSchema, example: scaled(catalog.get("carbonara")!, 4, exampleOrigin) } },
-    },
-    400: errorResponse("serves is not a whole number from 1 to 100."),
-    404: errorResponse("No recipe has that id. The message names the closest ids, or where to see them all."),
-    429: networkLimitResponse,
-    500: serverErrorResponse,
+    200: { description: "The recipe, weighed.", content: { "application/json": { schema: recipeSchema } } },
+    400: badRequest,
+    401: badSignIn,
+    404: errorResponse("No recipe has that id. The detail names the closest ids, or where to see them all."),
+    429: tooMany,
+    500: failed,
+    503: down,
   },
 });
 
-export const recipeRoutes = [findRecipes, getRecipe];
+export const listRecipeVersions = createRoute({
+  ...publicRead,
+  path: "/v1/recipes/{id}/versions",
+  operationId: "list_recipe_versions",
+  summary: "List a recipe's versions",
+  description: "Lists the published versions of a recipe. A published version never changes; a cook keeps the version it started from.",
+  request: { params: z.object({ id: recipeId }), query: strictQuery(listQuery(versions).shape) },
+  responses: {
+    200: { description: "A page of versions.", content: { "application/json": { schema: listSchema(versionSchema) } } },
+    ...listResponses,
+    404: errorResponse("No recipe has that id. The detail names the closest ids."),
+  },
+});
+
+export const getRecipeVersion = createRoute({
+  ...publicRead,
+  path: "/v1/recipes/{id}/versions/{version}",
+  operationId: "get_recipe_version",
+  summary: "Get a recipe version",
+  description: "Returns one version of a recipe as written, at its base servings.",
+  request: {
+    params: z.object({
+      id: recipeId,
+      version: z.coerce
+        .number({ error: versionMessage })
+        .int({ error: versionMessage })
+        .min(1, { error: versionMessage })
+        .openapi({ param: { name: "version", in: "path" }, description: "The version number.", example: 1 }),
+    }),
+  },
+  responses: {
+    200: { description: "The version.", content: { "application/json": { schema: versionBodySchema } } },
+    400: badRequest,
+    401: badSignIn,
+    404: errorResponse("No recipe has that id, or it has no such version."),
+    429: tooMany,
+    500: failed,
+    503: down,
+  },
+});
+
+export const recipeRoutes = [listRecipes, getRecipe, listRecipeVersions, getRecipeVersion];
+
+export function unknownRecipe(id: string, near: string[], origin: string): string {
+  return missingDetail("recipe", id, near, `See all recipes at ${origin}/recipes/.`);
+}
+
+type RecipeRow = { id: string; status: "published" | "draft"; current_version: number | null };
+
+async function findRecipe(read: Read, id: string, origin: string): Promise<RecipeRow> {
+  const rows = slug.test(id)
+    ? await readRows<RecipeRow>(read, `/recipes?select=id,status,current_version&id=eq.${id}&status=in.(published,draft)`)
+    : [];
+  if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, `See all recipes at ${origin}/recipes/.`);
+  return rows[0];
+}
+
+// What each recipe is matched against: a signed-in cook's saved kitchen gives fit, else needs.
+async function matcher(read: Read, signedIn: boolean) {
+  const [kitchens, techniques, equipment, capabilities] = await Promise.all([
+    signedIn ? readRows<Kitchen>(read, "/kitchens?select=equipment_ids,pantry,avoided_technique_ids") : [],
+    readRows<Technique>(read, "/techniques?select=id,name,needs&status=eq.published"),
+    readRows<Equipment>(read, "/equipment?select=id,name,capability_ids&status=eq.published"),
+    readRows<Capability>(read, "/capabilities?select=id,ask"),
+  ]);
+  const catalog: Catalog = { recipes: [], ingredients: [], techniques, equipment, capabilities };
+  const kitchen = kitchens[0];
+  return (version: Version) => (kitchen ? fit(version, kitchen, catalog) : { needs: needs(version, catalog) });
+}
+
+type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
-    .openapi(findRecipes, (c) => {
-      const { max_total, ingredients, limit, cursor } = c.req.valid("query");
-      const search = { maxTotal: max_total, terms: ingredients?.split(",") };
-      return c.json(findBody(search, limit, readConfig(c.env).publicOrigin, cursor), 200);
+    .openapi(listRecipes, async (c) => {
+      const token = await readerToken(c);
+      const read = db(c.env, token);
+      const select = "id,title,version,level,main,total_minutes,created_at,updated_at,body";
+      const [page, fitOf] = await Promise.all([
+        readList<SummaryRow>(read, "recipes_current", c.req.valid("query"), recipes, { select, status: "eq.published" }),
+        matcher(read, token !== undefined),
+      ]);
+      const items = page.items.map(({ body, ...row }) => ({ ...row, base_servings: body.base_servings, ...fitOf(body) }));
+      return c.json({ items, next: page.next }, 200);
     })
-    .openapi(getRecipe, (c) => {
+    .openapi(getRecipe, async (c) => {
+      const read = await reader(c);
       const { id } = c.req.valid("param");
-      const origin = readConfig(c.env).publicOrigin;
-      const recipe = catalog.get(id);
-      if (!recipe) throw new ApiError(404, "not-found", unknownRecipe(id, catalog.closest(id), origin));
-      return c.json(scaled(recipe, c.req.valid("query").serves ?? recipe.base_servings, origin), 200);
+      const recipe = await findRecipe(read, id, readConfig(c.env).publicOrigin);
+      const which = recipe.current_version === null ? "order=version.desc&limit=1" : `version=eq.${recipe.current_version}`;
+      const [row] = await readRows<{ version: number; body: Version }>(
+        read,
+        `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
+      );
+      if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
+      const servings = c.req.valid("query").servings ?? row.body.base_servings;
+      const ingredients = scaledIngredients(row.body, servings);
+      return c.json({ id, status: recipe.status, version: row.version, servings, ...row.body, ingredients }, 200);
+    })
+    .openapi(listRecipeVersions, async (c) => {
+      const read = await reader(c);
+      const { id } = c.req.valid("param");
+      await findRecipe(read, id, readConfig(c.env).publicOrigin);
+      const page = await readList<z.infer<typeof versionSchema>>(read, "recipe_versions", c.req.valid("query"), versions, {
+        select: "recipe_id,version,status,title:body->>title,created_at",
+        recipe_id: `eq.${id}`,
+        status: "eq.published",
+      });
+      return c.json(page, 200);
+    })
+    .openapi(getRecipeVersion, async (c) => {
+      const read = await reader(c);
+      const { id, version } = c.req.valid("param");
+      await findRecipe(read, id, readConfig(c.env).publicOrigin);
+      const [row] = await readRows<z.infer<typeof versionBodySchema>>(
+        read,
+        `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
+      );
+      if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);
+      return c.json(row, 200);
     });
-}
-
-export function unknownRecipe(id: string, closest: string[], origin: string): string {
-  const close = closest.map((candidate) => `'${candidate}'`);
-  if (close.length === 0) return `No recipe '${clip(id)}'. See all recipes at ${origin}/recipes/.`;
-  const options = close.length === 1 ? close[0] : `${close.slice(0, -1).join(", ")} or ${close.at(-1)}`;
-  return `No recipe '${clip(id)}'. Did you mean ${options}?`;
 }

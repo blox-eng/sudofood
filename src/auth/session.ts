@@ -3,7 +3,7 @@
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { readAuthConfig, readConfig } from "../config.ts";
-import { cookDb } from "../store/db.ts";
+import { db } from "../store/db.ts";
 import { SignInUnavailable, TokenRefused, verifyToken } from "./verify.ts";
 
 export type PageEnv = { Bindings: Env };
@@ -90,7 +90,7 @@ export async function currentSession(c: PageContext): Promise<Session | null> {
 }
 
 export async function handleOf(env: Env, session: Session): Promise<string | null> {
-  const res = await cookDb(env, session.token)("/profiles?select=handle");
+  const res = await db(env, session.token)("/profiles?select=handle");
   if (!res.ok) throw new Error(`profiles answered ${res.status}`);
   const rows = (await res.json()) as { handle: string }[];
   return rows[0]?.handle ?? null;

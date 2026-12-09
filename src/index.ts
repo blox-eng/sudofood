@@ -9,7 +9,8 @@ import { readHosts } from "./config.ts";
 import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
 import { gate, isCookCall } from "./mcp/access.ts";
 import { privileged } from "./store/privileged.ts";
-import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize, subjectHeader, unverified } from "./mcp/session-do.ts";
+import { subjectHeader, unverified } from "./mcp/server.ts";
+import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 

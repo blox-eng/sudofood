@@ -1,12 +1,13 @@
 import { ApiError, clip } from "./errors.ts";
 import type { Leaf, Node } from "./lucene.ts";
 
-export type FieldType = "text" | "number" | "enum" | "array" | "date" | "uuid" | "boolean";
+export type FieldType = "text" | "number" | "integer" | "enum" | "array" | "date" | "uuid" | "boolean";
 export type Field = { column: string; type: FieldType; sort?: boolean };
 
 // noun names the list in errors. search is the tsvector column a bare word or phrase searches;
-// in memory, the same words are looked for in the text fields.
-export type FieldList = { noun: string; search?: string; fields: Record<string, Field> };
+// in memory, the same words are looked for in the text fields. key names the field that is unique
+// per row (id unless given), which ends every sort.
+export type FieldList = { noun: string; search?: string; key?: string; fields: Record<string, Field> };
 
 type Op = "eq" | "ilike" | "cs" | "is" | "gt" | "gte" | "lt" | "lte" | "plfts" | "phfts";
 
@@ -19,10 +20,12 @@ export type Condition =
 const invalid = (detail: string) => new ApiError(400, "invalid-filter", detail);
 
 const number = /^-?\d+(\.\d+)?$/;
+const integer = /^-?\d+$/;
 const date = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})?)?$/;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isNumber = (value: string) => number.test(value);
+export const isInteger = (value: string) => integer.test(value);
 export const isDate = (value: string) => date.test(value) && !Number.isNaN(Date.parse(value)) && realDay(value);
 export const isUuid = (value: string) => uuid.test(value);
 const compareOps = { ">": "gt", ">=": "gte", "<": "lt", "<=": "lte" } as const;
@@ -91,7 +94,7 @@ function fieldOf(list: FieldList, name: string): Field {
 
 function comparable(list: FieldList, name: string): Field {
   const field = fieldOf(list, name);
-  if (field.type !== "number" && field.type !== "date") {
+  if (field.type !== "number" && field.type !== "integer" && field.type !== "date") {
     throw invalid(`\`${name}\` takes no range or comparison: only numbers and dates do.`);
   }
   return field;
@@ -125,6 +128,9 @@ function checked(name: string, field: Field, value: string): string {
   switch (field.type) {
     case "number":
       if (!isNumber(value)) throw refuse("a number");
+      return value;
+    case "integer":
+      if (!isInteger(value)) throw refuse("a whole number");
       return value;
     case "date":
       if (!isDate(value)) throw refuse("a date such as 2026-01-31 or 2026-01-31T18:00:00Z");
@@ -164,7 +170,7 @@ function render(condition: Condition): string {
   }
   const { column, type, op, value } = condition;
   const not = condition.not ? "not." : "";
-  if (op === "is" || type === "number") return `${column}.${not}${op}.${value}`;
+  if (op === "is" || type === "number" || type === "integer") return `${column}.${not}${op}.${value}`;
   if (op === "cs") return `${column}.${not}cs.{${quote(value)}}`;
   if (op === "ilike") return `${column}.${not}ilike.${quote(value)}`;
   return `${column}.${not}${op}.${quote(value)}`;

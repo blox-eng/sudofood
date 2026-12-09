@@ -61,7 +61,7 @@ describe("each host answers for its own part", () => {
     await client.connect(transport);
     try {
       const { tools } = await client.listTools();
-      expect(tools.map((tool) => tool.name)).toContain("find_recipes");
+      expect(tools.map((tool) => tool.name)).toContain("list_recipes");
     } finally {
       await client.close();
     }

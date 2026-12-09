@@ -53,7 +53,7 @@ function leaf(condition: Condition & { kind: "leaf" }, item: Record<string, unkn
 }
 
 function compare(type: string, actual: unknown, value: string): number {
-  if (type === "number") return Number(actual) - Number(value);
+  if (type === "number" || type === "integer") return Number(actual) - Number(value);
   if (type === "date") return Date.parse(String(actual)) - Date.parse(value);
   const left = type === "uuid" ? String(actual).toLowerCase() : String(actual);
   return left === value ? 0 : left < value ? -1 : 1;

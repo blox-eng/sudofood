@@ -1,7 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { listDurableObjectIds, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { catalog } from "../src/domain/catalog.ts";
 import type { McpSession } from "../src/mcp/session-do.ts";
 import { connect, mcpUrl } from "./mcp-client.ts";
 
@@ -26,9 +25,9 @@ describe("/mcp", () => {
     );
   });
 
-  it("finds only recipes of 40 minutes or less with max_total 40", async () => {
+  it("finds only recipes of 40 minutes or less with a filter", async () => {
     const { client } = await connect();
-    const body = json(await client.callTool({ name: "find_recipes", arguments: { max_total: 40 } }));
+    const body = json(await client.callTool({ name: "list_recipes", arguments: { filter: "total_minutes:[* TO 40]" } }));
 
     expect(body.items.length).toBeGreaterThan(0);
     for (const item of body.items) expect(item.total_minutes, item.id).toBeLessThanOrEqual(40);
@@ -36,9 +35,9 @@ describe("/mcp", () => {
 
   it("returns what the REST API returns, path and query in one input", async () => {
     const { client } = await connect();
-    const body = json(await client.callTool({ name: "get_recipe", arguments: { id: "porchetta", serves: 4 } }));
+    const body = json(await client.callTool({ name: "get_recipe", arguments: { id: "porchetta", servings: 4 } }));
 
-    expect(body).toEqual(await rest("/v1/recipes/porchetta?serves=4"));
+    expect(body).toEqual(await rest("/v1/recipes/porchetta?servings=4"));
   });
 
   it("sends a body operation's fields as its body", async () => {
@@ -60,7 +59,7 @@ describe("/mcp", () => {
   it("lists the published recipes as resources and reads one as get_recipe's JSON", async () => {
     const { client } = await connect();
     const { resources } = await client.listResources();
-    const published = catalog.all.filter((recipe) => recipe.status === "published").map((recipe) => recipe.id);
+    const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
 
     expect(resources.map((resource) => resource.uri).sort()).toEqual(published.map((id) => `sudofood://recipes/${id}`).sort());
 

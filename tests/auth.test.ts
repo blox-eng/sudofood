@@ -203,7 +203,7 @@ describe("when the JWKS cannot be fetched", () => {
   });
 
   it("still answers reads, with or without a token", async () => {
-    expect((await down("/v1/recipes?max_total=40")).status).toBe(200);
+    expect((await down("/v1/recipes?filter=total_minutes:%5B*%20TO%2040%5D")).status).toBe(200);
     expect((await down("/v1/recipes/carbonara", bearer(await mint()))).status).toBe(200);
   });
 });
@@ -343,7 +343,7 @@ describe("/mcp and sign-in", () => {
 
   it("answers the challenge when a batch holds a cook tool call", async () => {
     const session = await open();
-    const res = await rpc([call(1, "find_recipes", { max_total: 40 }), call(2, "me")], session);
+    const res = await rpc([call(1, "list_recipes", { filter: "total_minutes:[* TO 40]" }), call(2, "me")], session);
 
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(challenge);
@@ -351,7 +351,7 @@ describe("/mcp and sign-in", () => {
 
   it("runs a read tool without a token", async () => {
     const session = await open();
-    const [reply] = await messages(await rpc(call(1, "find_recipes", { max_total: 40 }), session));
+    const [reply] = await messages(await rpc(call(1, "list_recipes", { filter: "total_minutes:[* TO 40]" }), session));
 
     expect(reply.result.isError).toBeFalsy();
     expect(JSON.parse(reply.result.content[0].text).items.length).toBeGreaterThan(0);
@@ -367,7 +367,7 @@ describe("/mcp and sign-in", () => {
 
   it("refuses a bad token even on a read tool call", async () => {
     const session = await open();
-    const res = await rpc(call(1, "find_recipes"), { ...session, ...bearer(await mint({ exp: 1 })) });
+    const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(await mint({ exp: 1 })) });
 
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(invalidChallenge);
@@ -385,9 +385,9 @@ describe("/mcp and sign-in", () => {
     const session = await open(bearer(fixture.cookA));
     const { authorization, ...anonymous } = session;
 
-    expect((await rpc(call(1, "find_recipes"), { ...session, ...bearer(fixture.cookB) })).status).toBe(403);
-    expect((await rpc(call(2, "find_recipes"), anonymous)).status).toBe(403);
-    expect((await rpc(call(3, "find_recipes"), session)).status).toBe(200);
+    expect((await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB) })).status).toBe(403);
+    expect((await rpc(call(2, "list_recipes"), anonymous)).status).toBe(403);
+    expect((await rpc(call(3, "list_recipes"), session)).status).toBe(200);
   });
 
   it("binds an anonymous session once a token arrives", async () => {
@@ -402,7 +402,7 @@ describe("/mcp and sign-in", () => {
     const { authorization, ...anonymous } = session;
     const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
 
-    expect((await rpc(call(1, "find_recipes"), { ...anonymous, "x-sudofood-subject": sub })).status).toBe(403);
+    expect((await rpc(call(1, "list_recipes"), { ...anonymous, "x-sudofood-subject": sub })).status).toBe(403);
   });
 
   it("answers 503 for a cook tool when the JWKS is down, and still runs reads", async () => {
@@ -413,7 +413,7 @@ describe("/mcp and sign-in", () => {
     expect(JSON.stringify(await res.json())).toContain(unavailable);
 
     const session = await open();
-    const [reply] = await messages(await rpc(call(2, "find_recipes"), { ...session, ...bearer(await mint()) }, down));
+    const [reply] = await messages(await rpc(call(2, "list_recipes"), { ...session, ...bearer(await mint()) }, down));
     expect(reply.result.isError).toBeFalsy();
   });
 });
@@ -423,7 +423,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
 
   it("refuses another cook's token on a read in a bound session with 503", async () => {
     const session = await open(bearer(fixture.cookA));
-    const res = await rpc(call(1, "find_recipes"), { ...session, ...bearer(fixture.cookB) }, down);
+    const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB) }, down);
 
     expect(res.status).toBe(503);
     expect(JSON.stringify(await res.json())).toContain(unavailable);
@@ -432,7 +432,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
   it("never answers a random-key token in a bound session", async () => {
     const session = await open(bearer(fixture.cookA));
     const { privateKey } = await generateKeyPair("ES256");
-    const res = await rpc(call(1, "find_recipes"), { ...session, ...bearer(await mint({}, privateKey)) }, down);
+    const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(await mint({}, privateKey)) }, down);
 
     expect([401, 503]).toContain(res.status);
   });
@@ -442,7 +442,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
     const close = await down(new Request("http://localhost/mcp", { method: "DELETE", headers: { ...session, ...bearer(fixture.cookB) } }));
     expect(close.status).toBe(503);
 
-    const [reply] = await messages(await rpc(call(2, "find_recipes"), session));
+    const [reply] = await messages(await rpc(call(2, "list_recipes"), session));
     expect(reply.result.isError).toBeFalsy();
   });
 
@@ -461,7 +461,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
     const tokens = [await mint({}, privateKey), `${header}.${payload}.${"A".repeat(86)}`, "abc.def.ghi"];
 
     for (const token of tokens) {
-      const res = await rpc(call(1, "find_recipes"), { ...session, ...bearer(token) });
+      const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(token) });
       expect(res.status, token.slice(0, 12)).toBe(401);
     }
   });

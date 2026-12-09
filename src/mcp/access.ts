@@ -1,7 +1,8 @@
 import { routes } from "../api/app.ts";
 import { challenge } from "../auth/metadata.ts";
 import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "../auth/verify.ts";
-import { rpcError, subjectHeader, unverified } from "./session-do.ts";
+import { subjectHeader, unverified } from "./server.ts";
+import { rpcError } from "./session-do.ts";
 
 const toolRoutes = new Map(routes.map((route) => [route.operationId, route]));
 

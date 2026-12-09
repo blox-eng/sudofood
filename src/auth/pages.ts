@@ -5,7 +5,7 @@ import { Hono } from "hono";
 import knownAssistants from "../../data/assistant-hosts.json";
 import { readConfig } from "../config.ts";
 import { writeRefusal } from "../limits.ts";
-import { cookDb } from "../store/db.ts";
+import { db } from "../store/db.ts";
 import { privileged } from "../store/privileged.ts";
 import { passesTurnstile } from "../turnstile.ts";
 import { html, type Markup, panel, renderPage } from "../web/layout.ts";
@@ -280,7 +280,7 @@ authPages.post("/auth/handle", async (c) => {
   if (!/^[a-z0-9_-]{3,30}$/.test(handle)) return handlePage(c, { handle: typed, next, message: words.handle, status: 400 });
 
   // Insert, or rename the cook's own profile; row-level security keeps it theirs.
-  const res = await cookDb(c.env, session.token)("/profiles?on_conflict=user_id", {
+  const res = await db(c.env, session.token)("/profiles?on_conflict=user_id", {
     method: "POST",
     headers: { prefer: "resolution=merge-duplicates,return=minimal" },
     body: JSON.stringify({ handle }),

@@ -36,6 +36,11 @@ const failureModes: FieldList = {
   },
 };
 
+const versions: FieldList = {
+  noun: "versions",
+  fields: { version: { column: "version", type: "integer", sort: true }, status: { column: "status", type: "enum" } },
+};
+
 const params = (filter: string, list = recipes) => compile(parse(filter), list);
 const logic = (filter: string, list = recipes) => {
   const out = params(filter, list);
@@ -202,5 +207,25 @@ describe("a filter runs in memory", () => {
     expect(() => match(parse("owner_email:x"), failureModes, modes)).toThrow(
       "You can't filter failure modes on `owner_email`. Fields: id, name, symptom, minutes.",
     );
+  });
+});
+
+describe("a whole-number field", () => {
+  it("compiles a whole number, a range and a comparison", () => {
+    expect(logic("version:2", versions)).toBe("(version.eq.2)");
+    expect(logic("version:[* TO 3]", versions)).toBe("(version.lte.3)");
+    expect(logic("version:>=-1", versions)).toBe("(version.gte.-1)");
+  });
+
+  it.each(["version:1.5", "version:[1 TO 2.5]", "version:>0.1", "version:1e3"])("refuses %s, as Postgres would fail on it", (filter) => {
+    const err = failure(filter, versions);
+    expect(err.status).toBe(400);
+    expect(err.message).toMatch(/^`version` takes a whole number, not `.*`\.$/);
+    expect(() => match(parse(filter), versions, [])).toThrow(err.message);
+  });
+
+  it("runs in memory as a number", () => {
+    const items = [{ version: 1 }, { version: 2 }, { version: 10 }];
+    expect(match(parse("version:[2 TO *]"), versions, items)).toEqual([{ version: 2 }, { version: 10 }]);
   });
 });

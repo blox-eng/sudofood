@@ -1,0 +1,92 @@
+import { env, exports } from "cloudflare:workers";
+import { describe, expect, inject, it } from "vitest";
+import { problem } from "./problem.ts";
+
+async function get(path: string) {
+  const res = await exports.default.fetch(`http://localhost${path}`);
+  return { status: res.status, headers: res.headers, body: (await res.json()) as any };
+}
+
+const fixture = inject("auth");
+
+async function capabilities(method: string, query: string, body?: unknown) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/capabilities${query}`, {
+    method,
+    headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+    ...(body !== undefined && { body: JSON.stringify(body) }),
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+}
+
+const idsOf = (body: any) => body.items.map((item: { id: string }) => item.id);
+
+describe("techniques", () => {
+  it("lists the techniques that need a core reading: the roast", async () => {
+    const { body } = await get("/v1/techniques?filter=needs:core-reading");
+    expect(idsOf(body)).toEqual(["roast"]);
+    expect(body.items[0]).toMatchObject({ name: "Roast", needs: ["dry-heat", "core-reading"], heats: true });
+    expect(body.next).toBe("");
+  });
+
+  it("finds a technique by a failure symptom, and pages by name", async () => {
+    const all = await get("/v1/techniques?limit=100");
+    const symptom = all.body.items.find((t: any) => t.failure_modes.length > 0).failure_modes[0].symptoms[0];
+    expect((await get(`/v1/techniques?filter=symptom:${encodeURIComponent(`"${symptom}"`)}`)).body.items.length).toBeGreaterThan(0);
+    const first = await get("/v1/techniques?sort=name&limit=15");
+    const rest = await get(`/v1/techniques?sort=name&limit=15&next=${first.body.next}`);
+    expect([...idsOf(first.body), ...idsOf(rest.body)]).toHaveLength(20);
+    expect(rest.body.next).toBe("");
+  });
+
+  it("returns one technique, and a did-you-mean for a near miss", async () => {
+    expect((await get("/v1/techniques/sear")).body).toMatchObject({ id: "sear", needs: ["high-direct-heat"] });
+    expect(await get("/v1/techniques/seer")).toMatchObject({
+      status: 404,
+      body: problem(404, "not-found", "No technique 'seer'. Did you mean 'sear', 'rest' or 'soak'?"),
+    });
+  });
+
+  it("is public for a minute", async () => {
+    expect((await get("/v1/techniques")).headers.get("cache-control")).toBe("public, max-age=60");
+  });
+});
+
+describe("equipment", () => {
+  it("lists the equipment that reads a core temperature", async () => {
+    expect(idsOf((await get("/v1/equipment?filter=capability_ids:core-reading")).body)).toEqual(["meat-thermometer"]);
+  });
+
+  it("returns one piece of equipment", async () => {
+    expect((await get("/v1/equipment/cast-iron-pan")).body).toMatchObject({
+      id: "cast-iron-pan",
+      capability_ids: ["high-direct-heat", "direct-heat"],
+    });
+  });
+});
+
+describe("capabilities and ingredients", () => {
+  it("lists every capability with what a cook asks for", async () => {
+    const { body } = await get("/v1/capabilities");
+    expect(body.items).toHaveLength(6);
+    expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
+  });
+
+  it("goes on after the last item sent, so a row added before it never repeats one", async () => {
+    const first = await get("/v1/capabilities?limit=3");
+    await capabilities("POST", "", { id: "aaa-page-probe", name: "Probe", ask: "a probe" });
+    try {
+      const rest = await get(`/v1/capabilities?limit=3&next=${first.body.next}`);
+      const seen = [...idsOf(first.body), ...idsOf(rest.body)];
+      expect(seen).toHaveLength(6);
+      expect(new Set(seen).size).toBe(6);
+      expect(seen).not.toContain("aaa-page-probe");
+    } finally {
+      await capabilities("DELETE", "?id=eq.aaa-page-probe");
+    }
+  });
+
+  it("lists the ingredients with their grades", async () => {
+    const { body } = await get("/v1/ingredients?filter=id:egg");
+    expect(body.items).toEqual([expect.objectContaining({ id: "egg", grade_scale: expect.arrayContaining(["free-range"]) })]);
+  });
+});

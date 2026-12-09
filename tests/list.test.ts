@@ -21,6 +21,13 @@ const cooks: FieldList = {
   fields: { id: { column: "id", type: "uuid" }, title: { column: "title", type: "text", sort: true } },
 };
 
+// A list whose rows are unique by version, not by an id column.
+const versions: FieldList = {
+  noun: "versions",
+  key: "version",
+  fields: { version: { column: "version", type: "integer", sort: true }, status: { column: "status", type: "enum" } },
+};
+
 const published = { status: "eq.published" };
 const cursor = (values: unknown) => btoa(JSON.stringify(values)).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
 const query = (more: { filter?: string; sort?: string; next?: string } = {}) => ({ limit: 2, ...more });
@@ -72,6 +79,8 @@ describe("a hostile list query", () => {
     ["a date in words", "created_at", cursor(["created_at", "December 9, 2026", "carbonara"])],
     ["a number in exponent form", "total_minutes", cursor(["total_minutes", 1e21, "carbonara"])],
     ["an id that is not a UUID on a list of UUIDs", "title", cursor(["title", "x", "carbonara"]), cooks],
+    ["a fraction for a whole-number key", "-version", cursor(["-version", 1.5]), versions],
+    ["a text for a whole-number key", undefined, cursor(["", "2"]), versions],
   ])("refuses a next with %s", (_, sort, next, list = recipes) => {
     const err = failure(() => listParams(query({ sort, next }), list, published));
     expect(err.status).toBe(400);
@@ -94,6 +103,19 @@ describe("a hostile list query", () => {
 });
 
 describe("the list contract", () => {
+  it("ends the keyset in the list's own key", () => {
+    expect(Object.fromEntries(listParams(query({ sort: "-version" }), versions, {}))).toEqual({ order: "version.desc", limit: "3" });
+    expect(Object.fromEntries(listParams(query({ next: cursor(["", 2]) }), versions, {}))).toEqual({
+      order: "version.asc",
+      limit: "3",
+      or: '(version.gt."2")',
+    });
+    expect(listPage([{ version: 1 }, { version: 2 }, { version: 3 }], query(), versions).next).toBe(cursor(["", 2]));
+    expect(failure(() => listParams(query({ sort: "id" }), versions, {})).message).toBe(
+      "You can't sort versions on `id`. Sortable fields: version.",
+    );
+  });
+
   it("sorts as asked, then by id", () => {
     expect(params({ sort: "-created_at,title" })).toMatchObject({ order: "created_at.desc.nullslast,title.asc.nullslast,id.asc" });
     expect(params({ sort: "-id" })).toMatchObject({ order: "id.desc" });

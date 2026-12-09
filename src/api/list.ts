@@ -1,6 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import { ApiError, clip, unavailable } from "./errors.ts";
-import { compile, type FieldList, isDate, isNumber, isUuid, quote } from "./filter.ts";
+import { compile, type FieldList, isDate, isInteger, isNumber, isUuid, quote } from "./filter.ts";
 import { parse } from "./lucene.ts";
 
 export type Page<T> = { items: T[]; next_cursor: string | null };
@@ -33,26 +33,6 @@ export function page<T>(all: T[], limit: number, cursor?: string): Page<T> {
   return { items: all.slice(start, end), next_cursor: end < all.length ? encode(end) : null };
 }
 
-// A database list pages by its sort key, newest first, so a new or hidden row between two requests
-// neither repeats nor skips an item. The cursor names the last item sent; anything else is refused.
-export type Key = { created_at: string; id: string };
-
-const keyPattern =
-  /^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?\+00:00)\|([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
-
-export function keyOf(cursor?: string): Key | undefined {
-  if (cursor === undefined) return undefined;
-  const match = keyPattern.exec(safeAtob(cursor));
-  if (!match || Number.isNaN(Date.parse(match[1]!))) throw invalidCursor();
-  return { created_at: match[1]!, id: match[2]! };
-}
-
-// rows: up to limit + 1, the extra one meaning there is a next page.
-export function keyPage<T extends Key>(rows: T[], limit: number): Page<T> {
-  const last = rows.length > limit ? rows[limit - 1] : undefined;
-  return { items: rows.slice(0, limit), next_cursor: last ? toCursor(`${last.created_at}|${last.id}`) : null };
-}
-
 function encode(offset: number): string {
   return toCursor(`offset:${offset}`);
 }
@@ -80,6 +60,12 @@ function safeAtob(text: string): string {
 }
 
 // The list contract: filter, sort, limit and next in; {items, next} out, next empty on the last page.
+export const listSchema = <Item extends z.ZodType>(item: Item) =>
+  z.object({
+    items: z.array(item),
+    next: z.string().openapi({ description: "Send it as next for the following page; empty on the last." }),
+  });
+
 export type ListQuery = { filter?: string; sort?: string; limit: number; next?: string };
 
 const once = (name: string) => ({ error: `Give '${name}' once.` });
@@ -105,8 +91,8 @@ export function listQuery(list: FieldList) {
   });
 }
 
-// The keyset always ends in id, so a page boundary never splits ties.
-type SortKey = { column: string; type: string; desc: boolean };
+// The keyset always ends in the list's key, so a page boundary never splits ties.
+type SortKey = { column: string; type: string; desc: boolean; key?: true };
 
 const contractKeys = ["and", "or", "order", "limit"];
 
@@ -119,7 +105,7 @@ export function listParams(query: ListQuery, list: FieldList, extra: Record<stri
     if (contractKeys.includes(name)) throw new Error(`A list sets ${name} itself.`);
     params.set(name, value);
   }
-  params.set("order", keys.map(({ column, desc }) => `${column}.${desc ? "desc" : "asc"}${column === "id" ? "" : ".nullslast"}`).join(","));
+  params.set("order", keys.map(({ column, desc, key }) => `${column}.${desc ? "desc" : "asc"}${key ? "" : ".nullslast"}`).join(","));
   params.set("limit", String(query.limit + 1));
   if (query.next) params.set("or", `(${keyset(keys, valuesOf(query.next, query.sort, keys)).join(",")})`);
   return params;
@@ -151,37 +137,44 @@ function codeOf(text: string): unknown {
   }
 }
 
+const keyName = (list: FieldList) => list.key ?? "id";
+
 const sortable = (list: FieldList) => [
-  ...Object.entries(list.fields)
-    .filter(([, field]) => field.sort)
-    .map(([name]) => name),
-  "id",
+  ...new Set([
+    ...Object.entries(list.fields)
+      .filter(([, field]) => field.sort)
+      .map(([name]) => name),
+    keyName(list),
+  ]),
 ];
 
 function sortKeys(sort: string | undefined, list: FieldList): SortKey[] {
   const keys: SortKey[] = (sort ? sort.split(",") : []).map((part) => {
     const desc = part.startsWith("-");
     const name = desc ? part.slice(1) : part;
-    if (name === "id") return idKey(list, desc);
+    if (name === keyName(list)) return uniqueKey(list, desc);
     const field = Object.hasOwn(list.fields, name) ? list.fields[name] : undefined;
     if (!field?.sort) {
       throw new ApiError(400, "invalid-sort", `You can't sort ${list.noun} on \`${clip(name)}\`. Sortable fields: ${sortable(list).join(", ")}.`);
     }
     return { column: field.column, type: field.type, desc };
   });
-  return keys.at(-1)?.column === "id" ? keys : [...keys, idKey(list, false)];
+  return keys.at(-1)?.key ? keys : [...keys, uniqueKey(list, false)];
 }
 
-const idKey = (list: FieldList, desc: boolean): SortKey => ({ column: "id", type: list.fields.id?.type ?? "text", desc });
+const uniqueKey = (list: FieldList, desc: boolean): SortKey => {
+  const field = list.fields[keyName(list)];
+  return { column: field?.column ?? "id", type: field?.type ?? "text", desc, key: true };
+};
 
 // Rows after the last one sent, in the list's order, with nulls last: a row is after it when the
 // first key that differs is past its value.
 function keyset(keys: SortKey[], values: (string | number | null)[]): string[] {
-  const after = keys.map(({ column, desc }, at) => {
+  const after = keys.map(({ column, desc, key }, at) => {
     const value = values[at];
     if (value === null || value === undefined) return null;
     const past = `${column}.${desc ? "lt" : "gt"}.${quote(String(value))}`;
-    return column === "id" ? past : `or(${past},${column}.is.null)`;
+    return key ? past : `or(${past},${column}.is.null)`;
   });
   const same = keys.map(({ column }, at) => {
     const value = values[at];
@@ -212,9 +205,10 @@ function valuesOf(next: string, sort: string | undefined, keys: SortKey[]): (str
 }
 
 // A value goes to Postgres as written, so it must be one the column's type takes.
-function fits({ column, type }: SortKey, value: unknown): boolean {
-  if (value === null) return column !== "id";
+function fits({ type, key }: SortKey, value: unknown): boolean {
+  if (value === null) return !key;
   if (type === "number") return typeof value === "number" && isNumber(String(value));
+  if (type === "integer") return typeof value === "number" && isInteger(String(value));
   if (typeof value !== "string") return false;
   if (type === "date") return isDate(value);
   if (type === "uuid") return isUuid(value);
