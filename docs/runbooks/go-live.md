@@ -75,7 +75,7 @@ Check: `pnpm exec wrangler secret list --env production` shows no name that star
 
 Make two widgets, both **Managed**, both for the hostname `sudo.food` only:
 - `sudofood-signin`: the sign-in form and the passkey sign-in. Its secret goes to Supabase's captcha only (step 7.3). Supabase checks only the secret, not the widget's action or hostname, so this widget must be used nowhere else.
-- `sudofood-forms`: the code, report and photo forms. Its secret is the Worker secret `TURNSTILE_SECRET` (step 10). The Worker checks the action, the hostname and the address of each token.
+- `sudofood-forms`: the code, report (`/report/<cook id>`) and photo forms. Its secret is the Worker secret `TURNSTILE_SECRET` (step 10). The Worker checks the action, the hostname and the address of each token.
 Check: the Turnstile dashboard shows the two widgets, each with the one hostname `sudo.food`.
 
 ### 5. Cloudflare: Access on `/admin`

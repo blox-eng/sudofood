@@ -1,13 +1,16 @@
+import type { Schema } from "@cfworker/json-schema";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { closest } from "../../domain/text.ts";
+import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
+import { writeRefusal } from "../../limits.ts";
 import { db } from "../../store/db.ts";
-import { etagOf } from "../etag.ts";
+import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
-import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
+import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 
 export const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 
@@ -60,6 +63,56 @@ async function readOne<Row>(read: Read, table: string, select: string, noun: str
   if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /v1/${table}.`);
   return rows[0];
 }
+
+// --- drafts: what an author sends, checked before the database sees it ---
+
+// The pointer to the first string or key that Postgres cannot store: a NUL or a lone UTF-16 surrogate.
+function brokenText(value: unknown, at: string): string | undefined {
+  const broken = (text: string) => text.includes("\u0000") || !text.isWellFormed();
+  if (typeof value === "string") return broken(value) ? at || "/" : undefined;
+  if (value === null || typeof value !== "object") return undefined;
+  for (const [key, inner] of Object.entries(value)) {
+    const found = broken(key) ? `${at}/${key}` : brokenText(inner, `${at}/${key}`);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}
+
+export function checkDraft(schema: Schema, draft: unknown) {
+  const broken = brokenText(draft, "");
+  if (broken !== undefined) throw new ApiError(400, "bad-request", `${clip(broken)} holds a NUL or a broken character (a lone UTF-16 surrogate).`);
+  const found = problems(schema, draft);
+  if (found.length > 0) throw new ApiError(400, "bad-request", `The draft is not valid: ${found.slice(0, 5).map(clip).join("; ")}.`);
+}
+
+// A merge patch on a draft's fields: a field sent replaces the one before; null removes it.
+export function merged(before: Record<string, unknown>, patch: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries({ ...before, ...patch }).filter(([, value]) => value !== null));
+}
+
+export async function draftError(res: Response, where: string): Promise<ApiError> {
+  const refused = (await writeRefusal(res)) ?? (await attachmentRefusal(res));
+  if (refused) return refused;
+  const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+  // A check of the database's own (the body's structure, a size): its words name what is wrong.
+  if (code === "23514" && message) return new ApiError(400, "bad-request", message);
+  console.error(`drafts: the database answered ${where}`, res.status, code, message);
+  return unavailable();
+}
+
+export const draftRejected = () => new ApiError(409, "draft-rejected", "The owner rejected this draft. Send a new one instead.");
+export const draftChanged = () => new ApiError(412, "precondition-failed", "The draft changed since you read it. Read it again and send the change again.");
+export const ifMatch = z.object({
+  "if-match": z.string().optional().openapi({ description: "The ETag you last read; 412 when the draft changed since." }),
+});
+export const draftWrite = { "x-access": "cook", "x-effect": "write" } as const;
+export const draftResponses = {
+  401: errorResponse("No sign-in, or one that is not valid for sudo.food. The WWW-Authenticate header says where to sign in."),
+  415: errorResponse("The body is not JSON."),
+  429: errorResponse("You sent 10 drafts or changes today. Try again tomorrow."),
+  500: serverErrorResponse,
+  503: errorResponse("Sign-in is unavailable, or sudo.food is not answering. Try again in a few minutes."),
+};
 
 export const listResponses = {
   400: errorResponse("The filter, sort, limit or next is not valid. The detail says which and why."),
@@ -253,7 +306,115 @@ export const listIngredients = createRoute({
   responses: { 200: { description: "A page of ingredients.", content: { "application/json": { schema: listSchema(ingredientSchema) } } }, ...listResponses },
 });
 
-export const catalogRoutes = [listTechniques, getTechnique, listEquipment, getEquipment, listCapabilities, listIngredients];
+// What an author writes of a technique; the server sets the rest.
+const authorFields = ["name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints", "attachment_ids"] as const;
+const draftTechniqueSchema: Schema = {
+  ...techniqueJsonSchema,
+  required: ["name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints"],
+  properties: {
+    ...Object.fromEntries(authorFields.filter((key) => key !== "attachment_ids").map((key) => [key, techniqueJsonSchema.properties![key]!])),
+    // The database takes symptoms a cook filters by: lowercase words.
+    failure_modes: {
+      ...(techniqueJsonSchema.properties!.failure_modes as Schema),
+      items: {
+        ...((techniqueJsonSchema.properties!.failure_modes as Schema).items as Schema),
+        properties: {
+          ...(((techniqueJsonSchema.properties!.failure_modes as Schema).items as Schema).properties as Record<string, Schema>),
+          symptoms: {
+            type: "array",
+            minItems: 1,
+            maxItems: 20,
+            items: { type: "string", pattern: "^[a-z0-9]+([ -][a-z0-9]+)*$", maxLength: 40 },
+          },
+        },
+      },
+    },
+    attachment_ids: { type: "array", items: { type: "string" }, maxItems: 50 },
+  },
+};
+
+const techniqueFields = {
+  name: z.string().openapi({ description: "Up to 200 characters, no markup." }),
+  principle: z.string().openapi({ description: "Why the technique works, in your own words." }),
+  parameters: z
+    .record(z.string(), z.looseObject({ description: z.string() }))
+    .openapi({ description: "What a step may set, by name: a description, and a unit (°C) or a list of values." }),
+  needs: z.array(z.string()).openapi({ description: "The capabilities a kitchen needs for it, such as core-reading." }),
+  heats: z.boolean().openapi({ description: "Its steps heat food." }),
+  failure_modes: z
+    .array(z.looseObject({ id: z.string(), symptoms: z.array(z.string()), cause: z.string(), fix: z.string() }))
+    .openapi({ description: "What goes wrong: an id, symptoms in lowercase words, the cause and the fix." }),
+  grade_hints: z.record(z.string(), z.string()).openapi({ description: "A hint per ingredient id, for a pantry grade below a recipe's." }),
+  attachment_ids: z.array(z.uuid({ error: "attachment_ids holds attachment ids, UUIDs." })).openapi({ description: "Its photos: ids of your confirmed uploads." }),
+};
+const createTechniqueBody = z.strictObject({
+  ...techniqueFields,
+  parameters: techniqueFields.parameters.optional(),
+  needs: techniqueFields.needs.optional(),
+  heats: techniqueFields.heats.optional(),
+  failure_modes: techniqueFields.failure_modes.optional(),
+  grade_hints: techniqueFields.grade_hints.optional(),
+  attachment_ids: techniqueFields.attachment_ids.optional(),
+});
+const updateTechniqueBody = z.strictObject(
+  Object.fromEntries(Object.entries(techniqueFields).map(([key, field]) => [key, field.optional()])) as {
+    [Key in keyof typeof techniqueFields]: z.ZodOptional<(typeof techniqueFields)[Key]>;
+  },
+);
+const techniqueEtag = { ETag: { description: "The technique's version; send it back as If-Match.", schema: { type: "string" as const } } };
+const techniqueResponse = (description: string) => ({
+  description,
+  headers: techniqueEtag,
+  content: { "application/json": { schema: techniqueSchema } },
+});
+
+export const createTechnique = createRoute({
+  ...draftWrite,
+  method: "post",
+  path: "/v1/techniques",
+  operationId: "create_technique",
+  summary: "Send a technique",
+  description:
+    "Sends a technique as a draft: its name, principle, parameters, the capabilities it needs, whether it heats food, its failure modes and hints. " +
+    "The server gives it an id; anyone with the id reads it, marked draft. The owner publishes or rejects it. Needs a sudo.food sign-in.",
+  request: { body: { required: true, content: { "application/json": { schema: createTechniqueBody } } } },
+  responses: {
+    201: techniqueResponse("The draft."),
+    400: errorResponse("The body is not a technique. The detail names the field."),
+    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed."),
+    ...draftResponses,
+  },
+});
+
+export const updateTechnique = createRoute({
+  ...draftWrite,
+  method: "patch",
+  path: "/v1/techniques/{id}",
+  operationId: "update_technique",
+  summary: "Change a technique draft",
+  description:
+    "Changes the fields it is sent of your technique draft (a JSON Merge Patch at the top level: a field sent replaces the one before). " +
+    "A published technique answers 409: the owner edits it. With If-Match, it changes only the draft of that ETag. Needs a sudo.food sign-in.",
+  request: {
+    params: idParam("draft-0b7f6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80"),
+    headers: ifMatch,
+    body: { required: true, content: { "application/merge-patch+json": { schema: updateTechniqueBody }, "application/json": { schema: updateTechniqueBody } } },
+  },
+  responses: {
+    200: techniqueResponse("The changed draft."),
+    400: errorResponse("The body is not a technique patch. The detail names the field."),
+    404: errorResponse("No technique of yours has that id."),
+    409: errorResponse("The technique is published (the owner edits it) or was rejected."),
+    412: errorResponse("The draft changed since the ETag in If-Match. Read it again and send the change again."),
+    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed."),
+    ...draftResponses,
+  },
+});
+
+export const catalogRoutes = [listTechniques, getTechnique, createTechnique, updateTechnique, listEquipment, getEquipment, listCapabilities, listIngredients];
+
+const defaults = { parameters: {}, needs: [], heats: false, failure_modes: [], grade_hints: {} };
+const authored = (row: Record<string, unknown>) => Object.fromEntries(authorFields.filter((key) => key in row).map((key) => [key, row[key]]));
 
 const published = { status: "eq.published" };
 
@@ -272,6 +433,49 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       c.header("etag", await etagOf(row));
       if (c.req.valid("query").expand === undefined) return c.json(row, 200);
       return c.json({ ...row, attachments: await expandAttachments(c.env, read, row.attachment_ids) }, 200);
+    })
+    .openapi(createTechnique, async (c) => {
+      const draft = { ...defaults, ...c.req.valid("json") };
+      checkDraft(draftTechniqueSchema, draft);
+      const res = await db(c.env, c.get("cook").token)(`/techniques?select=${techniqueColumns}`, {
+        method: "POST",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify(draft),
+      });
+      if (!res.ok) throw await draftError(res, "a technique draft");
+      const [row] = (await res.json()) as z.infer<typeof techniqueSchema>[];
+      c.header("etag", await etagOf(row));
+      return c.json(row!, 201);
+    })
+    .openapi(updateTechnique, async (c) => {
+      const { id } = c.req.valid("param");
+      const patch = c.req.valid("json");
+      const wanted = c.req.valid("header")["if-match"];
+      const write = db(c.env, c.get("cook").token);
+      const notYours = new ApiError(404, "not-found", `No technique of yours '${clip(id)}'.`);
+      if (!slug.test(id)) throw notYours;
+      const [before] = await readRows<z.infer<typeof techniqueSchema> & { author_id: string | null }>(
+        write,
+        `/techniques?select=${techniqueColumns},author_id&id=eq.${id}`,
+      );
+      if (before === undefined || before.author_id !== c.get("cook").userId) throw notYours;
+      if (before.status === "published") throw new ApiError(409, "published-technique", "A published technique is the owner's to change. Send a new draft instead.");
+      if (before.status !== "draft") throw draftRejected();
+      const { author_id, ...shown } = before;
+      if (wanted !== undefined && !ifMatches(wanted, await etagOf(shown))) throw draftChanged();
+      checkDraft(draftTechniqueSchema, merged(authored(shown), patch));
+
+      const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
+      const res = await write(`/techniques?id=eq.${id}&status=eq.draft${unchanged}&select=${techniqueColumns}`, {
+        method: "PATCH",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify(patch),
+      });
+      if (!res.ok) throw await draftError(res, "a technique change");
+      const [row] = (await res.json()) as z.infer<typeof techniqueSchema>[];
+      if (row === undefined) throw draftChanged();
+      c.header("etag", await etagOf(row));
+      return c.json(row, 200);
     })
     .openapi(listEquipment, async (c) => {
       const page = await readList<z.infer<typeof equipmentSchema>>(await reader(c), "equipment", c.req.valid("query"), equipment, {

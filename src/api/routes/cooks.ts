@@ -326,7 +326,38 @@ export const getPhotoLink = createRoute({
   },
 });
 
-export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep, getPhotoLink];
+const reportBody = z.strictObject({
+  reason: z
+    .string()
+    .min(1, "Say what is wrong with the cook, in 1 to 1,000 characters.")
+    .max(1000, "Say what is wrong with the cook, in 1 to 1,000 characters.")
+    .refine((reason) => !reason.includes("\u0000"), "The reason cannot hold a NUL character.")
+    .refine((reason) => reason.isWellFormed(), "The reason cannot hold a broken character (a lone UTF-16 surrogate).")
+    .openapi({ description: "What is wrong with the cook, for the owner.", example: "It tells you to serve the chicken pink." }),
+});
+
+export const reportCook = createRoute({
+  ...cookWrite,
+  method: "post",
+  path: "/v1/cooks/{id}/reports",
+  operationId: "report_cook",
+  summary: "Report a cook",
+  description:
+    "Reports a done, public cook to sudo.food's owner, who may hide or delete it. Once per cook for each account. " +
+    "Someone without an assistant reports it on the web at /report/{id} on sudo.food. Needs a sudo.food sign-in.",
+  request: { params: z.object({ id: cookId }), body: { required: true, content: { "application/json": { schema: reportBody } } } },
+  responses: {
+    201: { description: "The report, sent.", content: { "application/json": { schema: reportBody.extend({ cook_id: z.uuid() }).openapi("Report") } } },
+    400: errorResponse("The id is not a UUID, or the reason is empty or too long."),
+    409: errorResponse("You reported this cook already."),
+    415: conditional[415],
+    429: errorResponse("You sent 10 reports today. Try again tomorrow."),
+    ...cookResponses,
+    404: errorResponse("No done, public cook has that id."),
+  },
+});
+
+export const cookRoutes = [putCook, listCooks, getCook, updateCook, deleteCook, listCookSteps, updateCookStep, getPhotoLink, reportCook];
 
 export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
@@ -370,11 +401,11 @@ async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; c
   return { read, cook: own ?? row, own: own !== undefined };
 }
 
-// An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted one leaves
-// at once.
-async function forgetAtEdge(c: Context<ApiEnv>, id: string) {
+// An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
+// one leaves at once. apiUrl is any address on the API's host.
+export async function forgetAtEdge(apiUrl: string, id: string) {
   const paths = [`/v1/cooks/${id}`, `/v1/cooks/${id}/steps`, `/v1/cooks/${id}/observations`];
-  await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, c.req.url)))));
+  await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, apiUrl)))));
 }
 
 async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
@@ -559,7 +590,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         "a delete",
       );
       if (rows.length === 0) throw noCook(id);
-      await forgetAtEdge(c, id);
+      await forgetAtEdge(c.req.url, id);
       return c.body(null, 204);
     })
     .openapi(listCookSteps, async (c) => {
@@ -606,5 +637,20 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       if (((await res.json()) as unknown[]).length === 0) throw noCook(id);
       return c.json(await photoLink(c.env, id), 200);
+    })
+    .openapi(reportCook, async (c) => {
+      const { id } = c.req.valid("param");
+      const { reason } = c.req.valid("json");
+      const res = await db(c.env, c.get("cook").token)("/reports", { method: "POST", body: JSON.stringify({ cook_id: id, reason }) });
+      if (!res.ok) {
+        const refused = await writeRefusal(res);
+        if (refused) throw refused;
+        const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+        if (code === "PT404") throw new ApiError(404, "not-found", `No done, public cook '${id}'.`);
+        if (code === "23505") throw new ApiError(409, "already-reported", "You reported this cook already. The owner reads every report.");
+        console.error("cooks: the database answered a report", res.status, code, message);
+        throw unavailable();
+      }
+      return c.json({ cook_id: id, reason }, 201);
     });
 }

@@ -414,13 +414,60 @@ create policy "live session only: create" on public.recipe_versions as restricti
 create policy "live session only: edit" on public.recipe_versions as restrictive
   for update to authenticated using ((select private.session_live()));
 
+-- A new recipe and its version 1 together, as the signed-in author: their own rights, their own limit.
+create function public.create_recipe_draft(title text, attachment_ids uuid[], body jsonb)
+returns text
+language plpgsql
+set search_path = ''
+as $$
+declare
+  recipe_id text;
+begin
+  insert into public.recipes (title, attachment_ids) values (title, attachment_ids) returning id into recipe_id;
+  insert into public.recipe_versions (recipe_id, version, body) values (recipe_id, 1, body);
+  return recipe_id;
+end $$;
+
+revoke all on function public.create_recipe_draft(text, uuid[], jsonb) from public, anon;
+grant execute on function public.create_recipe_draft(text, uuid[], jsonb) to authenticated;
+
 -- Publishing. The owner reviews a draft, takes the SHA-256 of its content and picks its slug; the
 -- function refuses the draft if the content changed since, so a draft is published exactly as it was
 -- read. The content hashed is the jsonb text of:
 -- - a recipe version: {title, attachment_ids} of its recipe and {body};
--- - a technique: {name, principle, parameters, needs, failure_modes, grade_hints, attachment_ids};
+-- - a technique: {name, principle, parameters, needs, heats, failure_modes, grade_hints, attachment_ids};
 -- - equipment: {name, capability_ids, attachment_ids}.
 -- A draft id is renamed to the slug (foreign keys follow); a published recipe keeps its id.
+create function private.version_content(recipe public.recipes, version public.recipe_versions)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object('title', recipe.title, 'attachment_ids', recipe.attachment_ids, 'body', version.body)
+$$;
+
+create function private.technique_content(technique public.techniques)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object('name', technique.name, 'principle', technique.principle, 'parameters', technique.parameters,
+    'needs', technique.needs, 'heats', technique.heats, 'failure_modes', technique.failure_modes,
+    'grade_hints', technique.grade_hints, 'attachment_ids', technique.attachment_ids)
+$$;
+
+create function private.equipment_content(equipment public.equipment)
+returns jsonb
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_build_object('name', equipment.name, 'capability_ids', equipment.capability_ids,
+    'attachment_ids', equipment.attachment_ids)
+$$;
+
 create function private.content_sha256(content jsonb)
 returns text
 language sql
@@ -479,9 +526,7 @@ begin
   if draft.status is distinct from 'draft' then
     raise exception 'No draft version % of %.', version, recipe_id using errcode = 'PT404';
   end if;
-  perform private.check_review(
-    jsonb_build_object('title', recipe.title, 'attachment_ids', recipe.attachment_ids, 'body', draft.body),
-    expected_sha256);
+  perform private.check_review(private.version_content(recipe, draft), expected_sha256);
   if recipe.id like 'draft-%' then
     perform private.check_slug('public.recipes', slug);
     update public.recipes r set id = slug where r.id = recipe.id;
@@ -506,9 +551,7 @@ begin
   if draft.status is distinct from 'draft' then
     raise exception 'No draft technique %.', id using errcode = 'PT404';
   end if;
-  perform private.check_review(jsonb_build_object('name', draft.name, 'principle', draft.principle,
-    'parameters', draft.parameters, 'needs', draft.needs, 'heats', draft.heats, 'failure_modes', draft.failure_modes,
-    'grade_hints', draft.grade_hints, 'attachment_ids', draft.attachment_ids), expected_sha256);
+  perform private.check_review(private.technique_content(draft), expected_sha256);
   perform private.check_slug('public.techniques', slug);
   update public.techniques t set id = slug, status = 'published' where t.id = draft.id;
   return slug;
@@ -527,20 +570,69 @@ begin
   if draft.status is distinct from 'draft' then
     raise exception 'No draft equipment %.', id using errcode = 'PT404';
   end if;
-  perform private.check_review(jsonb_build_object('name', draft.name, 'capability_ids', draft.capability_ids,
-    'attachment_ids', draft.attachment_ids), expected_sha256);
+  perform private.check_review(private.equipment_content(draft), expected_sha256);
   perform private.check_slug('public.equipment', slug);
   update public.equipment e set id = slug, status = 'published' where e.id = draft.id;
   return slug;
 end $$;
 
-revoke all on function private.content_sha256(jsonb), private.check_review(jsonb, text),
+revoke all on function private.version_content(public.recipes, public.recipe_versions),
+  private.technique_content(public.techniques), private.equipment_content(public.equipment),
+  private.content_sha256(jsonb), private.check_review(jsonb, text),
   private.check_slug(regclass, text), private.publish_version(text, integer, text, text),
   private.publish_technique(text, text, text), private.publish_equipment(text, text, text)
   from public, anon, authenticated;
 grant usage on schema private to service_role;
-grant execute on function private.content_sha256(jsonb), private.publish_version(text, integer, text, text),
+grant execute on function private.version_content(public.recipes, public.recipe_versions),
+  private.technique_content(public.techniques), private.equipment_content(public.equipment),
+  private.content_sha256(jsonb), private.publish_version(text, integer, text, text),
   private.publish_technique(text, text, text), private.publish_equipment(text, text, text) to service_role;
+
+-- What /admin reaches through PostgREST, which does not expose private: every draft waiting for the
+-- owner with the content a publish hashes and its hash, and the publish functions. The service role's
+-- alone.
+create function public.admin_drafts()
+returns table (kind text, id text, version integer, content jsonb, sha256 text, created_at timestamptz)
+language sql
+stable
+set search_path = ''
+as $$
+  select d.kind, d.id, d.version, d.content, private.content_sha256(d.content), d.created_at
+  from (
+    select 'recipe' as kind, v.recipe_id as id, v.version, private.version_content(r, v) as content, v.created_at
+    from public.recipe_versions v join public.recipes r on r.id = v.recipe_id
+    where v.status = 'draft' and r.status <> 'rejected'
+    union all
+    select 'technique', t.id, null, private.technique_content(t), t.created_at from public.techniques t where t.status = 'draft'
+    union all
+    select 'equipment', e.id, null, private.equipment_content(e), e.created_at from public.equipment e where e.status = 'draft'
+  ) d
+  order by d.created_at, d.id
+$$;
+
+create function public.admin_publish_version(recipe_id text, version integer, expected_sha256 text, slug text)
+returns text
+language sql
+set search_path = ''
+as $$ select private.publish_version(recipe_id, version, expected_sha256, slug) $$;
+
+create function public.admin_publish_technique(id text, expected_sha256 text, slug text)
+returns text
+language sql
+set search_path = ''
+as $$ select private.publish_technique(id, expected_sha256, slug) $$;
+
+create function public.admin_publish_equipment(id text, expected_sha256 text, slug text)
+returns text
+language sql
+set search_path = ''
+as $$ select private.publish_equipment(id, expected_sha256, slug) $$;
+
+revoke all on function public.admin_drafts(), public.admin_publish_version(text, integer, text, text),
+  public.admin_publish_technique(text, text, text), public.admin_publish_equipment(text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.admin_drafts(), public.admin_publish_version(text, integer, text, text),
+  public.admin_publish_technique(text, text, text), public.admin_publish_equipment(text, text, text) to service_role;
 
 -- Drafts count against the author: every new row and every edit of a recipe, a version, a technique
 -- or a piece of equipment, 10 a day per account (one "draft" pool).

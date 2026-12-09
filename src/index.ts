@@ -113,8 +113,8 @@ app.use(async (c, next) => {
 // Pages on the site may read the API host: GET only, never with credentials.
 app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
 app.get("/health", (c) => c.json({ ok: true }));
-// Every web form, signed in or not: sign-in, consent and the photo link.
-for (const forms of ["/auth/*", "/photos/*"]) {
+// Every web form, signed in or not: sign-in, consent, the photo link and the report form.
+for (const forms of ["/auth/*", "/photos/*", "/report/*"]) {
   app.on("POST", forms, async (c, next) => ((await formAllowed(c.env, c.req.raw)) ? next() : limitPage(c)));
 }
 for (const path of metadataPaths) app.get(path, protectedResource);

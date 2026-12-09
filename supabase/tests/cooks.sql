@@ -382,8 +382,11 @@ insert into public.cooks (id, user_id, recipe_id, version, servings, body, statu
   select ('c3000000-0000-4000-8000-0000000000' || lpad(g::text, 2, '0'))::uuid, 'a0000000-0000-4000-8000-00000000000a',
     'pgtap-salmon', 1, 2, '{"steps": [{"technique": "sear"}, {"technique": "sear"}]}', 'done'
   from generate_series(1, 11) g;
--- The shared pool takes two today: the web form's report above, and one more.
-update private.settings set value = '2' where key = 'limit_reports_per_day';
+-- The shared pool takes one more today: after the web form's report above and any the Worker's tests
+-- sent before this run.
+update private.settings set value = ((select count(*) from private.write_ledger l
+    where l.kind = 'report' and l.user_id is null and l.at >= private.since_midnight()) + 1)::text
+  where key = 'limit_reports_per_day';
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
 select throws_ok(

@@ -10,6 +10,7 @@ const allowed = [
   "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone; the resolved body and step marks, which only the Worker writes
   "src/api/routes/attachments.ts", // the caller's own file, read for them alone; the confirm, which only the Worker writes after its checks
   "src/photos/link.ts", // the photo link: a file for the user of the one cook its signed token names, linked to that cook alone
+  "src/api/routes/admin.ts", // /admin, behind Cloudflare Access: drafts, reports, publishing and hiding; and the web report form's report
 ];
 
 function sources(dir: string): string[] {

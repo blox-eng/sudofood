@@ -21,6 +21,10 @@ const nodeTests = [
   "tests/resolve.test.ts",
 ];
 
+// The files that publish drafts. Others read the published catalog as the starter library, so these
+// run after them, alone.
+const publishingTests = ["tests/admin.test.ts"];
+
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
@@ -32,7 +36,7 @@ const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
 
 // The Worker checks tokens against the test JWKS that tests/auth-setup.ts serves, and signs
 // cooks in on the local stack that tests/auth-setup.ts starts.
-const workers = (name: string, include: string[], exclude: string[]) => ({
+const workers = (name: string, include: string[], exclude: string[], groupOrder = 0) => ({
   plugins: [
     cloudflareTest(({ inject }) => ({
       wrangler: { configPath: "./wrangler.jsonc" },
@@ -63,6 +67,7 @@ const workers = (name: string, include: string[], exclude: string[]) => ({
     exclude,
     globalSetup: ["tests/auth-setup.ts"],
     provide: { readsPerMinute, assetsPerMinute },
+    sequence: { groupOrder },
     ...timeouts,
   },
 });
@@ -73,7 +78,8 @@ export default defineConfig({
       {
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
-      workers("workers", ["tests/**/*.test.ts"], nodeTests),
+      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests]),
+      workers("publishing", publishingTests, [], 1),
     ],
   },
 });

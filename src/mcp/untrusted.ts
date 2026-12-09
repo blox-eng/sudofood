@@ -39,7 +39,11 @@ const byOperation: Record<string, (body: any) => unknown> = {
   list_observations: page(observationWords),
   get_recipe: draft,
   get_recipe_version: draft,
+  create_recipe: draft,
+  update_recipe: draft,
   get_technique: draft,
+  create_technique: draft,
+  update_technique: draft,
   get_equipment: draft,
   list_failure_modes: draftFailureModes,
 };
