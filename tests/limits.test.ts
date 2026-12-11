@@ -1,6 +1,7 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
-import { resetAnonymousReads } from "../src/limits.ts";
+import { anonymousDayOpen, resetAnonymousReads } from "../src/limits.ts";
+import { connect } from "./mcp-client.ts";
 import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
@@ -310,6 +311,32 @@ describe("anonymous reads", () => {
     await times(60, () => read(address), 429);
     await readFresh(49 - anonReadsPerMinute);
     expect(batches).toEqual([]);
+  });
+
+  it("a closed anonymous pool leaves a signed-in cook's resources working", async () => {
+    const { batches } = poolAnswers(false);
+    await readFresh(50);
+    await vi.waitFor(async () => expect((await read(newAddress())).status).toBe(503));
+
+    const { client } = await connect(cookE);
+    try {
+      const { resources } = await client.listResources();
+      expect(resources.length).toBeGreaterThan(0);
+      const recipe = await client.readResource({ uri: "sudofood://recipes/carbonara" });
+      expect(JSON.parse((recipe.contents[0] as { text: string }).text)).toMatchObject({ id: "carbonara" });
+    } finally {
+      await client.close();
+    }
+    expect(batches).toEqual([50]);
+  });
+
+  it("send each count of the pool once, at most 50 reads, whether or not the count could be sent", async () => {
+    const { batches } = poolAnswers(true);
+    const refuse = () => {
+      throw new Error("This context has no ExecutionContext");
+    };
+    for (let i = 0; i < 120; i++) await anonymousDayOpen(env, refuse).catch(() => {});
+    await vi.waitFor(() => expect(batches).toEqual([50, 50]));
   });
 
   it("keep the day open when the pool cannot be counted, and log it without an id", async () => {

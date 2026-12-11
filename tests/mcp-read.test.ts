@@ -2,7 +2,8 @@ import { env, exports } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { resetAnonymousReads } from "../src/limits.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -192,6 +193,31 @@ describe("structured output", () => {
       const result: any = await client.callTool({ name, arguments: args });
       expect(result.structuredContent, name).toBeTypeOf("object");
       expect(json(result), name).toEqual(result.structuredContent);
+    }
+  });
+});
+
+describe("recipe resources", () => {
+  it("a signed-in cook's 60 resource lists all answer, and send nothing to the anonymous pool", async () => {
+    resetAnonymousReads();
+    const real = globalThis.fetch;
+    const counted: number[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname === "/rest/v1/rpc/count_anonymous_reads") counted.push(JSON.parse(String(init?.body)).n);
+      return real(input, init);
+    });
+    try {
+      const { client } = await connect(fixture.cookA);
+      for (let i = 1; i <= 60; i++) {
+        const { resources } = await client.listResources();
+        expect(resources.length, `list ${i}`).toBeGreaterThan(0);
+      }
+      await client.close();
+      expect(counted).toEqual([]);
+    } finally {
+      spy.mockRestore();
+      resetAnonymousReads();
     }
   });
 });

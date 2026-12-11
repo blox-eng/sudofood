@@ -140,7 +140,6 @@ function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
 }
 
-
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
   return {
     params: request?.params?.shape ?? {},
@@ -475,11 +474,13 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     );
   }
 
+  // Resources read as the signed-in caller, as tools do: each read counts as the cook's, never in the
+  // day's pool for anonymous reads.
   server.registerResource(
     "recipe",
     new ResourceTemplate("sudofood://recipes/{id}", {
       list: async () => {
-        const res = await callRoute(toolRoute("list_recipes"), { limit: 100 }, env, {});
+        const res = await callRoute(toolRoute("list_recipes"), { limit: 100 }, env, caller);
         if (!res.ok) throw new Error(await errorMessage(res));
         const { items } = (await res.json()) as { items: { id: string; title: string }[] };
         return {
@@ -495,7 +496,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     { title: "Recipe", description: "A published recipe at its base servings, as get_recipe returns it.", mimeType: "application/json" },
     async (uri, { id }) => {
       const recipeId = String(id);
-      const res = await callRoute(toolRoute("get_recipe"), { id: recipeId }, env, {});
+      const res = await callRoute(toolRoute("get_recipe"), { id: recipeId }, env, caller);
       if (!res.ok) throw invalidParams(await errorMessage(res));
       const text = await res.text();
       if ((JSON.parse(text) as { status: string }).status === "draft") {

@@ -81,11 +81,13 @@ async function countAnonymousReads(env: Env, reads: number): Promise<void> {
 }
 
 // Called for each anonymous read that the minute's limit allowed. False: the day's pool is empty.
+// The count starts again before the batch is sent, so a send that fails never adds its reads to the next.
 export async function anonymousDayOpen(env: Env, waitUntil: (promise: Promise<unknown>) => void): Promise<boolean> {
   if (Date.now() < anonymousClosedUntil) return false;
   if (++anonymousUncounted >= anonymousBatch) {
-    waitUntil(countAnonymousReads(env, anonymousUncounted));
+    const reads = anonymousUncounted;
     anonymousUncounted = 0;
+    waitUntil(countAnonymousReads(env, reads));
   }
   return true;
 }
@@ -97,13 +99,16 @@ export const formAllowed = (env: Env, request: Request) => allowed(env.FORM_LIMI
 export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env.ASSET_LIMIT, request, cookId, 1);
 
 // Public REST reads. A token, when sent, only decides whose count this is; a bad one counts as none.
+// A read from inside the Worker (no CF-Connecting-IP) was counted where it came in and has no
+// execution context of its own, so it never reaches the day's pool.
 export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
   const cookId = access && "cook" in access ? access.cook.userId : undefined;
   const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
   if (!within) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
-  if (cookId === undefined && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
+  const outside = c.req.header("cf-connecting-ip") !== undefined;
+  if (cookId === undefined && outside && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
     throw new ApiError(503, "daily-limit", breatherMessage);
   }
   return next();
