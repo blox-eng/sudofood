@@ -74,7 +74,7 @@ describe.each(settings)("with %s", (_, overrides) => {
     ] as const) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError, name).toBe(true);
-      expect(result.content, name).toEqual([{ type: "text", text: words }]);
+      expect(result.content, name).toEqual([{ type: "text", text: JSON.stringify({ code: "PHOTOS_OFF", message: words, retryable: false }) }]);
     }
     await client.close();
   });

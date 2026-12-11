@@ -295,7 +295,7 @@ describe("the activity record", () => {
     const failed = await activity("tool:get_technique", (rows) => rows.length === 2);
     expect(failed.map(({ outcome, code }) => ({ outcome, code })).sort((a, b) => a.outcome.localeCompare(b.outcome))).toEqual([
       { outcome: "refused", code: "-32602" },
-      { outcome: "tool_error", code: "404" },
+      { outcome: "tool_error", code: "NOT_FOUND" },
     ]);
   });
 

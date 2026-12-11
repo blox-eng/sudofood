@@ -148,8 +148,15 @@ describe("the shopping list", () => {
     const { client } = await connect(owner);
     const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle/);
-    const { missing } = JSON.parse(result.content[1].text) as { missing: { ingredient_id: string; grams?: number }[] };
+    expect(result.content).toHaveLength(1);
+    const { code, message, retryable, missing } = JSON.parse(result.content[0].text) as {
+      code: string;
+      message: string;
+      retryable: boolean;
+      missing: { ingredient_id: string; grams?: number }[];
+    };
+    expect({ code, retryable }).toEqual({ code: "NOT_BUILT", retryable: false });
+    expect(message).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle/);
     expect(missing.map((item) => item.ingredient_id)).toEqual([
       "tagliatelle",
       "beef-sirloin",

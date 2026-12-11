@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
+import { downMessage } from "../src/api/errors.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -11,7 +12,10 @@ async function toolError(name: string, args: Record<string, unknown>): Promise<s
   const { client } = await connect(fixture.cookA);
   const result: any = await client.callTool({ name, arguments: args });
   expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
-  return result.content[0].text;
+  const { code, message, retryable } = JSON.parse(result.content[0].text);
+  expect(code, `${name} ${JSON.stringify(args)}`).toMatch(/^[A-Z_]+$/);
+  expect(typeof retryable).toBe("boolean");
+  return message;
 }
 
 // The SDK client puts "MCP error <code>: " before what the server sent, once.
@@ -60,6 +64,14 @@ describe("MCP errors", () => {
     }
   });
 
+  it("answers bad input with INVALID_INPUT and a missing thing with NOT_FOUND", async () => {
+    const { client } = await connect(fixture.cookA);
+    const bad: any = await client.callTool({ name: "get_recipe", arguments: {} });
+    expect(JSON.parse(bad.content[0].text)).toEqual({ code: "INVALID_INPUT", message: "id is required.", retryable: false });
+    const none: any = await client.callTool({ name: "get_recipe", arguments: { id: "porchetto" } });
+    expect(JSON.parse(none.content[0].text)).toMatchObject({ code: "NOT_FOUND", retryable: false });
+  });
+
   it("says which input is missing, and reuses the API's messages", async () => {
     expect(await toolError("get_recipe", {})).toBe("id is required.");
     expect(await toolError("get_recipe", { id: "porchetta", servings: 0 })).toBe("Servings must be between 1 and 100.");
@@ -92,9 +104,7 @@ describe("MCP errors", () => {
 
     const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(
-      "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com",
-    );
+    expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
   });
 
   it("still says sudo.food is not answering on a 503 with a problem body", async () => {
@@ -104,17 +114,19 @@ describe("MCP errors", () => {
 
     const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
     expect(result.isError).toBe(true);
-    expect(result.content).toEqual([
-      { type: "text", text: "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com" },
-    ]);
+    expect(result.content).toHaveLength(1);
+    expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
   });
 
   it("passes a 501 on: list_exports says what is not built yet", async () => {
     const { client } = await connect(fixture.cookA);
     const result: any = await client.callTool({ name: "list_exports", arguments: {} });
     expect(result.isError).toBe(true);
-    expect(result.content).toEqual([
-      { type: "text", text: "Data exports aren't ready yet. Every list of the API reads the same data meanwhile." },
-    ]);
+    expect(result.content).toHaveLength(1);
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      code: "NOT_BUILT",
+      message: "Data exports aren't ready yet. Every list of the API reads the same data meanwhile.",
+      retryable: false,
+    });
   });
 });

@@ -97,7 +97,7 @@ describe("the daily pools for everyone", () => {
     const { client } = await connect(fixture.cookQ);
     const result: any = await client.callTool({ name: "put_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(breather);
+    expect(JSON.parse(result.content[0].text)).toEqual({ code: "DAILY_LIMIT", message: breather, retryable: false });
   });
 });
 
@@ -127,7 +127,7 @@ describe("the storage ceiling", () => {
     const { client } = await connect(fixture.cookQ);
     const result: any = await client.callTool({ name: "prepare_attachment_upload", arguments: { content_type: "image/jpeg", bytes: 2000 } });
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe(storageFull);
+    expect(JSON.parse(result.content[0].text)).toEqual({ code: "STORAGE_FULL", message: storageFull, retryable: false });
   });
 
   it("counts an upload on its way as 5 MiB, whatever size it declared", async () => {

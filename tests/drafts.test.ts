@@ -266,7 +266,11 @@ describe("reports through MCP", () => {
     expect(first.isError, first.content[0].text).toBeFalsy();
     const second: any = await client.callTool({ name: "report_cook", arguments: { id: cook, reason: "Again." } });
     expect(second.isError).toBe(true);
-    expect(second.content[0].text).toBe("You reported this cook already. The owner reads every report.");
+    expect(JSON.parse(second.content[0].text)).toEqual({
+      code: "CONFLICT",
+      message: "You reported this cook already. The owner reads every report.",
+      retryable: false,
+    });
     expect(await (await rest(`/reports?select=reason&cook_id=eq.${cook}`)).json()).toEqual([{ reason: "Spam in the notes." }]);
   });
 });

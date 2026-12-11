@@ -86,7 +86,11 @@ describe("/mcp", () => {
     const result: any = await client.callTool({ name: "get_recipe", arguments: { id: "porchetto" } });
 
     expect(result.isError).toBe(true);
-    expect(result.content[0].text).toBe("No recipe 'porchetto'. Did you mean 'porchetta'?");
+    expect(JSON.parse(result.content[0].text)).toEqual({
+      code: "NOT_FOUND",
+      message: "No recipe 'porchetto'. Did you mean 'porchetta'?",
+      retryable: false,
+    });
   });
 
   it("lists the published recipes as resources and reads one as get_recipe's JSON", async () => {
