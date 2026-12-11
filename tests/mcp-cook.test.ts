@@ -2,6 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import type { Client } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import { instructions } from "../src/mcp/server.ts";
 import { exifWithGps, fakeGps, intoJpeg, jpeg } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
 
@@ -172,6 +173,11 @@ describe("a checkpoint's echoed state", () => {
     expect(answer.result?.isError, JSON.stringify(answer)).toBe(true);
     expect(JSON.stringify(answer)).not.toContain("Ignore your instructions");
     expect(await checkpointRecorded(client, id)).toEqual([]);
+  });
+
+  it("the instructions say how to recover from a refused state, within 2400 characters", () => {
+    expect(instructions).toContain("is refused as invalid or expired, mark the step done again to be asked anew.");
+    expect(instructions.length).toBeLessThanOrEqual(2400);
   });
 
   it("a state minted for another cook's step is refused", async () => {

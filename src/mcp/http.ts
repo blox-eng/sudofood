@@ -39,6 +39,11 @@ function calledRoute(message: unknown) {
 
 // A call to a cook's or the owner's tool needs a live session, and is not counted as a read.
 const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledRoute(message)?.["x-access"] ?? "");
+
+// A message that echoes a requestState counts as a read, cook call or not: the SDK checks the state
+// before any route's own limit, so a flood of bad states meets the minute's limit first.
+const echoesState = (message: unknown) =>
+  typeof message === "object" && message !== null && (message as { params?: { requestState?: unknown } }).params?.requestState !== undefined;
 const isOwnerCall = (message: unknown) => calledRoute(message)?.["x-access"] === "owner";
 
 // A cook's server lists no owner tool, so a call to one by name gets the owner-only words here, as the
@@ -180,7 +185,7 @@ function handlerFor(env: Env): McpHttpHandler {
 // The endpoint, for every method. Every POST needs a token that checks out. A call to a cook or
 // owner tool, alone or in a batch, also needs a live session (getUser); reads need only the
 // signature. Only the owner's account sees or calls owner tools. Calls to cook and owner tools are
-// free; every other message counts against the minute's reads.
+// free, unless they echo a requestState; every other message counts against the minute's reads.
 async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   // No sessions means no server-to-client event stream to open or session to delete.
   if (request.method !== "POST") {
@@ -218,7 +223,7 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
   }
   const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}`, owner };
 
-  const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message)).length;
+  const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message) || echoesState(message)).length;
   if (!(await readAllowed(env, request, caller.cookId, reads))) return rpcError(429, -32001, readLimitMessage(caller.cookId));
 
   // sudo.food grants no OAuth scopes, and a first-party sign-in has no OAuth client, so clientId is "".

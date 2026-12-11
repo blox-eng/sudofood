@@ -32,9 +32,9 @@ export const instructions = [
   "whether it fits, fits with swaps, or what is missing; without one it lists what it needs, and a cook follows the recipe as written.",
   "Start the cook with put_cook under a new UUID, so a retry does not start a second cook.",
   "Go step by step: list_cook_steps with the filter state:todo gives what is left, and update_cook_step marks a step done.",
-  "A step with a checkpoint asks its question then: your client may show the cook a form and record the answer,",
-  "or the question comes back as text, and you ask the cook and record the answer with put_observation under the id checkpoint-<step>.",
-  "An answer other than yes comes with its fix.",
+  "A step with a checkpoint asks its question then: as a form your client shows, or as text,",
+  "and you ask the cook and record the answer with put_observation as id checkpoint-<step>.",
+  "An answer other than yes comes with its fix. If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
   "Record what the cook measured or saw with put_observation.",
   "For a photo, give the cook get_photo_link's address, or upload it yourself: prepare_attachment_upload, a PUT of the bytes",
   "to its upload_url, confirm_attachment_upload, then the id in update_cook's or put_observation's attachment_ids.",
@@ -191,10 +191,14 @@ function subjectOf(ctx: ServerContext): string {
   return caller.cookId;
 }
 
+// The state's key, derived once per isolate and again when AUTH_SECRET changes.
+let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
+
 // Signs the state a checkpoint question sends to the client, which echoes it with the answer: the cook
 // and the step, for 10 minutes, bound to the method and the account that was asked.
 async function stateCodec(env: Env) {
-  const key = await deriveKey(env, "sudofood mcp requestState v1");
+  if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
+  const key = await stateKey.key;
   return createRequestStateCodec<CheckpointState>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
 }
 
@@ -321,16 +325,18 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     {
       instructions,
       jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
-      // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. A
-      // 2026-07-28 request names its tool in the Mcp-Name header, which the SDK checks against the body;
-      // on a 2025-era request nothing checks that header, so the row names only the method.
+      // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. The SDK
+      // checks the state before it looks up the tool, so the row takes the Mcp-Name header's tool only
+      // when it is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body.
+      // Any other name, and every 2025-era request, leaves the method.
       requestState: {
         verify: async (state, ctx) => {
           const started = Date.now();
           try {
             return await (await stateCodec(env)).verify(state, ctx);
           } catch (err) {
-            const tool = (context.era === "modern" && context.requestInfo?.headers.get("mcp-name")) || ctx.mcpReq.method;
+            const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
+            const tool = toolRoutes.some((route) => route.operationId === named) ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));
             throw err;
           }

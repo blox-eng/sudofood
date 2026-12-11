@@ -211,6 +211,11 @@ describe("the activity record of a checkpoint question", () => {
     return { id, requestState: reply.result.requestState };
   }
 
+  const refusedRows = async () => {
+    const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
+    return ((await res.json()) as { items: Row[] }).items;
+  };
+
   const refusedCode = async (res: Response) => ((await res.json()) as { error?: { code: number } }).error?.code;
 
   it("a question writes an input_required row, and a tampered or expired state a refused row", async () => {
@@ -226,20 +231,53 @@ describe("the activity record of a checkpoint question", () => {
     vi.useRealTimers();
     expect(await refusedCode(expired)).toBe(-32602);
 
-    const refused = await activity("tool:update_cook_step AND outcome:refused", (found) => found.length === 2);
+    const refused = (await activity("tool:update_cook_step AND outcome:refused", (found) => found.filter((row) => row.client === "asker").length === 2)).filter(
+      (row) => row.client === "asker",
+    );
     for (const row of refused) expect(row).toMatchObject({ user_id: cookId, tool: "update_cook_step", outcome: "refused", code: "-32602", era: "modern" });
   });
 
   it("another account's echo of the state writes a refused row for that account", async () => {
     const { id, requestState } = await ask();
-    const other = decodeJwt(fixture.cookV).sub!;
-    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "echo", fixture.cookV, undefined, answered(requestState)))).toBe(-32602);
+    const other = decodeJwt(fixture.cookB).sub!;
+    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "echo", fixture.cookB, undefined, answered(requestState)))).toBe(-32602);
     await vi.waitFor(async () => {
-      const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
-      const rows = ((await res.json()) as { items: Row[] }).items.filter((row) => row.user_id === other);
+      const rows = (await refusedRows()).filter((row) => row.user_id === other && row.client === "echo");
       expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ code: "-32602", client: "echo" });
+      expect(rows[0]).toMatchObject({ code: "-32602", tool: "update_cook_step" });
     });
+  });
+
+  const garbage = { retry: { requestState: "v1.garbage.garbage" } };
+
+  it("under the read limit a garbage state answers -32602 and writes one row", async () => {
+    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "garbage", cook, undefined, garbage);
+    expect(await refusedCode(res)).toBe(-32602);
+    const rows = await activity("tool:update_cook_step AND outcome:refused", (found) => found.some((row) => row.client === "garbage"));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(rows.filter((row) => row.client === "garbage")).toHaveLength(1);
+  });
+
+  it("a garbage state that names no tool of sudo.food's writes a row that names the method", async () => {
+    const res = await modernCall("not_a_tool", {}, "label", cook, undefined, garbage);
+    expect(await refusedCode(res)).toBe(-32602);
+    const rows = await activity("", (found) => found.some((row) => row.client === "label"));
+    expect(rows.filter((row) => row.client === "label").map((row) => row.tool)).toEqual(["tools/call"]);
+  });
+
+  it("past the read limit a garbage state answers 429 and writes no row", async () => {
+    const address = "198.51.100.201";
+    const readsPerMinute = inject("readsPerMinute");
+    for (let n = 0; n < readsPerMinute; n++) {
+      const read = await worker.fetch(new Request(`${origin}/v1/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": address } }), env, createExecutionContext());
+      await read.body?.cancel();
+    }
+    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, garbage);
+    expect(res.status).toBe(429);
+    await res.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const other = decodeJwt(fixture.cookV).sub!;
+    expect((await refusedRows()).filter((row) => row.user_id === other && row.client === "flood")).toEqual([]);
   });
 });
 
