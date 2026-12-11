@@ -288,58 +288,8 @@ body {
   border-top: 1px dashed var(--line);
   margin: 2rem 0 1.2rem;
 }
-.md-typeset .build-log {
-  border-color: var(--line-green);
-  min-height: 12.5rem;
-  font-size: 0.65rem;
-}
-.md-typeset .build-log .ln {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 0.5rem;
-  white-space: nowrap;
-  opacity: 0;
-  transform: translateY(4px);
-  transition: opacity 0.2s, transform 0.2s;
-}
-.md-typeset .build-log .ln.on {
-  opacity: 1;
-  transform: none;
-}
-.md-typeset .build-log .ln i {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-right: 0.4rem;
-}
-.md-typeset .build-log .gr {
-  color: var(--amber);
-  text-align: right;
-}
-.md-typeset .build-log .cmd,
-.md-typeset .build-log .ok {
-  display: block;
-}
-.md-typeset .build-log .cmd {
-  color: var(--muted);
-}
-.md-typeset .build-log .cmd b {
-  color: var(--ink);
-  font-weight: 400;
-}
-.md-typeset .build-log .ok {
-  color: var(--green);
-}
-.md-typeset .dish-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.4rem;
-  margin: 0.9rem 0 0;
-}
-.md-typeset .dish-tabs button,
 .md-typeset .assistants-pause,
-.md-typeset .hero-pause,
-.md-typeset .rebuild {
+.md-typeset .hero-pause {
   font: inherit;
   color: var(--muted);
   background: none;
@@ -349,7 +299,6 @@ body {
   white-space: nowrap;
   cursor: pointer;
 }
-.md-typeset .dish-tabs button[aria-pressed="true"],
 .md-typeset .assistants-pause[aria-pressed="true"],
 .md-typeset .hero-pause[aria-pressed="true"] {
   color: var(--ground);
@@ -393,22 +342,31 @@ body {
 .md-typeset .copy-status:empty {
   display: none;
 }
+/* Material sizes a figure to its content; the hero's fills its column. */
 .md-typeset .hero-figure {
   margin: 0;
+  width: 100%;
+  align-items: stretch;
 }
 .md-typeset .hero-figure canvas {
   display: block;
   width: 100%;
+  max-width: 28rem;
+  margin: 0 auto;
 }
 .md-typeset .hero-figure figcaption {
   font-style: normal;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 0.6rem;
-  margin-top: 0.4rem;
+  margin-top: 0.6rem;
   color: var(--muted);
-  font-size: 0.6rem;
   text-align: left;
+}
+.md-typeset .hero-figure .says b {
+  color: var(--ink);
+  font-weight: 400;
 }
 .md-typeset .connect {
   display: grid;
@@ -501,23 +459,13 @@ body {
   .md-typeset .hero-pause {
     display: none;
   }
-  .md-typeset .build-log .ln {
-    transition: none;
-  }
 }
 @media (max-width: 760px) {
   .md-typeset .hero,
   .md-typeset .connect {
     grid-template-columns: minmax(0, 1fr);
   }
-  /* On a phone the animation and its one chat line come first; the brick log stays on wider screens. */
   .md-typeset .hero {
     padding-top: 0;
-  }
-  .md-typeset .build-log {
-    min-height: 0;
-  }
-  .md-typeset .build-log .ln:not(.cmd):not(.ok) {
-    display: none;
   }
 }

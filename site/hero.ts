@@ -75,19 +75,13 @@ const project = (x: number, y: number, z: number): [number, number] => [x - y, (
 function startHero(figure: HTMLElement) {
   const canvas = figure.querySelector("canvas")!;
   const ctx = canvas.getContext("2d")!;
-  const lines = document.querySelector<HTMLElement>(".build-log .lines")!;
-  const title = document.querySelector<HTMLElement>(".build-log-title")!;
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>(".dish-tabs button")];
+  const says = figure.querySelector<HTMLElement>(".says b")!;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
   const names = Object.keys(dishes);
 
   let dish = 0;
   let pieces: Piece[] = [];
-  let marks: number[] = [];
   let end = 0;
-  let shown = 0;
-  // The first round builds each dish once and rests on the last; a picked dish stops the round.
-  let auto = true;
   // Milliseconds into the current dish's build, and when that build started on the frame clock.
   let elapsed = 0;
   let start: number | null = null;
@@ -104,21 +98,12 @@ function startHero(figure: HTMLElement) {
   let cell = 0;
   let ratio = 1;
 
-  function logLine(className: string, ...content: (string | Node)[]) {
-    const line = document.createElement("div");
-    line.className = `ln ${className}`;
-    line.append(...content);
-    return line;
-  }
-
   function build(index: number) {
     const name = names[index]!;
     const top = new Map<string, number>();
     pieces = [];
-    marks = [];
     let t = 0;
-    const log: HTMLElement[] = [];
-    for (const [layer, colour, hz, mask, s = 1] of dishes[name]!) {
+    for (const [, colour, hz, mask, s = 1] of dishes[name]!) {
       const cells: [number, number][] = [];
       for (let k = 0; k <= 12; k++) for (let x = 0; x < 7; x++) if (k - x >= 0 && k - x < 7 && mask(x, k - x)) cells.push([x, k - x]);
       cells.forEach(([x, y], n) => {
@@ -127,15 +112,6 @@ function startHero(figure: HTMLElement) {
         top.set(`${x},${y}`, z + hz);
       });
       t += Math.max(GAP, cells.length * STAGGER);
-      marks.push(t - GAP + FALL);
-      const swatch = document.createElement("i");
-      swatch.style.background = colour;
-      const label = document.createElement("span");
-      label.append(swatch, `+ ${layer}`);
-      const count = document.createElement("span");
-      count.className = "gr";
-      count.textContent = `${cells.length} ${cells.length === 1 ? "brick" : "bricks"}`;
-      log.push(logLine("", label, count));
     }
     end = t + FALL;
 
@@ -149,14 +125,10 @@ function startHero(figure: HTMLElement) {
       bounds.bottom = Math.max(bounds.bottom, project(x1, y1, piece.z)[1]);
     }
 
-    title.textContent = `cooking ${name}`;
-    const command = document.createElement("b");
-    command.textContent = `cook me a ${name} with sudo.food`;
-    lines.replaceChildren(logLine("cmd on", "you: ", command), ...log, logLine("ok", `✓ served · ${pieces.length} bricks, plate first`));
-    shown = 0;
+    says.textContent = `cook me a ${name} with sudo.food`;
+    delete figure.dataset.served;
     elapsed = 0;
     landed = false;
-    tabs.forEach((tab, n) => tab.setAttribute("aria-pressed", String(n === index)));
     fit();
     play();
   }
@@ -214,9 +186,7 @@ function startHero(figure: HTMLElement) {
     for (const item of items) brick(item.piece, item.z, item.hz, item.alpha);
     ctx.restore();
 
-    const done = still || t >= end ? marks.length + 1 : marks.filter((mark) => t >= mark).length;
-    for (let i = shown; i < done; i++) lines.children[i + 1]?.classList.add("on");
-    shown = Math.max(shown, done);
+    if (still || t >= end) figure.dataset.served = "true";
   }
 
   function stop() {
@@ -242,7 +212,7 @@ function startHero(figure: HTMLElement) {
     }
     if (!visible) return;
     if (!landed) request = requestAnimationFrame(tick);
-    else if (auto && dish < names.length - 1) hold = window.setTimeout(next, HOLD);
+    else if (dish < names.length - 1) hold = window.setTimeout(next, HOLD);
   }
 
   function tick(now: number) {
@@ -264,14 +234,6 @@ function startHero(figure: HTMLElement) {
     build(dish);
   }
 
-  tabs.forEach((tab, n) =>
-    tab.addEventListener("click", () => {
-      auto = false;
-      dish = n;
-      build(dish);
-    }),
-  );
-  figure.querySelector(".rebuild")!.addEventListener("click", () => build(dish));
   const pause = figure.querySelector<HTMLButtonElement>(".hero-pause")!;
   pause.addEventListener("click", () => {
     paused = !paused;

@@ -181,71 +181,58 @@ test("the pause button stops the assistant line for good", async ({ page }) => {
   await stillAfterPause(page);
 });
 
-test("the hero draws each dish without a script error, picked by real buttons", async ({ page }) => {
-  const problems = await open(page);
-  const tabs = page.getByRole("group", { name: "Dish to build" }).getByRole("button");
-  await expect(tabs).toHaveText(dishes);
-  await expect(tabs.first()).toHaveAttribute("aria-pressed", "true");
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
+const says = (page: Page) => page.locator(".hero-figure .says b");
+const served = (page: Page) => expect(page.locator(".hero-figure")).toHaveAttribute("data-served", "true", { timeout: 10_000 });
+const pauseHero = (page: Page) => page.locator(".hero-figure").getByRole("button", { name: "pause" });
 
-  await tabs.nth(2).click();
-  await expect(tabs.nth(2)).toHaveAttribute("aria-pressed", "true");
-  await expect(tabs.first()).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".build-log-title")).toHaveText("cooking pizza");
-  await expect(page.locator(".build-log .cmd")).toHaveText("you: cook me a pizza with sudo.food");
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
+test("the hero shows only the dish, one chat line and a pause button", async ({ page }) => {
+  await open(page);
+  const figure = page.locator(".hero-figure");
+  await expect(figure.getByRole("button")).toHaveCount(1);
+  await expect(figure).not.toContainText(/rebuild|bricks|drawings|served/);
+  await expect(page.locator(".hero-figure .says")).toHaveText("you: cook me a burger with sudo.food");
+  await expect(page.locator("main")).not.toContainText("wet hands");
+});
+
+test("the hero draws each dish without a script error, and the chat line names it", async ({ page }) => {
+  const problems = await open(page);
+  await served(page);
   expect(await page.locator("#hero-canvas").evaluate((canvas) => {
     const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
     return data.some((value: number, i: number) => i % 4 === 3 && value > 0);
   })).toBe(true);
+  await expect(says(page)).toHaveText("cook me a steak with sudo.food", { timeout: 10_000 });
   expect(problems).toEqual([]);
 });
 
 test("the hero builds each dish once, rests on the last one, and asks for no frame while a dish holds", async ({ page }) => {
   await countFrames(page);
   await open(page);
-  const tabs = page.getByRole("group", { name: "Dish to build" }).getByRole("button");
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
+  await served(page);
   await page.waitForTimeout(400);
-  await expect(tabs.first()).toHaveAttribute("aria-pressed", "true");
+  await expect(says(page)).toHaveText("cook me a burger with sudo.food");
   await stillFor(page, 1000);
 
-  await expect(tabs.last()).toHaveAttribute("aria-pressed", "true", { timeout: 40_000 });
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
+  await expect(says(page)).toHaveText("cook me a spaghetti with sudo.food", { timeout: 40_000 });
+  await served(page);
   await page.waitForTimeout(400);
   await stillFor(page, 4000);
-  await expect(tabs.last()).toHaveAttribute("aria-pressed", "true");
+  await expect(says(page)).toHaveText("cook me a spaghetti with sudo.food");
 });
 
 test("the hero's pause button stops its frames at once, and play goes on", async ({ page }) => {
   await countFrames(page);
   await open(page);
-  const pause = page.locator(".hero-figure").getByRole("button", { name: "pause build" });
+  const pause = pauseHero(page);
   await expect(pause).toHaveAttribute("aria-pressed", "false");
   await pause.click();
   await expect(pause).toHaveAttribute("aria-pressed", "true");
   await stillFor(page, 800);
-  await expect(page.locator(".build-log .ok")).not.toHaveClass(/\bon\b/);
+  await expect(page.locator(".hero-figure")).not.toHaveAttribute("data-served", "true");
 
   await pause.click();
   await expect(pause).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
-});
-
-test("the hero's pause label stays on one line on a 390 px phone", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open(page);
-  const caption = page.locator(".hero-figure figcaption");
-  const pause = caption.getByRole("button", { name: "pause build" });
-  // "rebuild" is one word, so its height is the height of a one-line button.
-  const oneLine = (await caption.getByRole("button", { name: "rebuild" }).boundingBox())!.height;
-  expect((await pause.boundingBox())!.height).toBe(oneLine);
-  const lines = await pause.evaluate((button) => {
-    const range = document.createRange();
-    range.selectNodeContents(button);
-    return new Set([...range.getClientRects()].map((rect: { top: number }) => Math.round(rect.top))).size;
-  });
-  expect(lines).toBe(1);
+  await served(page);
 });
 
 test("the hero asks for no frame while it is scrolled off screen", async ({ page }) => {
@@ -254,43 +241,44 @@ test("the hero asks for no frame while it is scrolled off screen", async ({ page
   await page.locator(".more").scrollIntoViewIfNeeded();
   await page.waitForTimeout(300);
   await stillFor(page, 800);
-  await expect(page.locator(".build-log .ok")).not.toHaveClass(/\bon\b/);
+  await expect(page.locator(".hero-figure")).not.toHaveAttribute("data-served", "true");
 
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
+  await served(page);
+});
+
+// The mockup framed every dish for the tallest one, which left flat dishes floating low.
+test("each finished dish sits centred in a frame of its own height", async ({ page }) => {
+  await open(page);
+  for (const dish of dishes) {
+    await expect(says(page)).toHaveText(`cook me a ${dish} with sudo.food`, { timeout: 20_000 });
+    await served(page);
+    await pauseHero(page).click();
+    const box = await page.locator("#hero-canvas").evaluate((canvas) => {
+      const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+      let top = height, bottom = 0, left = width, right = 0;
+      for (let y = 0; y < height; y++)
+        for (let x = 0; x < width; x++)
+          if (data[(y * width + x) * 4 + 3] > 0) (top = Math.min(top, y)), (bottom = Math.max(bottom, y)), (left = Math.min(left, x)), (right = Math.max(right, x));
+      return { top, bottom: height - 1 - bottom, left, right: width - 1 - right, height };
+    });
+    expect(Math.abs(box.top - box.bottom), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
+    expect(Math.abs(box.left - box.right), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
+    expect(box.top, `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.12);
+    await pauseHero(page).click();
+  }
 });
 
 test.describe("under prefers-reduced-motion", () => {
   test.use({ reducedMotion: "reduce" });
 
-  test("the hero shows each finished dish and runs no animation frame after the first", async ({ page }) => {
+  test("the hero shows the finished dish and runs no animation frame after the first", async ({ page }) => {
     await countFrames(page);
     const problems = await open(page);
-    await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/);
-    await page.getByRole("button", { name: "spaghetti" }).click();
-    await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/);
+    await expect(page.locator(".hero-figure")).toHaveAttribute("data-served", "true");
     await page.waitForTimeout(500);
     expect(await frames(page)).toBeLessThanOrEqual(1);
     expect(problems).toEqual([]);
-  });
-
-  // The mockup framed every dish for the tallest one, which left flat dishes floating low.
-  test("each finished dish sits centred in a frame of its own height", async ({ page }) => {
-    await open(page);
-    for (const dish of dishes) {
-      await page.getByRole("button", { name: dish }).click();
-      const box = await page.locator("#hero-canvas").evaluate((canvas) => {
-        const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-        let top = height, bottom = 0, left = width, right = 0;
-        for (let y = 0; y < height; y++)
-          for (let x = 0; x < width; x++)
-            if (data[(y * width + x) * 4 + 3] > 0) (top = Math.min(top, y)), (bottom = Math.max(bottom, y)), (left = Math.min(left, x)), (right = Math.max(right, x));
-        return { top, bottom: height - 1 - bottom, left, right: width - 1 - right, height };
-      });
-      expect(Math.abs(box.top - box.bottom), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-      expect(Math.abs(box.left - box.right), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-      expect(box.top, `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.12);
-    }
   });
 
   test("the assistant line stands still", async ({ page }) => {
