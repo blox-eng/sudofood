@@ -239,7 +239,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
   it("lists the seven owner tools, and remove_cook is destructive", async () => {
     const tools = (await (await open(fixture.owner)).listTools()).tools;
     for (const name of ownerTools) expect(tools.map((tool) => tool.name)).toContain(name);
-    expect(tools.find((tool) => tool.name === "remove_cook")!.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    expect(tools.find((tool) => tool.name === "remove_cook")!.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
     expect(tools.find((tool) => tool.name === "list_drafts")!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 

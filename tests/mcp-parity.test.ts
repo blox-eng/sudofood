@@ -1,5 +1,7 @@
 import type { Tool } from "@modelcontextprotocol/client";
 import { describe, expect, inject, it } from "vitest";
+import { routes } from "../src/api/app.ts";
+import { instructions } from "../src/mcp/server.ts";
 import { connect, workerFetch } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -39,8 +41,8 @@ async function operations() {
   return (await allOperations()).filter((op: any) => op["x-access"] !== "owner");
 }
 
-async function tools(): Promise<Tool[]> {
-  const { client } = await connect(fixture.cookA);
+async function tools(token = fixture.cookA): Promise<Tool[]> {
+  const { client } = await connect(token);
   return (await client.listTools()).tools;
 }
 
@@ -104,16 +106,48 @@ describe("MCP tools and the API", () => {
     for (const op of await allOperations()) expect(effects, op.operationId).toContain(op["x-effect"]);
   });
 
-  it("marks reads read-only and destroys destructive, from the operation's effect", async () => {
-    const listed = await tools();
+  it("marks each tool from the operation's effect and method", async () => {
+    const owner = await tools(fixture.owner);
+    const cook = await tools();
 
-    for (const op of await operations()) {
-      const { annotations } = toolFor(listed, op);
+    for (const op of await allOperations()) {
+      const { annotations } = toolFor(op["x-access"] === "owner" ? owner : cook, op);
       expect(annotations, op.operationId).toEqual({
         readOnlyHint: op["x-effect"] === "read",
         destructiveHint: op["x-effect"] === "destroy",
+        idempotentHint: ["get", "put", "delete"].includes(op.method),
         openWorldHint: false,
       });
     }
+  });
+
+  it("gives every tool a title and a valid name", async () => {
+    for (const listed of [await tools(), await tools(fixture.owner)]) {
+      for (const tool of listed) {
+        expect(tool.title, tool.name).toBeTruthy();
+        expect(tool.name).toMatch(/^[a-z][a-z0-9_]{0,63}$/);
+      }
+    }
+  });
+
+  it("lists tools in a fixed order that follows the routes, for a cook and for the owner", async () => {
+    for (const [token, owner] of [[undefined, false], [fixture.owner, true]] as const) {
+      const first = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
+      const second = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
+      const expected = routes.filter((route) => owner || route["x-access"] !== "owner").map((route) => route.operationId);
+
+      expect(second).toEqual(first);
+      expect(first).toEqual(expected);
+    }
+  });
+
+  it("declares the sign-in scheme on every tool", async () => {
+    for (const tool of [...(await tools()), ...(await tools(fixture.owner))]) {
+      expect(tool._meta?.securitySchemes, tool.name).toEqual([{ type: "oauth2" }]);
+    }
+  });
+
+  it("keeps the instructions within 2400 characters", () => {
+    expect(instructions.length).toBeLessThanOrEqual(2400);
   });
 });

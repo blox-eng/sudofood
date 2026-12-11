@@ -12,6 +12,7 @@ import {
   ProtocolErrorCode,
   ResourceTemplate,
   type ServerContext,
+  type ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
@@ -69,6 +70,16 @@ type Route = {
 };
 
 const toolRoutes: Route[] = routes;
+
+// GET, PUT and DELETE repeat safely; POST and PATCH do not. Only a destroy is destructive.
+function annotationsFor(route: Route): ToolAnnotations {
+  return {
+    readOnlyHint: route["x-effect"] === "read",
+    destructiveHint: route["x-effect"] === "destroy",
+    idempotentHint: ["GET", "PUT", "DELETE"].includes(route.method.toUpperCase()),
+    openWorldHint: false,
+  };
+}
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
   return {
@@ -354,11 +365,9 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         title: route.summary,
         description: route.description,
         inputSchema: described(input),
-        annotations: {
-          readOnlyHint: route["x-effect"] === "read",
-          destructiveHint: route["x-effect"] === "destroy",
-          openWorldHint: false,
-        },
+        annotations: annotationsFor(route),
+        // ChatGPT reads the sign-in scheme from each tool.
+        _meta: { securitySchemes: [{ type: "oauth2" }] },
       },
       async (args, ctx) => {
         const started = Date.now();
