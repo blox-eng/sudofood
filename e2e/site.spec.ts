@@ -104,12 +104,9 @@ test("every internal link and src on every built page and Worker page answers 20
   const meantToMiss = new Set(["/no-such-page"]);
   const seenPaths = new Set(queue);
   const broken: string[] = [];
-  // Anonymous reads have a per-minute limit for each address (ANON_READ_LIMIT). The crawl makes more
-  // requests than that, so each one comes from an address of its own.
-  let address = 0;
   while (queue.length > 0) {
     const path = queue.shift()!;
-    const res = await request.get(path, { headers: { "cf-connecting-ip": `198.51.100.${++address % 250}` } });
+    const res = await request.get(path);
     if (res.status() !== (meantToMiss.has(path) ? 404 : 200)) broken.push(`${res.status()} ${path}`);
     if (!(res.headers()["content-type"] ?? "").includes("text/html")) continue;
     for (const [, link] of (await res.text()).matchAll(/\b(?:href|src)="([^"]*)"/g)) {

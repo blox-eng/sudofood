@@ -36,6 +36,9 @@ const poolTests = ["tests/daily-pools.test.ts"];
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
+// ANON_READ_LIMIT per minute in tests (wrangler.jsonc says 30), under readsPerMinute so a test can tell
+// the two apart.
+const anonReadsPerMinute = 5;
 // ASSET_LIMIT per minute in tests (wrangler.jsonc says 600), above readsPerMinute as there.
 const assetsPerMinute = 30;
 
@@ -51,6 +54,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
       miniflare: {
         ratelimits: {
           READ_LIMIT: { namespace_id: "1001", simple: { limit: readsPerMinute, period: 60 } },
+          ANON_READ_LIMIT: { namespace_id: "1004", simple: { limit: anonReadsPerMinute, period: 60 } },
           ASSET_LIMIT: { namespace_id: "1003", simple: { limit: assetsPerMinute, period: 60 } },
         },
         bindings: {
@@ -76,7 +80,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
     include,
     exclude,
     globalSetup: ["tests/auth-setup.ts"],
-    provide: { readsPerMinute, assetsPerMinute },
+    provide: { readsPerMinute, anonReadsPerMinute, assetsPerMinute },
     sequence: { groupOrder },
     ...timeouts,
   },

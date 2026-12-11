@@ -30,9 +30,12 @@ async function allowed(limiter: RateLimit, request: Request, cookId: string | un
 }
 
 // Reads per minute: a signed-in cook's count is their own, so cooks behind one address never share it.
-// Reads with no sign-in have a lower limit of their own, per address.
 export const readAllowed = (env: Env, request: Request, cookId: string | undefined, calls = 1) =>
-  allowed(cookId === undefined ? env.ANON_READ_LIMIT : env.READ_LIMIT, request, cookId, calls);
+  allowed(env.READ_LIMIT, request, cookId, calls);
+
+// REST reads with no sign-in have a lower limit of their own, per address. Pages and /mcp keep
+// readAllowed's, so people behind one address still load the site.
+const anonymousReadAllowed = (env: Env, request: Request) => allowed(env.ANON_READ_LIMIT, request, undefined, 1);
 
 // Anonymous reads share a pool for the day, so they cannot use up the Free plan's 100,000 requests
 // and leave signed-in cooks none (a refusal inside the Worker costs a request too). The database
@@ -91,7 +94,8 @@ export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
   const cookId = access && "cook" in access ? access.cook.userId : undefined;
-  if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
+  const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
+  if (!within) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
   if (cookId === undefined && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
     throw new ApiError(503, "daily-limit", breatherMessage);
   }

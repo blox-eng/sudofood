@@ -111,6 +111,7 @@ declare module "vitest" {
     readsPerMinute: number;
     // ASSET_LIMIT's, the same way.
     assetsPerMinute: number;
+    anonReadsPerMinute: number;
   }
 }
 
