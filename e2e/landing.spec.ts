@@ -69,6 +69,10 @@ test("Add to Claude shows the address and Claude's connector steps, with the hel
   await expect(claude.locator("code").first()).toHaveText(mcp);
   await expect(claude).toContainText('"Add custom connector"');
   await expect(claude).not.toContainText("Sign in when needed");
+  await expect(claude.locator("ol li").last()).toHaveText('In a chat, click "+", then "Connectors", and switch sudo.food on.');
+  await expect(claude.locator("ol")).toContainText('Click "Add".');
+  await expect(claude.locator("ol")).not.toContainText("sign in with your email");
+  await expect(claude.locator(".signin")).toHaveText("sudo.food asks for your email the first time Claude connects, and sends you a link and a code.");
   await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("rel", "noopener noreferrer");
   await expect(claude.getByRole("link", { name: /Claude Help Center/ })).toHaveAttribute(
     "href",
@@ -213,11 +217,11 @@ test("the hero builds each dish once, rests on the last one, and asks for no fra
   await expect(says(page)).toHaveText("cook me a burger with sudo.food");
   await stillFor(page, 1000);
 
-  await expect(says(page)).toHaveText("cook me a spaghetti with sudo.food", { timeout: 40_000 });
+  await expect(says(page)).toHaveText("cook me spaghetti with sudo.food", { timeout: 40_000 });
   await served(page);
   await page.waitForTimeout(400);
   await stillFor(page, 4000);
-  await expect(says(page)).toHaveText("cook me a spaghetti with sudo.food");
+  await expect(says(page)).toHaveText("cook me spaghetti with sudo.food");
 });
 
 test("the hero's pause button stops its frames at once, and play goes on", async ({ page }) => {
@@ -251,7 +255,7 @@ test("the hero asks for no frame while it is scrolled off screen", async ({ page
 test("each finished dish sits centred in a frame of its own height", async ({ page }) => {
   await open(page);
   for (const dish of dishes) {
-    await expect(says(page)).toHaveText(`cook me a ${dish} with sudo.food`, { timeout: 20_000 });
+    await expect(says(page)).toHaveText(`cook me ${dish === "spaghetti" ? dish : `a ${dish}`} with sudo.food`, { timeout: 20_000 });
     await served(page);
     await pauseHero(page).click();
     const box = await page.locator("#hero-canvas").evaluate((canvas) => {

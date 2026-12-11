@@ -125,7 +125,7 @@ function startHero(figure: HTMLElement) {
       bounds.bottom = Math.max(bounds.bottom, project(x1, y1, piece.z)[1]);
     }
 
-    says.textContent = `cook me a ${name} with sudo.food`;
+    says.textContent = `cook me ${name === "spaghetti" ? name : `a ${name}`} with sudo.food`;
     delete figure.dataset.served;
     elapsed = 0;
     landed = false;
