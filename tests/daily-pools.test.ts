@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import { resetAnonymousReads } from "../src/limits.ts";
 import { jpeg } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
 
@@ -33,6 +34,7 @@ async function lower(key: string, value = "0") {
 
 afterEach(async () => {
   vi.restoreAllMocks();
+  resetAnonymousReads();
   for (const [key, value] of restore.splice(0).reverse()) await setLimit(key, value);
 });
 
@@ -238,5 +240,24 @@ describe("the photo link page", () => {
     expect(res.status).toBe(status);
     expect(page).toContain(reason);
     expect(page).toContain('<form method="post" enctype="multipart/form-data">');
+  });
+});
+
+describe("the daily pool for anonymous reads", () => {
+  it("closes at the database's answer, and signed-in reads go on", async () => {
+    await lower("limit_anonymous_reads_daily");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const read = (address: string, headers: Record<string, string> = {}) =>
+      exports.default.fetch(new Request("http://localhost/v1/recipes/carbonara", { headers: { ...headers, "cf-connecting-ip": address } }));
+    for (let i = 0; i < 50; i++) await (await read(`203.0.113.${i + 1}`)).body?.cancel();
+
+    await vi.waitFor(async () => {
+      const res = await read("203.0.113.100");
+      expect(res.status).toBe(503);
+      expect(await res.json()).toMatchObject({ type: "https://sudo.food/problems/daily-limit", detail: breather });
+    });
+    const cook = await read("203.0.113.101", { authorization: `Bearer ${fixture.cookQ}` });
+    expect(cook.status).toBe(200);
+    await cook.body?.cancel();
   });
 });

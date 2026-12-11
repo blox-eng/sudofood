@@ -314,7 +314,8 @@ describe("a download_url is the API's own address, never Storage's", () => {
     const cook = await started(fixture.cookS);
     expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
     const address = { "cf-connecting-ip": "203.0.113.77" };
-    for (let n = 0; n < inject("readsPerMinute"); n++) {
+    // Anonymous reads have their own limit (ANON_READ_LIMIT in wrangler.jsonc).
+    for (let n = 0; n < 30; n++) {
       const res = await download(`${api}/attachments/${id}/content`, undefined, address);
       expect(res.status).toBe(200);
       await res.arrayBuffer();

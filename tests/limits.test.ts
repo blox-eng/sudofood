@@ -1,5 +1,6 @@
 import { exports } from "cloudflare:workers";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import { resetAnonymousReads } from "../src/limits.ts";
 import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
@@ -10,6 +11,8 @@ const origin = "http://localhost:8787";
 const readsPerMinute = inject("readsPerMinute");
 // ASSET_LIMIT, per minute: the files a page loads (scripts, styles, fonts, recipe photos).
 const assetsPerMinute = inject("assetsPerMinute");
+// ANON_READ_LIMIT, per minute, as in wrangler.jsonc: reads with no sign-in count against it, not READ_LIMIT.
+const anonReadsPerMinute = 30;
 const formsPerMinute = 20;
 
 const words = {
@@ -94,7 +97,7 @@ describe("limits per minute", () => {
 
   it("stop anonymous REST reads past the minute's limit, and not a signed-in cook's own routes from the same address", async () => {
     const address = newAddress();
-    await times(readsPerMinute, () => call("/v1/recipes/carbonara", {}, address), 200);
+    await times(anonReadsPerMinute, () => call("/v1/recipes/carbonara", {}, address), 200);
     const res = await call("/v1/recipes/carbonara", {}, address);
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual(problem(429, "rate-limited", words.network));
@@ -188,8 +191,8 @@ describe("limits per minute on every other GET", () => {
     const pages = ["/", "/auth/sign-in", "/no-such-page", "/mcp"];
     for (const path of pages) {
       const address = newAddress();
-      const seen = await statuses(readsPerMinute + 1, () => call(path, {}, address));
-      expect(seen.slice(0, readsPerMinute).every((status) => status !== 429), path).toBe(true);
+      const seen = await statuses(anonReadsPerMinute + 1, () => call(path, {}, address));
+      expect(seen.slice(0, anonReadsPerMinute).every((status) => status !== 429), path).toBe(true);
       expect(seen.at(-1), path).toBe(429);
     }
   });
@@ -197,7 +200,7 @@ describe("limits per minute on every other GET", () => {
   it("count a page's files apart from its pages, against a higher limit", async () => {
     const address = newAddress();
     const file = () => call("/assets/fonts/JetBrainsMono-Regular.woff2", {}, address);
-    await times(readsPerMinute, () => call("/", {}, address), 200);
+    await times(anonReadsPerMinute, () => call("/", {}, address), 200);
     expect((await statuses(1, () => call("/", {}, address)))[0]).toBe(429);
     expect(await statuses(assetsPerMinute, file)).toEqual(Array(assetsPerMinute).fill(200));
     expect((await statuses(1, file))[0]).toBe(429);
@@ -206,11 +209,99 @@ describe("limits per minute on every other GET", () => {
   it("count a signed-in cook's page views per cook, apart from the address", async () => {
     const address = newAddress();
     const signedIn = { headers: { cookie: `__Host-sf_access=${fixture.cookAFirstParty}` } };
-    expect((await statuses(readsPerMinute + 1, () => call("/", {}, address))).at(-1)).toBe(429);
+    expect((await statuses(anonReadsPerMinute + 1, () => call("/", {}, address))).at(-1)).toBe(429);
     expect(await statuses(readsPerMinute, () => call("/", signedIn, address))).toEqual(Array(readsPerMinute).fill(200));
     const res = await call("/", signedIn, address);
     expect(res.status).toBe(429);
     expect(await res.text()).toContain(words.cookReads);
+  });
+});
+
+describe("anonymous reads", () => {
+  beforeEach(async () => {
+    resetAnonymousReads?.();
+    const left = 60_000 - (Date.now() % 60_000);
+    if (left < 15_000) await new Promise((resolve) => setTimeout(resolve, left + 100));
+  });
+  afterEach(() => resetAnonymousReads?.());
+
+  // The pool's count calls, answered with `answer`, and the size of each batch they carried.
+  function poolAnswers(answer: boolean | "unavailable" | "unreachable") {
+    const real = globalThis.fetch;
+    const batches: number[] = [];
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input));
+      if (url.pathname !== "/rest/v1/rpc/count_anonymous_reads") return real(input, init);
+      batches.push(JSON.parse(String(init?.body)).n);
+      if (answer === "unreachable") throw new TypeError("fetch failed");
+      return answer === "unavailable" ? new Response("{}", { status: 500 }) : Response.json(answer);
+    });
+    return { batches, stop: () => spy.mockRestore() };
+  }
+  const read = (address: string, token?: string) =>
+    call("/v1/recipes/carbonara", token ? { headers: { authorization: `Bearer ${token}` } } : {}, address);
+
+  it("answer the 31st anonymous read in a minute with 429, and a signed-in cook from the same address still reads", async () => {
+    poolAnswers(true);
+    const address = newAddress();
+    await times(anonReadsPerMinute, () => read(address), 200);
+    const res = await read(address);
+    expect(res.status).toBe(429);
+    expect(await res.json()).toEqual(problem(429, "rate-limited", words.network));
+
+    const cook = await read(address, cookE);
+    expect(cook.status).toBe(200);
+    await cook.body?.cancel();
+  });
+
+  it("answer anonymous reads past the daily pool with 503 and the breather, and let signed-in reads go on", async () => {
+    const { batches } = poolAnswers(false);
+    await times(anonReadsPerMinute, () => read(newAddress()), 200);
+    await times(20, () => read(newAddress()), 200);
+
+    // The pool's answer comes after the 50th read, so the next read finds the day closed.
+    await vi.waitFor(async () => {
+      const res = await read(newAddress());
+      expect(res.status).toBe(503);
+      expect(res.headers.get("content-type")).toContain("application/problem+json");
+      expect(await res.json()).toEqual(problem(503, "daily-limit", words.breather));
+    });
+    expect(batches).toEqual([50]);
+
+    const cook = await read(newAddress(), cookE);
+    expect(cook.status).toBe(200);
+    await cook.body?.cancel();
+  });
+
+  it("count the pool in batches, not read by read", async () => {
+    const { batches } = poolAnswers(true);
+    for (let i = 0; i < 4; i++) await times(anonReadsPerMinute, () => read(newAddress()), 200);
+    await vi.waitFor(() => expect(batches).toEqual([50, 50]));
+  });
+
+  it("count only the reads that were allowed", async () => {
+    const { batches } = poolAnswers(true);
+    const address = newAddress();
+    await times(anonReadsPerMinute, () => read(address), 200);
+    await times(40, () => read(address), 429);
+    await times(anonReadsPerMinute - 11, () => read(newAddress()), 200);
+    expect(batches).toEqual([]);
+  });
+
+  it("keep the day open when the pool cannot be counted, and log it without an id", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    for (const answer of ["unavailable", "unreachable"] as const) {
+      resetAnonymousReads?.();
+      const { batches, stop } = poolAnswers(answer);
+      await times(anonReadsPerMinute, () => read(newAddress()), 200);
+      await times(25, () => read(newAddress()), 200);
+      await vi.waitFor(() => expect(batches).toEqual([50]));
+      expect((await read(newAddress())).status).toBe(200);
+      stop();
+    }
+    const lines = logged.mock.calls.flat().join(" ");
+    expect(lines).toContain("anonymous reads");
+    expect(lines).not.toMatch(/198\.51\.100/);
   });
 });
 

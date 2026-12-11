@@ -6,11 +6,12 @@
 import type { MiddlewareHandler } from "hono";
 import { ApiError } from "./api/errors.ts";
 import { authenticate } from "./auth/verify.ts";
+import { privileged } from "./store/privileged.ts";
 
 export const networkMessage = "Too many requests from your network. Try again in a minute.";
 export const cookReadMessage = "Too many requests from your account in the last minute. Try again in a minute.";
 export const readLimitMessage = (cookId: string | undefined) => (cookId === undefined ? networkMessage : cookReadMessage);
-const breatherMessage = "sudo.food is taking a breather. Try again tomorrow.";
+export const breatherMessage = "sudo.food is taking a breather. Try again tomorrow.";
 
 // The most JSON-RPC messages /mcp takes in one POST: each counts against the minute's reads.
 export const maxBatch = 20;
@@ -29,8 +30,55 @@ async function allowed(limiter: RateLimit, request: Request, cookId: string | un
 }
 
 // Reads per minute: a signed-in cook's count is their own, so cooks behind one address never share it.
+// Reads with no sign-in have a lower limit of their own, per address.
 export const readAllowed = (env: Env, request: Request, cookId: string | undefined, calls = 1) =>
-  allowed(env.READ_LIMIT, request, cookId, calls);
+  allowed(cookId === undefined ? env.ANON_READ_LIMIT : env.READ_LIMIT, request, cookId, calls);
+
+// Anonymous reads share a pool for the day, so they cannot use up the Free plan's 100,000 requests
+// and leave signed-in cooks none (a refusal inside the Worker costs a request too). The database
+// keeps the count (limit_anonymous_reads_daily); this isolate asks once for every 50 reads, after the
+// answer, and once refused answers false until the next UTC midnight. A call that fails leaves the
+// day open: the pool is a backstop, and a reader never waits on it.
+const anonymousBatch = 50;
+let anonymousUncounted = 0;
+let anonymousClosedUntil = 0;
+
+export const resetAnonymousReads = () => {
+  anonymousUncounted = 0;
+  anonymousClosedUntil = 0;
+};
+
+async function countAnonymousReads(env: Env, reads: number): Promise<void> {
+  try {
+    const res = await privileged(env, "/rpc/count_anonymous_reads", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ n: reads }),
+    });
+    if (!res.ok) {
+      console.error(`anonymous reads: the database answered ${res.status} to the daily count`);
+      await res.body?.cancel();
+      return;
+    }
+    if ((await res.json()) === false) {
+      const now = new Date();
+      anonymousClosedUntil = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+      console.error("daily cap: anonymous reads are refused until midnight UTC; limit_anonymous_reads_daily in private.settings is reached");
+    }
+  } catch {
+    console.error("anonymous reads: the daily count failed");
+  }
+}
+
+// Called for each anonymous read that the minute's limit allowed. False: the day's pool is empty.
+export async function anonymousDayOpen(env: Env, waitUntil: (promise: Promise<unknown>) => void): Promise<boolean> {
+  if (Date.now() < anonymousClosedUntil) return false;
+  if (++anonymousUncounted >= anonymousBatch) {
+    waitUntil(countAnonymousReads(env, anonymousUncounted));
+    anonymousUncounted = 0;
+  }
+  return true;
+}
 
 export const formAllowed = (env: Env, request: Request) => allowed(env.FORM_LIMIT, request, undefined, 1);
 
@@ -44,6 +92,9 @@ export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) =
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
   const cookId = access && "cook" in access ? access.cook.userId : undefined;
   if (!(await readAllowed(c.env, c.req.raw, cookId))) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
+  if (cookId === undefined && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
+    throw new ApiError(503, "daily-limit", breatherMessage);
+  }
   return next();
 };
 

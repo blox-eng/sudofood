@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(12);
+select plan(16);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('d1000000-0000-4000-8000-00000000000d', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-d1@example.test');
@@ -13,7 +13,7 @@ insert into public.profiles (user_id, handle) values
   ('d1000000-0000-4000-8000-00000000000d', 'pgtap_d1');
 
 select is(
-  (select count(*)::int from private.settings where key like 'limit_%'), 18, 'the limits live in private.settings'
+  (select count(*)::int from private.settings where key like 'limit_%'), 19, 'the limits live in private.settings'
 );
 -- The 2026-12-08 cook sessions are gone, and so is their limit.
 select is(
@@ -74,6 +74,16 @@ select is(
   (select count(*)::int from private.write_ledger where user_id = 'd1000000-0000-4000-8000-00000000000d' and kind = 'handle'),
   1, 'the ledger holds the cook''s one handle change'
 );
+
+-- The pool of anonymous reads (0026): a batch is counted, and the answer turns false past the setting.
+delete from private.anonymous_reads;
+select is(public.count_anonymous_reads(50), true, 'a batch within the day''s pool is counted');
+update private.settings set value = '60' where key = 'limit_anonymous_reads_daily';
+select is(public.count_anonymous_reads(10), true, 'the pool still holds at its limit');
+select is(public.count_anonymous_reads(1), false, 'past the limit the pool answers false');
+set local role anon;
+select throws_ok($$ select public.count_anonymous_reads(1) $$, '42501', null, 'only the service role counts the pool');
+reset role;
 
 select * from finish();
 rollback;
