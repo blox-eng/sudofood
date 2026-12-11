@@ -165,6 +165,67 @@ describe("MCP over HTTP, with no sessions", () => {
   });
 });
 
+// me answers the served cook's handle: cook A has one, cook B has none.
+async function handleServed(res: Response): Promise<string | null> {
+  expect(res.status).toBe(200);
+  const [answer] = await messages(res);
+  expect(answer.result.isError, JSON.stringify(answer)).toBeFalsy();
+  return JSON.parse(answer.result.content[0].text).handle;
+}
+
+describe("who is served", () => {
+  const cookB = { authorization: `Bearer ${fixture.cookB}` };
+
+  it("serves each request as its own token's cook, back to back through one handler, in both eras", async () => {
+    const legacy = { "mcp-protocol-version": "2025-11-25" };
+    const modernMe = modernRequest("tools/call", { name: "me", arguments: {} });
+    const modernMeHeaders = modernHeaders("tools/call", modern, "me");
+
+    for (let round = 0; round < 2; round++) {
+      expect(await handleServed(await rpc(legacyCall(1, "me"), legacy))).toBe(fixture.handleA);
+      expect(await handleServed(await rpc(legacyCall(2, "me"), { ...legacy, ...cookB }))).toBeNull();
+      expect(await handleServed(await rpc(modernMe, modernMeHeaders))).toBe(fixture.handleA);
+      expect(await handleServed(await rpc(modernMe, { ...modernMeHeaders, ...cookB }))).toBeNull();
+    }
+  });
+
+  it("serves cook B as cook B whatever session id or subject header names cook A", async () => {
+    const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
+    const init = await rpc(initialize);
+    await init.body?.cancel();
+
+    const res = await rpc(legacyCall(1, "me"), { "mcp-protocol-version": "2025-11-25", "mcp-session-id": "abc", "x-sudofood-subject": sub, ...cookB });
+    expect(await handleServed(res)).toBeNull();
+  });
+});
+
+describe("change notifications", () => {
+  it("refuses subscriptions/listen before any stream opens, with CORS and the security headers", async () => {
+    vi.mocked(authenticate).mockClear();
+    const res = await rpc(modernRequest("subscriptions/listen", { notifications: {} }), { ...modernHeaders("subscriptions/listen"), origin: "https://claude.ai" });
+
+    expect(res.status).toBe(400);
+    expectSealed(res, "https://claude.ai");
+    const [answer] = await messages(res);
+    expect(answer.error.code).toBe(-32601);
+    expect(answer.error.message).toContain("sends no notifications");
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+});
+
+describe("modern reads", () => {
+  it("counts a 2026-07-28 read as one and a cook tool as none", async () => {
+    vi.mocked(readAllowed).mockClear();
+    const read = await rpc(modernRequest("tools/call", { name: "get_recipe", arguments: { id: "carbonara" } }), modernHeaders("tools/call", modern, "get_recipe"));
+    await read.body?.cancel();
+    const own = await rpc(modernRequest("tools/call", { name: "me", arguments: {} }), modernHeaders("tools/call", modern, "me"));
+    await own.body?.cancel();
+
+    expect([read.status, own.status]).toEqual([200, 200]);
+    expect(vi.mocked(readAllowed).mock.calls.map((args) => args[3])).toEqual([1, 0]);
+  });
+});
+
 describe("legacy batches", () => {
   it("refuses a batch of 21 calls with the batch words", async () => {
     const batch = Array.from({ length: 21 }, (_, i) => legacyCall(i + 1, "list_recipes"));

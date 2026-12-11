@@ -167,9 +167,10 @@ describe("every MCP request needs a checked sign-in", () => {
     const session = { "mcp-protocol-version": "2025-11-25", "x-sudofood-subject": sub };
 
     expect((await rpc(call(1, "me"), session)).status).toBe(401);
+    // me answers the served cook's handle: cook A has one, cook B has none.
     const res = await rpc(call(2, "me"), { ...session, ...bearer(fixture.cookB) });
     expect(res.status).toBe(200);
-    expect((await messages(res))[0].result.isError).toBeFalsy();
+    expect(JSON.parse((await messages(res))[0].result.content[0].text)).toEqual({ handle: null });
   });
 });
 

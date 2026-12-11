@@ -385,10 +385,15 @@ describe("/mcp and sign-in", () => {
   it("takes the cook from each request's token: no session binds one, and no token is refused", async () => {
     const session = await open(bearer(fixture.cookA));
     const { authorization, ...anonymous } = session;
+    // me answers the served cook's handle: cook A has one, cook B has none.
+    const handleOf = async (res: Response) => {
+      expect(res.status).toBe(200);
+      return JSON.parse((await messages(res))[0].result.content[0].text).handle;
+    };
 
-    expect((await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB), "mcp-session-id": "abc" })).status).toBe(200);
-    expect((await rpc(call(2, "list_recipes"), anonymous)).status).toBe(401);
-    expect((await rpc(call(3, "list_recipes"), session)).status).toBe(200);
+    expect(await handleOf(await rpc(call(1, "me"), { ...session, ...bearer(fixture.cookB), "mcp-session-id": "abc" }))).toBeNull();
+    expect((await rpc(call(2, "me"), anonymous)).status).toBe(401);
+    expect(await handleOf(await rpc(call(3, "me"), { ...session, "mcp-session-id": "abc" }))).toBe(fixture.handleA);
   });
 
   it("answers 503 for every request when the JWKS is down", async () => {

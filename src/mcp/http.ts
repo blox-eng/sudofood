@@ -19,6 +19,13 @@ export function rpcError(status: number, code: number, message: string): Respons
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
 }
 
+// sudo.food sends no change notifications, so it opens no listen stream: one would hold a connection
+// open for nothing and count against the isolate's stream cap.
+const listenMessage = "sudo.food sends no notifications, so there is nothing to listen to. Call list_recipes or another tool to read the latest.";
+
+const isListen = (message: unknown) =>
+  typeof message === "object" && message !== null && (message as { method?: unknown }).method === "subscriptions/listen";
+
 const toolRoutes = new Map(routes.map((route) => [route.operationId, route]));
 
 function calledRoute(message: unknown) {
@@ -155,6 +162,7 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
   if (body === undefined) return rpcError(413, ProtocolErrorCode.InvalidRequest, tooLargeMessage);
   const messages = rpcMessages(body);
   if (messages.length > maxBatch) return rpcError(400, ProtocolErrorCode.InvalidRequest, batchMessage);
+  if (messages.some(isListen)) return rpcError(400, ProtocolErrorCode.MethodNotFound, listenMessage);
 
   const access = await authenticate(request.headers.get("authorization") ?? undefined, env, messages.some(isCookCall));
   if (!("cook" in access)) {
