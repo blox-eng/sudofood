@@ -3,6 +3,7 @@ import {
   type CallToolResult,
   type ClientCapabilities,
   createRequestStateCodec,
+  fromJsonSchema,
   type InputRequiredResult,
   inputRequired,
   inputResponse,
@@ -12,6 +13,7 @@ import {
   ProtocolErrorCode,
   ResourceTemplate,
   type ServerContext,
+  type StandardSchemaWithJSON,
   type ToolAnnotations,
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
@@ -22,7 +24,7 @@ import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { deriveKey } from "./keys.ts";
-import { untrusted, writtenBy } from "./untrusted.ts";
+import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
 export const instructions = [
   "sudo.food turns a recipe into a cook that fits the cook's kitchen: their equipment, their pantry and the techniques they avoid,",
@@ -83,11 +85,18 @@ function annotationsFor(route: Route): ToolAnnotations {
 }
 
 // The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
-// them. It is open, because a row that is not a stranger's keeps those keys where they are.
-function marked(schema: z.ZodObject, written: (key: string) => boolean): z.ZodObject {
+// them. When only some rows are a stranger's, the others keep those keys at the top, so they stay there too.
+function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: boolean): z.ZodObject {
   const own: Shape = {};
   const words: Shape = {};
-  for (const [key, field] of Object.entries(schema.shape)) (written(key) ? words : own)[key] = field;
+  for (const [key, field] of Object.entries(schema.shape)) {
+    if (!written(key)) {
+      own[key] = field;
+      continue;
+    }
+    words[key] = field;
+    if (someRows) own[key] = field.optional();
+  }
   return z.looseObject({ ...own, untrusted_text: z.looseObject(words).optional() });
 }
 
@@ -99,9 +108,41 @@ export function outputSchemaFor(route: Route): z.ZodObject | undefined {
   if (!(schema instanceof z.ZodObject)) return undefined;
   const written = writtenBy(route.operationId);
   if (written === undefined) return schema.loose();
+  const someRows = marksSomeRows(route.operationId);
   const { items } = schema.shape;
-  if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) return schema.extend({ items: z.array(marked(items.element, written)) }).loose();
-  return marked(schema, written);
+  if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) {
+    return schema.extend({ items: z.array(marked(items.element, written, someRows)) }).loose();
+  }
+  return marked(schema, written, someRows);
+}
+
+// zod closes every plain object it converts (additionalProperties: false). A client that validates with a
+// tool list from before a deploy would then refuse a whole answer for one new nested field, so every
+// object is opened.
+function opened(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(opened);
+  if (typeof schema !== "object" || schema === null) return schema;
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([key, value]) => !(key === "additionalProperties" && value === false))
+      .map(([key, value]) => [key, opened(value)]),
+  );
+}
+
+const validator = new CfWorkerJsonSchemaValidator();
+const outputSchemas = new Map<string, StandardSchemaWithJSON | undefined>();
+
+function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
+  const schema = outputSchemaFor(route);
+  if (schema === undefined) return undefined;
+  const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
+  return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
+}
+
+// The outputSchema a tool declares and the SDK checks its structuredContent with, built once per isolate.
+function declaredOutput(route: Route): StandardSchemaWithJSON | undefined {
+  if (!outputSchemas.has(route.operationId)) outputSchemas.set(route.operationId, openedOutput(route));
+  return outputSchemas.get(route.operationId);
 }
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
@@ -364,7 +405,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     { name: "sudo.food", version: "1" },
     {
       instructions,
-      jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+      jsonSchemaValidator: validator,
       // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. The SDK
       // checks the state before it looks up the tool, so the row takes the Mcp-Name header's tool only
       // when it is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body.
@@ -394,7 +435,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         title: route.summary,
         description: route.description,
         inputSchema: described(input),
-        outputSchema: outputSchemaFor(route),
+        outputSchema: declaredOutput(route),
         annotations: annotationsFor(route),
         // ChatGPT reads the sign-in scheme from each tool.
         _meta: { securitySchemes: [{ type: "oauth2" }] },

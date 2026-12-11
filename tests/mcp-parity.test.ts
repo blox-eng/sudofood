@@ -112,6 +112,20 @@ describe("MCP tools and the API", () => {
     }
   });
 
+  it("keeps every outputSchema open at every depth, so a new field never breaks a client", async () => {
+    const closed = (schema: unknown, path: string): string[] => {
+      if (Array.isArray(schema)) return schema.flatMap((item, i) => closed(item, `${path}/${i}`));
+      if (typeof schema !== "object" || schema === null) return [];
+      return Object.entries(schema).flatMap(([key, value]) =>
+        key === "additionalProperties" && value === false ? [path] : closed(value, `${path}/${key}`),
+      );
+    };
+
+    for (const tool of [...(await tools()), ...(await tools(fixture.owner))]) {
+      expect(closed(tool.outputSchema, ""), tool.name).toEqual([]);
+    }
+  });
+
   it("gives each tool the operation's description, title and inputs", async () => {
     const listed = await tools();
 

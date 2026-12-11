@@ -61,6 +61,9 @@ const byOperation: Record<string, Marking> = {
 // The keys of an operation's answer, or of its page's items, that strangers can write.
 export const writtenBy = (operationId: string): Written | undefined => byOperation[operationId]?.written;
 
+// Whether only some rows are a stranger's, such as drafts: the others keep the written keys where they are.
+export const marksSomeRows = (operationId: string): boolean => byOperation[operationId]?.when !== undefined;
+
 // A tool's JSON answer with the stranger-written fields moved into untrusted_text.
 export function untrusted(operationId: string, text: string): string {
   const marking = byOperation[operationId];
