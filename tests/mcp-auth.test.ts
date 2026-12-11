@@ -2,7 +2,13 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
 import { generateKeyPair, importJWK, SignJWT, type JWTPayload } from "jose";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
+import { authenticate } from "../src/auth/verify.ts";
 import worker from "../src/index.ts";
+
+vi.mock("../src/auth/verify.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/auth/verify.ts")>();
+  return { ...original, authenticate: vi.fn(original.authenticate) };
+});
 
 const fixture = inject("auth");
 const origin = "http://localhost:8787";
@@ -163,5 +169,132 @@ describe("every MCP request needs a checked sign-in", () => {
     const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB), "x-sudofood-subject": sub });
 
     expect(res.status).toBe(403);
+  });
+});
+
+const hsts = "max-age=31536000; includeSubDomains";
+const preflight = (origin: string | null, fetcher: Fetcher = withEnv({})) =>
+  fetcher(
+    new Request("http://localhost/mcp", {
+      method: "OPTIONS",
+      headers: { ...(origin ? { origin } : {}), "access-control-request-method": "POST", "access-control-request-headers": "authorization, content-type" },
+    }),
+  );
+
+describe("cross-origin requests to MCP", () => {
+  it("answers a foreign Origin 403 before it checks any token", async () => {
+    vi.mocked(authenticate).mockClear();
+
+    const res = await rpc(initialize, { origin: "https://evil.example", ...bearer(fixture.cookA) });
+
+    expect(res.status).toBe(403);
+    const message = JSON.stringify(await res.json());
+    expect(message).toContain("https://claude.ai");
+    expect(message).toContain(origin);
+    expect(authenticate).not.toHaveBeenCalled();
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it.each([
+    "https://claude.ai.evil.example",
+    "https://evilclaude.ai",
+    "https://claude.ai:8443",
+    "http://claude.ai",
+    "https://claude.ai/",
+    "http://localhost",
+    "http://localhost.evil.example:6274",
+    "http://127.0.0.1.evil.example",
+    "https://localhost:6274",
+    "null",
+    `${origin}.evil.example`,
+  ])("answers the look-alike Origin %s 403", async (foreign) => {
+    vi.mocked(authenticate).mockClear();
+
+    const res = await rpc(initialize, { origin: foreign });
+
+    expect(res.status).toBe(403);
+    expect(authenticate).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "https://claude.ai", "https://claude.com", "https://chatgpt.com", origin, "http://localhost:6274", "http://127.0.0.1:8080"])(
+    "lets the Origin %s reach the token check",
+    async (allowed) => {
+      vi.mocked(authenticate).mockClear();
+
+      const res = await rpc(initialize, allowed ? { origin: allowed } : {});
+
+      expect(res.status).toBe(401);
+      expect(authenticate).toHaveBeenCalledOnce();
+      expect(res.headers.get("access-control-allow-origin")).toBe(allowed ?? null);
+      if (allowed) expect(res.headers.get("vary")).toContain("Origin");
+    },
+  );
+
+  it("answers a preflight from an allowed origin 204 with the CORS headers", async () => {
+    const res = await preflight("https://claude.ai");
+
+    expect(res.status).toBe(204);
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://claude.ai");
+    const allowed = res.headers.get("access-control-allow-headers")!.toLowerCase();
+    for (const name of ["authorization", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name"]) expect(allowed).toContain(name);
+    expect(res.headers.get("access-control-expose-headers")).toBe("www-authenticate, retry-after");
+    expect(res.headers.get("vary")?.toLowerCase()).toContain("origin");
+  });
+
+  it("answers a preflight from a foreign origin 403", async () => {
+    const res = await preflight("https://evil.example");
+
+    expect(res.status).toBe(403);
+    expect(res.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("carries security headers on every MCP response", async () => {
+    const session = await open(bearer(fixture.cookA));
+    const responses = [
+      await rpc(initialize),
+      await rpc(initialize, { origin: "https://evil.example" }),
+      await rpc(initialize, bearer(fixture.cookA)),
+      await rpc(call(1, "list_recipes"), session),
+      await withEnv({})(new Request("http://localhost/mcp", { method: "GET", headers: session })),
+      await preflight("https://claude.ai"),
+      await preflight("https://evil.example"),
+    ];
+
+    for (const res of responses) {
+      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(res.headers.get("referrer-policy")).toBe("no-referrer");
+      expect(res.headers.get("strict-transport-security")).toBe(hsts);
+      await res.body?.cancel();
+    }
+  });
+
+  it("sends HSTS on the site", async () => {
+    for (const path of ["/", "/v1/recipes"]) {
+      const res = await withEnv({})(new Request(`http://localhost${path}`));
+      expect(res.headers.get("strict-transport-security"), path).toBe(hsts);
+      await res.body?.cancel();
+    }
+  });
+
+  it("serves the metadata to any origin, cached for an hour", async () => {
+    const res = await withEnv({})(new Request("http://localhost/.well-known/oauth-protected-resource"));
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("access-control-allow-origin")).toBe("*");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=3600");
+  });
+});
+
+describe("the MCP host name", () => {
+  const split = withEnv({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
+  const post = (host: string) =>
+    split(new Request(`https://${host}/`, { method: "POST", headers: accept, body: JSON.stringify(initialize) }));
+
+  it.each(["mcp.sudo.food", "MCP.sudo.food", "mcp.sudo.food."])("reaches MCP at %s", async (host) => {
+    const res = await post(host);
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("resource_metadata=");
   });
 });

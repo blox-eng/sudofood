@@ -30,6 +30,12 @@ async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Re
   return allowed ? undefined : limitPage(c, cookId);
 }
 
+// Browsers hold to https for a year on every host, subdomains included.
+app.use(async (c, next) => {
+  await next();
+  c.header("strict-transport-security", "max-age=31536000; includeSubDomains");
+});
+
 // One Worker answers on up to three hosts (src/config.ts readHosts). With hosts of their own, REST
 // answers only on its host, MCP only on its own, and the site sends /v1 and /mcp on with a 308, which
 // keeps the method and is never handled here. Only the site serves the site's files. A host the Worker
@@ -39,7 +45,10 @@ app.use(async (c, next) => {
   const hosts = readHosts(c.env);
   const api = new URL(hosts.api).origin;
   const mcp = new URL(hosts.mcp);
-  const { origin, pathname, search } = new URL(c.req.url);
+  const url = new URL(c.req.url);
+  // mcp.sudo.food. is the same host as mcp.sudo.food.
+  if (url.hostname.endsWith(".")) url.hostname = url.hostname.slice(0, -1);
+  const { origin, pathname, search } = url;
   const path = c.req.path;
   const ownApiHost = api !== hosts.site;
   const ownMcpHost = mcp.origin !== hosts.site;

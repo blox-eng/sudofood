@@ -6,6 +6,9 @@ export const metadataPaths = ["/.well-known/oauth-protected-resource", "/.well-k
 // RFC 9728: what an assistant reads to find where its cook signs in.
 export function protectedResource(c: Context<{ Bindings: Env }>) {
   const { resource, issuer } = readAuthConfig(c.env);
+  // Any page may read it: it names public things, and a browser client starts sign-in from it.
+  c.header("access-control-allow-origin", "*");
+  c.header("cache-control", "public, max-age=3600");
   return c.json({
     resource,
     authorization_servers: [issuer],
