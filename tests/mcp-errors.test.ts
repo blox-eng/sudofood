@@ -1,12 +1,14 @@
 import { exports } from "cloudflare:workers";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { connect } from "./mcp-client.ts";
+
+const fixture = inject("auth");
 
 // " at <field>" is how the SDK names a field; a filter's error names a position in plain words.
 const machineWords = /MCP error|Invalid input|expected| at (?!position \d+\.)/;
 
 async function toolError(name: string, args: Record<string, unknown>): Promise<string> {
-  const { client } = await connect();
+  const { client } = await connect(fixture.cookA);
   const result: any = await client.callTool({ name, arguments: args });
   expect(result.isError, `${name} ${JSON.stringify(args)}`).toBe(true);
   return result.content[0].text;
@@ -14,7 +16,7 @@ async function toolError(name: string, args: Record<string, unknown>): Promise<s
 
 // The SDK client puts "MCP error <code>: " before what the server sent, once.
 async function resourceError(uri: string): Promise<string> {
-  const { client } = await connect();
+  const { client } = await connect(fixture.cookA);
   const error: Error = await client.readResource({ uri }).then(
     () => expect.fail(`${uri} was served`),
     (thrown) => thrown,
@@ -68,7 +70,7 @@ describe("MCP errors", () => {
   });
 
   it("takes a filter as the REST API does", async () => {
-    const { client } = await connect();
+    const { client } = await connect(fixture.cookA);
     const filter = "total_minutes:[* TO 40] AND ingredients.tags:egg";
     const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
     const rest = await (await exports.default.fetch(`http://localhost/v1/recipes?filter=${encodeURIComponent(filter)}`)).json();
@@ -84,7 +86,7 @@ describe("MCP errors", () => {
   });
 
   it("tells the assistant sudo.food is not answering when a tool hits a server error", async () => {
-    const { client } = await connect();
+    const { client } = await connect(fixture.cookA);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the database broke", { status: 500 }));
 
     const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
@@ -95,7 +97,7 @@ describe("MCP errors", () => {
   });
 
   it("still says sudo.food is not answering on a 503 with a problem body", async () => {
-    const { client } = await connect();
+    const { client } = await connect(fixture.cookA);
     const problem = { type: "https://sudo.food/problems/unavailable", title: "Unavailable", status: 503, detail: "The database is down." };
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(problem, { status: 503 }));
 
@@ -107,7 +109,7 @@ describe("MCP errors", () => {
   });
 
   it("passes a 501 on: list_exports says what is not built yet", async () => {
-    const { client } = await connect();
+    const { client } = await connect(fixture.cookA);
     const result: any = await client.callTool({ name: "list_exports", arguments: {} });
     expect(result.isError).toBe(true);
     expect(result.content).toEqual([

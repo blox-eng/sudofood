@@ -1,4 +1,3 @@
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { api } from "./api/app.ts";
@@ -6,57 +5,15 @@ import { apiNotFound } from "./api/errors.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { photosReady, readHosts } from "./config.ts";
-import { assetAllowed, batchMessage, formAllowed, maxBatch, networkMessage, readAllowed, readLimitMessage } from "./limits.ts";
-import { gate, isCookCall } from "./mcp/access.ts";
+import { assetAllowed, formAllowed, readAllowed } from "./limits.ts";
+import { mcpFetch } from "./mcp/http.ts";
 import { photoPages } from "./photos/link.ts";
 import { privileged } from "./store/privileged.ts";
 import { storageFetch } from "./storage.ts";
-import { subjectHeader, unverified } from "./mcp/server.ts";
-import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./mcp/session-do.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
 export { McpSession } from "./mcp/session-do.ts";
-
-// The MCP endpoint: /mcp on the site, or the root of a host of its own.
-async function mcpEndpoint(c: Context<{ Bindings: Env }>): Promise<Response> {
-  const sessions = c.env.MCP_SESSION;
-  const sessionId = c.req.header("mcp-session-id");
-  // Server-to-client event streams would hold a Durable Object open while the assistant idles;
-  // the SDK client takes 405 as "no stream" and gets its answers on the POST.
-  if (c.req.method === "GET" || (sessionId === undefined && c.req.method !== "POST")) {
-    if (!(await readAllowed(c.env, c.req.raw, undefined))) return rpcError(429, -32001, networkMessage);
-    return c.body(null, 405, { allow: "POST" });
-  }
-
-  const messages = c.req.method === "POST" ? await rpcMessages(c.req.raw.clone()) : [];
-  if (messages.length > maxBatch) return rpcError(400, ErrorCode.InvalidRequest, batchMessage);
-  const forward = await gate(c.req.raw, messages, c.env);
-  if (forward instanceof Response) return forward;
-  // Every JSON-RPC message counts against the minute's reads, so a batch of N calls counts N: the
-  // address's without a checked sign-in, the cook's own with one, where only cook tools are free.
-  // A request with no message (closing a session) counts one.
-  const subject = forward.headers.get(subjectHeader);
-  const cookId = subject === null || subject === unverified ? undefined : subject;
-  const reads =
-    messages.length === 0 ? 1 : cookId === undefined ? messages.length : messages.filter((message) => !isCookCall(message)).length;
-  if (!(await readAllowed(c.env, c.req.raw, cookId, reads))) {
-    return rpcError(429, -32001, readLimitMessage(cookId));
-  }
-
-  if (sessionId === undefined) {
-    if (!startsSession(messages)) return startWithInitialize();
-    return sessions.get(sessions.newUniqueId()).fetch(forward);
-  }
-
-  let id: DurableObjectId;
-  try {
-    id = sessions.idFromString(sessionId);
-  } catch {
-    return sessionNotFound();
-  }
-  return sessions.get(id).fetch(forward);
-}
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -94,7 +51,7 @@ app.use(async (c, next) => {
   }
 
   if (ownMcpHost && origin === mcp.origin) {
-    if (path === "/") return mcpEndpoint(c);
+    if (path === "/") return mcpFetch(c.req.raw, c.env, c.executionCtx);
     if (path === metadataPaths[0] && c.req.method === "GET") return protectedResource(c);
     return c.text(`Not found. Assistants connect to ${mcp.href}`, 404);
   }
@@ -122,7 +79,8 @@ app.route("/", authPages);
 app.route("/", photoPages);
 app.route("/", api);
 app.route("/", webPages);
-app.all("/mcp", mcpEndpoint);
+// /mcp on the site, or the root of a host of its own (above).
+app.all("/mcp", (c) => mcpFetch(c.req.raw, c.env, c.executionCtx));
 app.onError(pageError);
 app.notFound((c) => (apiPath.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
 

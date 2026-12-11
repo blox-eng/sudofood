@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
 import { errors, importJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
+import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import { api } from "../src/api/app.ts";
 import { onError } from "../src/api/errors.ts";
@@ -316,7 +317,7 @@ const initialize = {
 };
 const call = (id: number, name: string, args: object = {}) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
 
-async function open(headers: Record<string, string> = {}): Promise<Record<string, string>> {
+async function open(headers: Record<string, string>): Promise<Record<string, string>> {
   const res = await rpc(initialize, headers);
   expect(res.status).toBe(200);
   await res.body?.cancel();
@@ -334,23 +335,23 @@ describe("/mcp and sign-in", () => {
   });
 
   it("answers the challenge inside an open session too", async () => {
-    const session = await open();
-    const res = await rpc(call(1, "me"), session);
+    const { authorization, ...anonymous } = await open(bearer(fixture.cookA));
+    const res = await rpc(call(1, "me"), anonymous);
 
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(challenge);
   });
 
   it("answers the challenge when a batch holds a cook tool call", async () => {
-    const session = await open();
-    const res = await rpc([call(1, "list_recipes", { filter: "total_minutes:[* TO 40]" }), call(2, "me")], session);
+    const { authorization, ...anonymous } = await open(bearer(fixture.cookA));
+    const res = await rpc([call(1, "list_recipes", { filter: "total_minutes:[* TO 40]" }), call(2, "me")], anonymous);
 
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(challenge);
   });
 
-  it("runs a read tool without a token", async () => {
-    const session = await open();
+  it("runs a read tool with a good token", async () => {
+    const session = await open(bearer(fixture.cookA));
     const [reply] = await messages(await rpc(call(1, "list_recipes", { filter: "total_minutes:[* TO 40]" }), session));
 
     expect(reply.result.isError).toBeFalsy();
@@ -366,7 +367,7 @@ describe("/mcp and sign-in", () => {
   });
 
   it("refuses a bad token even on a read tool call", async () => {
-    const session = await open();
+    const session = await open(bearer(fixture.cookA));
     const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(await mint({ exp: 1 })) });
 
     expect(res.status).toBe(401);
@@ -386,40 +387,23 @@ describe("/mcp and sign-in", () => {
     const { authorization, ...anonymous } = session;
 
     expect((await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB) })).status).toBe(403);
-    expect((await rpc(call(2, "list_recipes"), anonymous)).status).toBe(403);
+    expect((await rpc(call(2, "list_recipes"), anonymous)).status).toBe(401);
     expect((await rpc(call(3, "list_recipes"), session)).status).toBe(200);
   });
 
-  it("binds an anonymous session once a token arrives", async () => {
-    const session = await open();
+  it("answers 503 for every request when the JWKS is down", async () => {
+    const down: Fetcher = (req) => worker.fetch(req, { ...env, AUTH_JWKS_URL: deadJwks }, createExecutionContext());
 
-    expect((await rpc(call(1, "me"), { ...session, ...bearer(fixture.cookB) })).status).toBe(200);
-    expect((await rpc(call(2, "me"), { ...session, ...bearer(fixture.cookA) })).status).toBe(403);
-  });
-
-  it("ignores a subject header the client sends", async () => {
-    const session = await open(bearer(fixture.cookA));
-    const { authorization, ...anonymous } = session;
-    const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
-
-    expect((await rpc(call(1, "list_recipes"), { ...anonymous, "x-sudofood-subject": sub })).status).toBe(403);
-  });
-
-  it("answers 503 for a cook tool when the JWKS is down, and still runs reads", async () => {
-    const down: Fetcher = (req) => worker.fetch(req, { ...env, AUTH_JWKS_URL: deadJwks });
-
-    const res = await rpc(call(1, "me"), bearer(await mint()), down);
-    expect(res.status).toBe(503);
-    expect(JSON.stringify(await res.json())).toContain(unavailable);
-
-    const session = await open();
-    const [reply] = await messages(await rpc(call(2, "list_recipes"), { ...session, ...bearer(await mint()) }, down));
-    expect(reply.result.isError).toBeFalsy();
+    for (const body of [call(1, "me"), call(2, "list_recipes")]) {
+      const res = await rpc(body, bearer(await mint()), down);
+      expect(res.status).toBe(503);
+      expect(JSON.stringify(await res.json())).toContain(unavailable);
+    }
   });
 });
 
 describe("/mcp sessions while the JWKS cannot be fetched", () => {
-  const down: Fetcher = (req) => worker.fetch(req, { ...env, AUTH_JWKS_URL: deadJwks });
+  const down: Fetcher = (req) => worker.fetch(req, { ...env, AUTH_JWKS_URL: deadJwks }, createExecutionContext());
 
   it("refuses another cook's token on a read in a bound session with 503", async () => {
     const session = await open(bearer(fixture.cookA));
@@ -435,15 +419,6 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
     const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(await mint({}, privateKey)) }, down);
 
     expect([401, 503]).toContain(res.status);
-  });
-
-  it("refuses to close a bound session for an unchecked token, and the session stays open", async () => {
-    const session = await open(bearer(fixture.cookA));
-    const close = await down(new Request("http://localhost/mcp", { method: "DELETE", headers: { ...session, ...bearer(fixture.cookB) } }));
-    expect(close.status).toBe(503);
-
-    const [reply] = await messages(await rpc(call(2, "list_recipes"), session));
-    expect(reply.result.isError).toBeFalsy();
   });
 
   it("refuses a JSON-RPC response (an elicitation answer) with an unchecked token", async () => {

@@ -108,18 +108,6 @@ describe("limits per minute", () => {
     await cook.body?.cancel();
   });
 
-  it("count every message of an anonymous MCP batch", async () => {
-    const address = newAddress();
-    const session = await open({ "cf-connecting-ip": address });
-    // Batches of at most 20 messages fill the minute's reads exactly.
-    const reads = Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "list_recipes", { filter: "total_minutes:[* TO 40]" }));
-    expect((await inBatches(reads, session)).filter((message) => message.result && !message.result.isError)).toHaveLength(reads.length);
-
-    const over = await rpc(tool(999, "get_recipe", { id: "carbonara" }), session);
-    expect(over.status).toBe(429);
-    expect((await over.json()) as unknown).toMatchObject({ error: { message: words.network } });
-  });
-
   it("count a signed-in cook's public REST reads per cook, apart from the address", async () => {
     const address = newAddress();
     const read = (token?: string) =>
@@ -146,10 +134,10 @@ describe("limits per minute", () => {
     expect(own.status).toBe(200);
     expect((await messages(own))[0].result.isError).toBeFalsy();
 
-    // A request with no message at all still counts one.
-    const close = await exports.default.fetch(new Request("http://localhost/mcp", { method: "DELETE", headers: session }));
-    expect(close.status).toBe(429);
-    await close.body?.cancel();
+    // An empty batch has no message and still counts one.
+    const empty = await rpc([], session);
+    expect(empty.status).toBe(429);
+    await empty.body?.cancel();
   });
 
   it("leave a signed-in cook's own routes out of the minute's reads", async () => {
@@ -163,8 +151,7 @@ describe("limits per minute", () => {
     expect(res.status).toBe(400);
     expect((await res.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
 
-    const anonymous = await open({ "cf-connecting-ip": newAddress() });
-    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "list_recipes", {})), anonymous);
+    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "list_recipes", {})), session);
     expect(flood.status).toBe(400);
     expect((await flood.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
   });

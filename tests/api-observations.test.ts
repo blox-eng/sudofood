@@ -37,7 +37,7 @@ async function started() {
 }
 
 async function tool(name: string, args: Record<string, unknown>) {
-  const { client } = await connect();
+  const { client } = await connect(fixture.cookG);
   const result: any = await client.callTool({ name, arguments: args });
   expect(result.isError, result.content[0].text).toBeFalsy();
   return JSON.parse(result.content[0].text);

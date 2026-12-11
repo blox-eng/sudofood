@@ -22,12 +22,14 @@ const rpc = (url: string, headers: Record<string, string> = {}) =>
 
 const isPage = (res: Response, body: string) => /text\/html/.test(res.headers.get("content-type") ?? "") || /<html|<!doctype/i.test(body);
 
-test("MCP answers at the root of its host", { tag: "@hosts" }, async ({ hosts }) => {
+test("MCP answers at the root of its host, and asks for a sign-in first", { tag: "@hosts" }, async ({ hosts }) => {
   const res = await rpc(hosts.mcp);
 
-  expect(res.status).toBe(200);
-  expect(res.headers.get("mcp-session-id")).toBeTruthy();
-  await res.body?.cancel();
+  expect(res.status).toBe(401);
+  expect(res.headers.get("www-authenticate")).toBe(
+    `Bearer resource_metadata="${new URL(hosts.mcp).origin}/.well-known/oauth-protected-resource"`,
+  );
+  expect(res.headers.get("mcp-session-id")).toBeNull();
 });
 
 test("a token for another address is refused there, with the MCP host's challenge", { tag: "@hosts" }, async ({ hosts }) => {

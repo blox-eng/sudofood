@@ -1,0 +1,167 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
+import { generateKeyPair, importJWK, SignJWT, type JWTPayload } from "jose";
+import { afterEach, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
+
+const fixture = inject("auth");
+const origin = "http://localhost:8787";
+const challenge = `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource"`;
+const invalidChallenge = `${challenge}, error="invalid_token"`;
+const signInUnavailable = "Sign-in is unavailable; reading still works.";
+const signInInvalid = "That sign-in is not valid for sudo.food. Sign in again.";
+const deadJwks = "http://127.0.0.1:9/auth/v1/.well-known/jwks.json";
+
+const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
+const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
+const initialize = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+};
+const call = (id: number, name: string, args: object = {}) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
+
+type Fetcher = (request: Request) => Response | Promise<Response>;
+const withEnv = (overrides: Partial<Env>): Fetcher => (request) => worker.fetch(request, { ...env, ...overrides }, createExecutionContext());
+
+const rpc = (body: unknown, headers: Record<string, string> = {}, fetcher: Fetcher = withEnv({})) =>
+  fetcher(new Request("http://localhost/mcp", { method: "POST", headers: { ...accept, ...headers }, body: JSON.stringify(body) }));
+
+async function messages(res: Response): Promise<any[]> {
+  const text = await res.text();
+  if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) return [JSON.parse(text)].flat();
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => JSON.parse(line.slice(6)));
+}
+
+// A token with the right claims, signed with the test key the test JWKS serves; each test breaks one thing.
+async function mint(claims: JWTPayload = {}, key?: CryptoKey | Uint8Array): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const payload = { sub: crypto.randomUUID(), role: "authenticated", session_id: crypto.randomUUID() };
+  return new SignJWT({ ...payload, iss: fixture.issuer, aud: `${origin}/mcp`, iat: now, exp: now + 600, ...claims })
+    .setProtectedHeader({ alg: "ES256", kid: fixture.testKey.kid!, typ: "JWT" })
+    .sign(key ?? (await importJWK(fixture.testKey, "ES256")));
+}
+
+async function open(headers: Record<string, string>, fetcher?: Fetcher): Promise<Record<string, string>> {
+  const res = await rpc(initialize, headers, fetcher);
+  expect(res.status).toBe(200);
+  await res.body?.cancel();
+  const session = { ...headers, "mcp-session-id": res.headers.get("mcp-session-id")!, "mcp-protocol-version": "2025-11-25" };
+  await (await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, session, fetcher)).body?.cancel();
+  return session;
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("every MCP request needs a checked sign-in", () => {
+  it("answers initialize with no token 401 and the resource metadata", async () => {
+    const res = await rpc(initialize);
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(challenge);
+  });
+
+  it("answers a read with no token 401, in a session or out of one", async () => {
+    const session = await open(bearer(fixture.cookA));
+    const { authorization, ...anonymous } = session;
+
+    for (const headers of [{}, anonymous]) {
+      const res = await rpc(call(1, "list_recipes"), headers);
+      expect(res.status).toBe(401);
+      expect(res.headers.get("www-authenticate")).toBe(challenge);
+    }
+  });
+
+  it("answers a forged token 401 invalid_token", async () => {
+    const { privateKey } = await generateKeyPair("ES256");
+    const res = await rpc(initialize, bearer(await mint({}, privateKey)));
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(invalidChallenge);
+  });
+
+  it("answers a token for another audience 401", async () => {
+    const res = await rpc(initialize, bearer(await mint({ aud: "https://sudo.food" })));
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(invalidChallenge);
+  });
+
+  it("answers GET and DELETE 405 with allow POST", async () => {
+    const session = await open(bearer(fixture.cookA));
+
+    for (const method of ["GET", "DELETE"]) {
+      const res = await withEnv({})(new Request("http://localhost/mcp", { method, headers: session }));
+      expect(res.status, method).toBe(405);
+      expect(res.headers.get("allow")).toBe("POST");
+    }
+  });
+
+  it("refuses a revoked session on a cook tool", async () => {
+    // Signed by a key the Worker trusts, for a session the sign-in service does not know.
+    const res = await rpc(call(1, "get_kitchen"), bearer(await mint()));
+
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toBe(invalidChallenge);
+    expect(JSON.stringify(await res.json())).toContain(signInInvalid);
+  });
+
+  it("answers 503 with its words when sign-in is down", async () => {
+    const down = withEnv({ AUTH_JWKS_URL: deadJwks });
+
+    const res = await rpc(initialize, bearer(await mint()), down);
+
+    expect(res.status).toBe(503);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(await res.json()).toEqual({ jsonrpc: "2.0", error: { code: -32001, message: signInUnavailable }, id: null });
+  });
+
+  describe("with keys cached before an outage", () => {
+    const jwksUrl = "https://keys.example/auth/v1/.well-known/jwks.json";
+
+    it("carries reads through and refuses a cook tool with 503", async () => {
+      const real = globalThis.fetch;
+      let outage = false;
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url === jwksUrl && !outage) return real(fixture.testJwksUrl);
+        if (outage && (url === jwksUrl || url.startsWith(`${fixture.issuer}/user`))) throw new TypeError("sign-in is down");
+        return real(input, init);
+      });
+      const cached = withEnv({ AUTH_JWKS_URL: jwksUrl });
+      const token = await mint();
+      const session = await open(bearer(token), cached);
+
+      outage = true;
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(Date.now() + 6 * 60_000);
+
+      const [listed] = await messages(await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" }, session, cached));
+      expect(listed.result.tools.length).toBeGreaterThan(0);
+
+      const [recipe] = await messages(await rpc(call(2, "get_recipe", { id: "carbonara" }), session, cached));
+      expect(recipe.result.isError).toBeFalsy();
+
+      const kitchen = await rpc(call(3, "get_kitchen"), session, cached);
+      expect(kitchen.status).toBe(503);
+      expect(kitchen.headers.get("retry-after")).toBe("60");
+      expect(JSON.stringify(await kitchen.json())).toContain(signInUnavailable);
+    });
+  });
+
+  it("ignores an x-sudofood-subject header the client sends", async () => {
+    const session = await open(bearer(fixture.cookA));
+    const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
+
+    const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB), "x-sudofood-subject": sub });
+
+    expect(res.status).toBe(403);
+  });
+});

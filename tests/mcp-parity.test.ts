@@ -1,6 +1,8 @@
 import type { Tool } from "@modelcontextprotocol/sdk/types.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, inject, it } from "vitest";
 import { connect, workerFetch } from "./mcp-client.ts";
+
+const fixture = inject("auth");
 
 // Tools with no REST operation of their own. Each needs a reason here.
 const extras: string[] = [];
@@ -38,7 +40,7 @@ async function operations() {
 }
 
 async function tools(): Promise<Tool[]> {
-  const { client } = await connect();
+  const { client } = await connect(fixture.cookA);
   return (await client.listTools()).tools;
 }
 

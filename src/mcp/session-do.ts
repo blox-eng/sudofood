@@ -1,8 +1,8 @@
 import { DurableObject } from "cloudflare:workers";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { ErrorCode, isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
-import { signInUnavailable } from "../auth/verify.ts";
-import { createServer, subjectHeader, unverified } from "./server.ts";
+import type { McpCaller } from "./http.ts";
+import { createServer } from "./server.ts";
 
 export function rpcError(status: number, code: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
@@ -27,37 +27,31 @@ export const startsSession = (messages: unknown[]) => messages.some((message) =>
 // One MCP session. The session id is this object's id, so the Worker routes each request back here.
 export class McpSession extends DurableObject<Env> {
   #transport?: WebStandardStreamableHTTPServerTransport;
-  // The cook this session belongs to, from the first request that carried a token.
-  #subject?: string;
+  // The cook this session belongs to, from its first request.
+  #cookId?: string;
 
   get sessionId(): string | undefined {
     return this.#transport?.sessionId;
   }
 
-  override async fetch(request: Request): Promise<Response> {
+  // The Worker calls this with the cook its check of the token found: no header carries it, so a
+  // client cannot set it.
+  async handle(request: Request, caller: McpCaller): Promise<Response> {
     // Evicted, closed, or never opened here.
     if (!this.#transport && request.headers.has("mcp-session-id")) return sessionNotFound();
 
-    // A session that belongs to a cook takes only that cook's checked token: while sign-in is down,
-    // nothing reaches it, closing it included. An unchecked token may only read in a session that
-    // belongs to no one, and does not claim it.
-    const subject = request.headers.get(subjectHeader) ?? undefined;
-    if (this.#subject !== undefined) {
-      if (subject === unverified) return rpcError(503, -32001, signInUnavailable);
-      if (subject !== this.#subject) return otherCook();
-    } else if (subject !== unverified) {
-      this.#subject = subject;
-    }
+    this.#cookId ??= caller.cookId;
+    if (caller.cookId !== this.#cookId) return otherCook();
 
     if (!this.#transport) {
       const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: () => this.ctx.id.toString() });
       transport.onclose = () => {
         this.#transport = undefined;
-        this.#subject = undefined;
+        this.#cookId = undefined;
       };
       await createServer(this.env).connect(transport);
       this.#transport = transport;
     }
-    return this.#transport.handleRequest(request);
+    return this.#transport.handleRequest(request, { authInfo: { token: "", clientId: "", scopes: [], extra: { caller } } });
   }
 }

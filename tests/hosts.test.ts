@@ -1,4 +1,5 @@
 import { env } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
@@ -14,7 +15,7 @@ const mcpHost = "https://mcp.sudo.food";
 const split = { PUBLIC_ORIGIN: site, API_URL: apiHost, MCP_URL: mcpHost };
 const challenge = `Bearer resource_metadata="${mcpHost}/.well-known/oauth-protected-resource"`;
 
-const at = (url: string, init?: RequestInit) => worker.fetch(new Request(url, init), { ...env, ...split });
+const at = (url: string, init?: RequestInit) => worker.fetch(new Request(url, init), { ...env, ...split }, createExecutionContext());
 
 const initialize = {
   jsonrpc: "2.0",
@@ -56,6 +57,7 @@ describe("each host answers for its own part", () => {
   it("serves MCP at the root of mcp.sudo.food", async () => {
     const transport = new StreamableHTTPClientTransport(new URL(mcpHost), {
       fetch: async (input, init) => at(String(input), init),
+      requestInit: { headers: bearer(fixture.cookCMcpHost) },
     });
     const client = new Client({ name: "test", version: "1" }, { jsonSchemaValidator: new CfWorkerJsonSchemaValidator() });
     await client.connect(transport);
