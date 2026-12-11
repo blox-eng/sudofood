@@ -95,7 +95,7 @@ A cook who calls an owner tool by name, or the REST route, gets 403: "Only sudo.
 
 - [ ] In claude.ai, adding `https://mcp.sudo.food` opens sudo.food's sign-in. One email link and Approve later, the salmon cook runs to its first checkpoint.
 - [ ] In Claude Code, `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp`: the browser opens sign-in, and after Approve the tools list. In ChatGPT (developer mode connector), the same.
-- [ ] With the link opened in a private window, `/auth/link` shows the "Do not press" line, and the code from the same email finishes the sign-in in the pop-up.
+- [ ] With the link opened in a private window, `/auth/link` shows no button (the browser has no binding cookie) and says "Signing in for Claude or ChatGPT, or on another device? Type the code from the same email in the window where you started.", and the code from the same email finishes the sign-in in the pop-up.
 - [ ] Fetching the link with `curl` and then pressing the button in the browser still signs in.
 - [ ] A `curl` to mcp.sudo.food with no token answers 401 with `WWW-Authenticate: Bearer resource_metadata=…`. With `Origin: https://evil.example` it answers 403.
 - [ ] The owner's tool list holds the seven owner tools. A second account, made for the test with another email, sees none, and calling `publish_draft` by name answers "Only sudo.food's owner can do this."

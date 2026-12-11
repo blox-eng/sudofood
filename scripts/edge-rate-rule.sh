@@ -43,12 +43,15 @@ if $dry_run; then
   exit 0
 fi
 
+# The token goes to curl through a config on a pipe, so it never shows in the process list.
+auth_config() { printf 'header = "Authorization: Bearer %s"\n' "$CLOUDFLARE_API_TOKEN"; }
+
 call() {
-  curl -sS --fail-with-body -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H "content-type: application/json" "$@"
+  curl -sS --fail-with-body --config <(auth_config) -H "content-type: application/json" "$@"
 }
 
 # No entrypoint yet answers 404: the phase has no rules.
-current=$(curl -sS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "$url")
+current=$(curl -sS --config <(auth_config) "$url")
 if [ "$(jq -r '.success' <<<"$current")" = "true" ]; then
   others=$(jq -c --arg description "$description" '[.result.rules // [] | .[] | select(.description != $description)]' <<<"$current")
 elif jq -e '[.errors[]?.code] | index(10003)' >/dev/null <<<"$current"; then

@@ -294,7 +294,7 @@ Surface: authentication and sessions
   - `link POSTs are rate limited`: past `FORM_LIMIT`, 429 with its words.
 - [ ] **Step 2: Then:**
   - `the link signs in and returns to the approval page`: with a pending cookie of `/auth/consent?authorization_id=abc`, `POST /auth/link` with a valid token hash calls `/verify` with `{ type: "email", token_hash }`, starts the session and redirects there (or to `/auth/handle?next=…` for a new account).
-  - `without a pending cookie the page says to use the code`: the GET page shows "Signing in for Claude or ChatGPT? Do not press the button. Type the code from the same email in the sign-in window." first.
+  - `without a pending cookie the page says to use the code`: the GET page shows no button and says "Signing in for Claude or ChatGPT, or on another device? Type the code from the same email in the window where you started."
   - `a used link shows the send-again form`.
   - The email template renders a link to `{{ .SiteURL }}/auth/link?token_hash={{ .TokenHash }}` and `{{ .Token }}`.
 - [ ] **Step 3: Run** `pnpm vitest run tests/auth-link.test.ts`. Expected: FAIL, 404.
@@ -473,7 +473,7 @@ Surface: authorization (the state the client echoes back)
 |---|---|
 | Claude web: add the connector, email link, Approve, salmon cook to its first checkpoint | Task 1, Task 6, Task 12 |
 | Claude Code and ChatGPT connect | Task 3, Task 12 |
-| Link in another browser: the "Do not press" line, then the code finishes sign-in | Task 6 |
+| Link in another browser: no button and the "Type the code from the same email" line, then the code finishes sign-in | Task 6 |
 | A scanner fetching the link changes nothing | Task 6 |
 | No token → 401 with `resource_metadata`; foreign Origin → 403 | Task 1, Task 2 |
 | Seven owner tools for the owner only; 403 words for anyone else | Task 4 (six), Task 5 (`list_activity`) |
@@ -491,7 +491,7 @@ Surface: authorization (the state the client echoes back)
 
 - **Engineering.** Dropping the Durable Object removes a binding, a migration path and per-session memory. The risk is the delete migration: Task 12 deploys it and checks the deploy output.
 - **Design (agent reader).** Each refusal states its fix. New words: R1's sentence in the instructions, the retry line in Task 11, the owner refusal in Task 4, and the link-page lines in Task 6 (taken from the spec).
-- **Design (person).** The link page leads with the "Do not press" line only when no pending cookie is there, so a website-only cook sees one button and nothing else.
+- **Design (person).** The link page shows no button, only the "Type the code" line, when no pending cookie is there, so a website-only cook sees one button and nothing else.
 - **Architecture.** One owner per fact:
   - `untrusted.ts` owns which fields are a stranger's words. Both the wrapper and the output schema read it (Task 10).
   - `routes` owns the tool list, inputs, outputs and effects.

@@ -218,6 +218,8 @@ Check: `gh secret list --env production --repo "$ORG/sudofood"` shows six names:
 ### 11. Cloudflare: the zone's rate-limiting rule
 
 The free plan has one rate-limiting rule, with one period (10 seconds) and one block time (10 seconds). It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
+Running `scripts/edge-rate-rule.sh` REPLACES the zone's existing rule, because the plan holds one (today: all three hosts, 40 requests per 10 seconds per address). Under the script's current expression, these lose edge coverage: `sudo.food` pages, files and sign-in, and `mcp.sudo.food`. Only the Worker's own limits guard them then, and each request they refuse still counts against the day's 100,000. `sudo.food/v1/*` is a 308 to the API host, so that half of the expression guards little.
+Rule shape: waits on the owner's choice (2026-12-11).
 `scripts/edge-rate-rule.sh` puts the rule on the zone. It covers `api.sudo.food` and the `/v1/` paths on `sudo.food` (the site's search), counts each address in each Cloudflare data centre, and blocks at 10 requests in 10 seconds, for 10 seconds. The Worker's own limits (`ANON_READ_LIMIT`, `READ_LIMIT`) guard what gets past the rule. The script replaces its own earlier rule, found by its description `sudo.food anonymous reads`, so run it again after any change to it.
 1. Make an API token with **Zone WAF: Edit** for the zone `sudo.food`, and find the zone id (the zone's **Overview** page, right column). Set both in your own shell only: `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN`.
 2. Read what it would do: `scripts/edge-rate-rule.sh --dry-run`.
@@ -285,7 +287,7 @@ Do these after step 13, on the deployed Worker. Each has its command and the res
 
 What the check of `list_activity` looks at: the activity record keeps, for 90 days, the account, tool, time, outcome, duration and the client's self-reported name. It never keeps a tool's arguments, an email or a token.
 
-1. The deny-list grep passes: `git diff origin/main... | grep -i -F -f <(grep -v '^\s*#' ~/.config/builder/denylist.txt | sed '/^\s*$/d')` prints nothing.
+1. The deny-list grep passes: grep the diff against the deny-list file (case-insensitive, fixed strings, comment and blank lines dropped): `git diff origin/main... | grep -i -F -f <(grep -v '^\s*#' "$DENYLIST" | sed '/^\s*$/d')` prints nothing, with `$DENYLIST` set to the deny-list file.
 2. `pnpm check` exits 0.
 3. Migrations 0024, 0025 and 0026 are applied. `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0024`, `0025` and `0026` in both the local and the remote column.
 4. Supabase's auth settings carry the new mail: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{mailer_otp_exp, mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `3600` and `Sign in to sudo.food` twice. If it does not, do the PATCH of step 8.6 again (it holds the link and code template, the subject and `mailer_otp_exp`).
@@ -308,9 +310,9 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 14. The owner's tools: with the owner's account, `tools/list` holds the seven owner tools (`list_drafts`, `publish_draft`, `reject_draft`, `list_reports`, `hide_cook`, `remove_cook`, `list_activity`). With a second test account made for this check, with another email, `tools/list` holds none of them, and calling `publish_draft` by name answers "Only sudo.food's owner can do this."
 15. `list_activity`: after the second account ran the salmon cook to its first checkpoint (step 12), the owner's `list_activity` shows its handle, each call's time and outcome, and no email and no arguments.
 16. 200 anonymous searches in 30 seconds from one address: `for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "https://api.sudo.food/v1/recipes?filter=title:salmon"; sleep 0.15; done | sort | uniq -c`.
-    Check: at most 40 lines show `application/json` (the Worker's answers, the 200s included, and its own 429s); the rest are Cloudflare's edge refusals (`429` with an HTML or plain body).
-17. The CPU time of production, under the Free plan's 10 ms. Make one owner `tools/list` and one `tools/call` (for example `list_recipes`), then read each request's `cpuTime`: in the dashboard, **Workers & Pages**, **sudofood**, **Observability**, filter `$workers.event.request.url` with `mcp.sudo.food` and read `$workers.cpuTimeMs`; or watch with `pnpm exec wrangler tail --env production --format json | jq -c '{url: .event.request.url, cpuTime}'` while you make the calls.
-    Check: `cpuTime` is under 10 for the `tools/list` and under 10 for the `tools/call`.
+    Check: the Worker's answers are `application/json` (the 200s) and `application/problem+json` (its own 429s and 503s); together they are at most 40 of the 200. Cloudflare's edge refusals are the rest, and they carry neither type. At least 100 of the 200 must be edge refusals: if fewer are, the edge rule is not working, even when the Worker's count is low.
+17. The CPU time of production, under the Free plan's 10 ms. Make one owner `tools/list` and one `tools/call` (for example `list_recipes`) on `https://mcp.sudo.food`. In the dashboard, **Workers & Pages**, **sudofood**, **Observability**, find each of the two invocations (filter on the host `mcp.sudo.food`), open it and read its **CPU time**. Turn Workers Observability on first if the page asks for it (`wrangler.jsonc` does not set it).
+    Check: the **CPU time** of the `tools/list` invocation and of the `tools/call` invocation are both shown, and both are under 10 ms. A missing or null value means the check was not made, not that it passed. `wrangler tail` is no substitute: do not read a CPU time from it.
 18. The checkpoint prompt in an older client: in a client that offers no forms, a checkpoint comes back as text, with its question and its answers, and the assistant asks the cook.
 
 ## Free limits
