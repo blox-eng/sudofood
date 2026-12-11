@@ -66,16 +66,18 @@ enable_anonymous_sign_ins = false
 enabled = true
 enable_confirmations = true
 otp_length = 6
-otp_expiry = 600
+otp_expiry = 3600
 max_frequency = "1s"
 
-# The mails carry only the code, so the session lands on the sudo.food page that asked for it.
+# The mails carry a link to sudo.food's /auth/link page and the code beside it: one token, so the
+# first one used signs in and the other stops working. Production gets the same template, subject and
+# expiry through the Management API (docs/runbooks/go-live.md).
 [auth.email.template.magic_link]
-subject = "Your sudo.food code"
+subject = "Sign in to sudo.food"
 content_path = "./supabase/templates/code.html"
 
 [auth.email.template.confirmation]
-subject = "Your sudo.food code"
+subject = "Sign in to sudo.food"
 content_path = "./supabase/templates/code.html"
 
 # Supabase Auth's own limits: mails per hour for the project (Resend's free plan sends 100 a day), and

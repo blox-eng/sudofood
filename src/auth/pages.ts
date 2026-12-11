@@ -18,10 +18,12 @@ import {
   currentSession,
   emailHmac,
   endSession,
+  forgetNext,
   formToken,
   handleOf,
   type PageContext,
   type PageEnv,
+  rememberNext,
   safeNext,
   type Session,
   startSession,
@@ -30,12 +32,12 @@ import {
 export const words = {
   person: "Confirm you're a person, then send again.",
   email: "Type the email address your code should go to.",
-  tooManySent: "Too many codes sent to this email. Try again in a few minutes.",
+  tooManySent: "Too many links sent to this email. Try again in a few minutes.",
   wrongCode: "That code is wrong or expired. Send a new one.",
   tooMany: "Too many wrong codes. Try again in 15 minutes.",
   taken: "That handle is taken.",
   handle: "A handle is 3 to 30 characters: a to z, 0 to 9, _ and -.",
-  unavailable: "Sign-in is unavailable right now. Try again in a few minutes.",
+  unavailable: "Sign-in is unavailable right now. Reading recipes still works on sudo.food.",
   notOpen: "This sign-in request is not open any more. Go back to your assistant and try again.",
   expired: "This form has expired. Go back, reload the page and try again.",
 };
@@ -70,7 +72,7 @@ function notice(c: PageContext, status: number, label: string, message: string):
 const message = (text?: string) => (text ? html`<p class="message" role="alert">${text}</p>` : "");
 
 // Disables a form's button and shows its busy words while the request runs.
-const busyScript = html`for (const form of document.querySelectorAll("form[data-busy]")) {
+export const busyScript = html`for (const form of document.querySelectorAll("form[data-busy]")) {
   form.addEventListener("submit", () => {
     const button = form.querySelector("button[type=submit]");
     button.disabled = true;
@@ -113,7 +115,7 @@ if (passkey && window.PublicKeyCredential && PublicKeyCredential.parseCreationOp
   });
 }`;
 
-function signInPage(c: PageContext, { email = "", next, message: text, status = 200 }: { email?: string; next: string; message?: string; status?: number }) {
+export function signInPage(c: PageContext, { email = "", next, message: text, status = 200 }: { email?: string; next: string; message?: string; status?: number }) {
   return renderPage(c, {
     title: "Sign in",
     status,
@@ -122,7 +124,7 @@ function signInPage(c: PageContext, { email = "", next, message: text, status = 
     body: html`${panel(
       "[1] sign in",
       html`<h1>Sign in to sudo.food</h1>
-<p class="dim">We email you a 6-digit code. There are no passwords.</p>
+<p class="dim">We email you a link and a 6-digit code. There are no passwords.</p>
 ${message(text)}
 <form method="post" action="/auth/sign-in" data-busy="Sending code…">
 <label for="email">email</label>
@@ -150,7 +152,7 @@ function codePage(c: PageContext, { email, next, message: text, status = 200 }: 
     body: panel(
       "[1] sign in",
       html`<h1>Check your email</h1>
-<p class="dim">Type the 6-digit code we sent. It works for 10 minutes.</p>
+<p class="dim">Open the link, or type the 6-digit code here. Both work once, for 1 hour.</p>
 ${message(text)}
 <form method="post" action="/auth/code" data-busy="Checking…">
 <label for="email">email</label>
@@ -203,7 +205,9 @@ async function clearAttempts(env: Env, key: string): Promise<void> {
   if (!res.ok) throw new Error(`signin_failures answered ${res.status}`);
 }
 
-async function afterSignIn(c: PageContext, session: Session, next: string): Promise<Response> {
+// The pending cookie has done its work once the cook is signed in by the link or the code.
+export async function afterSignIn(c: PageContext, session: Session, next: string): Promise<Response> {
+  forgetNext(c);
   const handle = await handleOf(c.env, session);
   return c.redirect(handle ? next : `/auth/handle?next=${enc(next)}`, 303);
 }
@@ -238,6 +242,8 @@ authPages.post("/auth/sign-in", async (c) => {
   if (res.status === 429) return signInPage(c, { email, next, message: words.tooManySent, status: 429 });
   if (res.status === 400 || res.status === 422) return signInPage(c, { email, next, message: words.email, status: 400 });
   if (!res.ok) return signInPage(c, { email, next, message: words.unavailable, status: 503 });
+  // The email link may open in this browser without the form, so the cookie keeps where to return.
+  rememberNext(c, next);
   return codePage(c, { email, next });
 });
 

@@ -54,6 +54,23 @@ export function endSession(c: PageContext): void {
   deleteCookie(c, refreshCookie, cookieOptions);
 }
 
+// Where the sign-in started (an assistant's approval page), so the email link returns there. It is a
+// path on sudo.food (safeNext), read only by /auth pages, for the hour the link works.
+const pendingCookie = "sudofood_pending";
+const pendingOptions = { httpOnly: true, secure: true, sameSite: "Lax", path: "/auth" } as const;
+
+export function rememberNext(c: PageContext, next: string): void {
+  setCookie(c, pendingCookie, next, { ...pendingOptions, maxAge: 60 * 60 });
+}
+
+export function pendingNext(c: PageContext): string | undefined {
+  return getCookie(c, pendingCookie);
+}
+
+export function forgetNext(c: PageContext): void {
+  if (pendingNext(c) !== undefined) deleteCookie(c, pendingCookie, pendingOptions);
+}
+
 async function userId(env: Env, token: string): Promise<string | null> {
   const res = await auth(env, "/user", { token });
   if (!res.ok) {

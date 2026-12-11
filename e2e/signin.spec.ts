@@ -25,6 +25,20 @@ async function codeFor(address: string): Promise<string> {
   throw new Error("No code arrived in the mail catcher.");
 }
 
+async function linkFor(address: string): Promise<string> {
+  for (let attempt = 0; attempt < 40; attempt++) {
+    const found: any = await (await fetch(`${stack.MAILPIT_URL}/api/v1/search?query=${encodeURIComponent(`to:${address}`)}`)).json();
+    const latest = found.messages?.[0];
+    if (latest) {
+      const message: any = await (await fetch(`${stack.MAILPIT_URL}/api/v1/message/${latest.ID}`)).json();
+      const link = /href="([^"]*\/auth\/link\?token_hash=[A-Za-z0-9_-]+)"/.exec(message.HTML)?.[1];
+      if (link) return link;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  throw new Error("No link arrived in the mail catcher.");
+}
+
 async function turnstilePassed(page: Page) {
   await expect(page.locator('input[name="cf-turnstile-response"]')).not.toHaveValue("", { timeout: 20_000 });
 }
@@ -141,4 +155,33 @@ test("an assistant asks to cook, the cook approves, and its token works on /v1/m
   await expect(page.getByText("No assistant is connected.")).toBeVisible();
   const user = await fetch(`${authUrl}/user`, { headers: { authorization: `Bearer ${tokens.access_token}` } });
   expect(user.ok).toBe(false);
+});
+
+test("a cook signs in by the email link; in another browser the link says to type the code", async ({ page, browser }) => {
+  await page.goto("/auth/sign-in");
+  await turnstilePassed(page);
+  await page.getByLabel("email").fill(email);
+  await page.getByRole("button", { name: "Send code" }).click();
+  await expect(page.getByText("Open the link, or type the 6-digit code here. Both work once, for 1 hour.")).toBeVisible();
+  const link = await linkFor(email);
+
+  // Another browser has no pending cookie: it warns first, and keeps the button for the website.
+  const other = await browser.newContext();
+  const elsewhere = await other.newPage();
+  await elsewhere.goto(link);
+  await expect(elsewhere.getByText("Signing in for Claude or ChatGPT? Do not press the button. Type the code from the same email in the sign-in window.")).toBeVisible();
+  await expect(elsewhere.getByRole("button", { name: "Sign in to sudo.food" })).toBeVisible();
+  await other.close();
+
+  await page.goto(link);
+  await expect(page.getByText("Signing in for Claude or ChatGPT?")).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign in to sudo.food" }).click();
+  await expect(page).toHaveURL(`${origin}/auth/account`);
+  await expect(page.getByText(`handle ${handle}`)).toBeVisible();
+
+  // The link works once.
+  await page.goto(link);
+  await page.getByRole("button", { name: "Sign in to sudo.food" }).click();
+  await expect(page.getByText("This link was used or is older than 1 hour. Send a new one.")).toBeVisible();
+  await expect(page.getByLabel("email")).toBeVisible();
 });

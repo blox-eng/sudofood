@@ -2,6 +2,7 @@ import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { api } from "./api/app.ts";
 import { apiNotFound } from "./api/errors.ts";
+import { linkPages } from "./auth/link.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { photosReady, readHosts } from "./config.ts";
@@ -83,6 +84,7 @@ for (const forms of ["/auth/*", "/photos/*", "/report/*"]) {
 }
 for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);
+app.route("/", linkPages);
 app.route("/", photoPages);
 app.route("/", api);
 app.route("/", webPages);
