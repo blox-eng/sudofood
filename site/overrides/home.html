@@ -8,37 +8,48 @@
 {% set assistants = ["Claude", "ChatGPT", "Claude Code", "Cursor", "VS Code", "Windsurf", "Zed", "Goose", "Cline", "Continue", "LibreChat", "Raycast"] %}
 <div class="landing">
   <section class="hero" aria-labelledby="hero-title">
-    <div class="hero-text">
-      <h1 id="hero-title">sudo <b>cook</b> dinner</h1>
-      <p class="lede">Recipes your assistant cooks with you, fitted to your kitchen. Every ingredient is weighed in grams, every step can be checked, and every dish builds the same way twice.</p>
-      <ul class="pitch">
-        <li><b>your kitchen</b>: tell your assistant once what you cook with, and every recipe fits it or says what it needs.</li>
-        <li><b>your cooks</b>: step by step, with checkpoints, notes and photos, kept as you cooked them.</li>
-        <li><b>open data</b>: every recipe, technique and public cook is free to read through the API.</li>
-      </ul>
+    <figure class="hero-figure">
+      <canvas id="hero-canvas" role="img" aria-label="A plate falls, then ingredient bricks drop onto it layer by layer and build a dish: a burger, a steak plate, a pizza or spaghetti."></canvas>
+      <figcaption><button type="button" class="rebuild">rebuild</button><button type="button" class="hero-pause" aria-pressed="false">pause build</button> drawings in bricks, not recipes</figcaption>
       <div class="panel build-log">
-        <p class="panel-title build-log-title">build {{ dishes[0] }}</p>
-        <div class="lines"><div class="ln cmd on">$ <b>sudo cook {{ dishes[0] }}</b></div></div>
+        <p class="panel-title build-log-title">cooking {{ dishes[0] }}</p>
+        <div class="lines"><div class="ln cmd on">you: <b>cook me a {{ dishes[0] }} with sudo.food</b></div></div>
       </div>
       <div class="dish-tabs" role="group" aria-label="Dish to build">
         {% for dish in dishes %}<button type="button" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ dish }}</button>{% endfor %}
       </div>
+    </figure>
+    <div class="hero-text">
+      <h1 id="hero-title">Tell your agents to <b>sudo food</b>.</h1>
+      <p class="mantra">Every recipe is a guess. Every cook debugs it.</p>
+      <p class="lede">One address. Your assistant cooks with you, step by step, in grams, fitted to your kitchen, and sudo.food keeps what worked.</p>
       <div class="mcp">
         <code>{{ mcp }}</code>
         <button type="button" class="copy">Copy</button>
         <span class="copy-status" role="status"></span>
       </div>
+      <div class="add">
+        <a class="launch" href="#add-claude">Add to Claude</a>
+        <a class="launch" href="#add-chatgpt">Add to ChatGPT</a>
+      </div>
+      <ol class="steps">
+        <li>add the address</li>
+        <li>sign in with your email</li>
+        <li>ask "cook me a burger with sudo.food"</li>
+      </ol>
     </div>
-    <figure class="hero-figure">
-      <canvas id="hero-canvas" role="img" aria-label="A plate falls, then ingredient bricks drop onto it layer by layer and build a dish: a burger, a steak plate, a pizza or spaghetti."></canvas>
-      <figcaption><button type="button" class="rebuild">rebuild</button><button type="button" class="hero-pause" aria-pressed="false">pause build</button> drawings in bricks, not recipes</figcaption>
-    </figure>
   </section>
 
-  <p class="connect-intro"><span class="prompt">$</span> sudo add sudo.food <span class="comment"># no curl | sh. Paste one address, click a few times.</span></p>
+  <hr class="fold">
+
+  <ul class="pitch">
+    <li><b>your kitchen</b>: tell your assistant once what you cook with, and every recipe fits it or says what it needs.</li>
+    <li><b>your cooks</b>: step by step, with checkpoints, notes and photos, kept as you cooked them.</li>
+    <li><b>open data</b>: every recipe, technique and public cook is free to read through the API.</li>
+  </ul>
 
   <div class="connect">
-    <section class="panel vendor" aria-label="Add to Claude">
+    <section class="panel vendor" id="add-claude" aria-label="Add to Claude">
       <h2 class="panel-title">[1] claude</h2>
       <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
       <p class="address">address: <code>{{ mcp }}</code></p>
@@ -47,14 +58,14 @@
         <li>Click "+ Add", then "Add custom connector".</li>
         <li>Paste <code>{{ mcp }}</code> and click "Continue".</li>
         <li>For the sign-in method, keep "OAuth" with "Automatic registration (DCR)".</li>
-        <li>Open the three-dot menu under Other options and turn on "Sign in when needed", so recipes work before you sign in. Click "Add".</li>
+        <li>Click "Add", then sign in with your email when Claude asks.</li>
         <li>In a chat, click "+", then "Connectors", and switch sudo.food on.</li>
       </ol>
       <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first in Organization settings, then Connectors.</p>
       <p class="source">Steps from the <a href="https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp">Claude Help Center: custom connectors using remote MCP</a>, read on 2026-12-08.</p>
     </section>
 
-    <section class="panel vendor" aria-label="Add to ChatGPT">
+    <section class="panel vendor" id="add-chatgpt" aria-label="Add to ChatGPT">
       <h2 class="panel-title">[2] chatgpt</h2>
       <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
       <p class="address">address: <code>{{ mcp }}</code></p>
@@ -74,7 +85,7 @@
     <section class="panel generic" aria-labelledby="generic-title">
       <h2 class="panel-title" id="generic-title">[3] any other assistant</h2>
       <p>Add <code>{{ mcp }}</code> as a remote MCP server, then sign in when your assistant asks.</p>
-      <p class="fine">Finding and reading recipes needs no sign-in. Cursor reads today; its sign-in waits on a fix upstream.</p>
+      <p class="fine">Every tool needs a free sign-in with your email. Reading without one is on the <a href="/docs/">REST API</a>.</p>
     </section>
   </div>
 

@@ -68,7 +68,7 @@ test("Add to Claude shows the address and Claude's connector steps, with the hel
   await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
   await expect(claude.locator("code").first()).toHaveText(mcp);
   await expect(claude).toContainText('"Add custom connector"');
-  await expect(claude).toContainText(/open the three-dot menu under Other options and turn on "Sign in when needed"/i);
+  await expect(claude).not.toContainText("Sign in when needed");
   await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("rel", "noopener noreferrer");
   await expect(claude.getByRole("link", { name: /Claude Help Center/ })).toHaveAttribute(
     "href",
@@ -104,9 +104,31 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
   await expect(page.locator("main")).not.toContainText("cookbook");
 });
 
+test("the hero says what to do, the mantra and the three steps, with no shell command", async ({ page }) => {
+  await open(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tell your agents to sudo food.");
+  await expect(page.locator(".mantra")).toHaveText("Every recipe is a guess. Every cook debugs it.");
+  const steps = page.locator(".hero-text .steps li");
+  await expect(steps).toHaveText(["add the address", "sign in with your email", 'ask "cook me a burger with sudo.food"']);
+  await expect(page.locator(".hero-text").getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "#add-claude");
+  await expect(page.locator(".hero-text").getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("href", "#add-chatgpt");
+  await expect(page.locator("main")).not.toContainText("$ sudo");
+  await expect(page.locator("main")).not.toContainText("Sign in when needed");
+});
+
+test("on a 390 px phone the animation comes first and the headline shows without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const canvas = (await page.locator("#hero-canvas").boundingBox())!;
+  const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
+  expect(canvas.y).toBeLessThan(heading.y);
+  expect(heading.y + heading.height).toBeLessThanOrEqual(844);
+});
+
 test("the generic instruction names the MCP address for any other assistant", async ({ page }) => {
   await open(page);
   await expect(page.locator(".generic")).toContainText(`Add ${mcp} as a remote MCP server, then sign in when your assistant asks.`);
+  await expect(page.locator(".generic")).not.toContainText("needs no sign-in");
 });
 
 test("the copy button copies the MCP address", { tag: "@hosts" }, async ({ page, context, hosts }) => {
@@ -169,8 +191,8 @@ test("the hero draws each dish without a script error, picked by real buttons", 
   await tabs.nth(2).click();
   await expect(tabs.nth(2)).toHaveAttribute("aria-pressed", "true");
   await expect(tabs.first()).toHaveAttribute("aria-pressed", "false");
-  await expect(page.locator(".build-log-title")).toHaveText("build pizza");
-  await expect(page.locator(".build-log .cmd")).toHaveText("$ sudo cook pizza");
+  await expect(page.locator(".build-log-title")).toHaveText("cooking pizza");
+  await expect(page.locator(".build-log .cmd")).toHaveText("you: cook me a pizza with sudo.food");
   await expect(page.locator(".build-log .ok")).toHaveClass(/\bon\b/, { timeout: 10_000 });
   expect(await page.locator("#hero-canvas").evaluate((canvas) => {
     const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);

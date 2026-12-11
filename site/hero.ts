@@ -149,10 +149,10 @@ function startHero(figure: HTMLElement) {
       bounds.bottom = Math.max(bounds.bottom, project(x1, y1, piece.z)[1]);
     }
 
-    title.textContent = `build ${name}`;
+    title.textContent = `cooking ${name}`;
     const command = document.createElement("b");
-    command.textContent = `sudo cook ${name}`;
-    lines.replaceChildren(logLine("cmd on", "$ ", command), ...log, logLine("ok", `✓ served · ${pieces.length} bricks, plate first`));
+    command.textContent = `cook me a ${name} with sudo.food`;
+    lines.replaceChildren(logLine("cmd on", "you: ", command), ...log, logLine("ok", `✓ served · ${pieces.length} bricks, plate first`));
     shown = 0;
     elapsed = 0;
     landed = false;

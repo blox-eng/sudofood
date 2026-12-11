@@ -229,7 +229,7 @@ body {
    assistant line. */
 .md-typeset .hero {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
   gap: 1.2rem 2rem;
   align-items: center;
   padding: 1rem 0 0.5rem;
@@ -245,10 +245,48 @@ body {
 .md-typeset .hero h1 b {
   color: var(--green);
 }
+.md-typeset .mantra {
+  color: var(--amber);
+  margin: 0 0 0.6rem;
+}
 .md-typeset .lede {
   color: var(--muted);
   max-width: 34em;
   margin: 0 0 1.2rem;
+}
+.md-typeset .add {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin: 0.8rem 0 0;
+}
+.md-typeset .add .launch {
+  flex: 1;
+  text-align: center;
+  text-decoration: none;
+}
+.md-typeset .add .launch:hover {
+  color: var(--ground);
+  background: var(--amber);
+}
+.md-typeset .hero-text .steps {
+  list-style: none;
+  counter-reset: step;
+  margin: 1rem 0 0;
+  padding: 0;
+}
+.md-typeset .hero-text .steps li {
+  counter-increment: step;
+  margin: 0 0 0.3rem;
+}
+.md-typeset .hero-text .steps li::before {
+  content: counter(step) " ";
+  color: var(--green);
+}
+.md-typeset .fold {
+  border: 0;
+  border-top: 1px dashed var(--line);
+  margin: 2rem 0 1.2rem;
 }
 .md-typeset .build-log {
   border-color: var(--line-green);
@@ -372,13 +410,6 @@ body {
   font-size: 0.6rem;
   text-align: left;
 }
-.md-typeset .connect-intro {
-  margin: 1.6rem 0 0;
-}
-.md-typeset .connect-intro .prompt,
-.md-typeset .connect-intro .comment {
-  color: var(--muted);
-}
 .md-typeset .connect {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -478,5 +509,15 @@ body {
   .md-typeset .hero,
   .md-typeset .connect {
     grid-template-columns: minmax(0, 1fr);
+  }
+  /* On a phone the animation and its one chat line come first; the brick log stays on wider screens. */
+  .md-typeset .hero {
+    padding-top: 0;
+  }
+  .md-typeset .build-log {
+    min-height: 0;
+  }
+  .md-typeset .build-log .ln:not(.cmd):not(.ok) {
+    display: none;
   }
 }
