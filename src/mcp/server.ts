@@ -22,7 +22,7 @@ import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { deriveKey } from "./keys.ts";
-import { untrusted } from "./untrusted.ts";
+import { untrusted, writtenBy } from "./untrusted.ts";
 
 export const instructions = [
   "sudo.food turns a recipe into a cook that fits the cook's kitchen: their equipment, their pantry and the techniques they avoid,",
@@ -67,6 +67,7 @@ type Route = {
     query?: z.ZodObject;
     body?: { content: { "application/json": { schema: z.ZodObject } } };
   };
+  responses: Record<string, { description: string; content?: Record<string, { schema?: unknown }> }>;
 };
 
 const toolRoutes: Route[] = routes;
@@ -79,6 +80,28 @@ function annotationsFor(route: Route): ToolAnnotations {
     idempotentHint: ["GET", "PUT", "DELETE"].includes(route.method.toUpperCase()),
     openWorldHint: false,
   };
+}
+
+// The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
+// them. It is open, because a row that is not a stranger's keeps those keys where they are.
+function marked(schema: z.ZodObject, written: (key: string) => boolean): z.ZodObject {
+  const own: Shape = {};
+  const words: Shape = {};
+  for (const [key, field] of Object.entries(schema.shape)) (written(key) ? words : own)[key] = field;
+  return z.looseObject({ ...own, untrusted_text: z.looseObject(words).optional() });
+}
+
+// What a tool's structuredContent holds: its route's 200 or 201 answer, open so that a new field does not
+// break a client. A route that answers no JSON has none, but for a download, which gives the file's address.
+export function outputSchemaFor(route: Route): z.ZodObject | undefined {
+  if (route.operationId === "get_attachment_content") return z.object({ download_url: z.string() });
+  const schema = [route.responses[200], route.responses[201]].map((answer) => answer?.content?.["application/json"]?.schema).find(Boolean);
+  if (!(schema instanceof z.ZodObject)) return undefined;
+  const written = writtenBy(route.operationId);
+  if (written === undefined) return schema.loose();
+  const { items } = schema.shape;
+  if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) return schema.extend({ items: z.array(marked(items.element, written)) }).loose();
+  return marked(schema, written);
 }
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
@@ -178,6 +201,14 @@ async function errorResult(res: Response): Promise<Answer> {
   return { result, outcome: "tool_error", code: String(res.status) };
 }
 
+// A tool's answer: its first text is the JSON it gives again as structuredContent. A route that answers
+// no content gives neither.
+function done(content: CallToolResult["content"]): Answer {
+  const [first] = content;
+  const json = first?.type === "text" && first.text !== "" ? { structuredContent: JSON.parse(first.text) } : {};
+  return { result: { content, ...json }, outcome: "ok" };
+}
+
 type Checkpoint = { question: string; answers: string[]; fix: string };
 type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 
@@ -189,7 +220,7 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
   if (!res.ok) return errorResult(res);
   const { download_url } = (await res.json()) as { download_url: string | null };
   if (download_url === null) return failed(`The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
-  return { result: { content: [{ type: "text", text: JSON.stringify({ download_url }) }] }, outcome: "ok" };
+  return done([{ type: "text", text: JSON.stringify({ download_url }) }]);
 }
 
 type CheckpointState = { cookId: string; step: number };
@@ -221,8 +252,6 @@ function offersForms(ctx: ServerContext): boolean {
   const elicitation = capabilities?.elicitation;
   return elicitation !== undefined && (elicitation.form !== undefined || elicitation.url === undefined);
 }
-
-const done = (content: CallToolResult["content"]): Answer => ({ result: { content }, outcome: "ok" });
 
 const questionText = (step: number, checkpoint: Checkpoint) => ({
   type: "text" as const,
@@ -365,6 +394,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         title: route.summary,
         description: route.description,
         inputSchema: described(input),
+        outputSchema: outputSchemaFor(route),
         annotations: annotationsFor(route),
         // ChatGPT reads the sign-in scheme from each tool.
         _meta: { securitySchemes: [{ type: "oauth2" }] },

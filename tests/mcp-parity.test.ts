@@ -1,4 +1,5 @@
 import type { Tool } from "@modelcontextprotocol/client";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { describe, expect, inject, it } from "vitest";
 import { routes } from "../src/api/app.ts";
 import { instructions } from "../src/mcp/server.ts";
@@ -89,6 +90,26 @@ describe("MCP tools and the API", () => {
 
     expect(files).toEqual(["get_attachment_content"]);
     for (const name of files) expect(differences[name], name).toMatch(/bytes/);
+  });
+
+  it("every tool with a JSON response declares an outputSchema", async () => {
+    const owner = await tools(fixture.owner);
+    const cook = await tools();
+    const validator = new CfWorkerJsonSchemaValidator();
+
+    for (const op of await allOperations()) {
+      const { outputSchema } = toolFor(op["x-access"] === "owner" ? owner : cook, op);
+      const json = Object.entries(op.responses ?? {}).some(([status, answer]: [string, any]) => status.startsWith("2") && answer.content?.["application/json"]);
+      if (op.operationId === "get_attachment_content") {
+        expect(outputSchema).toMatchObject({ type: "object", properties: { download_url: { type: "string" } }, required: ["download_url"] });
+      } else if (json) {
+        expect(outputSchema?.type, op.operationId).toBe("object");
+      } else {
+        expect(outputSchema, op.operationId).toBeUndefined();
+        continue;
+      }
+      expect(() => validator.getValidator(outputSchema!), op.operationId).not.toThrow();
+    }
   });
 
   it("gives each tool the operation's description, title and inputs", async () => {
