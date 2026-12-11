@@ -277,9 +277,9 @@ Until this is done, every photo operation (prepare, confirm, delete and download
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
 3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks (an email link or code), approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
 4. In Claude Code, run `claude mcp add --transport http sudofood https://mcp.sudo.food`, open `/mcp` and sign in, then ask "what can I make in 40 minutes?". Only recipes of 40 minutes or less come back. Without a sign-in, the same question over REST works: `curl -s "https://api.sudo.food/v1/recipes?filter=total_minutes:%5B*%20TO%2040%5D"`.
-5. `pnpm exec wrangler tail --env production` while you use each route. Each route's CPU time is under 10 ms.
+5. Use each route, then read its CPU time as step 14.17 does: in the dashboard, **Workers & Pages**, **sudofood**, **Observability**, open the route's invocation and read its **CPU time**. Each is under 10 ms. `wrangler tail` shows no CPU time, so do not read one from it.
 6. Cloudflare's and Supabase's dashboards show the Free plan.
-7. Send 121 reads in one minute from one address: `for i in $(seq 121); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. This also proves that the rate-limit bindings work on the free plan.
+7. Send 31 anonymous reads in one minute from one address: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. These 429s can come from the edge rule (step 11) before the Worker sees the reads, so this step does not prove the rate-limit bindings; step 14.16 tells the Worker's refusals from the edge's.
 
 ### 14. The MCP live checks
 
@@ -289,7 +289,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 
 1. The deny-list grep passes: grep the diff against the deny-list file (case-insensitive, fixed strings, comment and blank lines dropped): `git diff origin/main... | grep -i -F -f <(grep -v '^\s*#' "$DENYLIST" | sed '/^\s*$/d')` prints nothing, with `$DENYLIST` set to the deny-list file.
 2. `pnpm check` exits 0.
-3. Migrations 0024, 0025 and 0026 are applied. `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0024`, `0025` and `0026` in both the local and the remote column.
+3. Migrations 0024 to 0027 are applied. `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0024`, `0025`, `0026` and `0027` in both the local and the remote column.
 4. Supabase's auth settings carry the new mail: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{mailer_otp_exp, mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `3600` and `Sign in to sudo.food` twice. If it does not, do the PATCH of step 8.6 again (it holds the link and code template, the subject and `mailer_otp_exp`).
 5. The edge rule is on (step 11): `scripts/edge-rate-rule.sh` printed `is in place`, and `curl -s "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/http_ratelimit/entrypoint" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '[.result.rules[].description]'` lists `sudo.food anonymous reads`.
 6. Deploy: `CLOUDFLARE_ENV=production pnpm exec wrangler deploy` ends with the Worker's three routes. The `v2` migration deletes `McpSession`.
@@ -329,11 +329,11 @@ Source: <https://developers.cloudflare.com/workers/platform/limits/>.
   Watch: Cloudflare dashboard, **Workers & Pages**, **Overview**. The usage panel shows the requests of the day.
   Owner's ruling (2026-12-09): stay on Workers Free, with the zone's rate-limiting rule (step 11) and the per-minute limits below. One address can still use up the day; that risk is accepted. Change to Workers Paid only after such an outage happens.
 - **CPU time:** 10 ms for each request. A request that uses more fails.
-  Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. Use `wrangler tail` to see the CPU time of one route.
+  Watch: **Workers & Pages**, **sudofood**, **Metrics**, **CPU time**. For one route, open its invocation in **Observability** and read its **CPU time**, as step 14.17 does. `wrangler tail` shows no CPU time.
 - **Subrequests:** 50 for each request. A `fetch` to Supabase or Turnstile is one subrequest. A request that tries more fails.
   A route uses a few: the sign-in keys, the session check and its own database calls. Confirming an upload uses about six (its Storage reads and writes). The hourly cron uses at most 41: its query and up to 40 file deletes.
-- **Rate-limit bindings:** `READ_LIMIT` (120 a minute: API and MCP reads, pages, `/mcp` GETs), `ASSET_LIMIT` (600 a minute: a page's scripts, styles, fonts and recipe photos) and `FORM_LIMIT` (20 a minute: web forms) in `wrangler.jsonc`. Each counts per cook with a checked sign-in, else per address. Cloudflare's documentation (checked 2026-12-09) gives no plan and no maximum number of bindings for them; each binding needs a `namespace_id` that no other binding in the account uses.
-  Check: after the first deploy, send 121 reads in one minute from one address. The last read gets HTTP 429.
+- **Rate-limit bindings:** `READ_LIMIT` (120 a minute: API and MCP reads, pages, `/mcp` GETs), `ANON_READ_LIMIT` (30 a minute: REST reads with no sign-in), `COOK_LIMIT` (120 a minute: a cook's or the owner's MCP tool calls, apart from reads), `ASSET_LIMIT` (600 a minute: a page's scripts, styles, fonts and recipe photos) and `FORM_LIMIT` (20 a minute: web forms) in `wrangler.jsonc`. Each counts per cook with a checked sign-in, else per address. Cloudflare's documentation (checked 2026-12-09) gives no plan and no maximum number of bindings for them; each binding needs a `namespace_id` that no other binding in the account uses.
+  Check: step 14.16. Its `application/problem+json` 429s are the Worker's, from the bindings; the edge's refusals carry no type.
   One address at the read limit can use the 100,000 requests of the day: a Worker that answers 429 still counts the request. The zone's rate-limiting rule (see "Go live, in order") is the outer guard. Watch the requests panel for this.
 - **Cron triggers:** 5 for the account. sudo.food uses 1.
   Check: **Workers & Pages**, **sudofood**, **Settings**, **Trigger events** shows the cron `17 * * * *` (every hour).
