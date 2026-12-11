@@ -1,0 +1,214 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext, createScheduledController } from "cloudflare:test";
+import type { Client } from "@modelcontextprotocol/client";
+import { decodeJwt } from "jose";
+import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import { routes } from "../src/api/app.ts";
+import worker from "../src/index.ts";
+import { connect } from "./mcp-client.ts";
+
+const fixture = inject("auth");
+const cook = fixture.cookU;
+const cookId = decodeJwt(cook).sub!;
+const origin = "http://localhost:8787";
+
+type Row = {
+  id: number;
+  user_id: string;
+  at: string;
+  tool: string;
+  outcome: string;
+  code: string | null;
+  ms: number;
+  era: string;
+  client: string | null;
+  handle: string | null;
+  untrusted_text?: { handle: string | null; client: string | null };
+};
+
+const clients: Client[] = [];
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(clients.splice(0).map((client) => client.close()));
+});
+
+afterAll(async () => {
+  await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?user_id=eq.${cookId}`, { method: "DELETE", headers: { apikey: fixture.secretKey } });
+});
+
+async function open(token: string, era: "legacy" | "modern" = "legacy"): Promise<Client> {
+  const { client } = await connect(token, era);
+  clients.push(client);
+  return client;
+}
+
+const ownerGet = (path: string) =>
+  worker.fetch(new Request(`${origin}${path}`, { headers: { authorization: `Bearer ${fixture.owner}` } }), env, createExecutionContext());
+
+const handle = (async () => {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?select=handle&user_id=eq.${cookId}`, { headers: { apikey: fixture.secretKey } });
+  return ((await res.json()) as { handle: string }[])[0]!.handle;
+})();
+
+// The rows the owner sees for this test file's cook, newest first. A row is written after the answer,
+// so the test waits until the rows meet `ready`.
+async function activity(extra = "", ready: (rows: Row[]) => boolean = () => true): Promise<Row[]> {
+  let rows: Row[] = [];
+  await vi.waitFor(async () => {
+    const filter = `handle:"${await handle}"${extra === "" ? "" : ` AND ${extra}`}`;
+    const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent(filter)}`);
+    expect(res.status).toBe(200);
+    rows = ((await res.json()) as { items: Row[] }).items;
+    expect(ready(rows)).toBe(true);
+  });
+  return rows;
+}
+
+async function text(client: Client, name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean; text: string }> {
+  const result: any = await client.callTool({ name, arguments: args });
+  return { isError: result.isError === true, text: result.content[0].text };
+}
+
+const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
+// A 2026-07-28 request, so the client's name rides in its _meta.
+const modernCall = (name: string, args: object, clientName: string) =>
+  worker.fetch(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { ...accept, authorization: `Bearer ${cook}`, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: {
+          name,
+          arguments: args,
+          _meta: {
+            "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+            "io.modelcontextprotocol/clientInfo": { name: clientName, version: "1" },
+            "io.modelcontextprotocol/clientCapabilities": {},
+          },
+        },
+      }),
+    }),
+    env,
+    createExecutionContext(),
+  );
+
+describe("the activity record holds no personal data", () => {
+  it("an activity row holds no arguments, email or token", async () => {
+    const notes = "call me at alice@example.com";
+    const id = crypto.randomUUID();
+    const client = await open(cook);
+    // Notes are an update_cook field: put_cook refuses them, and both calls leave a row.
+    expect((await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2, notes })).isError).toBe(true);
+    const put = await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2 });
+    expect(put.isError, put.text).toBe(false);
+    const update = await text(client, "update_cook", { id, notes });
+    expect(update.isError, update.text).toBe(false);
+
+    const rows = await activity("tool:put_cook OR tool:update_cook", (found) => found.length === 3);
+    for (const row of rows) expect(Object.keys(row).sort()).toEqual(["at", "client", "code", "era", "handle", "id", "ms", "outcome", "tool", "user_id"]);
+    const stored = JSON.stringify(rows);
+    for (const secret of [notes, "alice@example.com", "call me", cook, cook.split(".")[1]!, id, "carbonara"]) expect(stored).not.toContain(secret);
+    expect(rows.map((row) => `${row.tool}:${row.outcome}`).sort()).toEqual(["put_cook:ok", "put_cook:refused", "update_cook:ok"]);
+    for (const row of rows) expect(row).toMatchObject({ user_id: cookId, era: "legacy" });
+  });
+
+  it("clips the client's name to 64 characters", async () => {
+    const res = await modernCall("list_recipes", {}, "c".repeat(100));
+    expect(res.status, await res.clone().text()).toBe(200);
+    await res.body?.cancel();
+    const rows = await activity("tool:list_recipes", (found) => found.some((row) => row.era === "modern"));
+    expect(rows.find((row) => row.era === "modern")!.client).toBe("c".repeat(64));
+  });
+});
+
+describe("the activity record", () => {
+  it("each tool call writes one row with its outcome", async () => {
+    const client = await open(cook);
+    expect((await text(client, "list_equipment")).isError).toBe(false);
+    expect((await text(client, "get_technique", { id: "no-such-technique" })).isError).toBe(true);
+    expect((await text(client, "get_technique", {})).isError).toBe(true);
+
+    const ok = await activity("tool:list_equipment", (rows) => rows.length === 1);
+    expect(ok[0]).toMatchObject({ outcome: "ok", code: null, era: "legacy" });
+    expect(ok[0]!.ms).toBeGreaterThanOrEqual(0);
+
+    const failed = await activity("tool:get_technique", (rows) => rows.length === 2);
+    expect(failed.map(({ outcome, code }) => ({ outcome, code })).sort((a, b) => a.outcome.localeCompare(b.outcome))).toEqual([
+      { outcome: "refused", code: "-32602" },
+      { outcome: "tool_error", code: "404" },
+    ]);
+  });
+
+  it("the owner's tools/list now holds seven tools, and a cook's holds none of them", async () => {
+    const ownerTools = routes.filter((route) => route["x-access"] === "owner").map((route) => route.operationId);
+    expect(ownerTools).toHaveLength(7);
+    expect(ownerTools).toContain("list_activity");
+    const owned = (await (await open(fixture.owner)).listTools()).tools.map((tool) => tool.name);
+    const cooks = (await (await open(cook)).listTools()).tools.map((tool) => tool.name);
+    for (const name of ownerTools) {
+      expect(owned).toContain(name);
+      expect(cooks).not.toContain(name);
+    }
+  });
+
+  it("a failed insert never fails the tool call", async () => {
+    const real = globalThis.fetch;
+    let inserts = 0;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if ((input instanceof Request ? input.url : String(input)).includes("/rpc/record_mcp_activity")) {
+        inserts++;
+        return new Response("the database broke", { status: 500 });
+      }
+      return real(input, init);
+    });
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const answer = await text(await open(cook), "list_equipment");
+    expect(answer.isError).toBe(false);
+
+    await vi.waitFor(() => expect(inserts).toBe(1));
+    await vi.waitFor(() => expect(error.mock.calls.filter(([message]) => String(message).startsWith("activity:"))).toHaveLength(1));
+    const logged = JSON.stringify(error.mock.calls);
+    for (const secret of [cookId, cook, "list_equipment"]) expect(logged).not.toContain(secret);
+  });
+
+  it("list_activity shows the handle, newest first", async () => {
+    const client = await open(cook);
+    await text(client, "list_recipes", { limit: 1 });
+    await text(client, "get_technique", { id: "no-such-technique" });
+    const latest = await activity("", (rows) => rows[0]?.tool === "get_technique" && rows.some((row) => row.tool === "list_recipes"));
+    const times = latest.map((row) => Date.parse(row.at));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    expect(latest[0]!.handle).toBe(await handle);
+
+    const owner = await open(fixture.owner);
+    const viaChat = await text(owner, "list_activity", { filter: `handle:"${await handle}"`, limit: 2 });
+    expect(viaChat.isError).toBe(false);
+    const page = JSON.parse(viaChat.text) as { items: Row[]; next: string };
+    expect(page.items).toHaveLength(2);
+    expect(page.next).not.toBe("");
+    expect(page.items[0]!.untrusted_text?.handle).toBe(await handle);
+
+    const second = await ownerGet(`/v1/admin/activity?limit=2&next=${page.next}&filter=${encodeURIComponent(`handle:"${await handle}"`)}`);
+    const rest = ((await second.json()) as { items: Row[] }).items;
+    expect(rest.every((row) => !page.items.some((seen) => seen.id === row.id))).toBe(true);
+  });
+
+  it("a cook cannot read the activity", async () => {
+    const res = await worker.fetch(new Request(`${origin}/v1/admin/activity`, { headers: { authorization: `Bearer ${cook}` } }), env, createExecutionContext());
+    expect(res.status).toBe(403);
+  });
+
+  it("rows older than 90 days go at upkeep", async () => {
+    await activity("", (rows) => rows.length > 0);
+    expect((await fetch(`${fixture.setupUrl}/activity/${cookId}/age/91`, { method: "POST" })).status).toBe(204);
+    // With no Storage key the run deletes no stored file, which tests/cron.test.ts counts.
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), { ...env, SUPABASE_S3_ACCESS_KEY_ID: "" });
+    expect(await activity()).toEqual([]);
+
+    expect((await text(await open(cook), "list_equipment")).isError).toBe(false);
+    expect(await activity("", (rows) => rows.length === 1)).toHaveLength(1);
+  });
+});

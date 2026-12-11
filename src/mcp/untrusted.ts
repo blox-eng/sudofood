@@ -34,6 +34,9 @@ const draftFailureModes = (list: { items: Row[] }) => ({
 const draftWords = (key: string) => key === "title" || key === "slug" || key === "content";
 const reportWords = (key: string) => key === "reason" || key === "handle" || key === "title";
 
+// A client names itself, and a cook picks the handle: both are strangers' words.
+const activityWords = (key: string) => key === "handle" || key === "client";
+
 const byOperation: Record<string, (body: any) => unknown> = {
   put_cook: one(cookWords),
   get_cook: one(cookWords),
@@ -53,6 +56,7 @@ const byOperation: Record<string, (body: any) => unknown> = {
   list_failure_modes: draftFailureModes,
   list_drafts: page(draftWords),
   list_reports: page(reportWords),
+  list_activity: page(activityWords),
 };
 
 // A tool's JSON answer with the stranger-written fields moved into untrusted_text.

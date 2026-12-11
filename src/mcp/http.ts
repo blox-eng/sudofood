@@ -185,11 +185,12 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
     return res;
   }
   const { cook } = access;
-  let owner: boolean;
+  // Only a request that holds an owner tool call needs the answer: any other goes on as a cook's.
+  let owner = false;
   try {
     owner = await isOwnerCaller(env, cook.userId);
   } catch {
-    return unavailable();
+    if (messages.some(isOwnerCall)) return unavailable();
   }
   if (!owner && messages.some(isOwnerCall)) return ownerOnly(messages);
   const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}`, owner };

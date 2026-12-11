@@ -10,7 +10,7 @@ const fixture = inject("auth");
 const origin = "http://localhost:8787";
 const ownerOnly = "Only sudo.food's owner can do this.";
 const signInUnavailable = "Sign-in is unavailable; reading still works.";
-const ownerTools = ["list_drafts", "publish_draft", "reject_draft", "list_reports", "hide_cook", "remove_cook"];
+const ownerTools = ["list_drafts", "publish_draft", "reject_draft", "list_reports", "list_activity", "hide_cook", "remove_cook"];
 
 const author = fixture.cookT;
 const authorId = decodeJwt(author).sub!;
@@ -203,13 +203,29 @@ describe("the owner's tools are the owner's alone", () => {
     vi.restoreAllMocks();
     const mcp = { OWNER_EMAIL: `retry-${crypto.randomUUID().slice(0, 8)}@example.test` };
     failOwnerLookupOnce();
-    const down = await rpc(fixture.cookA, initialize, mcp);
+    const ownerCall = { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_drafts", arguments: {} } };
+    const down = await rpc(fixture.cookA, ownerCall, mcp);
     expect(down.status).toBe(503);
     expect(down.headers.get("retry-after")).toBe("60");
     expect((await down.json()) as unknown).toMatchObject({ error: { message: signInUnavailable } });
     const up = await rpc(fixture.cookA, initialize, mcp);
     expect(up.status).toBe(200);
     await up.body?.cancel();
+  });
+
+  it("a failed owner lookup stops no request that holds no owner tool call", async () => {
+    const mcp = { OWNER_EMAIL: `retry-${crypto.randomUUID().slice(0, 8)}@example.test` };
+    failOwnerLookupOnce();
+    const opened = await rpc(fixture.cookA, initialize, mcp);
+    expect(opened.status).toBe(200);
+    await opened.body?.cancel();
+    vi.restoreAllMocks();
+
+    const lookups = failOwnerLookupOnce();
+    const read = await rpc(fixture.cookA, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_equipment", arguments: {} } }, mcp, "2025-11-25");
+    expect(read.status).toBe(200);
+    expect(lookups).toHaveLength(1);
+    expect((await messages(read))[0].result.isError).toBeFalsy();
   });
 
   it("an anonymous REST call to /v1/admin/drafts is 401", async () => {
@@ -220,7 +236,7 @@ describe("the owner's tools are the owner's alone", () => {
 });
 
 describe("the owner runs drafts, reports and cooks from the chat", () => {
-  it("lists the six owner tools, and remove_cook is destructive", async () => {
+  it("lists the seven owner tools, and remove_cook is destructive", async () => {
     const tools = (await (await open(fixture.owner)).listTools()).tools;
     for (const name of ownerTools) expect(tools.map((tool) => tool.name)).toContain(name);
     expect(tools.find((tool) => tool.name === "remove_cook")!.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });

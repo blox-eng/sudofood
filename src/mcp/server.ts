@@ -14,6 +14,7 @@ import { api, routes } from "../api/app.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig } from "../config.ts";
 import { clip } from "../domain/text.ts";
+import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { untrusted } from "./untrusted.ts";
 
@@ -42,7 +43,7 @@ export const instructions = [
 ].join(" ");
 
 type Shape = Record<string, z.ZodType>;
-type Caller = { authorization?: string; owner?: boolean };
+type Caller = { cookId?: string; authorization?: string; owner?: boolean };
 
 // The caller the Worker checked and handed to the handler (src/mcp/http.ts); none reads as anyone.
 const callerOf = (ctx: McpRequestContext): Caller => (ctx.authInfo?.extra?.caller as McpCaller | undefined) ?? {};
@@ -106,6 +107,11 @@ const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.I
 
 const toolError = (text: string): CallToolResult => ({ isError: true, content: [{ type: "text", text }] });
 
+// What a tool answers, and how the call went for the activity record. code is the HTTP status as text.
+type Answer = { result: CallToolResult; outcome: "ok" | "tool_error" | "refused"; code?: string };
+
+const failed = (text: string, code?: string): Answer => ({ result: toolError(text), outcome: "tool_error", code });
+
 // Calls the route in-process, so a tool answers exactly what the REST API answers.
 async function callRoute(route: Route, args: Record<string, unknown>, env: Env, caller: Caller): Promise<Response> {
   const { params, query, body } = shapes(route);
@@ -145,13 +151,13 @@ async function readProblem(res: Response): Promise<{ message: string; problem?: 
 const errorMessage = async (res: Response) => (await readProblem(res)).message;
 
 // A 501 that already knows something (the shopping list's missing ingredients) passes it on as data.
-async function errorResult(res: Response): Promise<CallToolResult> {
+async function errorResult(res: Response): Promise<Answer> {
   const { message, problem } = await readProblem(res);
-  const result = toolError(message);
+  const answer = failed(message, String(res.status));
   if (res.status === 501 && problem?.missing !== undefined) {
-    result.content.push({ type: "text", text: JSON.stringify({ missing: problem.missing }) });
+    answer.result.content.push({ type: "text", text: JSON.stringify({ missing: problem.missing }) });
   }
-  return result;
+  return answer;
 }
 
 type Checkpoint = { question: string; answers: string[]; fix: string };
@@ -159,13 +165,13 @@ type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 
 const toolRoute = (operationId: string) => toolRoutes.find((candidate) => candidate.operationId === operationId)!;
 
-async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<CallToolResult> {
-  if (!photosReady(env)) return toolError(photosMessage);
+async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<Answer> {
+  if (!photosReady(env)) return failed(photosMessage);
   const res = await callRoute(toolRoute("get_attachment"), args, env, caller);
   if (!res.ok) return errorResult(res);
   const { download_url } = (await res.json()) as { download_url: string | null };
-  if (download_url === null) return toolError(`The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
-  return { content: [{ type: "text", text: JSON.stringify({ download_url }) }] };
+  if (download_url === null) return failed(`The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
+  return { result: { content: [{ type: "text", text: JSON.stringify({ download_url }) }] }, outcome: "ok" };
 }
 
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
@@ -217,9 +223,40 @@ async function askAtCheckpoint(
   return [{ type: "text", text: JSON.stringify({ checkpoint: answered }) }];
 }
 
+// One tool call: the input checked, the route called in-process, a checkpoint asked when one is due.
+async function answerTool(
+  server: McpServer,
+  env: Env,
+  caller: Caller,
+  route: Route,
+  input: z.ZodObject,
+  args: Record<string, unknown>,
+  ctx: ServerContext,
+): Promise<Answer> {
+  const refused = (message: string): Answer => ({ result: toolError(message), outcome: "refused", code: String(ProtocolErrorCode.InvalidParams) });
+  const parsed = parseInput(input, args);
+  if (!parsed.success) return refused(parsed.error.issues[0]!.message);
+  // A path value with a lone UTF-16 surrogate has no URL encoding.
+  const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
+  if (broken !== undefined) return refused(`${broken} is not valid.`);
+  // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
+  if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
+  const res = await callRoute(route, parsed.data, env, caller);
+  if (!res.ok) return errorResult(res);
+  const text = await res.text();
+  const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
+  if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
+    const step = Number(parsed.data.n);
+    const checkpoint = (JSON.parse(text) as { body: CookBody }).body.steps[step - 1]?.checkpoint;
+    if (checkpoint) content.push(...(await askAtCheckpoint(server, ctx, env, caller, String(parsed.data.id), step, checkpoint)));
+  }
+  return { result: { content }, outcome: "ok" };
+}
+
 // A fresh server for one request, for either protocol era, acting as the caller the Worker checked.
 export function createServer(env: Env, context: McpRequestContext): McpServer {
   const caller = callerOf(context);
+  const waitUntil = context.authInfo?.extra?.waitUntil as ((promise: Promise<unknown>) => void) | undefined;
   const server = new McpServer(
     { name: "sudo.food", version: "1" },
     { instructions, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
@@ -241,23 +278,23 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         },
       },
       async (args, ctx): Promise<CallToolResult> => {
-        const parsed = parseInput(input, args);
-        if (!parsed.success) return toolError(parsed.error.issues[0]!.message);
-        // A path value with a lone UTF-16 surrogate has no URL encoding.
-        const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
-        if (broken !== undefined) return toolError(`${broken} is not valid.`);
-        // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
-        if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
-        const res = await callRoute(route, parsed.data, env, caller);
-        if (!res.ok) return errorResult(res);
-        const text = await res.text();
-        const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
-        if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
-          const step = Number(parsed.data.n);
-          const checkpoint = (JSON.parse(text) as { body: CookBody }).body.steps[step - 1]?.checkpoint;
-          if (checkpoint) content.push(...(await askAtCheckpoint(server, ctx, env, caller, String(parsed.data.id), step, checkpoint)));
+        const started = Date.now();
+        // The client names itself in a 2026-07-28 request's _meta; a 2025-era request, served without a session, has no name.
+        const clientInfo = (ctx.mcpReq.envelope as Record<string, { name?: unknown } | undefined> | undefined)?.["io.modelcontextprotocol/clientInfo"];
+        const record = (outcome: Answer["outcome"], code?: string) => {
+          if (caller.cookId === undefined || waitUntil === undefined) return;
+          const client = typeof clientInfo?.name === "string" ? clientInfo.name : undefined;
+          recordActivity(env, waitUntil, { userId: caller.cookId, tool: route.operationId, outcome, code, ms: Date.now() - started, era: context.era, client });
+        };
+        let answer: Answer;
+        try {
+          answer = await answerTool(server, env, caller, route, input, args, ctx);
+        } catch (err) {
+          record("tool_error", "500");
+          throw err;
         }
-        return { content };
+        record(answer.outcome, answer.code);
+        return answer.result;
       },
     );
   }

@@ -7,7 +7,7 @@ import { asciiLower, readHosts } from "../../config.ts";
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
-import { type ListQuery, listItems, listQuery, listSchema } from "../list.ts";
+import { type ListQuery, listItems, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { deleteCook, draftTitle, drafts, hideCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
 import { listResponses, slug } from "./catalog.ts";
 import { forgetAtEdge } from "./cooks.ts";
@@ -103,6 +103,17 @@ const reportList: FieldList = {
     status: { column: "status", type: "enum" },
     hidden: { column: "hidden", type: "boolean" },
     created_at: { column: "created_at", type: "date", sort: true },
+  },
+};
+
+const activityList: FieldList = {
+  noun: "activity",
+  fields: {
+    id: { column: "id", type: "integer" },
+    handle: { column: "handle", type: "enum" },
+    tool: { column: "tool", type: "enum" },
+    outcome: { column: "outcome", type: "enum" },
+    at: { column: "at", type: "date", sort: true },
   },
 };
 
@@ -217,6 +228,39 @@ export const listReports = createRoute({
   },
 });
 
+const activitySchema = z
+  .object({
+    id: z.int().openapi({ description: "The row's number, which only ever grows." }),
+    handle: z.string().nullable().openapi({ description: "The caller's handle; null when the account has no handle or is gone." }),
+    user_id: z.uuid(),
+    tool: z.string(),
+    at: z.string(),
+    outcome: z.enum(["ok", "tool_error", "input_required", "refused"]),
+    code: z.string().nullable().openapi({ description: "A tool error's HTTP status, or a refusal's JSON-RPC code, as text." }),
+    ms: z.int().openapi({ description: "How long the call took, in milliseconds." }),
+    era: z.enum(["modern", "legacy"]),
+    client: z.string().nullable().openapi({ description: "The client's name when it sent one, cut to 64 characters." }),
+  })
+  .openapi("Activity");
+
+export const listActivity = createRoute({
+  ...ownerRead,
+  path: "/v1/admin/activity",
+  operationId: "list_activity",
+  summary: "List activity",
+  description:
+    "Lists who called which tool, newest first: each call with the caller's handle and account id, the tool, when, how it went " +
+    "(ok, tool_error, input_required or refused), a code, how many milliseconds it took, the protocol era and the client's name. " +
+    "It holds no arguments, tokens or emails, and rows go after 90 days. Filter with Lucene, for example tool:put_cook or outcome:tool_error. " +
+    "Only sudo.food's owner can do this.",
+  request: { query: strictQuery(listQuery(activityList).shape) },
+  responses: {
+    200: { description: "A page of calls.", content: { "application/json": { schema: listSchema(activitySchema) } } },
+    400: listResponses[400],
+    ...ownerResponses,
+  },
+});
+
 export const hideCookRoute = createRoute({
   ...ownerWrite,
   path: "/v1/admin/cooks/{id}/hide",
@@ -245,7 +289,7 @@ export const removeCook = createRoute({
   responses: { 204: { description: "Removed." }, 400: errorResponse("The id is not a UUID."), ...ownerResponses },
 });
 
-export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, hideCookRoute, removeCook];
+export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook];
 
 // A technique or equipment draft has no version; publish and reject read it as 0.
 function draftNamed(body: { kind: "recipe" | "technique" | "equipment"; id: string; version: number | null }) {
@@ -292,6 +336,11 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
         hidden: report.cooks?.hidden ?? null,
       }));
       return c.json(listItems(items, sortedBy(c.req.valid("query"), "-created_at"), reportList), 200);
+    })
+    .openapi(listActivity, async (c) => {
+      const query = sortedBy(c.req.valid("query"), "-at");
+      const rows = await listRows<Record<string, unknown>>(await privileged(c.env, `/admin_activity?${listParams(query, activityList, {})}`));
+      return c.json(listPage(rows, query, activityList) as z.infer<ReturnType<typeof listSchema<typeof activitySchema>>>, 200);
     })
     .openapi(hideCookRoute, async (c) => {
       const { id } = c.req.valid("param");

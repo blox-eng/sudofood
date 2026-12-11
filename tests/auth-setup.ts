@@ -78,6 +78,8 @@ export type AuthFixture = {
   cookS: string;
   // A cook with a handle that only tests/owner.test.ts writes drafts and finishes cooks as.
   cookT: string;
+  // A cook with a handle that only tests/activity.test.ts calls tools as, and whose activity it reads.
+  cookU: string;
   // The owner: an account whose email is access.ownerEmail, the Worker's OWNER_EMAIL, and its token
   // for the MCP resource (tests/owner.test.ts).
   owner: string;
@@ -218,6 +220,8 @@ export default async function setup(project: TestProject) {
     where s.key = :'key' and before.key = s.key returning before.value;`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
     where kind = 'download' and at >= private.since_midnight() and (:'user' = '' or user_id = nullif(:'user', '')::uuid);`;
+  // The activity record is private and only the Worker writes it; the upkeep test backdates one account's rows.
+  const backdateActivity = `update private.mcp_activity set at = now() - make_interval(days => :'days'::int) where user_id = :'user'::uuid;`;
   const server: Server = createServer((req, res) => {
     if (req.url === "/cdn-cgi/access/certs") return res.writeHead(200, { "content-type": "application/json" }).end(accessCerts);
     const aged = /^\/objects\/((?:uploads|files)\/[0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
@@ -225,6 +229,18 @@ export default async function setup(project: TestProject) {
       try {
         execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-v", `name=${aged[1]}`, "-v", `minutes=${aged[2]}`], {
           input: backdate,
+          stdio: ["pipe", "ignore", "inherit"],
+        });
+        return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const activity = /^\/activity\/([0-9a-f-]{36})\/age\/([0-9]{1,4})$/.exec(req.url ?? "");
+    if (activity && req.method === "POST") {
+      try {
+        execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-v", `user=${activity[1]}`, "-v", `days=${activity[2]}`], {
+          input: backdateActivity,
           stdio: ["pipe", "ignore", "inherit"],
         });
         return res.writeHead(204).end();
@@ -334,6 +350,7 @@ export default async function setup(project: TestProject) {
     const cookRFirstParty = await firstPartyWithHandle(`cook-r-${randomBytes(2).toString("hex")}`);
     const cookS = await withHandle(`cook-s-${randomBytes(2).toString("hex")}`);
     const cookT = await withHandle(`cook-t-${randomBytes(2).toString("hex")}`);
+    const cookU = await withHandle(`cook-u-${randomBytes(2).toString("hex")}`);
     // Each project's setup makes its own owner, so the address differs per setup.
     const ownerEmail = `owner-${randomBytes(4).toString("hex")}@example.test`;
     const owner = await forResource(await signIn(await newCook(ownerEmail)));
@@ -374,6 +391,7 @@ export default async function setup(project: TestProject) {
       cookRFirstParty,
       cookS,
       cookT,
+      cookU,
       owner,
       limitCooks,
       limits,
