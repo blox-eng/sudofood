@@ -7,6 +7,7 @@ import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "
 import { readHosts } from "../config.ts";
 import { batchMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
 import { recordActivity } from "./activity.ts";
+import { toolErrorFor } from "./errors.ts";
 import { createServer } from "./server.ts";
 
 // Who is calling, from the token the Worker has checked, and whether that account is the owner's. The
@@ -51,7 +52,7 @@ const isOwnerCall = (message: unknown) => calledRoute(message)?.["x-access"] ===
 function ownerOnly(messages: unknown[]): Response {
   const [message] = messages as { id?: unknown }[];
   if (messages.length !== 1 || message?.id === undefined) return rpcError(403, -32001, ownerOnlyMessage);
-  return Response.json({ jsonrpc: "2.0", id: message.id, result: { isError: true, content: [{ type: "text", text: ownerOnlyMessage }] } });
+  return Response.json({ jsonrpc: "2.0", id: message.id, result: toolErrorFor(403, undefined, ownerOnlyMessage) });
 }
 
 // One refused row for a request that calls an owner tool as a cook, for the first one it names, so a

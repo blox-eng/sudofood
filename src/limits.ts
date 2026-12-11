@@ -11,6 +11,9 @@ import { privileged } from "./store/privileged.ts";
 export const networkMessage = "Too many requests from your network. Try again in a minute.";
 export const cookReadMessage = "Too many requests from your account in the last minute. Try again in a minute.";
 export const readLimitMessage = (cookId: string | undefined) => (cookId === undefined ? networkMessage : cookReadMessage);
+// The database's words for an account's daily cap (migrations 0007 and 0021); it resets at midnight UTC,
+// so an agent that retries now gains nothing.
+export const accountDailyMessage = "You've reached today's limit for your account. Try again tomorrow.";
 export const breatherMessage = "sudo.food is taking a breather. Try again tomorrow.";
 
 // The most JSON-RPC messages /mcp takes in one POST: each counts against the minute's reads.
@@ -110,7 +113,7 @@ export async function writeRefusal(res: Response): Promise<ApiError | undefined>
     .clone()
     .json()
     .catch(() => ({}))) as { code?: string; message?: string };
-  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message);
+  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message, message === accountDailyMessage ? { resets: "tomorrow" } : {});
   if (code === "PT507" && message) {
     console.error("storage ceiling: an upload was refused; stored files are over limit_storage_bytes in private.settings");
     return new ApiError(507, "storage-full", message);

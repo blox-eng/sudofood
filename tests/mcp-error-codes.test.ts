@@ -36,6 +36,17 @@ describe("toolErrorFor", () => {
     expect(body.message).toBe(downMessage);
   });
 
+  it("lets a retry help a limit that lifts in minutes, not one that resets tomorrow", () => {
+    const retryable = (problem?: object) => JSON.parse((toolErrorFor(429, problem, "Words.").content[0] as { text: string }).text).retryable;
+    expect(retryable({ type: problemType("rate-limited") })).toBe(true);
+    expect(retryable({ type: problemType("rate-limited"), resets: "tomorrow" })).toBe(false);
+  });
+
+  it("answers an unmapped status below 500 as INVALID_INPUT", () => {
+    const body = JSON.parse((toolErrorFor(418, undefined, "Words.").content[0] as { text: string }).text);
+    expect(body).toMatchObject({ code: "INVALID_INPUT", retryable: false });
+  });
+
   it("tells the agent to read again after a 412", () => {
     const body = JSON.parse((toolErrorFor(412, { detail: "The cook changed." }).content[0] as { text: string }).text);
     expect(body.message).toMatch(/^The cook changed\. .*[Rr]ead .* again/);

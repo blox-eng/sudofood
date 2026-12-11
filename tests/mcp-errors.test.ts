@@ -1,6 +1,7 @@
 import { exports } from "cloudflare:workers";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { downMessage } from "../src/api/errors.ts";
+import * as untrustedModule from "../src/mcp/untrusted.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -102,6 +103,17 @@ describe("MCP errors", () => {
     const { client } = await connect(fixture.cookA);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the database broke", { status: 500 }));
 
+    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    expect(result.isError).toBe(true);
+    expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
+  });
+
+  it("answers an exception inside a tool as SERVICE_ERROR, a result an agent can read", async () => {
+    const { client } = await connect(fixture.cookA);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(untrustedModule, "untrusted").mockImplementation(() => {
+      throw new Error("secret detail");
+    });
     const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });

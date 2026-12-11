@@ -151,7 +151,8 @@ describe("the owner's tools are the owner's alone", () => {
     const shown = { kind: "recipe", id: draft.recipe_id, version: draft.version, sha256: "0".repeat(64), slug: `hostile-${crypto.randomUUID().slice(0, 8)}` };
 
     const answer = await toolText(await open(fixture.cookA), "publish_draft", shown);
-    expect(answer).toEqual({ isError: true, text: ownerOnly });
+    expect(answer.isError).toBe(true);
+    expect(JSON.parse(answer.text)).toEqual({ code: "FORBIDDEN", message: ownerOnly, retryable: false });
 
     const res = await send(fixture.cookA, "POST", "/v1/admin/publications", shown);
     expect(res.status).toBe(403);

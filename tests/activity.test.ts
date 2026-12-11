@@ -141,7 +141,9 @@ describe("the activity record of odd input", () => {
   it("a cook's probe of an owner tool leaves one refused row", async () => {
     const res = await modernCall("list_drafts", {}, "probe");
     expect(res.status).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain("Only sudo.food's owner can do this.");
+    const answer = ((await res.json()) as { result: { isError: boolean; content: { text: string }[] } }).result;
+    expect(answer.isError).toBe(true);
+    expect(JSON.parse(answer.content[0]!.text)).toEqual({ code: "FORBIDDEN", message: "Only sudo.food's owner can do this.", retryable: false });
     const rows = await activity("tool:list_drafts", (found) => found.length === 1);
     expect(rows[0]).toMatchObject({ user_id: cookId, tool: "list_drafts", outcome: "refused", code: "403", era: "modern", client: "probe" });
   });
@@ -153,7 +155,9 @@ describe("a cook's refused owner calls", () => {
   it("a null clientInfo still gets the 403 words and a row with no client", async () => {
     const res = await modernCall("list_reports", {}, null);
     expect(res.status).toBe(200);
-    expect(JSON.stringify(await res.json())).toContain(ownerWords);
+    const body = JSON.stringify(await res.json());
+    expect(body).toContain("FORBIDDEN");
+    expect(body).toContain(ownerWords);
     const rows = await activity("tool:list_reports", (found) => found.length === 1);
     expect(rows[0]).toMatchObject({ outcome: "refused", code: "403", client: null });
   });

@@ -1,7 +1,7 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { downMessage, problemType } from "../api/errors.ts";
 
-export type Problem = { type?: string; detail?: string; missing?: unknown };
+export type Problem = { type?: string; detail?: string; missing?: unknown; resets?: string };
 
 type Code = { code: string; retryable: boolean };
 
@@ -17,15 +17,16 @@ const plain: Record<number, string> = {
   507: "STORAGE_FULL",
 };
 
-// Whether a retry can help: a rate limit lifts in a minute and a server error may pass; every other
+// Whether a retry can help: a rate limit lifts in an hour at most, unless it resets tomorrow, and a server error may pass; every other
 // answer stays the same until the agent or the cook changes something.
 function codeFor(status: number, problem: Problem | undefined): Code {
-  if (status === 429) return { code: "RATE_LIMITED", retryable: true };
+  if (status === 429) return { code: "RATE_LIMITED", retryable: problem?.resets !== "tomorrow" };
   if (status === 503 && problem?.type === problemType("daily-limit")) return { code: "DAILY_LIMIT", retryable: false };
   if (status === 503 && problem?.type === problemType("photos-not-ready")) return { code: "PHOTOS_OFF", retryable: false };
   const code = plain[status];
   if (code !== undefined) return { code, retryable: false };
   if (status >= 500) return { code: "SERVICE_ERROR", retryable: true };
+  // Any other status below 500 (405, 413, 415 ...) is a request the agent has to change.
   return { code: "INVALID_INPUT", retryable: false };
 }
 
