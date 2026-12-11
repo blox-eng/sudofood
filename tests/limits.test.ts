@@ -77,7 +77,7 @@ async function open(headers: Record<string, string> = {}): Promise<Record<string
   const res = await rpc(initialize, headers);
   expect(res.status).toBe(200);
   await res.body?.cancel();
-  const session = { ...headers, "mcp-session-id": res.headers.get("mcp-session-id")!, "mcp-protocol-version": "2025-11-25" };
+  const session = { ...headers, "mcp-protocol-version": "2025-11-25" };
   await (await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, session)).body?.cancel();
   return session;
 }
@@ -151,9 +151,10 @@ describe("limits per minute", () => {
     expect(res.status).toBe(400);
     expect((await res.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
 
+    // Past 64 KiB the body is refused before it is parsed.
     const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "list_recipes", {})), session);
-    expect(flood.status).toBe(400);
-    expect((await flood.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
+    expect(flood.status).toBe(413);
+    expect((await flood.json()) as unknown).toMatchObject({ error: { message: expect.stringContaining("64 KiB") } });
   });
 
   it("stop web forms past the minute's limit", async () => {

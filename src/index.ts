@@ -13,8 +13,6 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
-export { McpSession } from "./mcp/session-do.ts";
-
 const app = new Hono<{ Bindings: Env }>();
 
 const apiPath = /^\/v1(\/|$)/;

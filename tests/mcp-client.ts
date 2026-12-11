@@ -1,25 +1,26 @@
 import { exports } from "cloudflare:workers";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { type ElicitRequest, ElicitRequestSchema, type ElicitResult } from "@modelcontextprotocol/sdk/types.js";
-import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
+import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 
 export const mcpUrl = new URL("http://localhost/mcp");
 
 export const workerFetch = (input: string | URL | Request, init?: RequestInit) => exports.default.fetch(input, init);
 
-export type Elicit = (request: ElicitRequest) => ElicitResult | Promise<ElicitResult>;
+// "legacy" is the 2025-era handshake (initialize); "modern" is MCP 2026-07-28 (server/discover).
+export type Era = "legacy" | "modern";
 
 // The SDK's own client, talking streamable HTTP to the Worker in this test runtime, signed in when
-// given a cook's token. Given elicit, it declares form elicitation and answers each form with it.
-export async function connect(token?: string, elicit?: Elicit): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
+// given a cook's token. It speaks the 2025-era protocol unless asked for the modern one.
+export async function connect(token?: string, era: Era = "legacy"): Promise<{ client: Client; transport: StreamableHTTPClientTransport }> {
   const requestInit = token === undefined ? undefined : { headers: { authorization: `Bearer ${token}` } };
   const transport = new StreamableHTTPClientTransport(mcpUrl, { fetch: workerFetch, requestInit });
   const client = new Client(
     { name: "test", version: "1" },
-    { jsonSchemaValidator: new CfWorkerJsonSchemaValidator(), capabilities: elicit ? { elicitation: { form: {} } } : {} },
+    {
+      jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+      versionNegotiation: { mode: era === "modern" ? { pin: "2026-07-28" } : "legacy" },
+    },
   );
-  if (elicit) client.setRequestHandler(ElicitRequestSchema, (request) => elicit(request));
   await client.connect(transport);
   return { client, transport };
 }

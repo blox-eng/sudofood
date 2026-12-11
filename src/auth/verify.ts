@@ -5,7 +5,8 @@ import { ApiError } from "../api/errors.ts";
 import { type AuthConfig, readAuthConfig } from "../config.ts";
 import { challenge } from "./metadata.ts";
 
-export type Cook = { userId: string; token: string };
+// clientId and expiresAt come from a token's claims; a first-party sign-in has no OAuth client.
+export type Cook = { userId: string; token: string; clientId?: string; expiresAt?: number };
 
 export type ApiEnv = { Bindings: Env; Variables: { cook: Cook } };
 
@@ -108,7 +109,8 @@ export async function verifyToken(token: string, config: AuthConfig): Promise<Co
   }
   if (!onlyFor(payload.aud, config.resource)) throw new TokenRefused("The token names another audience too.");
   if (typeof payload.sub !== "string" || payload.sub === "") throw new TokenRefused("The token has no subject.");
-  return { userId: payload.sub, token };
+  const clientId = typeof payload.client_id === "string" ? payload.client_id : undefined;
+  return { userId: payload.sub, token, clientId, expiresAt: payload.exp };
 }
 
 // Supabase's getUser: a signed-out or revoked session fails here while its token has not expired yet.

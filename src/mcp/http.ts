@@ -1,14 +1,23 @@
-import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
+import { type AuthInfo, createMcpHandler, type McpHttpHandler, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { routes } from "../api/app.ts";
+import { downMessage } from "../api/errors.ts";
 import { challenge } from "../auth/metadata.ts";
 import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
 import { batchMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
-import { rpcError, rpcMessages, sessionNotFound, startsSession, startWithInitialize } from "./session-do.ts";
+import { createServer } from "./server.ts";
 
-// Who is calling, from the token the Worker has checked. The session's server takes it from the
-// Worker's call to the session, never from a header of the request.
+// Who is calling, from the token the Worker has checked. The server takes it from the handler's
+// authInfo, which the Worker sets, never from a header of the request.
 export type McpCaller = { cookId: string; authorization: string };
+
+// A cap on each POST body, so a request cannot make the Worker parse an unbounded body.
+const maxBodyBytes = 65_536;
+const tooLargeMessage = "This request is over 64 KiB. Send a smaller request, or fewer calls in one batch.";
+
+export function rpcError(status: number, code: number, message: string): Response {
+  return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
+}
 
 const toolRoutes = new Map(routes.map((route) => [route.operationId, route]));
 
@@ -73,22 +82,79 @@ export async function mcpFetch(request: Request, env: Env, ctx: Pick<ExecutionCo
     for (const [name, value] of Object.entries(corsHeaders)) res.headers.set(name, value);
     return res;
   }
-  return sealed(await handle(request, env, ctx), origin);
+  let res: Response;
+  try {
+    res = await handle(request, env, ctx);
+  } catch (err) {
+    console.error("mcp: a request failed", err);
+    res = rpcError(500, ProtocolErrorCode.InternalError, downMessage);
+  }
+  return sealed(res, origin);
+}
+
+// The body, read up to maxBodyBytes; undefined past that, before the rest arrives.
+async function boundedBody(request: Request): Promise<Uint8Array | undefined> {
+  if (Number(request.headers.get("content-length")) > maxBodyBytes) return undefined;
+  if (request.body === null) return new Uint8Array();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body.getReader();
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    size += chunk.value.byteLength;
+    if (size > maxBodyBytes) {
+      await reader.cancel();
+      return undefined;
+    }
+    chunks.push(chunk.value);
+  }
+  const body = new Uint8Array(size);
+  let at = 0;
+  for (const chunk of chunks) {
+    body.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return body;
+}
+
+// The JSON-RPC messages of a POST body, single or batch; none when it is not JSON.
+function rpcMessages(body: Uint8Array): unknown[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(body));
+  } catch {
+    parsed = undefined;
+  }
+  return Array.isArray(parsed) ? parsed : [parsed];
+}
+
+// One handler per Env: in production that is once per isolate. Every request gets a fresh server
+// from the factory, so nothing outlives a request. A 2025-era client is served statelessly: no
+// session id, and a server-to-client request such as elicitation has no channel back.
+const handlers = new WeakMap<Env, McpHttpHandler>();
+
+function handlerFor(env: Env): McpHttpHandler {
+  let handler = handlers.get(env);
+  if (!handler) {
+    handler = createMcpHandler((ctx) => createServer(env, ctx), { legacy: "stateless", maxRequestBodySize: maxBodyBytes, responseMode: "auto" });
+    handlers.set(env, handler);
+  }
+  return handler;
 }
 
 // The endpoint, for every method. Every POST needs a token that checks out. A call to a cook
 // tool, alone or in a batch, also needs a live session (getUser); reads need only the signature.
 // A cook's calls to cook tools are free; every other message counts against the minute's reads.
-async function handle(request: Request, env: Env, _ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
-  // Server-to-client event streams would hold a Durable Object open while the assistant idles;
-  // the SDK client takes 405 as "no stream" and gets its answers on the POST.
+async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+  // No sessions means no server-to-client event stream to open or session to delete.
   if (request.method !== "POST") {
     if (!(await readAllowed(env, request, undefined))) return rpcError(429, -32001, networkMessage);
     return new Response(null, { status: 405, headers: { allow: "POST" } });
   }
 
-  const messages = await rpcMessages(request.clone());
-  if (messages.length > maxBatch) return rpcError(400, ErrorCode.InvalidRequest, batchMessage);
+  const body = await boundedBody(request);
+  if (body === undefined) return rpcError(413, ProtocolErrorCode.InvalidRequest, tooLargeMessage);
+  const messages = rpcMessages(body);
+  if (messages.length > maxBatch) return rpcError(400, ProtocolErrorCode.InvalidRequest, batchMessage);
 
   const access = await authenticate(request.headers.get("authorization") ?? undefined, env, messages.some(isCookCall));
   if (!("cook" in access)) {
@@ -98,24 +164,20 @@ async function handle(request: Request, env: Env, _ctx: Pick<ExecutionContext, "
     res.headers.set("www-authenticate", challenge(env, invalid));
     return res;
   }
-  const caller: McpCaller = { cookId: access.cook.userId, authorization: `Bearer ${access.cook.token}` };
+  const { cook } = access;
+  const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}` };
 
   const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message)).length;
   if (!(await readAllowed(env, request, caller.cookId, reads))) return rpcError(429, -32001, readLimitMessage(caller.cookId));
 
-  // A fresh request for the session: the client's abort signal cannot cross to a Durable Object.
-  const forward = new Request(request.url, { method: "POST", headers: request.headers, body: await request.arrayBuffer() });
-  const sessionId = request.headers.get("mcp-session-id");
-  const sessions = env.MCP_SESSION;
-  if (sessionId === null) {
-    if (!startsSession(messages)) return startWithInitialize();
-    return sessions.get(sessions.newUniqueId()).handle(forward, caller);
-  }
-  let id: DurableObjectId;
-  try {
-    id = sessions.idFromString(sessionId);
-  } catch {
-    return sessionNotFound();
-  }
-  return sessions.get(id).handle(forward, caller);
+  // sudo.food grants no OAuth scopes, and a first-party sign-in has no OAuth client, so clientId is "".
+  const authInfo: AuthInfo = {
+    token: cook.token,
+    clientId: cook.clientId ?? "",
+    scopes: [],
+    expiresAt: cook.expiresAt,
+    extra: { caller, waitUntil: ctx.waitUntil.bind(ctx) },
+  };
+  const forward = new Request(request.url, { method: "POST", headers: request.headers, body });
+  return handlerFor(env).fetch(forward, { authInfo });
 }

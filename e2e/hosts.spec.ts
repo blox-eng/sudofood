@@ -42,12 +42,12 @@ test("a token for another address is refused there, with the MCP host's challeng
   expect(res.headers.get("mcp-session-id")).toBeNull();
 });
 
-test("a cook's token for the MCP host opens a session", { tag: "@hosts" }, async ({ hosts }) => {
+test("a cook's token for the MCP host initializes, with no session to keep", { tag: "@hosts" }, async ({ hosts }) => {
   const res = await rpc(hosts.mcp, { authorization: `Bearer ${await assistantToken(hosts.mcp)}` });
 
   expect(res.status).toBe(200);
-  expect(res.headers.get("mcp-session-id")).toBeTruthy();
-  await res.body?.cancel();
+  expect(res.headers.get("mcp-session-id")).toBeNull();
+  expect(await res.text()).toContain('"name":"sudo.food"');
 });
 
 test("the API and MCP hosts never serve the site's pages", { tag: "@hosts" }, async ({ hosts }) => {

@@ -1,7 +1,15 @@
 import { z } from "@hono/zod-openapi";
-import { McpServer, ResourceTemplate } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/cfworker";
-import { type CallToolResult, type ElicitResult, ErrorCode, type RequestId } from "@modelcontextprotocol/sdk/types.js";
+import {
+  type CallToolResult,
+  type ElicitResult,
+  McpServer,
+  type McpRequestContext,
+  ProtocolError,
+  ProtocolErrorCode,
+  ResourceTemplate,
+  type ServerContext,
+} from "@modelcontextprotocol/server";
+import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig } from "../config.ts";
@@ -36,9 +44,8 @@ export const instructions = [
 type Shape = Record<string, z.ZodType>;
 type Caller = { authorization?: string };
 
-// The caller the Worker checked and handed to the session (src/mcp/http.ts); none reads as anyone.
-const callerOf = (extra: { authInfo?: { extra?: Record<string, unknown> } }): Caller =>
-  (extra.authInfo?.extra?.caller as McpCaller | undefined) ?? {};
+// The caller the Worker checked and handed to the handler (src/mcp/http.ts); none reads as anyone.
+const callerOf = (ctx: McpRequestContext): Caller => (ctx.authInfo?.extra?.caller as McpCaller | undefined) ?? {};
 type Route = {
   method: string;
   path: string;
@@ -94,10 +101,8 @@ function parseInput(input: z.ZodObject, args: unknown) {
   });
 }
 
-// Thrown with a code so the SDK sends the message as it is, not as "MCP error <code>: <message>".
-function invalidParams(message: string): Error {
-  return Object.assign(new Error(message), { code: ErrorCode.InvalidParams });
-}
+// A protocol error, so the SDK sends the message as it is.
+const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.InvalidParams, message);
 
 const toolError = (text: string): CallToolResult => ({ isError: true, content: [{ type: "text", text }] });
 
@@ -166,12 +171,13 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
 // recorded yet. A client that shows forms asks the cook, and the answer is recorded as the observation
 // checkpoint-<step>. Otherwise, or when the cook declines or does not answer in time, the question
-// comes back as text for the assistant to ask in chat.
+// comes back as text for the assistant to ask in chat. A 2025-era client is served statelessly and so
+// never declares forms here, and a 2026-07-28 request cannot take a pushed form: both get the text.
 async function askAtCheckpoint(
   server: McpServer,
+  ctx: ServerContext,
   env: Env,
   caller: Caller,
-  requestId: RequestId,
   cookId: string,
   step: number,
   checkpoint: Checkpoint,
@@ -185,7 +191,7 @@ async function askAtCheckpoint(
 
   let reply: ElicitResult;
   try {
-    reply = await server.server.elicitInput(
+    reply = await ctx.mcpReq.elicitInput(
       {
         message: checkpoint.question,
         requestedSchema: {
@@ -194,7 +200,7 @@ async function askAtCheckpoint(
           required: ["answer"],
         },
       },
-      { relatedRequestId: requestId, timeout: Number(env.ELICIT_TIMEOUT_SECONDS) * 1000 },
+      { timeout: Number(env.ELICIT_TIMEOUT_SECONDS) * 1000 },
     );
   } catch {
     return asText;
@@ -211,7 +217,9 @@ async function askAtCheckpoint(
   return [{ type: "text", text: JSON.stringify({ checkpoint: answered }) }];
 }
 
-export function createServer(env: Env): McpServer {
+// A fresh server for one request, for either protocol era, acting as the caller the Worker checked.
+export function createServer(env: Env, context: McpRequestContext): McpServer {
+  const caller = callerOf(context);
   const server = new McpServer(
     { name: "sudo.food", version: "1" },
     { instructions, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
@@ -231,13 +239,12 @@ export function createServer(env: Env): McpServer {
           openWorldHint: false,
         },
       },
-      async (args, extra): Promise<CallToolResult> => {
+      async (args, ctx): Promise<CallToolResult> => {
         const parsed = parseInput(input, args);
         if (!parsed.success) return toolError(parsed.error.issues[0]!.message);
         // A path value with a lone UTF-16 surrogate has no URL encoding.
         const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
         if (broken !== undefined) return toolError(`${broken} is not valid.`);
-        const caller = callerOf(extra);
         // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
         if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
         const res = await callRoute(route, parsed.data, env, caller);
@@ -247,7 +254,7 @@ export function createServer(env: Env): McpServer {
         if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
           const step = Number(parsed.data.n);
           const checkpoint = (JSON.parse(text) as { body: CookBody }).body.steps[step - 1]?.checkpoint;
-          if (checkpoint) content.push(...(await askAtCheckpoint(server, env, caller, extra.requestId, String(parsed.data.id), step, checkpoint)));
+          if (checkpoint) content.push(...(await askAtCheckpoint(server, ctx, env, caller, String(parsed.data.id), step, checkpoint)));
         }
         return { content };
       },

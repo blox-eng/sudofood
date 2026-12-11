@@ -1,7 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
-import { Client } from "@modelcontextprotocol/sdk/client/index.js";
-import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
+import { Client } from "@modelcontextprotocol/client";
+import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { describe, expect, inject, it } from "vitest";
 import worker from "../src/index.ts";
 import { createServer } from "../src/mcp/server.ts";
@@ -65,7 +65,7 @@ describe.each(settings)("with %s", (_, overrides) => {
 
   it("passes the words on through MCP", async () => {
     const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-    await createServer(photosOff).connect(serverSide);
+    await createServer(photosOff, { era: "legacy" }).connect(serverSide);
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientSide);
     for (const [name, args] of [

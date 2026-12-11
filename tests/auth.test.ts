@@ -321,7 +321,7 @@ async function open(headers: Record<string, string>): Promise<Record<string, str
   const res = await rpc(initialize, headers);
   expect(res.status).toBe(200);
   await res.body?.cancel();
-  const session = { ...headers, "mcp-session-id": res.headers.get("mcp-session-id")!, "mcp-protocol-version": "2025-11-25" };
+  const session = { ...headers, "mcp-protocol-version": "2025-11-25" };
   await (await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, session)).body?.cancel();
   return session;
 }
@@ -382,11 +382,11 @@ describe("/mcp and sign-in", () => {
     expect(JSON.parse(reply.result.content[0].text)).toEqual({ handle: fixture.handleA });
   });
 
-  it("binds a session to the first token's cook and refuses another cook or no token", async () => {
+  it("takes the cook from each request's token: no session binds one, and no token is refused", async () => {
     const session = await open(bearer(fixture.cookA));
     const { authorization, ...anonymous } = session;
 
-    expect((await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB) })).status).toBe(403);
+    expect((await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB), "mcp-session-id": "abc" })).status).toBe(200);
     expect((await rpc(call(2, "list_recipes"), anonymous)).status).toBe(401);
     expect((await rpc(call(3, "list_recipes"), session)).status).toBe(200);
   });
@@ -402,10 +402,10 @@ describe("/mcp and sign-in", () => {
   });
 });
 
-describe("/mcp sessions while the JWKS cannot be fetched", () => {
+describe("/mcp while the JWKS cannot be fetched", () => {
   const down: Fetcher = (req) => worker.fetch(req, { ...env, AUTH_JWKS_URL: deadJwks }, createExecutionContext());
 
-  it("refuses another cook's token on a read in a bound session with 503", async () => {
+  it("refuses another cook's token on a read after the first cook's initialize with 503", async () => {
     const session = await open(bearer(fixture.cookA));
     const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB) }, down);
 
@@ -413,7 +413,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
     expect(JSON.stringify(await res.json())).toContain(unavailable);
   });
 
-  it("never answers a random-key token in a bound session", async () => {
+  it("never answers a random-key token", async () => {
     const session = await open(bearer(fixture.cookA));
     const { privateKey } = await generateKeyPair("ES256");
     const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(await mint({}, privateKey)) }, down);
@@ -429,7 +429,7 @@ describe("/mcp sessions while the JWKS cannot be fetched", () => {
     expect(res.status).toBe(503);
   });
 
-  it("lets crafted tokens into the down path never: a bound session answers them 401", async () => {
+  it("lets crafted tokens into the down path never: it answers them 401", async () => {
     const session = await open(bearer(fixture.cookA));
     const { privateKey } = await generateKeyPair("ES256");
     const [header, payload] = fixture.cookA.split(".");

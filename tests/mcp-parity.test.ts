@@ -1,4 +1,4 @@
-import type { Tool } from "@modelcontextprotocol/sdk/types.js";
+import type { Tool } from "@modelcontextprotocol/client";
 import { describe, expect, inject, it } from "vitest";
 import { connect, workerFetch } from "./mcp-client.ts";
 

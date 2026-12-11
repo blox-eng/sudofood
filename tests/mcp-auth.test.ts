@@ -56,7 +56,7 @@ async function open(headers: Record<string, string>, fetcher?: Fetcher): Promise
   const res = await rpc(initialize, headers, fetcher);
   expect(res.status).toBe(200);
   await res.body?.cancel();
-  const session = { ...headers, "mcp-session-id": res.headers.get("mcp-session-id")!, "mcp-protocol-version": "2025-11-25" };
+  const session = { ...headers, "mcp-protocol-version": "2025-11-25" };
   await (await rpc({ jsonrpc: "2.0", method: "notifications/initialized" }, session, fetcher)).body?.cancel();
   return session;
 }
@@ -162,13 +162,14 @@ describe("every MCP request needs a checked sign-in", () => {
     });
   });
 
-  it("ignores an x-sudofood-subject header the client sends", async () => {
-    const session = await open(bearer(fixture.cookA));
+  it("ignores an x-sudofood-subject header the client sends: only the token names the cook", async () => {
     const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
+    const session = { "mcp-protocol-version": "2025-11-25", "x-sudofood-subject": sub };
 
-    const res = await rpc(call(1, "list_recipes"), { ...session, ...bearer(fixture.cookB), "x-sudofood-subject": sub });
-
-    expect(res.status).toBe(403);
+    expect((await rpc(call(1, "me"), session)).status).toBe(401);
+    const res = await rpc(call(2, "me"), { ...session, ...bearer(fixture.cookB) });
+    expect(res.status).toBe(200);
+    expect((await messages(res))[0].result.isError).toBeFalsy();
   });
 });
 

@@ -58,13 +58,15 @@
   // Hourly: one query keeps the free Supabase project from pausing, prunes the wrong-code counter and
   // the attachments not uploaded after an hour, and names the stored files to delete (src/index.ts).
   "triggers": { "crons": ["17 * * * *"] },
-  // One Durable Object per MCP session. SQLite-backed: the only kind the free plan has.
-  "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["McpSession"] }],
+  // MCP keeps no sessions, so the Durable Object that held them is deleted (v2). Applied migrations stay.
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["McpSession"] },
+    { "tag": "v2", "deleted_classes": ["McpSession"] }
+  ],
   // The deploy: `wrangler deploy` and `pnpm build:site` with CLOUDFLARE_ENV=production (deploy.yml).
   // Everything above is local. An environment inherits the name, assets, cron and migrations, but not
-  // vars, rate limits, Durable Object bindings or required secrets, so those are repeated here. The name
-  // is kept, so the Durable Objects stay one namespace. A "GO-LIVE: ..." value is filled in at go-live
+  // vars, rate limits or required secrets, so those are repeated here. The name is kept, so the
+  // migrations apply to the one Worker. A "GO-LIVE: ..." value is filled in at go-live
   // (docs/runbooks/go-live.md); a production build refuses to run while one is left.
   "env": {
     "production": {
@@ -103,8 +105,7 @@
         { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
         { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
         { "name": "ASSET_LIMIT", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } }
-      ],
-      "durable_objects": { "bindings": [{ "name": "MCP_SESSION", "class_name": "McpSession" }] }
+      ]
     }
   }
 }
