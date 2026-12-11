@@ -49,6 +49,8 @@ create index mcp_activity_at_idx on private.mcp_activity (at);
 create index mcp_activity_user_idx on private.mcp_activity (user_id);
 
 revoke all on private.mcp_activity from public, anon, authenticated;
+-- No policy: only the table's owner reaches it, through the definer function and view below.
+alter table private.mcp_activity enable row level security;
 
 -- PostgREST reaches only the public schema: the service role writes a row through this.
 create function public.record_mcp_activity(

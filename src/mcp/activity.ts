@@ -10,7 +10,10 @@ export type Activity = {
   client?: string;
 };
 
-const clipped = (text: string | undefined) => (text === undefined ? null : text.slice(0, 64));
+// Cut at 64 characters, not UTF-16 units, so an emoji is never split, and with no NUL or lone surrogate,
+// which Postgres refuses in a text value.
+const clipped = (text: string | undefined) =>
+  text === undefined ? null : Array.from(text.replaceAll("\u0000", "").toWellFormed()).slice(0, 64).join("");
 
 // One row for one tool call, written after the answer. It names the account, the tool and how the call
 // went, never an argument, a token or an email. A failed write is logged without ids and never fails the call.

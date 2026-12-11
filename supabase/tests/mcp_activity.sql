@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(8);
+select plan(9);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('f0000000-0000-4000-8000-00000000000f', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-owner@example.test'),
@@ -24,6 +24,8 @@ select throws_ok(
   $$ select public.record_mcp_activity('f0000000-0000-4000-8000-00000000000f', 'put_cook', 'fine', null, 12, 'modern', null) $$,
   '23514', null, 'an outcome the record does not know is refused'
 );
+
+select is((select relrowsecurity from pg_class where oid = 'private.mcp_activity'::regclass), true, 'row-level security is on, with no policy');
 
 set local role authenticated;
 select throws_ok($$ select * from private.mcp_activity $$, '42501', null, 'a signed-in role cannot read the record');

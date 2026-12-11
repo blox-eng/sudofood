@@ -6,6 +6,7 @@ import { challenge } from "../auth/metadata.ts";
 import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
 import { batchMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
+import { recordActivity } from "./activity.ts";
 import { createServer } from "./server.ts";
 
 // Who is calling, from the token the Worker has checked, and whether that account is the owner's. The
@@ -46,6 +47,24 @@ function ownerOnly(messages: unknown[]): Response {
   const [message] = messages as { id?: unknown }[];
   if (messages.length !== 1 || message?.id === undefined) return rpcError(403, -32001, ownerOnlyMessage);
   return Response.json({ jsonrpc: "2.0", id: message.id, result: { isError: true, content: [{ type: "text", text: ownerOnlyMessage }] } });
+}
+
+// One refused row for each owner tool a cook called by name. The era and the client's name come from
+// the message's _meta, as they do for a tool the server ran.
+function recordRefusedOwnerCalls(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, userId: string, messages: unknown[]): void {
+  for (const message of messages.filter(isOwnerCall)) {
+    const { params } = message as { params: { name: string; _meta?: Record<string, { name?: unknown } | string | undefined> } };
+    const info = params._meta?.["io.modelcontextprotocol/clientInfo"];
+    recordActivity(env, ctx.waitUntil.bind(ctx), {
+      userId,
+      tool: params.name,
+      outcome: "refused",
+      code: "403",
+      ms: 0,
+      era: params._meta?.["io.modelcontextprotocol/protocolVersion"] === undefined ? "legacy" : "modern",
+      client: typeof info === "object" && typeof info.name === "string" ? info.name : undefined,
+    });
+  }
 }
 
 // Retry-After on a 503 tells an assistant when to try again.
@@ -192,7 +211,10 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
   } catch {
     if (messages.some(isOwnerCall)) return unavailable();
   }
-  if (!owner && messages.some(isOwnerCall)) return ownerOnly(messages);
+  if (!owner && messages.some(isOwnerCall)) {
+    recordRefusedOwnerCalls(env, ctx, cook.userId, messages);
+    return ownerOnly(messages);
+  }
   const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}`, owner };
 
   const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message)).length;

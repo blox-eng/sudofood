@@ -124,6 +124,27 @@ describe("the activity record holds no personal data", () => {
   });
 });
 
+describe("the activity record of odd input", () => {
+  it("writes a row for a client name that ends in an emoji or holds a NUL", async () => {
+    const emoji = `${"e".repeat(63)}\u{1F373}`;
+    for (const name of [emoji, `nul\u0000name`]) {
+      const res = await modernCall("list_cooks", {}, name);
+      expect(res.status).toBe(200);
+      await res.body?.cancel();
+    }
+    const rows = await activity("tool:list_cooks", (found) => found.length === 2);
+    expect(rows.map((row) => row.client).sort()).toEqual([emoji, "nulname"].sort());
+  });
+
+  it("a cook's probe of an owner tool leaves one refused row", async () => {
+    const res = await modernCall("list_drafts", {}, "probe");
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(await res.json())).toContain("Only sudo.food's owner can do this.");
+    const rows = await activity("tool:list_drafts", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ user_id: cookId, tool: "list_drafts", outcome: "refused", code: "403", era: "modern", client: "probe" });
+  });
+});
+
 describe("the activity record", () => {
   it("each tool call writes one row with its outcome", async () => {
     const client = await open(cook);
