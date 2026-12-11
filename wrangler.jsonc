@@ -23,15 +23,12 @@
     // Cook photos: the largest upload taken (5 MB). The daily pools and the storage ceiling are the
     // database's (supabase/migrations/0018_daily_backstops.sql).
     "PHOTO_MAX_BYTES": "5242880",
-    "SUPABASE_S3_REGION": "local",
-    // How long update_cook_step waits for the cook to answer a checkpoint form before it gives the
-    // question as text: under the MCP client's own 60-second call timeout.
-    "ELICIT_TIMEOUT_SECONDS": "50"
+    "SUPABASE_S3_REGION": "local"
   },
-  // AUTH_SECRET signs form tokens and hashes emails for the wrong-code counter; SUPABASE_SECRET_KEY is
-  // the privileged client's key; SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY sign the
-  // Storage addresses of attachments, and are not required: until they are set, photos answer 503
-  // photos-not-ready. Locally they come from .dev.vars (scripts/dev-vars.mjs).
+  // AUTH_SECRET signs form tokens and a checkpoint question's MCP state, and hashes emails for the
+  // wrong-code counter; SUPABASE_SECRET_KEY is the privileged client's key; SUPABASE_S3_ACCESS_KEY_ID
+  // and SUPABASE_S3_SECRET_ACCESS_KEY sign the Storage addresses of attachments, and are not required:
+  // until they are set, photos answer 503 photos-not-ready. Locally they come from .dev.vars (scripts/dev-vars.mjs).
   // Cloudflare Access in front of /admin: the team's address (https://<team>.cloudflareaccess.com),
   // the application's audience tag, and the owner's email. Settings, so no name lands in the repository.
   "secrets": {
@@ -90,8 +87,7 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
-        "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1",
-        "ELICIT_TIMEOUT_SECONDS": "50"
+        "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1"
       },
       "secrets": {
         "required": [

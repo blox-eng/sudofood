@@ -1,7 +1,11 @@
 import { z } from "@hono/zod-openapi";
 import {
   type CallToolResult,
-  type ElicitResult,
+  type ClientCapabilities,
+  createRequestStateCodec,
+  type InputRequiredResult,
+  inputRequired,
+  inputResponse,
   McpServer,
   type McpRequestContext,
   ProtocolError,
@@ -14,8 +18,9 @@ import { api, routes } from "../api/app.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig } from "../config.ts";
 import { clip } from "../domain/text.ts";
-import { recordActivity } from "./activity.ts";
+import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
+import { deriveKey } from "./keys.ts";
 import { untrusted } from "./untrusted.ts";
 
 export const instructions = [
@@ -107,10 +112,12 @@ const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.I
 
 const toolError = (text: string): CallToolResult => ({ isError: true, content: [{ type: "text", text }] });
 
-// What a tool answers, and how the call went for the activity record. code is the HTTP status as text.
-type Answer = { result: CallToolResult; outcome: "ok" | "tool_error" | "refused"; code?: string };
+// What a tool answers, and how the call went for the activity record. code is the HTTP status or the
+// JSON-RPC error code, as text.
+type Answer = { result: CallToolResult | InputRequiredResult; outcome: Activity["outcome"]; code?: string };
 
 const failed = (text: string, code?: string): Answer => ({ result: toolError(text), outcome: "tool_error", code });
+const refused = (text: string): Answer => ({ result: toolError(text), outcome: "refused", code: String(ProtocolErrorCode.InvalidParams) });
 
 // Calls the route in-process, so a tool answers exactly what the REST API answers.
 async function callRoute(route: Route, args: Record<string, unknown>, env: Env, caller: Caller): Promise<Response> {
@@ -153,11 +160,11 @@ const errorMessage = async (res: Response) => (await readProblem(res)).message;
 // A 501 that already knows something (the shopping list's missing ingredients) passes it on as data.
 async function errorResult(res: Response): Promise<Answer> {
   const { message, problem } = await readProblem(res);
-  const answer = failed(message, String(res.status));
+  const result = toolError(message);
   if (res.status === 501 && problem?.missing !== undefined) {
-    answer.result.content.push({ type: "text", text: JSON.stringify({ missing: problem.missing }) });
+    result.content.push({ type: "text", text: JSON.stringify({ missing: problem.missing }) });
   }
-  return answer;
+  return { result, outcome: "tool_error", code: String(res.status) };
 }
 
 type Checkpoint = { question: string; answers: string[]; fix: string };
@@ -174,66 +181,109 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
   return { result: { content: [{ type: "text", text: JSON.stringify({ download_url }) }] }, outcome: "ok" };
 }
 
+type CheckpointState = { cookId: string; step: number };
+
+// The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
+// account cannot echo it; with no account there is nothing to bind to, and the state is refused.
+function subjectOf(ctx: ServerContext): string {
+  const caller = ctx.http?.authInfo?.extra?.caller as McpCaller | undefined;
+  if (caller === undefined) throw new Error("no caller");
+  return caller.cookId;
+}
+
+// Signs the state a checkpoint question sends to the client, which echoes it with the answer: the cook
+// and the step, for 10 minutes, bound to the method and the account that was asked.
+async function stateCodec(env: Env) {
+  const key = await deriveKey(env, "sudofood mcp requestState v1");
+  return createRequestStateCodec<CheckpointState>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
+}
+
+// A 2026-07-28 request names its client's capabilities in its _meta. An elicitation capability that
+// names neither mode means forms.
+function offersForms(ctx: ServerContext): boolean {
+  const envelope = ctx.mcpReq.envelope as Record<string, ClientCapabilities | undefined> | undefined;
+  const capabilities = envelope?.["io.modelcontextprotocol/clientCapabilities"];
+  const elicitation = capabilities?.elicitation;
+  return elicitation !== undefined && (elicitation.form !== undefined || elicitation.url === undefined);
+}
+
+const done = (content: CallToolResult["content"]): Answer => ({ result: { content }, outcome: "ok" });
+
+const questionText = (step: number, checkpoint: Checkpoint) => ({
+  type: "text" as const,
+  text: JSON.stringify({ checkpoint: { step, observation_id: `checkpoint-${step}`, ...checkpoint } }),
+});
+
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
-// recorded yet. A client that shows forms asks the cook, and the answer is recorded as the observation
-// checkpoint-<step>. Otherwise, or when the cook declines or does not answer in time, the question
-// comes back as text for the assistant to ask in chat. A 2025-era client is served statelessly and so
-// never declares forms here, and a 2026-07-28 request cannot take a pushed form: both get the text.
+// recorded yet. The step is already marked done. A 2026-07-28 client that shows forms gets the question
+// as input_required, with a signed state to echo with the answer (answerCheckpoint). Any other client
+// gets the question as text, for the assistant to ask in chat and record with put_observation.
 async function askAtCheckpoint(
-  server: McpServer,
-  ctx: ServerContext,
   env: Env,
+  ctx: ServerContext,
+  era: McpRequestContext["era"],
   caller: Caller,
   cookId: string,
   step: number,
   checkpoint: Checkpoint,
-): Promise<CallToolResult["content"]> {
-  const observationId = `checkpoint-${step}`;
-  const recorded = await callRoute(toolRoute("list_observations"), { id: cookId, filter: `id:"${observationId}"` }, env, caller);
-  if (recorded.ok && ((await recorded.json()) as { items: unknown[] }).items.length > 0) return [];
+  cook: CallToolResult["content"],
+): Promise<Answer> {
+  const recorded = await callRoute(toolRoute("list_observations"), { id: cookId, filter: `id:"checkpoint-${step}"` }, env, caller);
+  if (recorded.ok && ((await recorded.json()) as { items: unknown[] }).items.length > 0) return done(cook);
+  if (era !== "modern" || !offersForms(ctx)) return done([...cook, questionText(step, checkpoint)]);
 
-  const asText = [{ type: "text" as const, text: JSON.stringify({ checkpoint: { step, observation_id: observationId, ...checkpoint } }) }];
-  if (!server.server.getClientCapabilities()?.elicitation?.form) return asText;
+  const requestState = await (await stateCodec(env)).mint({ cookId, step }, ctx);
+  const answer = inputRequired.elicit({
+    message: checkpoint.question,
+    requestedSchema: {
+      type: "object",
+      properties: { answer: { type: "string", title: "Answer", enum: checkpoint.answers } },
+      required: ["answer"],
+    },
+  });
+  return { result: inputRequired({ inputRequests: { answer }, requestState }), outcome: "input_required" };
+}
 
-  let reply: ElicitResult;
-  try {
-    reply = await ctx.mcpReq.elicitInput(
-      {
-        message: checkpoint.question,
-        requestedSchema: {
-          type: "object",
-          properties: { answer: { type: "string", title: "Answer", enum: checkpoint.answers } },
-          required: ["answer"],
-        },
-      },
-      { timeout: Number(env.ELICIT_TIMEOUT_SECONDS) * 1000 },
-    );
-  } catch {
-    return asText;
+// The retry of a checkpoint question: the SDK has checked the state's signature, its age and its account.
+// The state must name this call's cook and step. An accepted answer must be one of the checkpoint's, and
+// is recorded as the observation checkpoint-<step>. A declined or cancelled form gives the question as
+// text. The step is not marked again: the cook is read as it stands.
+async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, args: Record<string, unknown>, state: CheckpointState): Promise<Answer> {
+  const step = Number(args.n);
+  if (state.cookId !== String(args.id) || state.step !== step || args.state !== "done") {
+    return refused(`This answer is for another step. Mark step ${step} done again to get its question.`);
   }
+  const res = await callRoute(toolRoute("get_cook"), { id: state.cookId }, env, caller);
+  if (!res.ok) return errorResult(res);
+  const text = await res.text();
+  const cook = [{ type: "text" as const, text: untrusted("get_cook", text) }];
+  const checkpoint = (JSON.parse(text) as { body: CookBody }).body.steps[step - 1]?.checkpoint;
+  if (!checkpoint) return done(cook);
+
+  const reply = inputResponse(ctx.mcpReq.inputResponses, "answer");
+  if (reply.kind !== "elicit" || reply.action !== "accept") return done([...cook, questionText(step, checkpoint)]);
   const answer = reply.content?.answer;
-  if (reply.action !== "accept" || typeof answer !== "string" || !checkpoint.answers.includes(answer)) return asText;
-
-  const res = await callRoute(toolRoute("put_observation"), { id: cookId, obsId: observationId, step, answer }, env, caller);
-  if (!res.ok) {
-    await res.body?.cancel();
-    return asText;
+  const observationId = `checkpoint-${step}`;
+  if (typeof answer !== "string" || !checkpoint.answers.includes(answer)) {
+    return refused(`That is not one of this checkpoint's answers. Ask the cook again, and record ${checkpoint.answers.join(", ")} with put_observation under the id ${observationId}.`);
   }
+  const recorded = await callRoute(toolRoute("put_observation"), { id: state.cookId, obsId: observationId, step, answer }, env, caller);
+  if (!recorded.ok) return errorResult(recorded);
+  await recorded.body?.cancel();
   const answered = { step, observation_id: observationId, question: checkpoint.question, answer, ...(answer !== "yes" && { fix: checkpoint.fix }) };
-  return [{ type: "text", text: JSON.stringify({ checkpoint: answered }) }];
+  return done([...cook, { type: "text", text: JSON.stringify({ checkpoint: answered }) }]);
 }
 
 // One tool call: the input checked, the route called in-process, a checkpoint asked when one is due.
 async function answerTool(
-  server: McpServer,
   env: Env,
+  era: McpRequestContext["era"],
   caller: Caller,
   route: Route,
   input: z.ZodObject,
   args: Record<string, unknown>,
   ctx: ServerContext,
 ): Promise<Answer> {
-  const refused = (message: string): Answer => ({ result: toolError(message), outcome: "refused", code: String(ProtocolErrorCode.InvalidParams) });
   const parsed = parseInput(input, args);
   if (!parsed.success) return refused(parsed.error.issues[0]!.message);
   // A path value with a lone UTF-16 surrogate has no URL encoding.
@@ -241,6 +291,8 @@ async function answerTool(
   if (broken !== undefined) return refused(`${broken} is not valid.`);
   // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
+  const state = route.operationId === "update_cook_step" ? ctx.mcpReq.requestState<CheckpointState>() : undefined;
+  if (state !== undefined) return answerCheckpoint(env, ctx, caller, parsed.data, state);
   const res = await callRoute(route, parsed.data, env, caller);
   if (!res.ok) return errorResult(res);
   const text = await res.text();
@@ -248,18 +300,43 @@ async function answerTool(
   if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
     const step = Number(parsed.data.n);
     const checkpoint = (JSON.parse(text) as { body: CookBody }).body.steps[step - 1]?.checkpoint;
-    if (checkpoint) content.push(...(await askAtCheckpoint(server, ctx, env, caller, String(parsed.data.id), step, checkpoint)));
+    if (checkpoint) return askAtCheckpoint(env, ctx, era, caller, String(parsed.data.id), step, checkpoint, content);
   }
-  return { result: { content }, outcome: "ok" };
+  return done(content);
 }
 
 // A fresh server for one request, for either protocol era, acting as the caller the Worker checked.
 export function createServer(env: Env, context: McpRequestContext): McpServer {
   const caller = callerOf(context);
   const waitUntil = context.authInfo?.extra?.waitUntil as ((promise: Promise<unknown>) => void) | undefined;
+  const record = (ctx: ServerContext, tool: string, started: number, outcome: Answer["outcome"], code?: string) => {
+    if (caller.cookId === undefined || waitUntil === undefined) return;
+    // The client names itself in a 2026-07-28 request's _meta; a 2025-era request, served without a session, has no name.
+    const clientInfo = (ctx.mcpReq.envelope as Record<string, { name?: unknown } | undefined> | undefined)?.["io.modelcontextprotocol/clientInfo"];
+    const client = typeof clientInfo?.name === "string" ? clientInfo.name : undefined;
+    recordActivity(env, waitUntil, { userId: caller.cookId, tool, outcome, code, ms: Date.now() - started, era: context.era, client });
+  };
   const server = new McpServer(
     { name: "sudo.food", version: "1" },
-    { instructions, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
+    {
+      instructions,
+      jsonSchemaValidator: new CfWorkerJsonSchemaValidator(),
+      // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. A
+      // 2026-07-28 request names its tool in the Mcp-Name header, which the SDK checks against the body;
+      // on a 2025-era request nothing checks that header, so the row names only the method.
+      requestState: {
+        verify: async (state, ctx) => {
+          const started = Date.now();
+          try {
+            return await (await stateCodec(env)).verify(state, ctx);
+          } catch (err) {
+            const tool = (context.era === "modern" && context.requestInfo?.headers.get("mcp-name")) || ctx.mcpReq.method;
+            record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));
+            throw err;
+          }
+        },
+      },
+    },
   );
 
   // The owner's tools only for the owner's account; each route checks the token again.
@@ -277,23 +354,16 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           openWorldHint: false,
         },
       },
-      async (args, ctx): Promise<CallToolResult> => {
+      async (args, ctx) => {
         const started = Date.now();
-        // The client names itself in a 2026-07-28 request's _meta; a 2025-era request, served without a session, has no name.
-        const clientInfo = (ctx.mcpReq.envelope as Record<string, { name?: unknown } | undefined> | undefined)?.["io.modelcontextprotocol/clientInfo"];
-        const record = (outcome: Answer["outcome"], code?: string) => {
-          if (caller.cookId === undefined || waitUntil === undefined) return;
-          const client = typeof clientInfo?.name === "string" ? clientInfo.name : undefined;
-          recordActivity(env, waitUntil, { userId: caller.cookId, tool: route.operationId, outcome, code, ms: Date.now() - started, era: context.era, client });
-        };
         let answer: Answer;
         try {
-          answer = await answerTool(server, env, caller, route, input, args, ctx);
+          answer = await answerTool(env, context.era, caller, route, input, args, ctx);
         } catch (err) {
-          record("tool_error", "500");
+          record(ctx, route.operationId, started, "tool_error", "500");
           throw err;
         }
-        record(answer.outcome, answer.code);
+        record(ctx, route.operationId, started, answer.outcome, answer.code);
         return answer.result;
       },
     );

@@ -28,6 +28,7 @@ type Row = {
 
 const clients: Client[] = [];
 afterEach(async () => {
+  vi.useRealTimers();
   vi.restoreAllMocks();
   await Promise.all(clients.splice(0).map((client) => client.close()));
 });
@@ -71,7 +72,7 @@ async function text(client: Client, name: string, args: Record<string, unknown> 
 
 const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 // A 2026-07-28 request, so the client's name rides in its _meta.
-const modernCall = (name: string, args: object, clientName: string | null, token = cook, address?: string) =>
+const modernCall = (name: string, args: object, clientName: string | null, token = cook, address?: string, more: { capabilities?: object; retry?: object } = {}) =>
   worker.fetch(
     new Request("http://localhost/mcp", {
       method: "POST",
@@ -83,10 +84,11 @@ const modernCall = (name: string, args: object, clientName: string | null, token
         params: {
           name,
           arguments: args,
+          ...more.retry,
           _meta: {
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
             "io.modelcontextprotocol/clientInfo": clientName === null ? null : { name: clientName, version: "1" },
-            "io.modelcontextprotocol/clientCapabilities": {},
+            "io.modelcontextprotocol/clientCapabilities": more.capabilities ?? {},
           },
         },
       }),
@@ -190,6 +192,54 @@ describe("a cook's refused owner calls", () => {
     const viaOwner = await ownerGet(`/v1/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
     const items = ((await viaOwner.json()) as { items: Row[] }).items;
     expect(items.filter((row) => row.user_id === decodeJwt(fixture.cookV).sub)).toEqual([]);
+  });
+});
+
+describe("the activity record of a checkpoint question", () => {
+  const forms = { capabilities: { elicitation: { form: {} } } };
+  const answered = (requestState: string) => ({ ...forms, retry: { requestState, inputResponses: { answer: { action: "accept", content: { answer: "yes" } } } } });
+
+  // Steps 1 to 6 done as a 2025-era client; step 7, which has a checkpoint, marked done over 2026-07-28.
+  async function ask(): Promise<{ id: string; requestState: string }> {
+    const client = await open(cook);
+    const id = crypto.randomUUID();
+    expect((await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2 })).isError).toBe(false);
+    for (let n = 1; n <= 6; n++) expect((await text(client, "update_cook_step", { id, n, state: "done" })).isError).toBe(false);
+    const res = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, forms);
+    const reply = (await res.json()) as { result: { resultType: string; requestState: string } };
+    expect(reply.result.resultType).toBe("input_required");
+    return { id, requestState: reply.result.requestState };
+  }
+
+  const refusedCode = async (res: Response) => ((await res.json()) as { error?: { code: number } }).error?.code;
+
+  it("a question writes an input_required row, and a tampered or expired state a refused row", async () => {
+    const { id, requestState } = await ask();
+    const rows = await activity("tool:update_cook_step AND outcome:input_required", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ user_id: cookId, outcome: "input_required", code: null, era: "modern", client: "asker" });
+
+    const tampered = `${requestState.slice(0, 10)}${requestState[10] === "A" ? "B" : "A"}${requestState.slice(11)}`;
+    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(tampered)))).toBe(-32602);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + 601_000);
+    const expired = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(requestState));
+    vi.useRealTimers();
+    expect(await refusedCode(expired)).toBe(-32602);
+
+    const refused = await activity("tool:update_cook_step AND outcome:refused", (found) => found.length === 2);
+    for (const row of refused) expect(row).toMatchObject({ user_id: cookId, tool: "update_cook_step", outcome: "refused", code: "-32602", era: "modern" });
+  });
+
+  it("another account's echo of the state writes a refused row for that account", async () => {
+    const { id, requestState } = await ask();
+    const other = decodeJwt(fixture.cookV).sub!;
+    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "echo", fixture.cookV, undefined, answered(requestState)))).toBe(-32602);
+    await vi.waitFor(async () => {
+      const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
+      const rows = ((await res.json()) as { items: Row[] }).items.filter((row) => row.user_id === other);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ code: "-32602", client: "echo" });
+    });
   });
 });
 
