@@ -2,7 +2,7 @@
 // page every unexpected error answers with.
 import { type Context, Hono } from "hono";
 import { ApiError, downMessage } from "../api/errors.ts";
-import { deleteCook, type Draft, drafts, fileReport, hideCook, isOwner, publish, reject, type Report, reports, suggestedSlug } from "../api/routes/admin.ts";
+import { deleteCook, type Draft, drafts, fileReport, hideCook, isOwner, noSuchCook, publish, reject, type Report, reports, suggestedSlug } from "../api/routes/admin.ts";
 import { forgetAtEdge } from "../api/routes/cooks.ts";
 import { readConfig, readHosts } from "../config.ts";
 import { readLimitMessage } from "../limits.ts";
@@ -137,7 +137,7 @@ for (const [path, act] of [["/admin/hide", hideCook], ["/admin/delete", deleteCo
   webPages.post(path, async (c) => {
     const { cook_id: id = "" } = await fields(c);
     if (!uuidForm.test(id)) return badForm(c);
-    await act(c.env, id);
+    if (!(await act(c.env, id))) return adminPage(c, noSuchCook, 404);
     await forgetAtEdge(readHosts(c.env).api, id);
     return c.redirect("/admin", 303);
   });

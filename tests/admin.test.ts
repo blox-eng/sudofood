@@ -509,6 +509,14 @@ describe("reports reach the owner, who hides or deletes the cook", () => {
     expect(after).toContain("The cook was deleted.");
   });
 
+  it("says so when the owner hides or deletes a cook id that no cook has", async () => {
+    for (const path of ["/admin/hide", "/admin/delete"]) {
+      const res = await call(path, await asOwnerForm({ cook_id: crypto.randomUUID() }));
+      expect(res.status, path).toBe(404);
+      expect(await res.text(), path).toContain("No cook has that id.");
+    }
+  });
+
   it("reports through the API: a cook that is not public answers 404", async () => {
     const cooking = crypto.randomUUID();
     expect((await send(author, "PUT", `/v1/cooks/${cooking}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);

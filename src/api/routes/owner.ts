@@ -8,7 +8,7 @@ import { privileged } from "../../store/privileged.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listItems, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
-import { deleteCook, draftTitle, drafts, hideCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
+import { deleteCook, draftTitle, drafts, hideCook, noSuchCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
 import { listResponses, slug } from "./catalog.ts";
 import { forgetAtEdge } from "./cooks.ts";
 
@@ -271,6 +271,7 @@ export const hideCookRoute = createRoute({
   responses: {
     200: { description: "Hidden.", content: { "application/json": { schema: z.object({ id: z.uuid(), hidden: z.literal(true) }) } } },
     400: errorResponse("The id is not a UUID."),
+    404: errorResponse("No cook has that id."),
     ...ownerResponses,
   },
 });
@@ -286,7 +287,7 @@ export const removeCook = createRoute({
     "The owner removes any cook, with its observations; its reports stay. A cook deletes their own cook with delete_cook. " +
     "Only sudo.food's owner can do this.",
   request: { params: z.object({ id: cookId }) },
-  responses: { 204: { description: "Removed." }, 400: errorResponse("The id is not a UUID."), ...ownerResponses },
+  responses: { 204: { description: "Removed." }, 400: errorResponse("The id is not a UUID."), 404: errorResponse("No cook has that id."), ...ownerResponses },
 });
 
 export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook];
@@ -344,13 +345,13 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(hideCookRoute, async (c) => {
       const { id } = c.req.valid("param");
-      await hideCook(c.env, id);
+      if (!(await hideCook(c.env, id))) throw new ApiError(404, "not-found", noSuchCook);
       await forgetAtEdge(readHosts(c.env).api, id);
       return c.json({ id, hidden: true as const }, 200);
     })
     .openapi(removeCook, async (c) => {
       const { id } = c.req.valid("param");
-      await deleteCook(c.env, id);
+      if (!(await deleteCook(c.env, id))) throw new ApiError(404, "not-found", noSuchCook);
       await forgetAtEdge(readHosts(c.env).api, id);
       return c.body(null, 204);
     });

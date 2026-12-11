@@ -144,13 +144,17 @@ export async function reject(env: Env, draft: { kind: Draft["kind"]; id: string;
   if (draft.kind === "recipe") await checked(await privileged(env, `/recipes?id=eq.${draft.id}&status=eq.draft`, rejected), "a rejection");
 }
 
-export async function hideCook(env: Env, id: string) {
-  const hidden = { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ hidden: true }) };
-  await checked(await privileged(env, `/cooks?id=eq.${id}`, hidden), "a hide");
+export const noSuchCook = "No cook has that id.";
+
+// Each answers whether a cook had that id: a typo or a report's id changes no row.
+export async function hideCook(env: Env, id: string): Promise<boolean> {
+  const hidden = { method: "PATCH", headers: { "content-type": "application/json", prefer: "return=representation" }, body: JSON.stringify({ hidden: true }) };
+  return (await rows(await privileged(env, `/cooks?id=eq.${id}&select=id`, hidden), "a hide")).length > 0;
 }
 
-export async function deleteCook(env: Env, id: string) {
-  await checked(await privileged(env, `/cooks?id=eq.${id}`, { method: "DELETE" }), "a delete");
+export async function deleteCook(env: Env, id: string): Promise<boolean> {
+  const deleted = { method: "DELETE", headers: { prefer: "return=representation" } };
+  return (await rows(await privileged(env, `/cooks?id=eq.${id}&select=id`, deleted), "a delete")).length > 0;
 }
 
 // A report from the web form, which has no account behind it: the shared daily pool counts it.

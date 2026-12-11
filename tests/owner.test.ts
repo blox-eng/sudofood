@@ -305,4 +305,23 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     );
     expect(after).toMatchObject({ cook_id: null });
   });
+
+  it("hide_cook and remove_cook of an unknown id answer 404", async () => {
+    const unknown = crypto.randomUUID();
+    for (const [method, path] of [
+      ["POST", `/v1/admin/cooks/${unknown}/hide`],
+      ["DELETE", `/v1/admin/cooks/${unknown}`],
+    ] as const) {
+      const res = await send(fixture.owner, method, path);
+      expect(res.status, `${method} ${path}`).toBe(404);
+      expect(((await res.json()) as { detail: string }).detail).toBe("No cook has that id.");
+    }
+
+    const client = await open(fixture.owner);
+    for (const name of ["hide_cook", "remove_cook"]) {
+      const result = await toolText(client, name, { id: unknown });
+      expect(result.isError, name).toBe(true);
+      expect(JSON.parse(result.text), name).toEqual({ code: "NOT_FOUND", message: "No cook has that id.", retryable: false });
+    }
+  });
 });
