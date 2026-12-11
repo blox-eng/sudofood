@@ -1,0 +1,291 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
+import type { Client } from "@modelcontextprotocol/client";
+import { decodeJwt } from "jose";
+import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
+import { connect } from "./mcp-client.ts";
+
+const fixture = inject("auth");
+const origin = "http://localhost:8787";
+const ownerOnly = "Only sudo.food's owner can do this.";
+const signInUnavailable = "Sign-in is unavailable; reading still works.";
+const ownerTools = ["list_drafts", "publish_draft", "reject_draft", "list_reports", "hide_cook", "remove_cook"];
+
+const author = fixture.cookT;
+const authorId = decodeJwt(author).sub!;
+const service = { apikey: fixture.secretKey, "content-type": "application/json" };
+const rest = (path: string, init: RequestInit = {}) =>
+  fetch(`${env.SUPABASE_URL}/rest/v1${path}`, { ...init, headers: { ...service, ...(init.headers as Record<string, string>) } });
+
+const call = (path: string, init: RequestInit = {}, overrides: Partial<Env> = {}) =>
+  worker.fetch(new Request(`${origin}${path}`, init), { ...env, ...overrides }, createExecutionContext());
+const send = (token: string | undefined, method: string, path: string, body?: unknown, overrides: Partial<Env> = {}) =>
+  call(
+    path,
+    {
+      method,
+      headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    },
+    overrides,
+  );
+
+// The MCP endpoint, spoken in the 2025-era protocol without the SDK client, so a test can change the env.
+const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
+const rpc = (token: string, body: unknown, overrides: Partial<Env> = {}, version?: string) =>
+  worker.fetch(
+    new Request("http://localhost/mcp", {
+      method: "POST",
+      headers: { ...accept, authorization: `Bearer ${token}`, ...(version && { "mcp-protocol-version": version }) },
+      body: JSON.stringify(body),
+    }),
+    { ...env, ...overrides },
+    createExecutionContext(),
+  );
+
+async function messages(res: Response): Promise<any[]> {
+  const text = await res.text();
+  if (!(res.headers.get("content-type") ?? "").includes("text/event-stream")) return [JSON.parse(text)].flat();
+  return text
+    .split("\n")
+    .filter((line) => line.startsWith("data: "))
+    .map((line) => JSON.parse(line.slice(6)));
+}
+
+const initialize = {
+  jsonrpc: "2.0",
+  id: 0,
+  method: "initialize",
+  params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } },
+};
+
+async function listedTools(token: string, overrides: Partial<Env> = {}): Promise<string[]> {
+  const opened = await rpc(token, initialize, overrides);
+  expect(opened.status).toBe(200);
+  await opened.body?.cancel();
+  const res = await rpc(token, { jsonrpc: "2.0", id: 1, method: "tools/list" }, overrides, "2025-11-25");
+  expect(res.status).toBe(200);
+  const [answer] = await messages(res);
+  return answer.result.tools.map((tool: { name: string }) => tool.name);
+}
+
+const clients: Client[] = [];
+async function open(token: string): Promise<Client> {
+  const { client } = await connect(token);
+  clients.push(client);
+  return client;
+}
+
+afterEach(async () => {
+  vi.restoreAllMocks();
+  await Promise.all(clients.splice(0).map((client) => client.close()));
+});
+
+afterAll(async () => {
+  await rest(`/cooks?user_id=eq.${authorId}`, { method: "DELETE" });
+});
+
+let carbonara: Record<string, unknown> | undefined;
+async function newDraft(): Promise<{ recipe_id: string; version: number; title: string }> {
+  if (carbonara === undefined) {
+    const res = await send(author, "GET", "/v1/recipes/carbonara/versions/1");
+    carbonara = ((await res.json()) as { body: Record<string, unknown> }).body;
+  }
+  const title = `Owner carbonara ${crypto.randomUUID().slice(0, 8)}`;
+  const res = await send(author, "POST", "/v1/recipes", { ...carbonara, title });
+  expect(res.status).toBe(201);
+  return { ...((await res.json()) as { recipe_id: string; version: number }), title };
+}
+
+const draftStatus = async (recipeId: string) => (await (await rest(`/recipe_versions?select=status&recipe_id=eq.${recipeId}`)).json()) as { status: string }[];
+
+async function doneCook(): Promise<string> {
+  const id = crypto.randomUUID();
+  expect((await send(author, "PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+  expect((await send(author, "PATCH", `/v1/cooks/${id}`, { status: "done", notes: "Silky." })).status).toBe(200);
+  return id;
+}
+
+// Other files list the published catalog as the starter library, so a recipe published here leaves
+// as soon as it is checked.
+async function unpublishRecipe(slug: string) {
+  expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" })).status).toBe(204);
+  expect((await rest(`/recipes?id=eq.${slug}`, { method: "DELETE" })).ok).toBe(true);
+}
+
+async function toolText(client: Client, name: string, args: Record<string, unknown> = {}): Promise<{ isError: boolean; text: string }> {
+  const result: any = await client.callTool({ name, arguments: args });
+  return { isError: result.isError === true, text: result.content[0].text };
+}
+
+// The owner_id lookup answers 500 once, then the database answers as itself.
+function failOwnerLookupOnce() {
+  const real = globalThis.fetch;
+  let failed = false;
+  const lookups: string[] = [];
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (url.includes("/rpc/admin_owner_id")) {
+      lookups.push(url);
+      if (!failed) {
+        failed = true;
+        return new Response("the database broke", { status: 500 });
+      }
+    }
+    return real(input, init);
+  });
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  return lookups;
+}
+
+describe("the owner's tools are the owner's alone", () => {
+  it("a cook's tools/list holds no owner tool", async () => {
+    const names = (await (await open(fixture.cookA)).listTools()).tools.map((tool) => tool.name);
+    expect(names).toContain("delete_cook");
+    for (const name of ownerTools) expect(names).not.toContain(name);
+  });
+
+  it("a cook calling publish_draft by name gets 403", async () => {
+    const draft = await newDraft();
+    const shown = { kind: "recipe", id: draft.recipe_id, version: draft.version, sha256: "0".repeat(64), slug: `hostile-${crypto.randomUUID().slice(0, 8)}` };
+
+    const answer = await toolText(await open(fixture.cookA), "publish_draft", shown);
+    expect(answer).toEqual({ isError: true, text: ownerOnly });
+
+    const res = await send(fixture.cookA, "POST", "/v1/admin/publications", shown);
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { detail: string }).detail).toBe(ownerOnly);
+
+    expect(await draftStatus(draft.recipe_id)).toEqual([{ status: "draft" }]);
+    const listed = await send(fixture.owner, "GET", `/v1/admin/drafts?filter=${encodeURIComponent(`id:"${draft.recipe_id}"`)}`);
+    expect(((await listed.json()) as { items: { id: string }[] }).items.map((item) => item.id)).toContain(draft.recipe_id);
+  });
+
+  it("no owner account means no owner", async () => {
+    const nobody = { OWNER_EMAIL: `nobody-${crypto.randomUUID().slice(0, 8)}@example.test` };
+    for (const token of [fixture.owner, fixture.cookA]) {
+      for (const [method, path] of [
+        ["GET", "/v1/admin/drafts"],
+        ["GET", "/v1/admin/reports"],
+        ["POST", `/v1/admin/cooks/${crypto.randomUUID()}/hide`],
+        ["DELETE", `/v1/admin/cooks/${crypto.randomUUID()}`],
+      ] as const) {
+        const res = await send(token, method, path, undefined, nobody);
+        expect(res.status, `${method} ${path}`).toBe(403);
+        expect(((await res.json()) as { detail: string }).detail).toBe(ownerOnly);
+      }
+      const names = await listedTools(token, nobody);
+      for (const name of ownerTools) expect(names).not.toContain(name);
+    }
+    const unset = await send(fixture.owner, "GET", "/v1/admin/drafts", undefined, { OWNER_EMAIL: "" });
+    expect(unset.status).toBe(403);
+  });
+
+  it("the owner match ignores ASCII case", async () => {
+    const shouted = { OWNER_EMAIL: fixture.access.ownerEmail.toUpperCase() };
+    expect((await send(fixture.owner, "GET", "/v1/admin/drafts", undefined, shouted)).status).toBe(200);
+    const names = await listedTools(fixture.owner, shouted);
+    for (const name of ownerTools) expect(names).toContain(name);
+  });
+
+  it("a failed owner lookup is 503, then retried", async () => {
+    // An address of its own, so no earlier lookup is kept for it.
+    const fresh = { OWNER_EMAIL: `retry-${crypto.randomUUID().slice(0, 8)}@example.test` };
+    const lookups = failOwnerLookupOnce();
+    const failed = await send(fixture.owner, "GET", "/v1/admin/drafts", undefined, fresh);
+    expect(failed.status).toBe(503);
+    expect(((await failed.json()) as { detail: string }).detail).toBe(signInUnavailable);
+    expect((await send(fixture.owner, "GET", "/v1/admin/drafts", undefined, fresh)).status).toBe(403);
+    expect((await send(fixture.owner, "GET", "/v1/admin/drafts", undefined, fresh)).status).toBe(403);
+    expect(lookups).toHaveLength(2);
+
+    vi.restoreAllMocks();
+    const mcp = { OWNER_EMAIL: `retry-${crypto.randomUUID().slice(0, 8)}@example.test` };
+    failOwnerLookupOnce();
+    const down = await rpc(fixture.cookA, initialize, mcp);
+    expect(down.status).toBe(503);
+    expect(down.headers.get("retry-after")).toBe("60");
+    expect((await down.json()) as unknown).toMatchObject({ error: { message: signInUnavailable } });
+    const up = await rpc(fixture.cookA, initialize, mcp);
+    expect(up.status).toBe(200);
+    await up.body?.cancel();
+  });
+
+  it("an anonymous REST call to /v1/admin/drafts is 401", async () => {
+    const res = await send(undefined, "GET", "/v1/admin/drafts");
+    expect(res.status).toBe(401);
+    expect(res.headers.get("www-authenticate")).toContain("resource_metadata");
+  });
+});
+
+describe("the owner runs drafts, reports and cooks from the chat", () => {
+  it("lists the six owner tools, and remove_cook is destructive", async () => {
+    const tools = (await (await open(fixture.owner)).listTools()).tools;
+    for (const name of ownerTools) expect(tools.map((tool) => tool.name)).toContain(name);
+    expect(tools.find((tool) => tool.name === "remove_cook")!.annotations).toEqual({ readOnlyHint: false, destructiveHint: true, openWorldHint: false });
+    expect(tools.find((tool) => tool.name === "list_drafts")!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+  });
+
+  it("lists drafts, publishes one with the listed sha256 and a slug, and rejects another", async () => {
+    const kept = await newDraft();
+    const dropped = await newDraft();
+    const client = await open(fixture.owner);
+
+    const listed = await toolText(client, "list_drafts", { filter: `id:"${kept.recipe_id}" OR id:"${dropped.recipe_id}"` });
+    expect(listed.isError).toBe(false);
+    const items = (JSON.parse(listed.text) as { items: any[] }).items;
+    const shown = items.find((item) => item.id === kept.recipe_id);
+    expect(shown).toMatchObject({ kind: "recipe", id: kept.recipe_id, version: 1, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+    // The title, the suggested slug and the content are the author's words.
+    expect(shown.untrusted_text).toMatchObject({ title: kept.title, slug: expect.stringMatching(/^owner-carbonara-/) });
+    expect(shown.untrusted_text.content).toBeTypeOf("object");
+
+    const slug = `owner-${crypto.randomUUID().slice(0, 8)}`;
+    const published = await toolText(client, "publish_draft", { kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256, slug });
+    expect(published.isError, published.text).toBe(false);
+    try {
+      const recipe = (await (await send(undefined, "GET", `/v1/recipes/${slug}`)).json()) as { status: string; title: string };
+      expect(recipe).toMatchObject({ status: "published", title: kept.title });
+      const again = await toolText(client, "publish_draft", { kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256, slug });
+      expect(again.isError).toBe(true);
+    } finally {
+      await unpublishRecipe(slug);
+    }
+
+    const rejected = await toolText(client, "reject_draft", { kind: "recipe", id: dropped.recipe_id, version: 1 });
+    expect(rejected.isError, rejected.text).toBe(false);
+    expect(await (await rest(`/recipes?select=status&id=eq.${dropped.recipe_id}`)).json()).toEqual([{ status: "rejected" }]);
+    const after = (JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${dropped.recipe_id}"` })).text) as { items: { id: string }[] }).items.map((item) => item.id);
+    expect(after).not.toContain(dropped.recipe_id);
+  });
+
+  it("refuses a recipe draft named without its version", async () => {
+    const res = await send(fixture.owner, "POST", "/v1/admin/rejections", { kind: "recipe", id: "carbonara", version: null });
+    expect(res.status).toBe(400);
+  });
+
+  it("lists reports, hides then removes a cook", async () => {
+    const cook = await doneCook();
+    const reason = `Raw chicken advice ${crypto.randomUUID().slice(0, 8)}.`;
+    expect((await rest("/reports", { method: "POST", body: JSON.stringify({ cook_id: cook, reason }) })).ok).toBe(true);
+    const client = await open(fixture.owner);
+
+    const listed = await toolText(client, "list_reports", { filter: `cook_id:${cook}` });
+    expect(listed.isError).toBe(false);
+    const report = (JSON.parse(listed.text) as { items: any[] }).items.find((item) => item.cook_id === cook);
+    expect(report).toMatchObject({ cook_id: cook, hidden: false, untrusted_text: { reason, title: expect.any(String), handle: expect.any(String) } });
+
+    expect((await send(undefined, "GET", `/v1/cooks/${cook}`)).status).toBe(200);
+    expect((await toolText(client, "hide_cook", { id: cook })).isError).toBe(false);
+    expect(await (await rest(`/cooks?select=hidden&id=eq.${cook}`)).json()).toEqual([{ hidden: true }]);
+    expect((await send(undefined, "GET", `/v1/cooks/${cook}`)).status).toBe(404);
+
+    expect((await toolText(client, "remove_cook", { id: cook })).isError).toBe(false);
+    expect(await (await rest(`/cooks?select=id&id=eq.${cook}`)).json()).toEqual([]);
+    const after = (JSON.parse((await toolText(client, "list_reports", { filter: `reason:"${reason}"` })).text) as { items: any[] }).items.find(
+      (item) => item.untrusted_text.reason === reason,
+    );
+    expect(after).toMatchObject({ cook_id: null });
+  });
+});

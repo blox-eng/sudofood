@@ -76,6 +76,11 @@ export type AuthFixture = {
   cookRFirstParty: string;
   // A second cook that tests/api-attachments.test.ts uploads as, as an account takes 20 files a day.
   cookS: string;
+  // A cook with a handle that only tests/owner.test.ts writes drafts and finishes cooks as.
+  cookT: string;
+  // The owner: an account whose email is access.ownerEmail, the Worker's OWNER_EMAIL, and its token
+  // for the MCP resource (tests/owner.test.ts).
+  owner: string;
   // The setup server: publishes a recipe version, and removes it again (tests/api-cooks.test.ts),
   // backdates a stored file (tests/cron.test.ts), sets a limit, answering its value before, and
   // answers the bytes downloaded from Storage today, for everyone or one account (tests/daily-pools.test.ts).
@@ -144,8 +149,7 @@ export default async function setup(project: TestProject) {
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };
   const userIds: string[] = [];
 
-  async function newCook(): Promise<string> {
-    const email = `cook-${randomBytes(6).toString("hex")}@example.test`;
+  async function newCook(email = `cook-${randomBytes(6).toString("hex")}@example.test`): Promise<string> {
     const user = await call(`${auth}/admin/users`, { method: "POST", headers: admin, body: JSON.stringify({ email, email_confirm: true }) });
     userIds.push(user.id);
     return email;
@@ -329,6 +333,10 @@ export default async function setup(project: TestProject) {
     const cookQ = await withHandle(`cook-q-${randomBytes(2).toString("hex")}`);
     const cookRFirstParty = await firstPartyWithHandle(`cook-r-${randomBytes(2).toString("hex")}`);
     const cookS = await withHandle(`cook-s-${randomBytes(2).toString("hex")}`);
+    const cookT = await withHandle(`cook-t-${randomBytes(2).toString("hex")}`);
+    // Each project's setup makes its own owner, so the address differs per setup.
+    const ownerEmail = `owner-${randomBytes(4).toString("hex")}@example.test`;
+    const owner = await forResource(await signIn(await newCook(ownerEmail)));
     const settings = execFileSync("psql", [DB_URL, "-Atc", "select key || '=' || value from private.settings where key like 'limit_%'"], { encoding: "utf8" });
     const limits = Object.fromEntries(settings.trim().split("\n").map((line) => [line.split("=")[0], Number(line.split("=")[1])]));
 
@@ -365,6 +373,8 @@ export default async function setup(project: TestProject) {
       cookQ,
       cookRFirstParty,
       cookS,
+      cookT,
+      owner,
       limitCooks,
       limits,
       secretKey: SECRET_KEY,
@@ -374,7 +384,7 @@ export default async function setup(project: TestProject) {
       access: {
         teamDomain: `http://127.0.0.1:${port}`,
         aud: randomBytes(32).toString("hex"),
-        ownerEmail: "owner@example.test",
+        ownerEmail,
         key: { ...(await exportJWK(accessKeys.privateKey)), kid: accessKid, alg: "RS256" },
       },
     });

@@ -29,6 +29,11 @@ const draftFailureModes = (list: { items: Row[] }) => ({
   items: list.items.map((row) => (row.draft ? marked(row, (key) => !failureModeServerSet.has(key)) : row)),
 });
 
+// The owner's queue: a draft's title, suggested slug and content are its author's; a report's reason is
+// its reporter's, and the cook's handle and title are the cook's.
+const draftWords = (key: string) => key === "title" || key === "slug" || key === "content";
+const reportWords = (key: string) => key === "reason" || key === "handle" || key === "title";
+
 const byOperation: Record<string, (body: any) => unknown> = {
   put_cook: one(cookWords),
   get_cook: one(cookWords),
@@ -46,6 +51,8 @@ const byOperation: Record<string, (body: any) => unknown> = {
   update_technique: draft,
   get_equipment: draft,
   list_failure_modes: draftFailureModes,
+  list_drafts: page(draftWords),
+  list_reports: page(reportWords),
 };
 
 // A tool's JSON answer with the stranger-written fields moved into untrusted_text.

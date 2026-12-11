@@ -39,7 +39,7 @@ Ways it goes wrong:
 
 **The owner** signs in the same way. The owner tools are REST routes under `/v1/admin/…` marked `x-access: "owner"`, built on the functions in `src/api/routes/admin.ts`. The MCP server is built for each request (plan Task 3), so it lists them only when the verified token's email equals `OWNER_EMAIL`; the route checks it again on every call. The /admin web page behind Cloudflare Access stays as it is.
 - `list_drafts` returns each draft with what publishing needs: kind, id, version, slug, sha256. `publish_draft` and `reject_draft` take those.
-- `list_reports`, `hide_cook`, `delete_cook` (by cook id). `delete_cook` is marked destructive, and the assistant asks before it runs.
+- `list_reports`, `hide_cook`, `remove_cook` (by cook id). `remove_cook` is marked destructive, and the assistant asks before it runs.
 - `list_activity`: handle, account id, tool, time, outcome, duration; filtered by handle, tool or time; newest first.
 A cook who calls an owner tool by name, or the REST route, gets 403: "Only sudo.food's owner can do this."
 

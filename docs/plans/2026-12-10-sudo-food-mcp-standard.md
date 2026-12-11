@@ -237,7 +237,7 @@ Surface: authorization
   - `POST /v1/admin/drafts/reject` → `reject_draft` (kind, id, version)
   - `GET /v1/admin/reports` → `list_reports`
   - `POST /v1/admin/cooks/{id}/hide` → `hide_cook`
-  - `DELETE /v1/admin/cooks/{id}` → `delete_cook`, `x-effect: "destroy"`
+  - `DELETE /v1/admin/cooks/{id}` → `remove_cook`, `x-effect: "destroy"`
 
 - [ ] **Step 1: Write the hostile tests first** in `tests/owner.test.ts`:
   - `a cook's tools/list holds no owner tool`: a non-owner token lists tools; none of the six names appears.
@@ -246,7 +246,7 @@ Surface: authorization
   - `the owner match ignores ASCII case`: `OWNER_EMAIL` set in capitals still finds the owner's account; the owner's token lists the six tools.
   - `a failed owner lookup is 503, then retried`: the first `owner_id` call answers 500 → 503 `signInUnavailable`; the next request looks it up again and succeeds.
   - `an anonymous REST call to /v1/admin/drafts is 401`.
-- [ ] **Step 2: Then the behaviour tests:** the owner lists drafts, publishes one with the listed sha256 and a slug (the recipe then reads as published), rejects another, lists reports, hides then deletes a cook; `delete_cook` carries `destructiveHint: true`.
+- [ ] **Step 2: Then the behaviour tests:** the owner lists drafts, publishes one with the listed sha256 and a slug (the recipe then reads as published), rejects another, lists reports, hides then deletes a cook; `remove_cook` carries `destructiveHint: true`.
 - [ ] **Step 3: Run** `pnpm vitest run tests/owner.test.ts`. Expected: FAIL, the routes are 404 and the tools absent.
 - [ ] **Step 4: Implement** the routes over the existing functions (the /admin page keeps its own routes and Access); map `publish`'s `{status, message}` to `ApiError`. In `createServer`, register an owner route only when `isOwnerCaller(env, caller.cookId)`; the route's middleware checks again from the request's token. Write the migration's `owner_id` part here; Task 5 adds the table to the same file.
 - [ ] **Step 5: Run** `pnpm check`. Expected: PASS.

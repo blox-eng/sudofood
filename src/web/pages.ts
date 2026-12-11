@@ -2,7 +2,7 @@
 // page every unexpected error answers with.
 import { type Context, Hono } from "hono";
 import { ApiError, downMessage } from "../api/errors.ts";
-import { deleteCook, type Draft, drafts, fileReport, hideCook, isOwner, publish, reject, type Report, reports } from "../api/routes/admin.ts";
+import { deleteCook, type Draft, drafts, fileReport, hideCook, isOwner, publish, reject, type Report, reports, suggestedSlug } from "../api/routes/admin.ts";
 import { forgetAtEdge } from "../api/routes/cooks.ts";
 import { readConfig, readHosts } from "../config.ts";
 import { readLimitMessage } from "../limits.ts";
@@ -52,17 +52,6 @@ webPages.post("/admin/*", async (c, next) => (fromSite(c) ? next() : notice(c, 4
 const kinds = ["recipe", "technique", "equipment"] as const;
 const slugForm = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const uuidForm = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-// A slug the owner starts from: the draft's title or name in lowercase words.
-const suggestedSlug = (draft: Draft) =>
-  draft.id.startsWith("draft-")
-    ? String((draft.content.body as { title?: string } | undefined)?.title ?? draft.content.name ?? "")
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 63)
-        .replace(/-+$/, "")
-    : draft.id;
 
 function draftEntry(draft: Draft): Markup {
   const version = draft.version === null ? "" : String(draft.version);

@@ -11,6 +11,7 @@ import { addExportRoutes, exportRoutes } from "./routes/exports.ts";
 import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addObservationRoutes, observationRoutes } from "./routes/observations.ts";
+import { addOwnerAccess, addOwnerRoutes, ownerRoutes } from "./routes/owner.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 import { addReferenceRoutes, referenceRoutes } from "./routes/reference.ts";
 
@@ -25,6 +26,7 @@ export const routes = [
   ...attachmentRoutes,
   ...exportRoutes,
   ...meRoutes,
+  ...ownerRoutes,
 ];
 
 // An anonymous read is kept at the edge for a minute, keyed by its full URL; a signed-in one holds
@@ -76,6 +78,7 @@ for (const route of routes.filter((candidate) => photoOperations.has(candidate.o
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), photosGate);
 }
 addCookAccess(app, routes);
+addOwnerAccess(app, routes);
 // Public reads are limited per minute: per cook with a token that checks out, else per network
 // address (src/limits.ts). A cook's own routes have no per-minute limit: they need a live sign-in, and
 // their writes have the database's limits.
@@ -84,9 +87,11 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
   if (route.method === "get" && !ownCache.has(route.operationId)) app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), neverKept.has(route.operationId) ? noStore : edgeCache);
 }
 app.get("/v1/openapi.json", readLimit);
-export const api = addMeRoutes(
-  addExportRoutes(
-    addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
+export const api = addOwnerRoutes(
+  addMeRoutes(
+    addExportRoutes(
+      addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
+    ),
   ),
 );
 

@@ -55,6 +55,20 @@ export type Report = {
   cooks: { handle: string; status: string; hidden: boolean; title: string } | null;
 };
 
+// The draft's title, or a technique's or a piece of equipment's name.
+export const draftTitle = (draft: Draft) => String((draft.content.body as { title?: string } | undefined)?.title ?? draft.content.name ?? "");
+
+// A slug the owner starts from: the draft's title or name in lowercase words.
+export const suggestedSlug = (draft: Draft) =>
+  draft.id.startsWith("draft-")
+    ? draftTitle(draft)
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 63)
+        .replace(/-+$/, "")
+    : draft.id;
+
 async function checked(res: Response, what: string): Promise<Response> {
   if (!res.ok) {
     console.error(`admin: the database answered ${what}`, res.status, await res.text());

@@ -1,15 +1,16 @@
 import { type AuthInfo, createMcpHandler, type McpHttpHandler, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { routes } from "../api/app.ts";
 import { downMessage } from "../api/errors.ts";
+import { isOwnerCaller, ownerOnlyMessage } from "../api/routes/owner.ts";
 import { challenge } from "../auth/metadata.ts";
 import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
 import { batchMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
 import { createServer } from "./server.ts";
 
-// Who is calling, from the token the Worker has checked. The server takes it from the handler's
-// authInfo, which the Worker sets, never from a header of the request.
-export type McpCaller = { cookId: string; authorization: string };
+// Who is calling, from the token the Worker has checked, and whether that account is the owner's. The
+// server takes it from the handler's authInfo, which the Worker sets, never from a header of the request.
+export type McpCaller = { cookId: string; authorization: string; owner: boolean };
 
 // A cap on each POST body, so a request cannot make the Worker parse an unbounded body.
 const maxBodyBytes = 65_536;
@@ -35,7 +36,17 @@ function calledRoute(message: unknown) {
   return toolRoutes.get(params.name);
 }
 
-const isCookCall = (message: unknown) => calledRoute(message)?.["x-access"] === "cook";
+// A call to a cook's or the owner's tool needs a live session, and is not counted as a read.
+const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledRoute(message)?.["x-access"] ?? "");
+const isOwnerCall = (message: unknown) => calledRoute(message)?.["x-access"] === "owner";
+
+// A cook's server lists no owner tool, so a call to one by name gets the owner-only words here, as the
+// REST route answers, not the SDK's "not found". A batch that holds one is refused whole.
+function ownerOnly(messages: unknown[]): Response {
+  const [message] = messages as { id?: unknown }[];
+  if (messages.length !== 1 || message?.id === undefined) return rpcError(403, -32001, ownerOnlyMessage);
+  return Response.json({ jsonrpc: "2.0", id: message.id, result: { isError: true, content: [{ type: "text", text: ownerOnlyMessage }] } });
+}
 
 // Retry-After on a 503 tells an assistant when to try again.
 function unavailable(): Response {
@@ -148,9 +159,10 @@ function handlerFor(env: Env): McpHttpHandler {
   return handler;
 }
 
-// The endpoint, for every method. Every POST needs a token that checks out. A call to a cook
-// tool, alone or in a batch, also needs a live session (getUser); reads need only the signature.
-// A cook's calls to cook tools are free; every other message counts against the minute's reads.
+// The endpoint, for every method. Every POST needs a token that checks out. A call to a cook or
+// owner tool, alone or in a batch, also needs a live session (getUser); reads need only the
+// signature. Only the owner's account sees or calls owner tools. Calls to cook and owner tools are
+// free; every other message counts against the minute's reads.
 async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   // No sessions means no server-to-client event stream to open or session to delete.
   if (request.method !== "POST") {
@@ -173,7 +185,14 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
     return res;
   }
   const { cook } = access;
-  const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}` };
+  let owner: boolean;
+  try {
+    owner = await isOwnerCaller(env, cook.userId);
+  } catch {
+    return unavailable();
+  }
+  if (!owner && messages.some(isOwnerCall)) return ownerOnly(messages);
+  const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}`, owner };
 
   const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message)).length;
   if (!(await readAllowed(env, request, caller.cookId, reads))) return rpcError(429, -32001, readLimitMessage(caller.cookId));

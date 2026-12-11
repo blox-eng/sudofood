@@ -11,6 +11,7 @@ const allowed = [
   "src/api/routes/attachments.ts", // the caller's own file, read for them alone; the confirm, which only the Worker writes after its checks
   "src/photos/link.ts", // the photo link: a file for the user of the one cook its signed token names, linked to that cook alone
   "src/api/routes/admin.ts", // /admin, behind Cloudflare Access: drafts, reports, publishing and hiding; and the web report form's report
+  "src/api/routes/owner.ts", // the owner's account id, by OWNER_EMAIL, through the service role's lookup alone
   // A draft by its exact id, which row-level security shows to its author alone: one row, never a
   // list; and the techniques a readable recipe names, by their exact ids, for its failure modes.
   "src/api/routes/catalog.ts",

@@ -1,0 +1,308 @@
+// The owner's tools on the REST API and in the chat: the account whose email is OWNER_EMAIL reviews
+// drafts and reports with its own sudo.food sign-in. The /admin page keeps Cloudflare Access.
+import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { MiddlewareHandler } from "hono";
+import { type ApiEnv, cookAccess, signInUnavailable } from "../../auth/verify.ts";
+import { asciiLower, readHosts } from "../../config.ts";
+import { privileged } from "../../store/privileged.ts";
+import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
+import type { FieldList } from "../filter.ts";
+import { type ListQuery, listItems, listQuery, listSchema } from "../list.ts";
+import { deleteCook, draftTitle, drafts, hideCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
+import { listResponses, slug } from "./catalog.ts";
+import { forgetAtEdge } from "./cooks.ts";
+
+export const ownerOnlyMessage = "Only sudo.food's owner can do this.";
+
+// The owner's account id by the lowered OWNER_EMAIL, for the isolate's life. Only an answer is kept:
+// a failed lookup throws, and the next request asks again.
+const owners = new Map<string, string | null>();
+
+export async function ownerId(env: Env): Promise<string | undefined> {
+  const email = asciiLower(env.OWNER_EMAIL ?? "");
+  if (email === "") return undefined;
+  if (!owners.has(email)) {
+    try {
+      const res = await privileged(env, "/rpc/admin_owner_id", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ owner_email: email }),
+      });
+      if (!res.ok) throw new Error(`the database answered ${res.status}`);
+      owners.set(email, (await res.json()) as string | null);
+    } catch (err) {
+      console.error("owner: the owner lookup failed", err instanceof Error ? err.message : err);
+      throw new ApiError(503, "sign-in-unavailable", signInUnavailable);
+    }
+  }
+  return owners.get(email) ?? undefined;
+}
+
+export async function isOwnerCaller(env: Env, cookId: string): Promise<boolean> {
+  const owner = await ownerId(env);
+  return owner !== undefined && owner === cookId;
+}
+
+const ownerCheck: MiddlewareHandler<ApiEnv> = async (c, next) => {
+  if (!(await isOwnerCaller(c.env, c.get("cook").userId))) throw new ApiError(403, "owner-only", ownerOnlyMessage);
+  return next();
+};
+
+type AccessRoute = { method: string; path: string; "x-access": string };
+
+// Puts the cook's live sign-in check, then the owner check, in front of every route marked x-access
+// owner. Call it before the routes are added.
+export function addOwnerAccess(app: OpenAPIHono<ApiEnv>, routes: AccessRoute[]): OpenAPIHono<ApiEnv> {
+  for (const route of routes.filter((candidate) => candidate["x-access"] === "owner")) {
+    app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), cookAccess, ownerCheck);
+  }
+  return app;
+}
+
+const ownerResponses = {
+  401: errorResponse("No sign-in, or one that is not valid for sudo.food. The WWW-Authenticate header says where to sign in."),
+  403: errorResponse("The sign-in is not the owner's."),
+  500: serverErrorResponse,
+  503: errorResponse("Sign-in is unavailable, or sudo.food is not answering. Try again in a few minutes."),
+};
+const ownerRead = { method: "get", "x-access": "owner", "x-effect": "read" } as const;
+const ownerWrite = { method: "post", "x-access": "owner", "x-effect": "write" } as const;
+
+const kind = z.enum(["recipe", "technique", "equipment"], { error: "kind is recipe, technique or equipment." });
+const draftId = z.string().regex(slug, { error: "id is the draft's id, as list_drafts gives it." });
+const draftVersion = z
+  .int({ error: "version is the draft's version, as list_drafts gives it." })
+  .min(0, { error: "version is the draft's version, as list_drafts gives it." })
+  .nullable()
+  .openapi({ description: "The draft's version, as list_drafts gives it: null for a technique or equipment." });
+const sha256 = z.string().regex(/^[0-9a-f]{64}$/, { error: "sha256 is the draft's sha256, as list_drafts gives it." });
+const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
+
+const draftList: FieldList = {
+  noun: "drafts",
+  key: "sha256",
+  search: "title",
+  fields: {
+    kind: { column: "kind", type: "enum" },
+    id: { column: "id", type: "enum" },
+    version: { column: "version", type: "integer", sort: true },
+    title: { column: "title", type: "text", sort: true },
+    sha256: { column: "sha256", type: "enum" },
+    created_at: { column: "created_at", type: "date", sort: true },
+  },
+};
+
+const reportList: FieldList = {
+  noun: "reports",
+  search: "reason",
+  fields: {
+    id: { column: "id", type: "uuid" },
+    cook_id: { column: "cook_id", type: "uuid" },
+    reason: { column: "reason", type: "text" },
+    handle: { column: "handle", type: "enum" },
+    status: { column: "status", type: "enum" },
+    hidden: { column: "hidden", type: "boolean" },
+    created_at: { column: "created_at", type: "date", sort: true },
+  },
+};
+
+// Without a sort, drafts come oldest first and reports newest first, as on /admin.
+const sortedBy = (query: ListQuery, sort: string): ListQuery => ({ ...query, sort: query.sort ?? sort });
+
+const draftSchema = z
+  .object({
+    kind,
+    id: z.string(),
+    version: z.int().nullable(),
+    slug: z.string().openapi({ description: "A slug to publish it under, from its title." }),
+    sha256: z.string().openapi({ description: "The hash of the content shown, which publish_draft checks." }),
+    title: z.string(),
+    content: z.record(z.string(), z.unknown()),
+    created_at: z.string(),
+  })
+  .openapi("Draft");
+
+const reportSchema = z
+  .object({
+    id: z.uuid(),
+    cook_id: z.uuid().nullable().openapi({ description: "Null when the cook was removed." }),
+    reason: z.string(),
+    created_at: z.string(),
+    handle: z.string().nullable(),
+    title: z.string().nullable(),
+    status: z.string().nullable(),
+    hidden: z.boolean().nullable(),
+  })
+  .openapi("Report");
+
+export const listDrafts = createRoute({
+  ...ownerRead,
+  path: "/v1/admin/drafts",
+  operationId: "list_drafts",
+  summary: "List drafts",
+  description:
+    "Lists the drafts that wait for the owner, oldest first: each with its kind, id, version, a suggested slug, its sha256, title and content. " +
+    "Filter with Lucene, for example kind:recipe. Only sudo.food's owner can do this.",
+  request: { query: strictQuery(listQuery(draftList).shape) },
+  responses: {
+    200: { description: "A page of drafts.", content: { "application/json": { schema: listSchema(draftSchema) } } },
+    400: listResponses[400],
+    ...ownerResponses,
+  },
+});
+
+const named = { kind, id: draftId, version: draftVersion };
+
+export const publishDraft = createRoute({
+  ...ownerWrite,
+  path: "/v1/admin/publications",
+  operationId: "publish_draft",
+  summary: "Publish a draft",
+  description:
+    "Publishes a draft under a slug, when its content still has the sha256 list_drafts gave. Everyone can then read it. " +
+    "Only sudo.food's owner can do this.",
+  request: {
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.strictObject({
+            ...named,
+            sha256,
+            slug: z.string().regex(slug, { error: "slug is lowercase words joined by hyphens, such as tomato-soup." }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { description: "Published.", content: { "application/json": { schema: z.object({ kind, id: z.string(), status: z.literal("published") }) } } },
+    400: errorResponse("The body does not name a draft, or the slug is not lowercase words joined by hyphens."),
+    404: errorResponse("No draft has that kind, id and version."),
+    409: errorResponse("The draft changed since list_drafts, or the slug is taken. The detail says which."),
+    422: errorResponse("The draft is not valid or not safe to publish. The detail says why."),
+    ...ownerResponses,
+  },
+});
+
+export const rejectDraft = createRoute({
+  ...ownerWrite,
+  path: "/v1/admin/rejections",
+  operationId: "reject_draft",
+  summary: "Reject a draft",
+  description:
+    "Rejects a draft. A recipe that was never published is rejected with it; a published recipe keeps its published versions. " +
+    "Only sudo.food's owner can do this.",
+  request: { body: { required: true, content: { "application/json": { schema: z.strictObject(named) } } } },
+  responses: {
+    200: { description: "Rejected.", content: { "application/json": { schema: z.object({ kind, id: z.string(), status: z.literal("rejected") }) } } },
+    400: errorResponse("The body does not name a draft."),
+    ...ownerResponses,
+  },
+});
+
+export const listReports = createRoute({
+  ...ownerRead,
+  path: "/v1/admin/reports",
+  operationId: "list_reports",
+  summary: "List reports",
+  description:
+    "Lists the newest 200 reports of cooks, newest first, each with the reason and the cook's handle, title, status and whether it is hidden. " +
+    "Filter with Lucene, for example hidden:false. Only sudo.food's owner can do this.",
+  request: { query: strictQuery(listQuery(reportList).shape) },
+  responses: {
+    200: { description: "A page of reports.", content: { "application/json": { schema: listSchema(reportSchema) } } },
+    400: listResponses[400],
+    ...ownerResponses,
+  },
+});
+
+export const hideCookRoute = createRoute({
+  ...ownerWrite,
+  path: "/v1/admin/cooks/{id}/hide",
+  operationId: "hide_cook",
+  summary: "Hide a cook",
+  description: "Hides any cook from everyone but its cook, at once. Only sudo.food's owner can do this.",
+  request: { params: z.object({ id: cookId }) },
+  responses: {
+    200: { description: "Hidden.", content: { "application/json": { schema: z.object({ id: z.uuid(), hidden: z.literal(true) }) } } },
+    400: errorResponse("The id is not a UUID."),
+    ...ownerResponses,
+  },
+});
+
+export const removeCook = createRoute({
+  method: "delete",
+  "x-access": "owner",
+  "x-effect": "destroy",
+  path: "/v1/admin/cooks/{id}",
+  operationId: "remove_cook",
+  summary: "Remove a cook",
+  description:
+    "The owner removes any cook, with its observations; its reports stay. A cook deletes their own cook with delete_cook. " +
+    "Only sudo.food's owner can do this.",
+  request: { params: z.object({ id: cookId }) },
+  responses: { 204: { description: "Removed." }, 400: errorResponse("The id is not a UUID."), ...ownerResponses },
+});
+
+export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, hideCookRoute, removeCook];
+
+// A technique or equipment draft has no version; publish and reject read it as 0.
+function draftNamed(body: { kind: "recipe" | "technique" | "equipment"; id: string; version: number | null }) {
+  if (body.kind === "recipe" && body.version === null) throw new ApiError(400, "bad-request", "version is required for a recipe draft, as list_drafts gives it.");
+  return { kind: body.kind, id: body.id, version: body.version ?? 0 };
+}
+
+export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
+  return app
+    .openapi(listDrafts, async (c) => {
+      const items = (await drafts(c.env)).map((draft) => ({
+        kind: draft.kind,
+        id: draft.id,
+        version: draft.version,
+        slug: suggestedSlug(draft),
+        sha256: draft.sha256,
+        title: draftTitle(draft),
+        content: draft.content,
+        created_at: draft.created_at,
+      }));
+      return c.json(listItems(items, sortedBy(c.req.valid("query"), "created_at"), draftList), 200);
+    })
+    .openapi(publishDraft, async (c) => {
+      const body = c.req.valid("json");
+      const draft = draftNamed(body);
+      const refused = await publish(c.env, { ...draft, sha256: body.sha256, slug: body.slug });
+      if (refused) throw new ApiError(refused.status, refused.status === 404 ? "not-found" : refused.status === 409 ? "conflict" : "unprocessable", refused.message);
+      return c.json({ kind: draft.kind, id: body.slug, status: "published" as const }, 200);
+    })
+    .openapi(rejectDraft, async (c) => {
+      const draft = draftNamed(c.req.valid("json"));
+      await reject(c.env, draft);
+      return c.json({ kind: draft.kind, id: draft.id, status: "rejected" as const }, 200);
+    })
+    .openapi(listReports, async (c) => {
+      const items = (await reports(c.env)).map((report) => ({
+        id: report.id,
+        cook_id: report.cook_id,
+        reason: report.reason,
+        created_at: report.created_at,
+        handle: report.cooks?.handle ?? null,
+        title: report.cooks?.title ?? null,
+        status: report.cooks?.status ?? null,
+        hidden: report.cooks?.hidden ?? null,
+      }));
+      return c.json(listItems(items, sortedBy(c.req.valid("query"), "-created_at"), reportList), 200);
+    })
+    .openapi(hideCookRoute, async (c) => {
+      const { id } = c.req.valid("param");
+      await hideCook(c.env, id);
+      await forgetAtEdge(readHosts(c.env).api, id);
+      return c.json({ id, hidden: true as const }, 200);
+    })
+    .openapi(removeCook, async (c) => {
+      const { id } = c.req.valid("param");
+      await deleteCook(c.env, id);
+      await forgetAtEdge(readHosts(c.env).api, id);
+      return c.body(null, 204);
+    });
+}

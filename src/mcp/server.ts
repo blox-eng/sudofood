@@ -42,7 +42,7 @@ export const instructions = [
 ].join(" ");
 
 type Shape = Record<string, z.ZodType>;
-type Caller = { authorization?: string };
+type Caller = { authorization?: string; owner?: boolean };
 
 // The caller the Worker checked and handed to the handler (src/mcp/http.ts); none reads as anyone.
 const callerOf = (ctx: McpRequestContext): Caller => (ctx.authInfo?.extra?.caller as McpCaller | undefined) ?? {};
@@ -62,7 +62,7 @@ type Route = {
   };
 };
 
-const toolRoutes: Route[] = routes.filter((route) => route["x-access"] !== "owner");
+const toolRoutes: Route[] = routes;
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
   return {
@@ -225,7 +225,8 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     { instructions, jsonSchemaValidator: new CfWorkerJsonSchemaValidator() },
   );
 
-  for (const route of toolRoutes) {
+  // The owner's tools only for the owner's account; each route checks the token again.
+  for (const route of toolRoutes.filter((candidate) => caller.owner === true || candidate["x-access"] !== "owner")) {
     const input = inputSchema(route);
     server.registerTool(
       route.operationId,

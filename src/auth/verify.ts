@@ -165,7 +165,7 @@ export function refusal(env: Env, refused: "missing" | "invalid" | "unavailable"
   return new ApiError(401, "sign-in-required", message, {}, { "www-authenticate": challenge(env, invalid) });
 }
 
-const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {
+export const cookAccess: MiddlewareHandler<ApiEnv> = async (c, next) => {
   const access = await authenticate(c.req.header("authorization"), c.env, true);
   if (!("cook" in access)) throw refusal(c.env, access.refused);
   c.set("cook", access.cook);
