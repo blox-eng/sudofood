@@ -151,4 +151,10 @@ describe("the REST contract", () => {
       "GET /v1/drawers (get_drawers): a list lacks filter, sort, limit, next",
     ]);
   });
+
+  it("lists the resets member of a problem, for a limit that lifts tomorrow", async () => {
+    const doc = (await (await worker.fetch(new Request("http://localhost:8787/v1/openapi.json"), env)).json()) as Doc;
+    const problem = doc.components?.schemas?.Problem as Schema;
+    expect(problem.properties?.resets).toMatchObject({ enum: ["tomorrow"] });
+  });
 });

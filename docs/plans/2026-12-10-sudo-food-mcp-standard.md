@@ -233,15 +233,15 @@ Surface: authorization
   - An `x-access: "owner"` middleware for REST: the cook check with liveness (`cookAccess`, as cook routes), then `isOwnerCaller`, else 403 "Only sudo.food's owner can do this."
   - REST routes, each `x-access: "owner"`:
   - `GET /v1/admin/drafts` → `list_drafts` (kind, id, version, slug, sha256, title, content)
-  - `POST /v1/admin/drafts/publish` → `publish_draft` (kind, id, version, sha256, slug)
-  - `POST /v1/admin/drafts/reject` → `reject_draft` (kind, id, version)
+  - `POST /v1/admin/publications` → `publish_draft` (kind, id, version, sha256, slug)
+  - `POST /v1/admin/rejections` → `reject_draft` (kind, id, version)
   - `GET /v1/admin/reports` → `list_reports`
   - `POST /v1/admin/cooks/{id}/hide` → `hide_cook`
   - `DELETE /v1/admin/cooks/{id}` → `remove_cook`, `x-effect: "destroy"`
 
 - [ ] **Step 1: Write the hostile tests first** in `tests/owner.test.ts`:
   - `a cook's tools/list holds no owner tool`: a non-owner token lists tools; none of the six names appears.
-  - `a cook calling publish_draft by name gets 403`: MCP `tools/call publish_draft` with a cook token answers a tool error with 403's words "Only sudo.food's owner can do this."; REST `POST /v1/admin/drafts/publish` answers 403 with the same words. Nothing is published (the draft still lists).
+  - `a cook calling publish_draft by name gets 403`: MCP `tools/call publish_draft` with a cook token answers a tool error with 403's words "Only sudo.food's owner can do this."; REST `POST /v1/admin/publications` answers 403 with the same words. Nothing is published (the draft still lists).
   - `no owner account means no owner`: with `OWNER_EMAIL` naming no account, every token gets 403 on owner routes.
   - `the owner match ignores ASCII case`: `OWNER_EMAIL` set in capitals still finds the owner's account; the owner's token lists the six tools.
   - `a failed owner lookup is 503, then retried`: the first `owner_id` call answers 500 → 503 `signInUnavailable`; the next request looks it up again and succeeds.

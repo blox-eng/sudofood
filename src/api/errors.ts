@@ -43,6 +43,7 @@ export const problemSchema = z
     title: z.string(),
     status: z.int(),
     detail: z.string(),
+    resets: z.literal("tomorrow").optional().openapi({ description: "Present on a 429 that a retry cannot fix today: the limit resets tomorrow, so stop and try again then." }),
   })
   .openapi("Problem", {
     description: "An RFC 9457 problem. The last segment of type names the problem; detail says what to do.",

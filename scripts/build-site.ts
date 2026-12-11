@@ -90,7 +90,7 @@ function dataDoc(): string {
 <p>The database is under the <a href="https://opendatacommons.org/licenses/odbl/1-0/">Open Database License (ODbL) v1.0</a>, and its individual contents under the <a href="https://opendatacommons.org/licenses/dbcl/1-0/">Database Contents License (DbCL) v1.0</a>, as Open Food Facts and OpenStreetMap do. Photos are CC BY-SA 4.0 (<a href="https://creativecommons.org/licenses/by-sa/4.0/">Attribution-ShareAlike 4.0</a>). Credit "sudo.food contributors" and link <a href="/docs/data/">this page</a>.</p>
 </section>
 <section class="panel" aria-labelledby="personal-title"><h2 class="panel-title" id="personal-title">personal data</h2>
-<p>No personal data is a condition of use. Reading needs no account. An account needs an email address, which stays private. Your handle is public, your kitchen is yours alone, and a location sent for a shopping list is used for that request and never stored.</p>
+<p>No personal data is a condition of use. Reading on the website and the REST API needs no account; the MCP needs one. An account needs an email address, which stays private. Your handle is public, your kitchen is yours alone, and a location sent for a shopping list is used for that request and never stored. For 90 days sudo.food keeps a record of each MCP tool call: the account, the tool, the time, the outcome, the duration and the name the client gives itself. It never keeps a call&#39;s arguments, an email or a token.</p>
 </section>`,
   );
 }
@@ -98,7 +98,7 @@ function dataDoc(): string {
 function apiDocs(instructions: string, specPath: string, hosts: Hosts): string {
   return page(
     "API docs",
-    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[1] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>. Everything else is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words. Every list takes a Lucene filter: see <a href="/docs/filters/">filters</a>.</p></section>
+    html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[1] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>; every MCP tool needs a free sudo.food sign-in. Reading without an account, and everything else, is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words. Every list takes a Lucene filter: see <a href="/docs/filters/">filters</a>.</p></section>
 <section class="panel instructions" aria-labelledby="instructions-title"><h2 class="panel-title" id="instructions-title">mcp instructions</h2><p>${instructions}</p></section>`,
     `\n[OAD(${specPath})]\n`,
   );

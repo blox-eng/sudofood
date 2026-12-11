@@ -120,12 +120,13 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    {"site_url": "https://sudo.food",
     "uri_allow_list": "https://claude.ai/api/mcp/auth_callback,https://chatgpt.com/connector_platform_oauth_redirect,https://chatgpt.com/connector/oauth/*",
     "jwt_exp": 600, "disable_signup": false, "external_email_enabled": true, "mailer_autoconfirm": false,
-    "mailer_otp_length": 6, "mailer_otp_exp": 600,
+    "mailer_otp_length": 6, "mailer_otp_exp": 3600,
     "hook_custom_access_token_enabled": true,
     "hook_custom_access_token_uri": "pg-functions://postgres/private/custom_access_token_hook",
     "rate_limit_verify": 30, "rate_limit_otp": 30}
    JSON
    ```
+   - `mailer_otp_exp` is 3600 seconds: the link and the code of one sign-in mail work once, for 1 hour (`supabase/config.toml` has `otp_expiry = 3600`).
    - The redirect allow-list holds the callbacks of `data/assistant-hosts.json` (Claude and ChatGPT). Read that file again first. If it changed, use its addresses.
    - The mail templates and subjects are not here: on the Free plan with Supabase's own mail, Supabase refuses them ("Email template modification is not available for free tier projects using the default email provider", `entitlement_required`). Step 8.6 sets them, after custom SMTP is on.
    - The hook address `pg-functions://postgres/private/custom_access_token_hook` was accepted as it is at go-live.
@@ -168,21 +169,21 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    Check: `dig +short TXT resend._domainkey.sudo.food` shows the DKIM key, and Resend shows the domain as **Verified**.
 3. Make an API key with **Sending access** for `sudo.food` only.
 4. In Supabase, open **Authentication**, **Emails**, **SMTP Settings**. Turn on custom SMTP: host `smtp.resend.com`, port `465`, user `resend`, password the API key, sender `sudo.food <code@sudo.food>`.
-   Check: sign in on `https://sudo.food/auth/sign-in` after steps 8.6 and 12. A mail with a 6-digit code arrives from `code@sudo.food`.
+   Check: sign in on `https://sudo.food/auth/sign-in` after steps 8.6 and 12. A mail with the subject `Sign in to sudo.food`, a link and a 6-digit code arrives from `code@sudo.food`.
 5. Now that custom SMTP is on, set the mail limit: 10 mails an hour for the project (Resend's free plan sends 100 a day).
    `curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"rate_limit_email_sent":10}'`
    Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq .rate_limit_email_sent` shows `10`.
-6. Now that custom SMTP is on, set the mail templates and subjects. Supabase refuses them on the Free plan while it sends the mail itself.
+6. Now that custom SMTP is on, set the mail templates and subjects. Supabase refuses them on the Free plan while it sends the mail itself. The template holds a link to `/auth/link` and the 6-digit code, and both come from one token: the first one used signs in, and the other stops working.
    ```sh
    template=$(jq -Rs . supabase/templates/code.html)
    curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" \
      -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" --data @- <<JSON
-   {"mailer_subjects_magic_link": "Your sudo.food code", "mailer_subjects_confirmation": "Your sudo.food code",
+   {"mailer_subjects_magic_link": "Sign in to sudo.food", "mailer_subjects_confirmation": "Sign in to sudo.food", "mailer_otp_exp": 3600,
     "mailer_templates_magic_link_content": $template, "mailer_templates_confirmation_content": $template}
    JSON
    ```
-   The mail templates carry `{{ .Token }}`. The default template sends a link, so cooks would get no code.
-   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq -r .mailer_templates_magic_link_content | grep -c '{{ .Token }}'` shows `1`, and `... | jq '{mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `Your sudo.food code` twice.
+   The mail templates carry the link (`{{ .TokenHash }}`) and the code (`{{ .Token }}`). The default template sends a link only, so cooks in a client that opens the sign-in in a pop-up would get no code.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq -r .mailer_templates_magic_link_content | grep -c -e '{{ .Token }}' -e '{{ .TokenHash }}'` shows `2`, and `... | jq '{mailer_subjects_magic_link, mailer_subjects_confirmation, mailer_otp_exp}'` shows `Sign in to sudo.food` twice and `3600`.
 
 ### 9. Cloudflare: Email Routing
 
@@ -216,12 +217,15 @@ Check: `gh secret list --env production --repo "$ORG/sudofood"` shows six names:
 
 ### 11. Cloudflare: the zone's rate-limiting rule
 
-The free plan has one rate-limiting rule. It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
-In **Security**, **WAF**, **Rate limiting rules**, add one rule:
-- Expression: `(http.host in {"sudo.food" "api.sudo.food" "mcp.sudo.food"})`.
-- Counting characteristic: IP. Period: 10 seconds. Requests: 40. Action: **Block**, for 10 seconds.
-One page view loads up to about 20 files, and a browser keeps most of them, so 40 in 10 seconds does not stop a cook. One address at this rate can still send about 350,000 requests a day, so watch the requests panel ("Free limits").
-Check (after step 12, which creates the hosts): `for i in $(seq 45); do curl -s -o /dev/null -w '%{http_code} ' https://sudo.food/health; done` shows `429` at the end.
+The free plan has one rate-limiting rule, with one period (10 seconds) and one block time (10 seconds). It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
+`scripts/edge-rate-rule.sh` puts the rule on the zone. It covers `api.sudo.food` and the `/v1/` paths on `sudo.food` (the site's search), counts each address in each Cloudflare data centre, and blocks at 10 requests in 10 seconds, for 10 seconds. The Worker's own limits (`ANON_READ_LIMIT`, `READ_LIMIT`) guard what gets past the rule. The script replaces its own earlier rule, found by its description `sudo.food anonymous reads`, so run it again after any change to it.
+1. Make an API token with **Zone WAF: Edit** for the zone `sudo.food`, and find the zone id (the zone's **Overview** page, right column). Set both in your own shell only: `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN`.
+2. Read what it would do: `scripts/edge-rate-rule.sh --dry-run`.
+   Check: it prints the request address and the rule, and sends nothing.
+3. Delete the dashboard rule of an earlier go-live, if one exists: the free plan holds one rule, and Cloudflare refuses the second.
+4. Run it once, after step 12 has created the hosts: `scripts/edge-rate-rule.sh`.
+   Check: it prints `Rule 'sudo.food anonymous reads' is in place: 1 rule(s) in the phase.`
+5. Check that the rule blocks: `for i in $(seq 40); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes; done` shows `200` at first and `429` at the end.
 
 ### 12. The first deploy
 
@@ -269,11 +273,45 @@ Until this is done, every photo operation (prepare, confirm, delete and download
 1. Sign in on `https://sudo.food/auth/sign-in` with an email code, pick a handle, add a passkey, sign out and sign in with the passkey.
 2. A token from the forms widget is refused at sign-in. After step 3, ask the assistant for the cook's photo link (`get_photo_link`), open it (the link works for 24 hours or one photo, whichever comes first, even after the cook signs out), and get a token from its form without sending it (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
-3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks, approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
-4. In Claude Code, add the MCP address and ask "what can I make in 40 minutes?" without signing in. Only recipes of 40 minutes or less come back.
+3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks (an email link or code), approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
+4. In Claude Code, run `claude mcp add --transport http sudofood https://mcp.sudo.food`, open `/mcp` and sign in, then ask "what can I make in 40 minutes?". Only recipes of 40 minutes or less come back. Without a sign-in, the same question over REST works: `curl -s "https://api.sudo.food/v1/recipes?filter=total_minutes:%5B*%20TO%2040%5D"`.
 5. `pnpm exec wrangler tail --env production` while you use each route. Each route's CPU time is under 10 ms.
 6. Cloudflare's and Supabase's dashboards show the Free plan.
 7. Send 121 reads in one minute from one address: `for i in $(seq 121); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. This also proves that the rate-limit bindings work on the free plan.
+
+### 14. The MCP live checks
+
+Do these after step 13, on the deployed Worker. Each has its command and the result that means it passed. If one fails, stop and fix it before the next. Use made-up test accounts (`alice@example.com` style addresses you own), never a cook's account.
+
+What the check of `list_activity` looks at: the activity record keeps, for 90 days, the account, tool, time, outcome, duration and the client's self-reported name. It never keeps a tool's arguments, an email or a token.
+
+1. The deny-list grep passes: `git diff origin/main... | grep -i -F -f <(grep -v '^\s*#' ~/.config/builder/denylist.txt | sed '/^\s*$/d')` prints nothing.
+2. `pnpm check` exits 0.
+3. Migrations 0024, 0025 and 0026 are applied. `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0024`, `0025` and `0026` in both the local and the remote column.
+4. Supabase's auth settings carry the new mail: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{mailer_otp_exp, mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `3600` and `Sign in to sudo.food` twice. If it does not, do the PATCH of step 8.6 again (it holds the link and code template, the subject and `mailer_otp_exp`).
+5. The edge rule is on (step 11): `scripts/edge-rate-rule.sh` printed `is in place`, and `curl -s "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/http_ratelimit/entrypoint" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '[.result.rules[].description]'` lists `sudo.food anonymous reads`.
+6. Deploy: `CLOUDFLARE_ENV=production pnpm exec wrangler deploy` ends with the Worker's three routes. The `v2` migration deletes `McpSession`.
+   Check: the output shows `Deleted class McpSession` (or the Durable Objects page lists none).
+7. A request with no token, a foreign origin and the discovery document:
+   - `curl -s -i -X POST https://mcp.sudo.food/ -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | grep -i -E '^HTTP|www-authenticate'` shows `401` and `www-authenticate: Bearer resource_metadata="https://mcp.sudo.food/.well-known/oauth-protected-resource"`.
+   - The same with `-H 'Origin: https://evil.example'` shows `403`.
+   - `curl -s -i https://mcp.sudo.food/.well-known/oauth-protected-resource -H 'Origin: https://claude.ai' | grep -i -E '^HTTP|access-control-allow-origin'` shows `200` and a CORS header.
+8. MCP Inspector (`npx @modelcontextprotocol/inspector`) against `https://mcp.sudo.food`, once with each protocol era: the 2026-07-28 one and the 2025 one. In each, the sign-in completes and `tools/list` answers. The Worker keeps no session, so the Inspector shows no session id.
+9. claude.ai on the web: **Settings**, **Connectors**, **Add custom connector**, with `https://mcp.sudo.food`, and again (after removing the first) with `https://mcp.sudo.food/`. Each time the sign-in completes and `get_kitchen` answers.
+10. Claude Code: `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp`. The browser opens sudo.food's sign-in, the loopback callback finishes it, and the tools list.
+11. ChatGPT developer mode: add the connector with the same address. The sign-in completes and the tools list.
+12. A salmon cook runs to its first checkpoint: in any of the connectors above, say "cook the salmon for 2" and mark steps done until the checkpoint question comes. The assistant asks the question and records the answer as observation `checkpoint-<step>`.
+13. The link and code sign-in:
+    - Ask for a sign-in, open the link from the mail in the same browser: it signs in and the pop-up closes.
+    - In a private window, open the link: `/auth/link` shows no button and says "Signing in for Claude or ChatGPT, or on another device? Type the code from the same email in the window where you started." The code from the same mail finishes the sign-in in the pop-up.
+    - Fetch the link with `curl -s -o /dev/null -w '%{http_code}\n' "<the link>"`, then press the button in the browser: it still signs in.
+14. The owner's tools: with the owner's account, `tools/list` holds the seven owner tools (`list_drafts`, `publish_draft`, `reject_draft`, `list_reports`, `hide_cook`, `remove_cook`, `list_activity`). With a second test account made for this check, with another email, `tools/list` holds none of them, and calling `publish_draft` by name answers "Only sudo.food's owner can do this."
+15. `list_activity`: after the second account ran the salmon cook to its first checkpoint (step 12), the owner's `list_activity` shows its handle, each call's time and outcome, and no email and no arguments.
+16. 200 anonymous searches in 30 seconds from one address: `for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "https://api.sudo.food/v1/recipes?filter=title:salmon"; sleep 0.15; done | sort | uniq -c`.
+    Check: at most 40 lines show `application/json` (the Worker's answers, the 200s included, and its own 429s); the rest are Cloudflare's edge refusals (`429` with an HTML or plain body).
+17. The CPU time of production, under the Free plan's 10 ms. Make one owner `tools/list` and one `tools/call` (for example `list_recipes`), then read each request's `cpuTime`: in the dashboard, **Workers & Pages**, **sudofood**, **Observability**, filter `$workers.event.request.url` with `mcp.sudo.food` and read `$workers.cpuTimeMs`; or watch with `pnpm exec wrangler tail --env production --format json | jq -c '{url: .event.request.url, cpuTime}'` while you make the calls.
+    Check: `cpuTime` is under 10 for the `tools/list` and under 10 for the `tools/call`.
+18. The checkpoint prompt in an older client: in a client that offers no forms, a checkpoint comes back as text, with its question and its answers, and the assistant asks the cook.
 
 ## Free limits
 
@@ -299,18 +337,10 @@ Source: <https://developers.cloudflare.com/workers/platform/limits/>.
   Check: **Workers & Pages**, **sudofood**, **Settings**, **Trigger events** shows the cron `17 * * * *` (every hour).
   Watch: the Worker's logs. A failed run writes the line `cron: the hourly upkeep failed`, and Cloudflare marks the run failed.
 
-### Cloudflare Durable Objects (SQLite) Free
+### Cloudflare Durable Objects
 
-Source: <https://developers.cloudflare.com/durable-objects/platform/pricing/>.
-Each limit below is for the account. The daily limits start again at 00:00 UTC.
-At a limit, each operation of that type fails with an error. MCP stops. The REST API and the site continue to work.
-
-- **Requests:** 100,000 a day. Each MCP request uses one or more.
-- **Duration:** 13,000 GB-s a day. An MCP session uses duration while its object is active in memory.
-- **Rows read:** 5,000,000 a day.
-- **Rows written:** 100,000 a day.
-- **Storage:** 5 GB in total. This is a cap, not a monthly allowance. (The 1 GB figure on some pages is for the key-value backend on the paid plan. It does not apply to SQLite objects on the free plan.)
-  Watch: **Workers & Pages**, **Durable Objects**, **McpSession**, **Metrics**.
+sudo.food uses none. MCP keeps no session: every request signs in on its own, and migration `v2` of `wrangler.jsonc` deleted the class `McpSession`.
+Check: **Workers & Pages**, **Durable Objects** lists no `McpSession`.
 
 ### Supabase Free
 
