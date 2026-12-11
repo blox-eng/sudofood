@@ -130,7 +130,6 @@ function opened(schema: unknown): unknown {
 }
 
 const validator = new CfWorkerJsonSchemaValidator();
-const outputSchemas = new Map<string, StandardSchemaWithJSON | undefined>();
 
 function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
   const schema = outputSchemaFor(route);
@@ -139,11 +138,6 @@ function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
 }
 
-// The outputSchema a tool declares and the SDK checks its structuredContent with, built once per isolate.
-function declaredOutput(route: Route): StandardSchemaWithJSON | undefined {
-  if (!outputSchemas.has(route.operationId)) outputSchemas.set(route.operationId, openedOutput(route));
-  return outputSchemas.get(route.operationId);
-}
 
 function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape } {
   return {
@@ -166,11 +160,36 @@ function inputSchema(route: Route): z.ZodObject {
   });
 }
 
-// What the SDK gets: the input's JSON Schema, on an object that takes anything. The SDK would put
+// What the SDK gets: the input's JSON Schema, on a schema that takes anything. The SDK would put
 // "Input validation error: ..." and " at <field>" around the messages, so the tool checks its own input.
-function described(input: z.ZodObject): z.ZodObject {
-  const { $schema, ...jsonSchema } = z.toJSONSchema(input, { io: "input" });
-  return z.looseObject({}).meta(jsonSchema);
+type Args = Record<string, unknown>;
+
+function described(input: z.ZodObject): StandardSchemaWithJSON<Args, Args> {
+  const jsonSchema = z.toJSONSchema(input, { io: "input" });
+  return {
+    "~standard": {
+      version: 1,
+      vendor: "sudo.food",
+      validate: (value) => ({ value: value as Args }),
+      jsonSchema: { input: () => jsonSchema, output: () => jsonSchema },
+    },
+  };
+}
+
+// A tool's schemas: the strict input the tool checks, the input's JSON Schema the SDK lists, and the
+// outputSchema the SDK lists and checks structuredContent with.
+type ToolSchemas = { input: z.ZodObject; listed: StandardSchemaWithJSON<Args, Args>; output?: StandardSchemaWithJSON };
+const toolSchemas = new Map<string, ToolSchemas>();
+
+// Built once per isolate: every request builds a server, and zod's conversions would cost most of its CPU.
+function schemasOf(route: Route): ToolSchemas {
+  let schemas = toolSchemas.get(route.operationId);
+  if (schemas === undefined) {
+    const input = inputSchema(route);
+    schemas = { input, listed: described(input), output: openedOutput(route) };
+    toolSchemas.set(route.operationId, schemas);
+  }
+  return schemas;
 }
 
 function parseInput(input: z.ZodObject, args: unknown) {
@@ -428,14 +447,14 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
 
   // The owner's tools only for the owner's account; each route checks the token again.
   for (const route of toolRoutes.filter((candidate) => caller.owner === true || candidate["x-access"] !== "owner")) {
-    const input = inputSchema(route);
+    const { input, listed, output } = schemasOf(route);
     server.registerTool(
       route.operationId,
       {
         title: route.summary,
         description: route.description,
-        inputSchema: described(input),
-        outputSchema: declaredOutput(route),
+        inputSchema: listed,
+        outputSchema: output,
         annotations: annotationsFor(route),
         // ChatGPT reads the sign-in scheme from each tool.
         _meta: { securitySchemes: [{ type: "oauth2" }] },

@@ -63,6 +63,7 @@ describe("MCP errors", () => {
   it("says which input is missing, and reuses the API's messages", async () => {
     expect(await toolError("get_recipe", {})).toBe("id is required.");
     expect(await toolError("get_recipe", { id: "porchetta", servings: 0 })).toBe("Servings must be between 1 and 100.");
+    expect(await toolError("get_recipe", { id: "porchetta", serves: 4 })).toMatch(/^Unknown input 'serves'\. get_recipe takes: id, servings/);
     expect(await toolError("list_recipes", { filter: "total_minutes:1.5" })).toBe("`total_minutes` takes a whole number, not `1.5`.");
     expect(await toolError("list_recipes", { filter: "level:" })).toBe("The filter `level:` is not valid Lucene: a value is missing at position 6.");
     expect(await toolError("get_recipe", { id: "a\udc00" })).toBe("id is not valid.");
