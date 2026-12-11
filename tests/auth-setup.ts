@@ -114,6 +114,8 @@ declare module "vitest" {
     // ASSET_LIMIT's, the same way.
     assetsPerMinute: number;
     anonReadsPerMinute: number;
+    // COOK_LIMIT's: a cook's or the owner's tool calls.
+    cooksPerMinute: number;
   }
 }
 

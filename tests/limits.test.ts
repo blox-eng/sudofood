@@ -14,6 +14,9 @@ const assetsPerMinute = inject("assetsPerMinute");
 // ANON_READ_LIMIT, per minute (lowered for tests in vitest.config.ts): REST reads with no sign-in count
 // against it, not READ_LIMIT. Pages and /mcp keep READ_LIMIT.
 const anonReadsPerMinute = inject("anonReadsPerMinute");
+// COOK_LIMIT, per minute (lowered for tests in vitest.config.ts): a cook's or the owner's tool calls,
+// per cook, apart from the minute's reads.
+const cooksPerMinute = inject("cooksPerMinute");
 const formsPerMinute = 20;
 
 const words = {
@@ -142,6 +145,20 @@ describe("limits per minute", () => {
     const empty = await rpc([], session);
     expect(empty.status).toBe(429);
     await empty.body?.cancel();
+  });
+
+  it("count a signed-in cook's own tool calls per cook, apart from the minute's reads", async () => {
+    const session = await open({ authorization: `Bearer ${cookE}`, "cf-connecting-ip": newAddress() });
+    const kitchen = (from: number) => Array.from({ length: maxBatch }, (_, i) => tool(from + i, "get_kitchen"));
+    for (let at = 0; at < cooksPerMinute; at += maxBatch) await inBatches(kitchen(at + 1), session);
+    const over = await rpc(kitchen(1000), session);
+    expect(over.status).toBe(429);
+    expect((await over.json()) as unknown).toMatchObject({ error: { message: words.cookReads } });
+
+    // The cook's tool calls spend none of the minute's reads.
+    const read = await rpc(tool(2000, "list_recipes", {}), session);
+    expect(read.status).toBe(200);
+    expect((await messages(read))[0].result.isError).toBeFalsy();
   });
 
   it("leave a signed-in cook's own routes out of the minute's reads", async () => {

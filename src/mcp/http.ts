@@ -5,7 +5,7 @@ import { isOwnerCaller, ownerOnlyMessage } from "../api/routes/owner.ts";
 import { challenge } from "../auth/metadata.ts";
 import { authenticate, signInInvalid, signInRequired, signInUnavailable } from "../auth/verify.ts";
 import { readHosts } from "../config.ts";
-import { batchMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
+import { batchMessage, cookCallsAllowed, cookReadMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
 import { recordActivity } from "./activity.ts";
 import { toolErrorFor } from "./errors.ts";
 import { createServer } from "./server.ts";
@@ -38,7 +38,8 @@ function calledRoute(message: unknown) {
   return toolRoutes.get(params.name);
 }
 
-// A call to a cook's or the owner's tool needs a live session, and is not counted as a read.
+// A call to a cook's or the owner's tool needs a live session, and counts against the cook's own
+// minute (COOK_LIMIT), not the minute's reads.
 const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledRoute(message)?.["x-access"] ?? "");
 
 // A message that echoes a requestState counts as a read, cook call or not: the SDK checks the state
@@ -185,8 +186,9 @@ function handlerFor(env: Env): McpHttpHandler {
 
 // The endpoint, for every method. Every POST needs a token that checks out. A call to a cook or
 // owner tool, alone or in a batch, also needs a live session (getUser); reads need only the
-// signature. Only the owner's account sees or calls owner tools. Calls to cook and owner tools are
-// free, unless they echo a requestState; every other message counts against the minute's reads.
+// signature. Only the owner's account sees or calls owner tools. Calls to cook and owner tools count
+// against the cook's own minute, and against the minute's reads too when they echo a requestState;
+// every other message counts against the minute's reads.
 async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   // No sessions means no server-to-client event stream to open or session to delete.
   if (request.method !== "POST") {
@@ -226,6 +228,8 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
 
   const reads = messages.length === 0 ? 1 : messages.filter((message) => !isCookCall(message) || echoesState(message)).length;
   if (!(await readAllowed(env, request, caller.cookId, reads))) return rpcError(429, -32001, readLimitMessage(caller.cookId));
+  const cookCalls = messages.filter(isCookCall).length;
+  if (!(await cookCallsAllowed(env, request, caller.cookId, cookCalls))) return rpcError(429, -32001, cookReadMessage);
 
   // sudo.food grants no OAuth scopes, and a first-party sign-in has no OAuth client, so clientId is "".
   const authInfo: AuthInfo = {

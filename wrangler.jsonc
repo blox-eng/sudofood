@@ -45,14 +45,16 @@
   // public reads over REST and MCP, and every other GET (pages, /mcp), per cook with a
   // checked sign-in, else per network address, where reads with no sign-in have a lower limit of their
   // own (ANON_READ_LIMIT); a page's files (scripts, styles, fonts, recipe photos)
-  // apart, as one page view loads several; and the web forms, per network address. Signed-in writes have
-  // hourly limits per cook in the database instead (private.settings), so cooks whose assistants share
-  // an address never share an allowance.
+  // apart, as one page view loads several; the web forms, per network address; and a cook's or the
+  // owner's MCP tool calls, per cook (COOK_LIMIT), apart from reads, so cooking and reading never starve
+  // each other. Signed-in writes also have hourly limits per cook in the database (private.settings), so
+  // cooks whose assistants share an address never share an allowance.
   "ratelimits": [
     { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
     { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
     { "name": "ASSET_LIMIT", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
-    { "name": "ANON_READ_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
+    { "name": "ANON_READ_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } },
+    { "name": "COOK_LIMIT", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } }
   ],
   // Hourly: one query keeps the free Supabase project from pausing, prunes the wrong-code counter and
   // the attachments not uploaded after an hour, and names the stored files to delete (src/index.ts).
@@ -103,7 +105,8 @@
         { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
         { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },
         { "name": "ASSET_LIMIT", "namespace_id": "1003", "simple": { "limit": 600, "period": 60 } },
-        { "name": "ANON_READ_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } }
+        { "name": "ANON_READ_LIMIT", "namespace_id": "1004", "simple": { "limit": 30, "period": 60 } },
+        { "name": "COOK_LIMIT", "namespace_id": "1005", "simple": { "limit": 120, "period": 60 } }
       ]
     }
   }

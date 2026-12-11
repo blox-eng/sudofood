@@ -1,9 +1,10 @@
 -- The owner lookup and the activity record: an empty address is nobody's, no API role reaches the
--- record, and the record holds only the columns the owner reads.
+-- record, the record holds only the columns the owner reads, and an account writes at most its daily
+-- cap of rows.
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(9);
+select plan(13);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('f0000000-0000-4000-8000-00000000000f', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-owner@example.test'),
@@ -24,6 +25,18 @@ select throws_ok(
   $$ select public.record_mcp_activity('f0000000-0000-4000-8000-00000000000f', 'put_cook', 'fine', null, 12, 'modern', null) $$,
   '23514', null, 'an outcome the record does not know is refused'
 );
+
+select is(private.setting('limit_mcp_activity_per_day'), 2000, 'an account writes at most 2,000 activity rows a day');
+
+-- An account one row under a cap of 3 writes one more, and past the cap no row, without an error.
+update private.settings set value = '3' where key = 'limit_mcp_activity_per_day';
+select public.record_mcp_activity('f0000000-0000-4000-8000-00000000000f', 'me', 'ok', null, 1, 'modern', null);
+select is((select count(*)::int from private.mcp_activity where user_id = 'f0000000-0000-4000-8000-00000000000f'), 2, 'the account has two rows today');
+select lives_ok(
+  $$ select public.record_mcp_activity('f0000000-0000-4000-8000-00000000000f', 'me', 'ok', null, 1, 'modern', null) from generate_series(1, 5) $$,
+  'a call past the cap still answers'
+);
+select is((select count(*)::int from private.mcp_activity where user_id = 'f0000000-0000-4000-8000-00000000000f'), 3, 'the rows stop at the cap');
 
 select is((select relrowsecurity from pg_class where oid = 'private.mcp_activity'::regclass), true, 'row-level security is on, with no policy');
 

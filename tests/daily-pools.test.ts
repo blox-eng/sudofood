@@ -122,6 +122,31 @@ describe("an account's files for the day", () => {
   });
 });
 
+describe("an account's activity rows for the day", () => {
+  // The account's rows since midnight UTC, as the owner's view holds them.
+  async function rowsToday(): Promise<number> {
+    const midnight = new Date(new Date().setUTCHours(0, 0, 0, 0)).toISOString();
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/admin_activity?select=id&user_id=eq.${cookQ}&at=gte.${encodeURIComponent(midnight)}`, {
+      headers: { apikey: env.SUPABASE_SECRET_KEY },
+    });
+    expect(res.status).toBe(200);
+    return ((await res.json()) as unknown[]).length;
+  }
+
+  it("stop at the account's daily cap, and the calls past it still answer", async () => {
+    const before = await rowsToday();
+    await lower("limit_mcp_activity_per_day", String(before + 2));
+    const { client } = await connect(fixture.cookQ);
+    for (let i = 0; i < 5; i++) expect(((await client.callTool({ name: "me", arguments: {} })) as { isError?: boolean }).isError, `call ${i + 1}`).toBeFalsy();
+    await client.close();
+
+    await vi.waitFor(async () => expect(await rowsToday()).toBe(before + 2));
+    // The rows are written after each answer: a late one would land by now.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    expect(await rowsToday()).toBe(before + 2);
+  });
+});
+
 describe("the storage ceiling", () => {
   it("refuses to prepare an upload once the stored files are over it", async () => {
     const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });

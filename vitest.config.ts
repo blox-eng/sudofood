@@ -41,6 +41,8 @@ const readsPerMinute = 10;
 const anonReadsPerMinute = 5;
 // ASSET_LIMIT per minute in tests (wrangler.jsonc says 600), above readsPerMinute as there.
 const assetsPerMinute = 30;
+// COOK_LIMIT per minute in tests (wrangler.jsonc says 120): two full batches of a cook's tool calls.
+const cooksPerMinute = 40;
 
 // Generous limits: the Workers runtime's cold start runs past vitest's 5 s default on a busy machine.
 const timeouts = { testTimeout: 30_000, hookTimeout: 30_000 };
@@ -56,6 +58,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
           READ_LIMIT: { namespace_id: "1001", simple: { limit: readsPerMinute, period: 60 } },
           ANON_READ_LIMIT: { namespace_id: "1004", simple: { limit: anonReadsPerMinute, period: 60 } },
           ASSET_LIMIT: { namespace_id: "1003", simple: { limit: assetsPerMinute, period: 60 } },
+          COOK_LIMIT: { namespace_id: "1005", simple: { limit: cooksPerMinute, period: 60 } },
         },
         bindings: {
           AUTH_JWKS_URL: inject("auth").testJwksUrl,
@@ -78,7 +81,7 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
     include,
     exclude,
     globalSetup: ["tests/auth-setup.ts"],
-    provide: { readsPerMinute, anonReadsPerMinute, assetsPerMinute },
+    provide: { readsPerMinute, anonReadsPerMinute, assetsPerMinute, cooksPerMinute },
     sequence: { groupOrder },
     ...timeouts,
   },

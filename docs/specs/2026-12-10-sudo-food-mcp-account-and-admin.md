@@ -89,7 +89,7 @@ A cook who calls an owner tool by name, or the REST route, gets 403: "Only sudo.
 ## Calls to check
 
 - Keep the 6-digit code in the email beside the link? Recommendation: yes — because a link opened in another browser cannot reach the assistant's pop-up. Cost if wrong: cooks on phones get stuck and give up.
-- Keep activity 90 days? Recommendation: yes — enough to see a season of cooking, small on the free database. Cost if wrong: a few MB more or less.
+- Keep activity 90 days? Recommendation: yes — enough to see a season of cooking, small on the free database. Cost if wrong: a few MB more or less. Abuse is bounded: an account writes at most 2,000 rows a day (`limit_mcp_activity_per_day`, migration 0027), and its cook and owner tool calls at most 120 a minute (`COOK_LIMIT`).
 
 ## Done when
 

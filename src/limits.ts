@@ -1,8 +1,8 @@
 // Rate limits. Writes: hourly and daily per cook, daily pools for everyone and a storage ceiling, all
 // enforced by the database (migrations 0007 and 0018, limits in private.settings), which this file
 // turns into answers.
-// Reads, pages, their files and web forms: per minute with Cloudflare's rate-limit bindings
-// (wrangler.jsonc), keyed by the cook with a checked sign-in, else by the network address.
+// Reads, pages, their files, web forms and a cook's MCP tool calls: per minute with Cloudflare's
+// rate-limit bindings (wrangler.jsonc), keyed by the cook with a checked sign-in, else by the network address.
 import type { MiddlewareHandler } from "hono";
 import { ApiError } from "./api/errors.ts";
 import { authenticate } from "./auth/verify.ts";
@@ -35,6 +35,10 @@ async function allowed(limiter: RateLimit, request: Request, cookId: string | un
 // Reads per minute: a signed-in cook's count is their own, so cooks behind one address never share it.
 export const readAllowed = (env: Env, request: Request, cookId: string | undefined, calls = 1) =>
   allowed(env.READ_LIMIT, request, cookId, calls);
+
+// Calls to a cook's or the owner's MCP tools per minute, per cook, apart from reads: each writes an
+// activity row, so they need a limit, and cooking and reading never spend each other's.
+export const cookCallsAllowed = (env: Env, request: Request, cookId: string, calls: number) => allowed(env.COOK_LIMIT, request, cookId, calls);
 
 // REST reads with no sign-in have a lower limit of their own, per address. Pages and /mcp keep
 // readAllowed's, so people behind one address still load the site.
