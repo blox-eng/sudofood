@@ -49,22 +49,21 @@ function ownerOnly(messages: unknown[]): Response {
   return Response.json({ jsonrpc: "2.0", id: message.id, result: { isError: true, content: [{ type: "text", text: ownerOnlyMessage }] } });
 }
 
-// One refused row for each owner tool a cook called by name. The era and the client's name come from
-// the message's _meta, as they do for a tool the server ran.
-function recordRefusedOwnerCalls(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, userId: string, messages: unknown[]): void {
-  for (const message of messages.filter(isOwnerCall)) {
-    const { params } = message as { params: { name: string; _meta?: Record<string, { name?: unknown } | string | undefined> } };
-    const info = params._meta?.["io.modelcontextprotocol/clientInfo"];
-    recordActivity(env, ctx.waitUntil.bind(ctx), {
-      userId,
-      tool: params.name,
-      outcome: "refused",
-      code: "403",
-      ms: 0,
-      era: params._meta?.["io.modelcontextprotocol/protocolVersion"] === undefined ? "legacy" : "modern",
-      client: typeof info === "object" && typeof info.name === "string" ? info.name : undefined,
-    });
-  }
+// One refused row for a request that calls an owner tool as a cook, for the first one it names, so a
+// batch writes one row. The era and the client's name come from the message's _meta, as they do for a
+// tool the server ran.
+function recordRefusedOwnerCall(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, userId: string, messages: unknown[]): void {
+  const message = messages.find(isOwnerCall) as { params: { name: string; _meta?: Record<string, { name?: unknown } | string | null | undefined> } };
+  const info = message.params._meta?.["io.modelcontextprotocol/clientInfo"];
+  recordActivity(env, ctx.waitUntil.bind(ctx), {
+    userId,
+    tool: message.params.name,
+    outcome: "refused",
+    code: "403",
+    ms: 0,
+    era: message.params._meta?.["io.modelcontextprotocol/protocolVersion"] === undefined ? "legacy" : "modern",
+    client: typeof info === "object" && info !== null && typeof info.name === "string" ? info.name : undefined,
+  });
 }
 
 // Retry-After on a 503 tells an assistant when to try again.
@@ -212,7 +211,9 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
     if (messages.some(isOwnerCall)) return unavailable();
   }
   if (!owner && messages.some(isOwnerCall)) {
-    recordRefusedOwnerCalls(env, ctx, cook.userId, messages);
+    // The refusal counts as one read, so probing owner tools is limited like any other read.
+    if (!(await readAllowed(env, request, cook.userId, 1))) return rpcError(429, -32001, readLimitMessage(cook.userId));
+    recordRefusedOwnerCall(env, ctx, cook.userId, messages);
     return ownerOnly(messages);
   }
   const caller: McpCaller = { cookId: cook.userId, authorization: `Bearer ${cook.token}`, owner };

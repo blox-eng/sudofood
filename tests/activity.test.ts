@@ -71,11 +71,11 @@ async function text(client: Client, name: string, args: Record<string, unknown> 
 
 const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 // A 2026-07-28 request, so the client's name rides in its _meta.
-const modernCall = (name: string, args: object, clientName: string) =>
+const modernCall = (name: string, args: object, clientName: string | null, token = cook, address?: string) =>
   worker.fetch(
     new Request("http://localhost/mcp", {
       method: "POST",
-      headers: { ...accept, authorization: `Bearer ${cook}`, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
+      headers: { ...accept, ...(address && { "cf-connecting-ip": address }), authorization: `Bearer ${token}`, "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/call", "mcp-name": name },
       body: JSON.stringify({
         jsonrpc: "2.0",
         id: 1,
@@ -85,7 +85,7 @@ const modernCall = (name: string, args: object, clientName: string) =>
           arguments: args,
           _meta: {
             "io.modelcontextprotocol/protocolVersion": "2026-07-28",
-            "io.modelcontextprotocol/clientInfo": { name: clientName, version: "1" },
+            "io.modelcontextprotocol/clientInfo": clientName === null ? null : { name: clientName, version: "1" },
             "io.modelcontextprotocol/clientCapabilities": {},
           },
         },
@@ -142,6 +142,54 @@ describe("the activity record of odd input", () => {
     expect(JSON.stringify(await res.json())).toContain("Only sudo.food's owner can do this.");
     const rows = await activity("tool:list_drafts", (found) => found.length === 1);
     expect(rows[0]).toMatchObject({ user_id: cookId, tool: "list_drafts", outcome: "refused", code: "403", era: "modern", client: "probe" });
+  });
+});
+
+describe("a cook's refused owner calls", () => {
+  const ownerWords = "Only sudo.food's owner can do this.";
+
+  it("a null clientInfo still gets the 403 words and a row with no client", async () => {
+    const res = await modernCall("list_reports", {}, null);
+    expect(res.status).toBe(200);
+    expect(JSON.stringify(await res.json())).toContain(ownerWords);
+    const rows = await activity("tool:list_reports", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ outcome: "refused", code: "403", client: null });
+  });
+
+  it("a batch of owner calls writes one row", async () => {
+    const call = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+    const res = await worker.fetch(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: { ...accept, authorization: `Bearer ${cook}` },
+        body: JSON.stringify([call(1, "hide_cook"), call(2, "hide_cook"), call(3, "remove_cook")]),
+      }),
+      env,
+      createExecutionContext(),
+    );
+    expect(res.status).toBe(403);
+    await res.body?.cancel();
+    const rows = await activity("tool:hide_cook OR tool:remove_cook", (found) => found.length >= 1);
+    // A moment for any second row to land.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(await activity("tool:hide_cook OR tool:remove_cook")).toHaveLength(rows.length);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ tool: "hide_cook", outcome: "refused", code: "403" });
+  });
+
+  it("past the read limit a refused owner call answers 429 and writes no row", async () => {
+    const readsPerMinute = inject("readsPerMinute");
+    for (let n = 0; n < readsPerMinute; n++) {
+      const read = await worker.fetch(new Request(`${origin}/v1/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": "198.51.100.200" } }), env, createExecutionContext());
+      await read.body?.cancel();
+    }
+    const res = await modernCall("list_drafts", {}, "over", fixture.cookV, "198.51.100.200");
+    expect(res.status).toBe(429);
+    await res.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const viaOwner = await ownerGet(`/v1/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
+    const items = ((await viaOwner.json()) as { items: Row[] }).items;
+    expect(items.filter((row) => row.user_id === decodeJwt(fixture.cookV).sub)).toEqual([]);
   });
 });
 
