@@ -55,11 +55,11 @@ describe("the hourly cron", () => {
     expect(error).toHaveBeenCalled();
   });
 
-  it("deletes wrong-code rows older than 15 minutes and keeps newer ones", async () => {
+  it("deletes wrong-code rows older than the code's hour and keeps newer ones", async () => {
     // Shaped like the HMAC the Worker stores, as tests/signin.test.ts expects of every row.
     const key = hex(32);
-    const old = new Date(Date.now() - 16 * 60_000).toISOString();
-    const recent = new Date(Date.now() - 14 * 60_000).toISOString();
+    const old = new Date(Date.now() - 61 * 60_000).toISOString();
+    const recent = new Date(Date.now() - 59 * 60_000).toISOString();
     const res = await rest("/signin_failures", { method: "POST", body: JSON.stringify([{ email_hmac: key, at: old }, { email_hmac: key, at: recent }]) });
     expect(res.status).toBe(201);
     await run();

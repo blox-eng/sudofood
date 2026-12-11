@@ -21,13 +21,14 @@ Evidence: the owner's words, 2026-12-10: "it will be my own cookbook. I want as 
 1. The cook adds `https://mcp.sudo.food` in Claude or ChatGPT. The assistant opens sudo.food's sign-in page.
 2. The page asks for an email, behind Turnstile as today. The cook types it. The page remembers the approval page in a short cookie ("pending", path `/auth`, httpOnly, 1 hour, same-site only) and says: "Check your email. Open the link, or type the 6-digit code here. Both work once, for 1 hour." The page keeps a code field.
 3. The email holds one link and, under it, the 6-digit code. They are one Supabase token: whichever is used first signs in, and the other stops working. `otp_expiry` becomes 3600 for both.
-4. The link opens `/auth/link`. Opening it signs nobody in, so a mail scanner that fetches it changes nothing. The page has one button, "Sign in to sudo.food". Pressing it verifies the token (Supabase `verifyOtp` with the token hash), writes the session cookie and sends the cook to the pending page, else to their account page. A new email makes a new account; the account then needs a handle, as today.
+4. The link opens `/auth/link`. Opening it signs nobody in, so a mail scanner that fetches it changes nothing. The page has one button, "Sign in to sudo.food", only in the browser where the sign-in started. Pressing it verifies the token (Supabase `verifyOtp` with the token hash), writes the session cookie and sends the cook to the pending page, else to their account page. A new email makes a new account; the account then needs a handle, as today.
 5. The approval page shows today's text and Approve and Deny. The cook approves. The assistant says it is connected.
 
 Passkeys stay as an optional faster way back in. No password exists anywhere.
 
 Ways it goes wrong:
-- The link opens in another browser than the assistant's pop-up (no pending cookie there). `/auth/link` then says first: "Signing in for Claude or ChatGPT? Do not press the button. Type the code from the same email in the sign-in window." The button stays, for a cook who only wants the website.
+- The link opens in another browser or on another device than the one where the sign-in started. The button appears only in the browser where the sign-in started: the sign-in page binds the link to it with a cookie (a random nonce and an HMAC of the email). Elsewhere `/auth/link` shows no button and says: "Signing in for Claude or ChatGPT, or on another device? Type the code from the same email in the window where you started." Another device uses the code.
+- Someone sends a cook a link to their own account. Pressing it in the cook's browser signs nobody in: "This link belongs to a sign-in started elsewhere. Type the code from your own email where you started."
 - The link was used or expired: "This link was used or is older than 1 hour. Send a new one." with the email field.
 - Too many emails to one address: "Too many links sent to this email. Try again in a few minutes."
 - Sign-in is down: "Sign-in is unavailable right now. Reading recipes still works on sudo.food."

@@ -57,18 +57,40 @@ export function endSession(c: PageContext): void {
 // Where the sign-in started (an assistant's approval page), so the email link returns there. It is a
 // path on sudo.food (safeNext), read only by /auth pages, for the hour the link works.
 const pendingCookie = "sudofood_pending";
-const pendingOptions = { httpOnly: true, secure: true, sameSite: "Lax", path: "/auth" } as const;
+// Ties the email link to the browser that asked for it: a random nonce and an HMAC of the nonce and
+// the email. It names no email, and only the Worker's secret makes or checks one.
+const bindingCookie = "sudofood_signin";
+const bindingShape = /^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{43})$/;
+const signInPath = { httpOnly: true, secure: true, sameSite: "Lax", path: "/auth" } as const;
+const signInOptions = { ...signInPath, maxAge: 60 * 60 };
 
-export function rememberNext(c: PageContext, next: string): void {
-  setCookie(c, pendingCookie, next, { ...pendingOptions, maxAge: 60 * 60 });
+export type Binding = { nonce: string; mac: string };
+const bindingParts = (nonce: string, email: string) => ["signin-link", nonce, email.toLowerCase()];
+
+// Called when the mail goes out: every sign-in, from an assistant or not.
+export async function rememberSignIn(c: PageContext, email: string, next: string): Promise<void> {
+  const nonce = toBase64Url(crypto.getRandomValues(new Uint8Array(16)).buffer);
+  setCookie(c, bindingCookie, `${nonce}.${await sign(c.env, bindingParts(nonce, email))}`, signInOptions);
+  setCookie(c, pendingCookie, next, signInOptions);
 }
 
 export function pendingNext(c: PageContext): string | undefined {
   return getCookie(c, pendingCookie);
 }
 
-export function forgetNext(c: PageContext): void {
-  if (pendingNext(c) !== undefined) deleteCookie(c, pendingCookie, pendingOptions);
+export function signInBinding(c: PageContext): Binding | undefined {
+  const match = bindingShape.exec(getCookie(c, bindingCookie) ?? "");
+  return match ? { nonce: match[1]!, mac: match[2]! } : undefined;
+}
+
+// Whether the browser's binding was made for this email.
+export function boundTo(env: Env, binding: Binding, email: string): Promise<boolean> {
+  return checkSigned(env, bindingParts(binding.nonce, email), binding.mac);
+}
+
+export function forgetSignIn(c: PageContext): void {
+  if (getCookie(c, pendingCookie) !== undefined) deleteCookie(c, pendingCookie, signInPath);
+  if (getCookie(c, bindingCookie) !== undefined) deleteCookie(c, bindingCookie, signInPath);
 }
 
 async function userId(env: Env, token: string): Promise<string | null> {

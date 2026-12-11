@@ -19,7 +19,7 @@ const newEmail = () => {
 const words = {
   person: "Confirm you&#39;re a person, then send again.",
   wrongCode: "That code is wrong or expired. Send a new one.",
-  tooMany: "Too many wrong codes. Try again in 15 minutes.",
+  tooMany: "Too many wrong codes. Try again in an hour.",
   taken: "That handle is taken.",
 };
 // Cloudflare's documented test secret that fails every token, and the dummy token its test keys take.
@@ -191,10 +191,10 @@ describe("sending a sign-in code", () => {
     expect(await codeFor(email)).toMatch(/^\d{6}$/);
   });
 
-  it("shows 'Sending code…' on the button while it waits", async () => {
+  it("shows 'Sending…' on the button while it waits", async () => {
     const res = await page("/auth/sign-in");
     expect(res.headers.get("content-security-policy")).toContain("form-action 'self';");
-    expect(await res.text()).toContain("Sending code…");
+    expect(await res.text()).toContain('data-busy="Sending…"');
   });
 
   it("refuses a POST from another site", async () => {
@@ -273,7 +273,7 @@ describe("entering the code", () => {
     expect(res.headers.getSetCookie()).toEqual([]);
   });
 
-  it("stops the sixth wrong code for one email in 15 minutes, even before a right one", async () => {
+  it("stops the sixth wrong code for one email within the hour the code works, even before a right one", async () => {
     const email = newEmail();
     await sendCode(email);
     const code = await codeFor(email);
@@ -288,6 +288,20 @@ describe("entering the code", () => {
     const right = await enterCode(email, code, "");
     expect(right.status).toBe(429);
     expect(right.headers.getSetCookie()).toEqual([]);
+  });
+
+  it("counts wrong codes from earlier in the hour: five 30 minutes ago stop the sixth", async () => {
+    const email = newEmail();
+    const key = await emailHmac(env, email);
+    const at = new Date(Date.now() - 30 * 60_000).toISOString();
+    const seeded = await fetch(`${restUrl}/signin_failures`, { method: "POST", headers: admin, body: JSON.stringify(Array.from({ length: 5 }, () => ({ email_hmac: key, at }))) });
+    expect(seeded.status).toBe(201);
+    await sendCode(email);
+    const code = await codeFor(email);
+
+    const sixth = await enterCode(email, code === "000000" ? "111111" : "000000", "");
+    expect(sixth.status).toBe(429);
+    expect(await sixth.text()).toContain(words.tooMany);
   });
 
   it("counts wrong codes by an HMAC of the email, never the email", async () => {

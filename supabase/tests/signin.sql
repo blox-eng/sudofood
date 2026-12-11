@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(15);
+select plan(16);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('e0000000-0000-4000-8000-00000000000e', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-e@example.test');
@@ -51,9 +51,11 @@ select is(
     'sub', 'e0000000-0000-4000-8000-00000000000e', 'aud', 'authenticated', 'email', 'pgtap-cook-e@example.test')))
     -> 'claims' ->> 'email', 'pgtap-cook-e@example.test', 'a first-party token keeps the email');
 
--- Code attempts: counted per HMAC in a 15-minute window, by the service role only.
+-- Code attempts: counted per HMAC for the hour a code works, by the service role only.
 select is(public.count_signin_attempt('pgtap-key'), 1, 'the first attempt counts 1');
 select is(public.count_signin_attempt('pgtap-key'), 2, 'the second attempt counts 2');
+insert into public.signin_failures (email_hmac, at) values ('pgtap-old', now() - interval '50 minutes'), ('pgtap-old', now() - interval '61 minutes');
+select is(public.count_signin_attempt('pgtap-old'), 2, 'an attempt 50 minutes ago still counts, one 61 minutes ago does not');
 select ok(not has_function_privilege('anon', 'public.count_signin_attempt(text)', 'EXECUTE'), 'anon cannot count attempts');
 select ok(not has_function_privilege('authenticated', 'public.count_signin_attempt(text)', 'EXECUTE'), 'a cook cannot count attempts');
 

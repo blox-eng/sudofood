@@ -59,8 +59,8 @@ test("a cook signs in with an email code, picks a handle, adds a passkey and sig
   // Hold the page while the request would be on its way, to see the button's waiting state; then send.
   const form = page.locator("form").first();
   await form.evaluate((element) => element.addEventListener("submit", (event: { preventDefault(): void }) => event.preventDefault(), { once: true }));
-  await page.getByRole("button", { name: "Send code" }).click();
-  await expect(page.getByRole("button", { name: "Sending code…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Send link and code" }).click();
+  await expect(page.getByRole("button", { name: "Sending…" })).toBeDisabled();
   await form.evaluate((element: { submit(): void }) => element.submit());
 
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
@@ -108,7 +108,7 @@ test("an assistant asks to cook, the cook approves, and its token works on /v1/m
   await page.goto("/auth/sign-in");
   await turnstilePassed(page);
   await page.getByLabel("email").fill(email);
-  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByRole("button", { name: "Send link and code" }).click();
   await expect(page.getByRole("heading", { name: "Check your email" })).toBeVisible();
   await page.getByLabel("code").fill(await codeFor(email));
   await turnstilePassed(page);
@@ -157,31 +157,29 @@ test("an assistant asks to cook, the cook approves, and its token works on /v1/m
   expect(user.ok).toBe(false);
 });
 
-test("a cook signs in by the email link; in another browser the link says to type the code", async ({ page, browser }) => {
+test("a cook signs in by the email link where they started; another browser gets no button and is told to type the code", async ({ page, browser }) => {
   await page.goto("/auth/sign-in");
   await turnstilePassed(page);
   await page.getByLabel("email").fill(email);
-  await page.getByRole("button", { name: "Send code" }).click();
+  await page.getByRole("button", { name: "Send link and code" }).click();
   await expect(page.getByText("Open the link, or type the 6-digit code here. Both work once, for 1 hour.")).toBeVisible();
   const link = await linkFor(email);
 
-  // Another browser has no pending cookie: it warns first, and keeps the button for the website.
+  // Another browser did not start this sign-in: it is told to type the code, and has no button.
   const other = await browser.newContext();
   const elsewhere = await other.newPage();
   await elsewhere.goto(link);
-  await expect(elsewhere.getByText("Signing in for Claude or ChatGPT? Do not press the button. Type the code from the same email in the sign-in window.")).toBeVisible();
-  await expect(elsewhere.getByRole("button", { name: "Sign in to sudo.food" })).toBeVisible();
+  await expect(elsewhere.getByText("Signing in for Claude or ChatGPT, or on another device? Type the code from the same email in the window where you started.")).toBeVisible();
+  await expect(elsewhere.getByRole("button", { name: "Sign in to sudo.food" })).toHaveCount(0);
   await other.close();
 
   await page.goto(link);
-  await expect(page.getByText("Signing in for Claude or ChatGPT?")).toHaveCount(0);
+  await expect(page.getByText("Signing in for Claude or ChatGPT, or on another device?")).toHaveCount(0);
   await page.getByRole("button", { name: "Sign in to sudo.food" }).click();
   await expect(page).toHaveURL(`${origin}/auth/account`);
   await expect(page.getByText(`handle ${handle}`)).toBeVisible();
 
-  // The link works once.
+  // The sign-in used up this browser's binding: the same link has no button any more.
   await page.goto(link);
-  await page.getByRole("button", { name: "Sign in to sudo.food" }).click();
-  await expect(page.getByText("This link was used or is older than 1 hour. Send a new one.")).toBeVisible();
-  await expect(page.getByLabel("email")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Sign in to sudo.food" })).toHaveCount(0);
 });

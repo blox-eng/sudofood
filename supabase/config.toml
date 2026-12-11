@@ -61,7 +61,7 @@ refresh_token_reuse_interval = 10
 enable_signup = true
 enable_anonymous_sign_ins = false
 
-# Sign-in is an email code or a passkey. No passwords: migration 0002 refuses any password.
+# Sign-in is an email link or code, or a passkey. No passwords: migration 0002 refuses any password.
 [auth.email]
 enabled = true
 enable_confirmations = true

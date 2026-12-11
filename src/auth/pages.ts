@@ -18,12 +18,12 @@ import {
   currentSession,
   emailHmac,
   endSession,
-  forgetNext,
+  forgetSignIn,
   formToken,
   handleOf,
   type PageContext,
   type PageEnv,
-  rememberNext,
+  rememberSignIn,
   safeNext,
   type Session,
   startSession,
@@ -34,7 +34,7 @@ export const words = {
   email: "Type the email address your code should go to.",
   tooManySent: "Too many links sent to this email. Try again in a few minutes.",
   wrongCode: "That code is wrong or expired. Send a new one.",
-  tooMany: "Too many wrong codes. Try again in 15 minutes.",
+  tooMany: "Too many wrong codes. Try again in an hour.",
   taken: "That handle is taken.",
   handle: "A handle is 3 to 30 characters: a to z, 0 to 9, _ and -.",
   unavailable: "Sign-in is unavailable right now. Reading recipes still works on sudo.food.",
@@ -42,7 +42,7 @@ export const words = {
   expired: "This form has expired. Go back, reload the page and try again.",
 };
 
-// Wrong codes allowed per email in 15 minutes (the window lives in count_signin_attempt).
+// Wrong codes allowed per email in the hour a code works (the window lives in count_signin_attempt).
 const maxWrongCodes = 5;
 const authorizationId = /^[A-Za-z0-9_-]{1,128}$/;
 const clientId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -126,12 +126,12 @@ export function signInPage(c: PageContext, { email = "", next, message: text, st
       html`<h1>Sign in to sudo.food</h1>
 <p class="dim">We email you a link and a 6-digit code. There are no passwords.</p>
 ${message(text)}
-<form method="post" action="/auth/sign-in" data-busy="Sending code…">
+<form method="post" action="/auth/sign-in" data-busy="Sending…">
 <label for="email">email</label>
 <input id="email" name="email" type="email" autocomplete="email" required value="${email}">
 <input type="hidden" name="next" value="${next}">
 <div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SIGNIN_SITE_KEY}" data-action="sign-in"></div>
-<button type="submit">Send code</button>
+<button type="submit">Send link and code</button>
 </form>`,
     )}
 ${panel(
@@ -187,7 +187,7 @@ ${message(text)}
   });
 }
 
-// Counts this attempt and answers how many the email had in the last 15 minutes. The database
+// Counts this attempt and answers how many the email had in the last hour. The database
 // counts one attempt at a time, so parallel attempts cannot all pass under the limit.
 async function countAttempt(env: Env, key: string): Promise<number> {
   const res = await privileged(env, "/rpc/count_signin_attempt", {
@@ -207,7 +207,7 @@ async function clearAttempts(env: Env, key: string): Promise<void> {
 
 // The pending cookie has done its work once the cook is signed in by the link or the code.
 export async function afterSignIn(c: PageContext, session: Session, next: string): Promise<Response> {
-  forgetNext(c);
+  forgetSignIn(c);
   const handle = await handleOf(c.env, session);
   return c.redirect(handle ? next : `/auth/handle?next=${enc(next)}`, 303);
 }
@@ -242,8 +242,8 @@ authPages.post("/auth/sign-in", async (c) => {
   if (res.status === 429) return signInPage(c, { email, next, message: words.tooManySent, status: 429 });
   if (res.status === 400 || res.status === 422) return signInPage(c, { email, next, message: words.email, status: 400 });
   if (!res.ok) return signInPage(c, { email, next, message: words.unavailable, status: 503 });
-  // The email link may open in this browser without the form, so the cookie keeps where to return.
-  rememberNext(c, next);
+  // The email link signs in only in this browser, and returns to where the sign-in started.
+  await rememberSignIn(c, email, next);
   return codePage(c, { email, next });
 });
 
