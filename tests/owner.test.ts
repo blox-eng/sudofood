@@ -299,6 +299,32 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     }
   });
 
+  it("refuses to publish a draft written past the Worker: unknown link ids, or a swap grade off its kind's scale", async () => {
+    const client = await open(fixture.owner);
+    const cases: [(body: any) => void, string][] = [
+      [(body) => (body.ingredients[0].link_ids = [crypto.randomUUID()]), "/ingredients/0/link_ids names a link sudo.food does not have"],
+      [
+        (body) => {
+          delete body.ingredients[0].link_ids;
+          body.ingredients[0].swaps = [{ id: "odd", name: "Odd", tags: ["egg"], grade: "golden" }];
+        },
+        "'golden' is not on egg's scale",
+      ],
+    ];
+    // A refused draft stays a draft, so one serves both cases, under the author's draft limit.
+    const draft = await newDraft();
+    for (const [change, refusal] of cases) {
+      const [row] = (await (await rest(`/recipe_versions?select=body&recipe_id=eq.${draft.recipe_id}&version=eq.1`)).json()) as { body: any }[];
+      change(row!.body);
+      expect((await rest(`/recipe_versions?recipe_id=eq.${draft.recipe_id}&version=eq.1`, { method: "PATCH", body: JSON.stringify({ body: row!.body }) })).ok).toBe(true);
+      const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
+      const slug = `smuggled-${crypto.randomUUID().slice(0, 8)}`;
+      const published = await toolText(client, "publish_draft", { kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
+      expect(published.isError, published.text).toBe(true);
+      expect(published.text).toContain(refusal);
+    }
+  });
+
   it("refuses a recipe draft named without its version", async () => {
     const res = await send(fixture.owner, "POST", "/v1/admin/rejections", { kind: "recipe", id: "carbonara", version: null });
     expect(res.status).toBe(400);

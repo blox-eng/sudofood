@@ -3,10 +3,10 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { asciiLower, readAccessConfig } from "../../config.ts";
 import { writeRefusal } from "../../limits.ts";
-import { problems, type Version, versionSchema } from "../../domain/version.ts";
+import { type Ingredient, problems, swapGradeProblems, type Version, versionSchema } from "../../domain/version.ts";
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, clip, unavailable } from "../errors.ts";
-import { draftTechniqueSchema } from "./catalog.ts";
+import { draftTechniqueSchema, readRows } from "./catalog.ts";
 import { draftTargetProblems } from "./recipes.ts";
 
 // One cached key set per team, for the isolate's life; jose refetches on an unknown key id.
@@ -106,8 +106,23 @@ async function unpublishable(env: Env, draft: Named): Promise<string | undefined
   const { body } = shown.content as { body: unknown };
   const found = invalid(problems(versionSchema, body));
   if (found !== undefined) return found;
-  const unsafe = await draftTargetProblems((path) => privileged(env, path), body as Version);
-  return unsafe.length > 0 ? `The draft is not safe: ${unsafe.join(" ")}` : undefined;
+  const read = (path: string) => privileged(env, path);
+  const unsafe = await draftTargetProblems(read, body as Version);
+  if (unsafe.length > 0) return `The draft is not safe: ${unsafe.join(" ")}`;
+  // A cook may write a draft's body past the Worker's checks, straight to the database: check again here.
+  return invalid([...swapGradeProblems(body as Version, await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale")), ...(await unknownLinks(read, body as Version))]);
+}
+
+// Each pointer to link_ids that names a row public.links does not hold.
+async function unknownLinks(read: (path: string) => Promise<Response>, body: Version): Promise<string[]> {
+  const held = body.ingredients.flatMap((line, i) => [
+    { at: `/ingredients/${i}/link_ids`, ids: line.link_ids ?? [] },
+    ...(line.swaps ?? []).map((swap, j) => ({ at: `/ingredients/${i}/swaps/${j}/link_ids`, ids: swap.link_ids ?? [] })),
+  ]);
+  const ids = [...new Set(held.flatMap((one) => one.ids))];
+  if (ids.length === 0) return [];
+  const known = new Set((await readRows<{ id: string }>(read, `/links?select=id&id=in.(${ids.join(",")})`)).map((row) => row.id));
+  return held.filter((one) => one.ids.some((id) => !known.has(id))).map((one) => `${one.at} names a link sudo.food does not have`);
 }
 
 // Publishes the draft whose content had the hash the owner saw, under the slug the owner chose.
