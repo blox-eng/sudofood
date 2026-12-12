@@ -2,6 +2,7 @@ import type { Schema } from "@cfworker/json-schema";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
+import { offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
 import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
@@ -51,6 +52,19 @@ export async function readList<Row extends Record<string, unknown>>(
 ) {
   const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra)}`));
   return listPage(rows, query, list);
+}
+
+// The code of each link id, read in one query.
+export async function codesOf(read: Read, ids: string[]): Promise<(id: string) => string> {
+  const unique = [...new Set(ids)];
+  const rows = unique.length === 0 ? [] : await readRows<{ id: string; code: string }>(read, `/links?select=id,code&id=in.(${unique.join(",")})`);
+  const byId = new Map(rows.map((row) => [row.id, row.code]));
+  // No role deletes a link, so a missing one is a broken database, never an empty code.
+  return (id) => {
+    const code = byId.get(id);
+    if (code === undefined) throw unavailable();
+    return code;
+  };
 }
 
 // A 404 that names the published ids closest to the one asked for, or where to see them all.
@@ -201,6 +215,11 @@ const ingredientSchema = z
     name: z.string(),
     tags: z.array(z.string()),
     grade_scale: z.array(z.string()).openapi({ description: "Quality grades, lowest first." }),
+    codes: z.array(z.string()).openapi({ description: "Open Food Facts category codes of this kind, such as en:eggs." }),
+    grade_codes: z
+      .record(z.string(), z.array(z.string()))
+      .openapi({ description: "Per grade, the Open Food Facts label codes that show it, such as free-range: [en:free-range]." }),
+    credit: z.string().optional().openapi({ description: `With any code, "${offCredit}": show it wherever you show a code.` }),
   })
   .openapi("Ingredient");
 
@@ -514,9 +533,18 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(listIngredients, async (c) => {
-      const page = await readList<z.infer<typeof ingredientSchema>>(await reader(c), "ingredients", c.req.valid("query"), ingredients, {
-        select: "id,name,tags,grade_scale",
+      const read = await reader(c);
+      type Row = Omit<z.infer<typeof ingredientSchema>, "codes" | "grade_codes" | "credit"> & { link_ids: string[]; grade_link_ids: Record<string, string[]> };
+      const page = await readList<Row>(read, "ingredients", c.req.valid("query"), ingredients, {
+        select: "id,name,tags,grade_scale,link_ids,grade_link_ids",
       });
-      return c.json(page, 200);
+      const code = await codesOf(read, page.items.flatMap((row) => [...row.link_ids, ...Object.values(row.grade_link_ids).flat()]));
+      const items = page.items.map(({ link_ids, grade_link_ids, ...row }) => {
+        const codes = link_ids.map(code);
+        const grade_codes = Object.fromEntries(Object.entries(grade_link_ids).map(([grade, ids]) => [grade, ids.map(code)]));
+        const any = codes.length > 0 || Object.values(grade_codes).some((list) => list.length > 0);
+        return { ...row, codes, grade_codes, ...(any && { credit: offCredit }) };
+      });
+      return c.json({ items, next: page.next }, 200);
     });
 }

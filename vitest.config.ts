@@ -10,6 +10,7 @@ const nodeTests = [
   "tests/jwks.test.ts",
   "tests/site-build.test.ts",
   "tests/workflows.test.ts",
+  "tests/replace.test.ts",
   "tests/production.test.ts",
   "tests/captcha-check.test.ts",
   "tests/lucene.test.ts",

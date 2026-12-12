@@ -76,6 +76,38 @@ describe("a technique and equipment answer by uuid", () => {
   }
 });
 
+describe("ingredients answer their Open Food Facts codes", () => {
+  const credit = "Open Food Facts codes © Open Food Facts contributors, ODbL";
+
+  it("egg answers its category and its grades' labels, with the credit", async () => {
+    const { body } = await get("/v1/ingredients?filter=id:egg");
+    expect(body.items[0].codes).toContain("en:eggs");
+    expect(body.items[0].grade_codes["free-range"]).toContain("en:free-range");
+    expect(body.items[0].credit).toBe(credit);
+  });
+
+  it("pork's free-range grade is the same label as egg's", async () => {
+    const { body } = await get("/v1/ingredients?filter=id:pork");
+    expect(body.items[0].grade_codes["free-range"]).toEqual(["en:free-range"]);
+  });
+
+  it("a kind with no code answers an empty list and no credit", async () => {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/ingredients`, {
+      method: "POST",
+      headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+      body: JSON.stringify({ id: "codeless-truffle", name: "Truffle" }),
+    });
+    expect(res.ok, await res.clone().text()).toBe(true);
+    try {
+      const { body } = await get("/v1/ingredients?filter=id:codeless-truffle");
+      expect(body.items[0]).toMatchObject({ codes: [], grade_codes: {} });
+      expect(body.items[0]).not.toHaveProperty("credit");
+    } finally {
+      await fetch(`${env.SUPABASE_URL}/rest/v1/ingredients?id=eq.codeless-truffle`, { method: "DELETE", headers: { apikey: fixture.secretKey } });
+    }
+  });
+});
+
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("/v1/capabilities");
