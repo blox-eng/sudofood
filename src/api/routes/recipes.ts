@@ -114,6 +114,10 @@ const recipeSchema = z
     servings: z.int(),
     attachment_ids: z.array(z.uuid()).openapi({ description: "The recipe's photos; expand=attachments adds them with download addresses." }),
     attachments: z.array(attachmentSchema).optional(),
+    based_on: z
+      .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string() })
+      .nullable()
+      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as Based on <title>." }),
     title: z.string(),
     base_servings: z.int(),
     main: z.string(),
@@ -127,7 +131,7 @@ const versionSchema = z
   .object({ recipe_id: z.string(), version: z.int(), status: z.enum(["published", "draft"]), title: z.string(), created_at: z.string() })
   .openapi("RecipeVersion");
 
-const versionBodySchema = versionSchema
+export const versionBodySchema = versionSchema
   .omit({ title: true })
   .extend({ body: z.looseObject({}).openapi({ description: "The version as written, at its base servings." }) })
   .openapi("RecipeVersionBody");
@@ -250,7 +254,7 @@ const updateRecipeBody = z.strictObject({
   attachment_ids: recipePhotos.optional(),
 });
 const versionEtag = { ETag: { description: "The version's ETag; send it back as If-Match.", schema: { type: "string" as const } } };
-const draftVersionResponse = (description: string) => ({
+export const draftVersionResponse = (description: string) => ({
   description,
   headers: versionEtag,
   content: { "application/json": { schema: versionBodySchema } },
@@ -303,10 +307,18 @@ export const updateRecipe = createRoute({
 
 export const recipeRoutes = [listRecipes, getRecipe, createRecipe, updateRecipe, listRecipeVersions, getRecipeVersion];
 
-type VersionRow = z.infer<typeof versionBodySchema>;
-const versionColumns = "recipe_id,version,status,created_at,body";
+export type VersionRow = z.infer<typeof versionBodySchema>;
+export const versionColumns = "recipe_id,version,status,created_at,body";
 
-type RecipeRow = { id: string; uuid: string; status: "published" | "draft"; current_version: number | null; attachment_ids: string[] };
+type RecipeRow = {
+  id: string;
+  uuid: string;
+  status: "published" | "draft";
+  current_version: number | null;
+  attachment_ids: string[];
+  based_on_uuid: string | null;
+  based_on_version: number | null;
+};
 
 // A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
 // so the service key reads a recipe's rows by its exact id, and never a list.
@@ -315,7 +327,7 @@ const byLink = (env: Env): Read => (path) => privileged(env, path);
 async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<RecipeRow> {
   const id = await idOf(byLink(env), "recipes", idOrUuid);
   const rows = slug.test(id)
-    ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,uuid,status,current_version,attachment_ids&id=eq.${id}&status=in.(published,draft)`)
+    ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,uuid,status,current_version,attachment_ids,based_on_uuid,based_on_version&id=eq.${id}&status=in.(published,draft)`)
     : [];
   if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, "See them all at /v1/recipes.");
   return rows[0];
@@ -332,6 +344,15 @@ export async function currentVersion(env: Env, read: Read, idOrUuid: string) {
   );
   if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
   return { recipe, row };
+}
+
+// The recipe a recipe was made from, by its uuid, with its id and title as they are now.
+async function basedOn(env: Env, recipe: RecipeRow): Promise<z.infer<typeof recipeSchema>["based_on"]> {
+  if (recipe.based_on_uuid === null || recipe.based_on_version === null) return null;
+  const [parent] = await readRows<{ id: string; title: string }>(byLink(env), `/recipes?select=id,title&uuid=eq.${recipe.based_on_uuid}`);
+  if (parent === undefined) return null;
+  const [current] = await readRows<{ title: string }>(byLink(env), `/recipes_current?select=title&id=eq.${parent.id}`);
+  return { uuid: recipe.based_on_uuid, version: recipe.based_on_version, id: parent.id, title: current?.title ?? parent.title };
 }
 
 // What each recipe is matched against: a signed-in cook's saved kitchen gives fit, else needs.
@@ -355,7 +376,7 @@ export async function draftTargetProblems(read: Read, body: Version): Promise<st
   return targetProblems(body, (id) => rows.find((row) => row.id === id)?.heats ?? true);
 }
 
-async function checkRecipeDraft(read: Read, body: Record<string, unknown>) {
+export async function checkRecipeDraft(read: Read, body: Record<string, unknown>) {
   checkDraft(versionJsonSchema, body);
   const unsafe = await draftTargetProblems(read, body as unknown as Version);
   if (unsafe.length > 0) throw new ApiError(400, "bad-request", `The draft is not safe: ${unsafe.join(" ")}`);
@@ -392,7 +413,17 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const { id, uuid } = recipe;
       const { servings = row.body.base_servings, expand } = c.req.valid("query");
       const ingredients = scaledIngredients(row.body, servings);
-      const body = { ...row.body, id, uuid, status: recipe.status, version: row.version, servings, ingredients, attachment_ids: recipe.attachment_ids };
+      const body = {
+        ...row.body,
+        id,
+        uuid,
+        status: recipe.status,
+        version: row.version,
+        servings,
+        ingredients,
+        attachment_ids: recipe.attachment_ids,
+        based_on: await basedOn(c.env, recipe),
+      };
       c.header("etag", await etagOf(body));
       if (expand === undefined) return c.json(body, 200);
       return c.json({ ...body, attachments: await expandAttachments(c.env, byLink(c.env), recipe.attachment_ids) }, 200);

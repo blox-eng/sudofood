@@ -3,6 +3,8 @@ import type { Cook } from "./resolve.ts";
 import { hottestFor } from "./standards.ts";
 import type { Ingredient, Version } from "./version.ts";
 
+const maxTitle = 200;
+
 // What stands in for a recipe line in one cook: one of the recipe's swaps, a kind from the pantry, or
 // the cook's own words. A pantry replacement's id is the kind's id; never the pantry item's codes.
 export type Replacement = {
@@ -94,4 +96,57 @@ export function withReplacements(version: Version, cook: Cook): Cook {
     }
   }
   return { ...cook, steps: steps.map((step, n) => (notes[n]!.length > 0 ? { ...step, replacement_notes: notes[n] } : step)) };
+}
+
+const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+
+// The cook as a recipe of its own (spec §4.2): the version it started from, at its base servings, with
+// each replaced line written as its replacement and every raised target kept, its path in verify_fields.
+export function recipeFromCook(version: Version, cook: Cook, title?: string): Version {
+  const scaleBack = (grams: number) => Math.round((grams * version.base_servings * 10) / cook.servings) / 10;
+  const taken = new Set(version.ingredients.map((line) => line.id));
+  const renamed = new Map<string, string>();
+  const replacements = cook.ingredients.flatMap((line) => (line.replacement ? [line.replacement] : []));
+  const ingredients = version.ingredients.map((line) => {
+    const replacement = cook.ingredients.find((one) => one.id === line.id)?.replacement;
+    if (replacement === undefined) return line;
+    let id = replacement.id;
+    for (let n = 2; taken.has(id) && id !== line.id; n++) id = `${replacement.id}-${n}`;
+    taken.add(id);
+    renamed.set(line.id, id);
+    return {
+      id,
+      name: replacement.name,
+      tags: replacement.tags,
+      grams: scaleBack(replacement.grams),
+      part: line.part,
+      role: line.role,
+      ...(replacement.from === "own" && replacement.link_ids !== undefined && { link_ids: replacement.link_ids }),
+    };
+  });
+  const verify = new Set(version.verify_fields);
+  const steps = version.steps.map((step, n) => {
+    const target = cook.steps[n]?.target;
+    const raised = target !== undefined && step.target !== undefined && target.core_c > step.target.core_c;
+    if (raised) verify.add(`/steps/${n}/target`);
+    return {
+      ...step,
+      ingredient_ids: step.ingredient_ids.map((id) => renamed.get(id) ?? id),
+      ...(raised && { target: { ...step.target!, core_c: target.core_c } }),
+    };
+  });
+  return {
+    ...version,
+    title: title ?? defaultTitle(`${version.title} with ${listed(replacements.map((one) => one.name))}`),
+    main: renamed.get(version.main) ?? version.main,
+    verify_fields: [...verify],
+    ingredients,
+    steps,
+  };
+}
+
+function defaultTitle(title: string): string {
+  if (title.length <= maxTitle) return title;
+  const cut = title.slice(0, maxTitle + 1);
+  return cut.slice(0, cut.lastIndexOf(" ")).trimEnd();
 }

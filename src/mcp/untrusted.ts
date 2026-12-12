@@ -22,7 +22,7 @@ const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (
 const stepWords: Written = (key) => key === "replacement_notes";
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
-const serverSet = new Set(["id", "uuid", "codes", "credit", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
+const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
 const authorWords: Written = (key) => !serverSet.has(key);
 // A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
@@ -60,6 +60,7 @@ const byOperation: Record<string, Marking> = {
   get_recipe: { written: authorWords, when: isDraft },
   get_recipe_version: { written: authorWords, when: isDraft },
   create_recipe: { written: authorWords, when: isDraft },
+  save_cook_as_recipe: { written: authorWords, when: isDraft },
   update_recipe: { written: authorWords, when: isDraft },
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },

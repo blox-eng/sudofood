@@ -576,3 +576,32 @@ describe("the cook replaces an ingredient", () => {
     expect(cleared.body.body.steps[2]).not.toHaveProperty("replacement_notes");
   });
 });
+
+describe("a done cook becomes a recipe draft", () => {
+  const onlyDone = "Only a done cook with a replacement can become a recipe or a suggestion.";
+
+  it("refuses a cook in progress, and a done cook with no replacement", async () => {
+    await kitchenX([]);
+    const cooking = await startedByX("carbonara");
+    expect((await asX("PUT", `/v1/cooks/${cooking.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
+    const early = await asX("POST", `/v1/cooks/${cooking.id}/recipe`, {});
+    expect(early.status).toBe(409);
+    expect(early.body.detail).toBe(onlyDone);
+    const plain = await startedByX("carbonara");
+    expect((await asX("PATCH", `/v1/cooks/${plain.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    expect((await asX("POST", `/v1/cooks/${plain.id}/recipe`, {})).body.detail).toBe(onlyDone);
+  });
+
+  it("answers 404 for another cook's done cook, and carries no pantry code into the draft", async () => {
+    await kitchenX([]);
+    expect((await asX("PATCH", "/v1/kitchens/me", { pantry: [{ ingredient_id: "pork", codes: ["3017620422003"] }] })).status).toBe(200);
+    const cook = await startedByX("carbonara");
+    expect((await asX("PUT", `/v1/cooks/${cook.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
+    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asB("POST", `/v1/cooks/${cook.id}/recipe`, {})).status).toBe(404);
+    const draft = await asX("POST", `/v1/cooks/${cook.id}/recipe`, {});
+    expect(draft.status, draft.text).toBe(201);
+    expect(draft.text).not.toContain("3017620422003");
+    expect(draft.body.body.ingredients.map((line: any) => line.id)).toContain("pork");
+  });
+});

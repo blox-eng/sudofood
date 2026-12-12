@@ -2,9 +2,10 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import type { Kitchen } from "../src/domain/fit.ts";
-import { pantryMatches, type Replacement, replacementsFor, withReplacements } from "../src/domain/replace.ts";
+import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
+import { problems, versionSchema } from "../src/domain/version.ts";
 import { codeKind, offCredit } from "../src/domain/links.ts";
 import { hottestFor } from "../src/domain/standards.ts";
 
@@ -149,5 +150,55 @@ describe("withReplacements", () => {
     expect(cleared.steps[2]).toEqual(start.steps[2]);
     expect(cleared.steps[3]!.replacement_notes).toEqual(["Use peas in place of Frozen asparagus spears, thawed, 120 g."]);
     expect(() => check(carbonara, cleared, everything, catalog)).not.toThrow();
+  });
+});
+
+describe("recipeFromCook", () => {
+  const carbonara = body("carbonara");
+  const chicken = (cook = cookOf("carbonara"), grams = 70) => withReplacements(carbonara, replaced(cook, "pancetta", own("chicken thigh", ["chicken"], grams)));
+
+  it("writes the replacement in place of the line, with the raised target and the steps' ids", () => {
+    const recipe = recipeFromCook(carbonara, chicken());
+    const line = recipe.ingredients.find((one) => one.id === "chicken-thigh")!;
+    const pancetta = carbonara.ingredients.find((one) => one.id === "pancetta")!;
+    expect(line).toEqual({ id: "chicken-thigh", name: "chicken thigh", tags: ["chicken"], grams: 70, part: pancetta.part, role: pancetta.role });
+    expect(recipe.ingredients.some((one) => one.id === "pancetta")).toBe(false);
+    expect(recipe.steps[2]!.ingredient_ids).toContain("chicken-thigh");
+    expect(recipe.steps[2]!.target!.core_c).toBe(74);
+    expect(recipe.title).toBe("Tagliatelle Carbonara with Beef Sirloin and Asparagus with chicken thigh");
+    expect(recipe).not.toHaveProperty("attachment_ids");
+    expect(problems(versionSchema, recipe)).toEqual([]);
+  });
+
+  it("adds a raised target's path to verify_fields", () => {
+    const bare = { ...carbonara, verify_fields: [] };
+    const cook = withReplacements(bare, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)));
+    expect(recipeFromCook(bare, cook).verify_fields).toEqual(["/steps/2/target"]);
+  });
+
+  it("numbers a replacement whose id another line holds", () => {
+    const egg: Replacement = { from: "pantry", id: "egg", name: "Egg", tags: ["egg", "eggs"], grams: 36 };
+    const pantryEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", egg)));
+    expect(pantryEgg.ingredients.map((one) => one.id)).toEqual(expect.arrayContaining(["egg", "egg-2"]));
+    const ownEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", own("Egg", ["egg"], 36))));
+    expect(ownEgg.ingredients.map((one) => one.id)).toContain("egg-2");
+  });
+
+  it("scales the grams back to the recipe's servings", () => {
+    const recipe = recipeFromCook(carbonara, chicken(cookOf("carbonara", 4), 140));
+    expect(recipe.ingredients.find((one) => one.id === "chicken-thigh")!.grams).toBe(70);
+  });
+
+  it("names two replacements with and, and cuts a long title at a word", () => {
+    const two = withReplacements(carbonara, replaced(replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), "asparagus", own("peas", ["peas"], 120)));
+    expect(recipeFromCook(carbonara, two).title).toMatch(/ with chicken thigh and peas$/);
+    const long = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("smoked ".repeat(30).trim(), ["chicken"], 70)));
+    const title = recipeFromCook(carbonara, long).title;
+    expect(title.length).toBeLessThanOrEqual(200);
+    expect(title.endsWith("smoked")).toBe(true);
+  });
+
+  it("takes the title the cook gives", () => {
+    expect(recipeFromCook(carbonara, chicken(), "Chicken carbonara").title).toBe("Chicken carbonara");
   });
 });

@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
 import type { Client } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
-import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
+import { afterAll, afterEach, describe, expect, inject, it, onTestFinished, vi } from "vitest";
 import worker from "../src/index.ts";
 import { connect } from "./mcp-client.ts";
 
@@ -322,6 +322,47 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
       const published = await toolText(client, "publish_draft", { kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
       expect(published.isError, published.text).toBe(true);
       expect(published.text).toContain(refusal);
+    }
+  });
+
+  it("publishes a recipe made from a cook, based on the original, and leaves the original as it was", async () => {
+    // A draft counts twice against the author's day (its recipe and its version): this file's other
+    // drafts use all ten. This file runs alone (vitest.config.ts), so the limit goes back after.
+    const setLimit = async (value: string) => {
+      const res = await fetch(`${fixture.setupUrl}/settings/limit_draft_per_day/${value}`, { method: "POST" });
+      expect(res.status).toBe(200);
+      return res.text();
+    };
+    const limit = await setLimit("20");
+    onTestFinished(async () => void (await setLimit(limit)));
+    const carbonaraVersions = async () => (await (await send(undefined, "GET", "/v1/recipes/carbonara/versions")).json()) as { items: unknown[] };
+    const before = await carbonaraVersions();
+    const id = crypto.randomUUID();
+    expect((await send(author, "PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await send(author, "PUT", `/v1/cooks/${id}/ingredients/pancetta/replacement`, { name: "chicken thigh", tags: ["chicken"] })).status).toBe(200);
+    expect((await send(author, "PATCH", `/v1/cooks/${id}`, { status: "done", rating: 5 })).status).toBe(200);
+
+    const first = await send(author, "POST", `/v1/cooks/${id}/recipe`, {});
+    expect(first.status, await first.clone().text()).toBe(201);
+    const draft = (await first.json()) as { recipe_id: string; body: { steps: { target?: { core_c: number } }[] } };
+    expect(draft.body.steps[2]!.target!.core_c).toBe(74);
+    const again = await send(author, "POST", `/v1/cooks/${id}/recipe`, {});
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { recipe_id: string }).recipe_id).toBe(draft.recipe_id);
+
+    const client = await open(fixture.owner);
+    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
+    expect(listed.items).toHaveLength(1);
+    const slug = `from-cook-${crypto.randomUUID().slice(0, 8)}`;
+    const published = await toolText(client, "publish_draft", { kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
+    expect(published.isError, published.text).toBe(false);
+    try {
+      const carbonara = (await (await send(undefined, "GET", "/v1/recipes/carbonara")).json()) as { uuid: string; title: string };
+      const recipe = (await (await send(undefined, "GET", `/v1/recipes/${slug}`)).json()) as { based_on: unknown };
+      expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title });
+      expect(await carbonaraVersions()).toEqual(before);
+    } finally {
+      await unpublishRecipe(slug);
     }
   });
 

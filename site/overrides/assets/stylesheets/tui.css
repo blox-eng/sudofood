@@ -478,3 +478,9 @@ body {
     padding-top: 0;
   }
 }
+
+/* An operation with many answers has many tabs: they wrap, so no row scrolls out of a keyboard's reach. */
+.md-typeset .tabbed-labels {
+  flex-wrap: wrap;
+  overflow: visible;
+}

@@ -442,6 +442,8 @@ Architecture:
 - Task 7: a new fixture cook X (`tests/auth-setup.ts`) keeps a pantry for the replacement tests: every other cook belongs to one test file, and cook E's starts are counted by the hourly limit test.
 - Task 8: `list_replacements` keeps the list contract (`tests/api-contract.test.ts`): filter, sort, limit and next in, `{items, next}` out, each offer numbered `n` so the swaps stay first. It marks nothing: its offers come from the published recipe and the catalog. `put_cook`, `get_cook`, `update_cook`, `update_cook_step`, `replace_ingredient` and `clear_replacement` mark the cook alike.
 - Task 8: the code schema and the `link_ids_for` call live once, in `src/api/routes/catalog.ts` (`offCode`, `linkIdsFor`); `kitchens.ts` no longer imports the service client.
+- Task 9: a draft counts twice against an author's day (its recipe row and its version row, 0013), so the owner tests' five drafts already spend the limit of ten. The new owner test raises `limit_draft_per_day` through the test setup server and puts it back; `owner.test.ts` runs alone, so no other file sees it.
+- Task 9: `save_cook_as_recipe` has more answer codes than any operation before it, and the docs page's row of answer tabs scrolled out of a keyboard's reach (axe: scrollable-region-focusable). The tabs now wrap (`site/overrides/assets/stylesheets/tui.css`).
 - Task 1: `tests/api-observations.test.ts` lists a draft's exact top-level keys; `uuid` joins the list, as a server-set field.
 
 ## Cold read
