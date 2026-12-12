@@ -134,3 +134,35 @@ describe("the cook saves and edits their kitchen", () => {
     }
   });
 });
+
+describe("a pantry item keeps its Open Food Facts codes", () => {
+  const barcode = "3017620422003";
+  const codeMessage = "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.";
+
+  it("refuses a code that is not an Open Food Facts code, and changes nothing", async () => {
+    expect((await asB("PUT", { pantry: [{ ingredient_id: "egg" }] })).status).toBe(200);
+    const before = await asB("GET");
+    const res = await asB("PATCH", { pantry: [{ ingredient_id: "egg", codes: ["en:eggs'); drop table links;--"] }] });
+    expect(res.status).toBe(400);
+    expect(res.body.detail).toBe(codeMessage);
+    expect((await asB("GET")).body).toEqual(before.body);
+  });
+
+  it("saves egg, free-range and the barcode, with the credit", async () => {
+    const res = await asB("PATCH", { pantry: [{ ingredient_id: "egg", grade: "free-range", codes: [barcode] }] });
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    const { body } = await asB("GET");
+    expect(body.pantry).toEqual([{ ingredient_id: "egg", grade: "free-range", codes: [barcode] }]);
+    expect(body.credit).toBe("Open Food Facts codes © Open Food Facts contributors, ODbL");
+    expect(JSON.stringify(body)).not.toContain("link_ids");
+  });
+
+  it("another cook never reads my pantry's codes", async () => {
+    const other = await call("GET", "/v1/kitchens/me", bearer(fixture.cookA));
+    expect(JSON.stringify(other.body)).not.toContain(barcode);
+  });
+
+  it("a pantry with no code answers no credit", async () => {
+    expect((await asB("PUT", { pantry: [{ ingredient_id: "egg" }] })).body).not.toHaveProperty("credit");
+  });
+});

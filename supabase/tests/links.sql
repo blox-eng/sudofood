@@ -14,7 +14,7 @@ select throws_ok($$ insert into public.links (source, code_kind, code) values ('
   '23514', null, 'a barcode with letters is refused');
 select throws_ok($$ insert into public.links (source, code_kind, code) values ('elsewhere', 'category', 'en:eggs') $$,
   '23514', null, 'a source other than Open Food Facts is refused');
-select lives_ok($$ insert into public.links (source, code_kind, code) values ('openfoodfacts', 'product', '3017620422003') $$,
+select lives_ok($$ insert into public.links (source, code_kind, code) values ('openfoodfacts', 'product', '9990000000017') $$,
   'a barcode of 13 digits is a product code');
 
 -- link_ids_for gives one row per code and kind, made once and found after.

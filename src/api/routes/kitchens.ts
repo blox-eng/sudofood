@@ -1,16 +1,20 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { ApiEnv } from "../../auth/verify.ts";
+import { codeKind, offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
 import { db } from "../../store/db.ts";
+import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, serverErrorResponse, unavailable } from "../errors.ts";
-import { missingDetail, type Read, readRows, slug } from "./catalog.ts";
+import { codesOf, missingDetail, type Read, readRows, slug } from "./catalog.ts";
 
 const id = z
   .string()
   .max(63, "An id is at most 63 characters.")
   .regex(slug, "An id is lowercase words joined by hyphens, such as cast-iron-pan.");
+
+const code = z.string().refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
 
 const fields = {
   equipment_ids: z
@@ -23,6 +27,14 @@ const fields = {
         ingredient_id: id.openapi({ description: "An ingredient kind (GET /v1/ingredients)." }),
         grade: id.optional().openapi({ description: "One of the ingredient's grades, when the cook knows it." }),
         grams: z.number().positive().max(100_000).optional().openapi({ description: "How much is on hand, when known." }),
+        codes: z
+          .array(code)
+          .max(10, "A pantry item holds at most 10 codes.")
+          .optional()
+          .openapi({
+            description: "Open Food Facts codes for this item: a barcode, or a category such as en:eggs. sudo.food stores the codes only.",
+            example: ["3017620422003"],
+          }),
       }),
     )
     .max(200, "A pantry holds at most 200 ingredients.")
@@ -34,11 +46,19 @@ const fields = {
 };
 
 const kitchenSchema = z
-  .object({ ...fields, updated_at: z.string() })
+  .object({
+    ...fields,
+    updated_at: z.string(),
+    credit: z.string().optional().openapi({ description: `With any code, "${offCredit}": show it wherever you show a code.` }),
+  })
   .openapi("Kitchen", { description: "The signed-in cook's kitchen. Only its cook reads or changes it." });
 
 export type KitchenRow = z.infer<typeof kitchenSchema>;
-type KitchenFields = Partial<Omit<KitchenRow, "updated_at">>;
+type KitchenFields = Partial<Omit<KitchenRow, "updated_at" | "credit">>;
+type PantryItem = KitchenRow["pantry"][number];
+// As stored: a pantry item keeps the ids of its links (0029), never the codes themselves.
+type StoredItem = Omit<PantryItem, "codes"> & { link_ids?: string[] };
+type StoredRow = Omit<KitchenRow, "pantry" | "credit"> & { pantry: StoredItem[] };
 
 export const kitchenColumns = "equipment_ids,pantry,avoided_technique_ids,updated_at";
 
@@ -175,12 +195,38 @@ export function once<Fields extends KitchenFields>(kitchen: Fields): Fields {
   };
 }
 
-async function written(res: Response): Promise<KitchenRow[]> {
+async function written(res: Response): Promise<StoredRow[]> {
   if (!res.ok) {
     console.error("kitchens: the database answered", res.status, await res.text());
     throw unavailable();
   }
-  return (await res.json()) as KitchenRow[];
+  return (await res.json()) as StoredRow[];
+}
+
+// Each item's codes become link ids, made by the Worker: no cook may write the links table.
+async function stored(env: Env, pantry: PantryItem[]): Promise<StoredItem[]> {
+  const codes = pantry.flatMap((item) => item.codes ?? []);
+  let ids: string[] = [];
+  if (codes.length > 0) {
+    const res = await privileged(env, "/rpc/link_ids_for", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ codes, code_kind: "category" }),
+    });
+    if (!res.ok) {
+      console.error("kitchens: link_ids_for answered", res.status, await res.text());
+      throw unavailable();
+    }
+    ids = (await res.json()) as string[];
+  }
+  return pantry.map(({ codes: given, ...item }) => (given === undefined ? item : { ...item, link_ids: ids.splice(0, given.length) }));
+}
+
+// The kitchen as the cook reads it: codes in place of link ids, and the credit when any code shows.
+async function shown(read: Read, row: StoredRow): Promise<KitchenRow> {
+  const codeOf = await codesOf(read, row.pantry.flatMap((item) => item.link_ids ?? []));
+  const pantry: PantryItem[] = row.pantry.map(({ link_ids, ...item }) => (link_ids === undefined ? item : { ...item, codes: link_ids.map(codeOf) }));
+  return { ...row, pantry, ...(pantry.some((item) => (item.codes ?? []).length > 0) && { credit: offCredit }) };
 }
 
 async function withEtag(c: Context<ApiEnv>, row: KitchenRow) {
@@ -192,9 +238,9 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
   // Row-level security keeps each cook to their own row; the user_id filter says so again.
   const own = (c: Context<ApiEnv>) => ({ read: db(c.env, c.get("cook").token), userId: c.get("cook").userId });
   const current = async (read: Read, userId: string) => {
-    const [row] = await readRows<KitchenRow>(read, `/kitchens?select=${kitchenColumns}&user_id=eq.${userId}`);
+    const [row] = await readRows<StoredRow>(read, `/kitchens?select=${kitchenColumns}&user_id=eq.${userId}`);
     if (row === undefined) throw new ApiError(404, "not-found", "You have no kitchen saved yet. Save one with PUT /v1/kitchens/me.");
-    return row;
+    return shown(read, row);
   };
 
   return app
@@ -210,11 +256,11 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
         await read(`/kitchens?on_conflict=user_id&select=${kitchenColumns}`, {
           method: "POST",
           headers: { prefer: "resolution=merge-duplicates,return=representation" },
-          body: JSON.stringify(kitchen),
+          body: JSON.stringify({ ...kitchen, pantry: await stored(c.env, kitchen.pantry) }),
         }),
       );
       if (row === undefined) throw unavailable();
-      return withEtag(c, row);
+      return withEtag(c, await shown(read, row));
     })
     .openapi(updateKitchen, async (c) => {
       const { read, userId } = own(c);
@@ -231,10 +277,10 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
         await read(`/kitchens?user_id=eq.${userId}${unchanged}&select=${kitchenColumns}`, {
           method: "PATCH",
           headers: { prefer: "return=representation" },
-          body: JSON.stringify(patch),
+          body: JSON.stringify(patch.pantry === undefined ? patch : { ...patch, pantry: await stored(c.env, patch.pantry) }),
         }),
       );
       if (row === undefined) throw changed();
-      return withEtag(c, row);
+      return withEtag(c, await shown(read, row));
     });
 }
