@@ -47,6 +47,12 @@
         {
           "id": "frozen-calamari",
           "name": "Frozen calamari tubes, thawed",
+          "tags": [
+            "calamari",
+            "squid",
+            "seafood"
+          ],
+          "grade": "frozen",
           "grams": 700,
           "note": "The recipe works with frozen calamari too."
         }

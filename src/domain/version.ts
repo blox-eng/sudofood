@@ -9,6 +9,9 @@ const slugs: Schema = { type: "array", items: slug, maxItems: 50, uniqueItems: t
 const plain: Schema = { type: "string", minLength: 1, maxLength: 200, pattern: "^[^<>]*$" };
 const text: Schema = { type: "string", minLength: 1, maxLength: 4000 };
 const minutes: Schema = { type: "integer", minimum: 1 };
+// Ids of rows in public.links (0029), which only the server writes.
+const linkIds: Schema = { type: "array", items: { type: "string", format: "uuid" }, maxItems: 10, uniqueItems: true };
+const tags: Schema = { type: "array", items: plain, maxItems: 20 };
 
 const parameterValue: Schema = { type: ["number", "string"] };
 
@@ -37,8 +40,9 @@ export const versionSchema: Schema = {
         properties: {
           id: slug,
           name: plain,
-          tags: { type: "array", items: plain, maxItems: 20 },
+          tags,
           grams: { type: "number", exclusiveMinimum: 0 },
+          link_ids: linkIds,
           // The group of the ingredient in the recipe, such as "sauce".
           part: plain,
           role: {
@@ -53,7 +57,16 @@ export const versionSchema: Schema = {
               type: "object",
               additionalProperties: false,
               required: ["id", "name"],
-              properties: { id: slug, name: plain, grams: { type: "number", exclusiveMinimum: 0 }, note: text },
+              properties: {
+                id: slug,
+                name: plain,
+                // The catalog kind it is, as a line's tags name it, and its grade on that kind's scale.
+                tags,
+                grade: plain,
+                grams: { type: "number", exclusiveMinimum: 0 },
+                note: text,
+                link_ids: linkIds,
+              },
             },
           },
         },
@@ -213,6 +226,9 @@ export function wellFormed(version: unknown): asserts version is Version {
 
 export type Target = { core_c: number; rest_minutes: number; note?: string };
 
+// A swap on a recipe line. Not fit.ts's Swap, which is a change of a step's equipment.
+export type RecipeSwap = { id: string; name: string; tags?: string[]; grade?: string; grams?: number; note?: string; link_ids?: string[] };
+
 export type Version = {
   title: string;
   base_servings: number;
@@ -229,7 +245,8 @@ export type Version = {
     part: string;
     role: string;
     min_grade?: string;
-    swaps?: { id: string; name: string; grams?: number; note?: string }[];
+    link_ids?: string[];
+    swaps?: RecipeSwap[];
   }[];
   steps: {
     part?: string;
@@ -262,3 +279,17 @@ export type Technique = {
 export type Equipment = { id: string; name: string; capability_ids: string[]; basic: boolean; verify: boolean };
 export type Capability = { id: string; name: string; ask: string; verify: boolean };
 export type Ingredient = { id: string; name: string; tags: string[]; grade_scale: string[] };
+
+// A swap's grade must be on the scale of the catalog kind its tags name.
+export function swapGradeProblems(version: Version, ingredients: Ingredient[]): string[] {
+  return version.ingredients.flatMap((line, i) =>
+    (line.swaps ?? []).flatMap((swap, j) => {
+      if (swap.grade === undefined) return [];
+      const at = `/ingredients/${i}/swaps/${j}/grade`;
+      const kind = ingredients.find((one) => (swap.tags ?? []).includes(one.id));
+      if (kind === undefined) return [`${at}: a grade needs tags that name a catalog ingredient`];
+      if (kind.grade_scale.includes(swap.grade)) return [];
+      return [`${at}: '${swap.grade}' is not on ${kind.id}'s scale (${kind.grade_scale.join(", ")})`];
+    }),
+  );
+}

@@ -68,6 +68,20 @@ describe("drafts refuse what is not theirs", () => {
     expect(await (await rest(`/recipes?select=status&id=eq.${draft.recipe_id}`)).json()).toEqual([{ status: "draft" }]);
   });
 
+  it("never takes link_ids from an author, on a line or a swap", async () => {
+    const body = await recipeBody(`Link smuggle ${crypto.randomUUID()}`);
+    const ingredients = body.ingredients as Record<string, unknown>[];
+    const linked = [
+      { ...body, ingredients: [{ ...ingredients[0], link_ids: [crypto.randomUUID()] }, ...ingredients.slice(1)] },
+      { ...body, ingredients: [{ ...ingredients[0], swaps: [{ id: "smuggled", name: "Smuggled", link_ids: [crypto.randomUUID()] }] }, ...ingredients.slice(1)] },
+    ];
+    for (const sent of linked) {
+      const res = await send(author, "POST", "/v1/recipes", sent);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { detail: string }).detail).toBe("link_ids are set by sudo.food; send codes.");
+    }
+  });
+
   it("gives the draft an id of the server's, never one the author sends", async () => {
     const res = await send(author, "POST", "/v1/recipes", { ...(await recipeBody("Squatter")), id: "carbonara-2" });
     expect(res.status).toBe(400);

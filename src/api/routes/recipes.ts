@@ -6,7 +6,15 @@ import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
 import { scaledIngredients } from "../../domain/resolve.ts";
 import { servingsMessage } from "../../domain/scale.ts";
 import { targetProblems } from "../../domain/standards.ts";
-import { type Capability, type Equipment, type Technique, type Version, versionSchema as versionJsonSchema } from "../../domain/version.ts";
+import {
+  type Capability,
+  type Equipment,
+  type Ingredient,
+  swapGradeProblems,
+  type Technique,
+  type Version,
+  versionSchema as versionJsonSchema,
+} from "../../domain/version.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
@@ -351,6 +359,16 @@ async function checkRecipeDraft(read: Read, body: Record<string, unknown>) {
   checkDraft(versionJsonSchema, body);
   const unsafe = await draftTargetProblems(read, body as unknown as Version);
   if (unsafe.length > 0) throw new ApiError(400, "bad-request", `The draft is not safe: ${unsafe.join(" ")}`);
+  const ingredients = await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale");
+  const grades = swapGradeProblems(body as unknown as Version, ingredients);
+  if (grades.length > 0) throw new ApiError(400, "bad-request", `The draft is not valid: ${grades.join("; ")}`);
+}
+
+// Link ids name rows only the server makes (0029): an author sends codes.
+function refuseLinkIds(sent: { ingredients?: unknown }) {
+  const lines = Array.isArray(sent.ingredients) ? (sent.ingredients as { link_ids?: unknown; swaps?: { link_ids?: unknown }[] }[]) : [];
+  const smuggled = lines.some((line) => line?.link_ids !== undefined || (Array.isArray(line?.swaps) && line.swaps.some((swap) => swap?.link_ids !== undefined)));
+  if (smuggled) throw new ApiError(400, "bad-request", "link_ids are set by sudo.food; send codes.");
 }
 
 type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
@@ -381,6 +399,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(createRecipe, async (c) => {
       const { attachment_ids = [], ...body } = c.req.valid("json");
+      refuseLinkIds(body);
       const write = db(c.env, c.get("cook").token);
       await checkRecipeDraft(write, body);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
@@ -393,6 +412,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(updateRecipe, async (c) => {
       const { attachment_ids, ...patch } = c.req.valid("json");
+      refuseLinkIds(patch);
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
       const id = await idOf(write, "recipes", c.req.valid("param").id);
