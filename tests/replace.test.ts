@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { codeKind, offCredit } from "../src/domain/links.ts";
+import { hottestFor } from "../src/domain/standards.ts";
 
 describe("links: codeKind", () => {
   it("knows a category and a barcode", () => {
@@ -15,5 +16,17 @@ describe("links: codeKind", () => {
 
   it("credits Open Food Facts under ODbL", () => {
     expect(offCredit).toBe("Open Food Facts codes © Open Food Facts contributors, ODbL");
+  });
+});
+
+describe("standards: hottestFor", () => {
+  it("finds the hottest standard of a food's tags and name", () => {
+    expect(hottestFor(["chicken"], "chicken thigh")).toMatchObject({ core_c: 74, authority: "USDA" });
+    expect(hottestFor(["pork"], "Pork")).toMatchObject({ core_c: 63 });
+  });
+
+  it("finds none for a thing made with a food, or a food with no standard", () => {
+    expect(hottestFor(["stock"], "chicken stock")).toBeNull();
+    expect(hottestFor(["tofu"], "tofu")).toBeNull();
   });
 });
