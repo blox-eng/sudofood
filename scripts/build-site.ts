@@ -263,7 +263,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   execFileSync(bin, ["build", "--quiet"], {
     cwd: site,
     stdio: "inherit",
-    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out },
+    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out, SITE_ORIGIN: hosts.site },
   });
 
   // The Worker answers unknown paths with its own 404 page; a sitemap needs a site_url, set at go-live.

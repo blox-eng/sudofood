@@ -83,6 +83,21 @@ describe("MCP over HTTP, with no sessions", () => {
     expect((await messages(list))[0].result.tools).toHaveLength(toolCount);
   });
 
+  it("names sudo.food's title, site and icons in its serverInfo, so a connector list can show them", async () => {
+    const init = await rpc(initialize);
+    const site = "http://localhost:8787";
+
+    expect((await messages(init))[0].result.serverInfo).toMatchObject({
+      name: "sudo.food",
+      title: "sudo.food",
+      websiteUrl: `${site}/`,
+      icons: [
+        { src: `${site}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+        { src: `${site}/icon-512.png`, mimeType: "image/png", sizes: ["512x512"] },
+      ],
+    });
+  });
+
   it("lets a 2026-07-28 client discover the server", async () => {
     const res = await rpc(modernRequest("server/discover"), modernHeaders("server/discover"));
 

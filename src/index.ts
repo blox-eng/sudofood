@@ -58,6 +58,10 @@ app.use(async (c, next) => {
     if (limited) return limited;
   }
 
+  // A connector list or a browser tab asks the host it knows for its icon: each host answers with the site's.
+  if (path === "/favicon.ico" && (c.req.method === "GET" || c.req.method === "HEAD")) {
+    return c.env.ASSETS.fetch(new Request(new URL(path, hosts.site), c.req.raw));
+  }
   if (ownMcpHost && origin === mcp.origin) {
     if (path === "/") return mcpFetch(c.req.raw, c.env, c.executionCtx);
     if (path === metadataPaths[0] && c.req.method === "GET") return protectedResource(c);

@@ -419,8 +419,19 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     const client = typeof clientInfo?.name === "string" ? clientInfo.name : undefined;
     recordActivity(env, waitUntil, { userId: caller.cookId, tool, outcome, code, ms: Date.now() - started, era: context.era, client });
   };
+  // The site's icons (scripts/make-icons.ts), so an assistant's connector list can show the fork.
+  const site = readConfig(env).publicOrigin;
   const server = new McpServer(
-    { name: "sudo.food", version: "1" },
+    {
+      name: "sudo.food",
+      title: "sudo.food",
+      version: "1",
+      websiteUrl: `${site}/`,
+      icons: [
+        { src: `${site}/favicon.svg`, mimeType: "image/svg+xml", sizes: ["any"] },
+        { src: `${site}/icon-512.png`, mimeType: "image/png", sizes: ["512x512"] },
+      ],
+    },
     {
       instructions,
       jsonSchemaValidator: validator,

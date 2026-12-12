@@ -3,10 +3,18 @@ import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite, headers } from "../scripts/build-site.ts";
+import { MARK } from "../scripts/make-icons.ts";
 import { readHosts } from "../src/config.ts";
 
 const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
 const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
+
+// A PNG's width and height, from its IHDR chunk.
+function pngSize(file: string): [number, number] {
+  const bytes = readFileSync(file);
+  expect(bytes.subarray(1, 4).toString(), file).toBe("PNG");
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
+}
 
 const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
@@ -29,6 +37,52 @@ describe("the built site", () => {
       .filter((entry) => entry.isDirectory())
       .map((entry) => relative(out, join(entry.parentPath, entry.name)));
     expect(folders.filter((folder) => /(^|\/)(recipes|cooks|photos)(\/|$)/.test(folder))).toEqual([]);
+  });
+
+  it("serves the favicons, the touch icon and the link-preview card, each the size it claims", () => {
+    const ico = readFileSync(join(out, "favicon.ico"));
+    expect([ico.readUInt16LE(0), ico.readUInt16LE(2), ico.readUInt16LE(4)]).toEqual([0, 1, 3]);
+    expect([0, 1, 2].map((i) => ico[6 + 16 * i])).toEqual([16, 32, 48]);
+    expect(pngSize(join(out, "favicon-32x32.png"))).toEqual([32, 32]);
+    expect(pngSize(join(out, "apple-touch-icon.png"))).toEqual([180, 180]);
+    expect(pngSize(join(out, "og.png"))).toEqual([1200, 630]);
+    expect(readFileSync(join(out, "favicon.svg"), "utf8")).toContain(`d="${MARK}"`);
+  });
+
+  it("has a web app manifest whose every icon is a file of the size it names", () => {
+    const manifest = JSON.parse(readFileSync(join(out, "site.webmanifest"), "utf8")) as {
+      name: string;
+      icons: { src: string; sizes: string; purpose?: string }[];
+    };
+    expect(manifest).toMatchObject({ name: "sudo.food", start_url: "/", theme_color: "#0f1110", background_color: "#0f1110" });
+    expect(manifest.icons.map((icon) => icon.sizes)).toEqual(["192x192", "512x512", "512x512"]);
+    expect(manifest.icons.filter((icon) => icon.purpose === "maskable")).toHaveLength(1);
+    for (const icon of manifest.icons) expect(pngSize(join(out, icon.src)), icon.src).toEqual(icon.sizes.split("x").map(Number));
+  });
+
+  it.each([
+    ["the landing page", "index.html"],
+    ["the API docs", "docs/index.html"],
+  ])("%s names the icons, the manifest and the link-preview card", (_, file) => {
+    const page = readFileSync(join(out, file), "utf8");
+    expect(page).toMatch(/<link rel="icon" href="(\.\.\/)*favicon\.svg">/);
+    expect(page).toContain('<link rel="icon" href="/favicon.ico" sizes="48x48">');
+    expect(page).toContain('<link rel="apple-touch-icon" href="/apple-touch-icon.png">');
+    expect(page).toContain('<link rel="manifest" href="/site.webmanifest">');
+    expect(page).toContain('<meta name="theme-color" content="#0f1110">');
+    expect(page).toContain(`<meta property="og:image" content="${local.site}/og.png">`);
+    expect(page).toContain('<meta property="og:image:width" content="1200">');
+    expect(page).toContain('<meta name="twitter:card" content="summary_large_image">');
+    expect(page).not.toContain("assets/images/favicon.png");
+  });
+
+  it.each([
+    ["the landing page", "index.html"],
+    ["the API docs", "docs/index.html"],
+  ])("%s shows the fork mark beside the name in the header", (_, file) => {
+    const header = readFileSync(join(out, file), "utf8").match(/<header class="tui-bar"[\s\S]*?<\/header>/)![0];
+    expect(header).toContain(`<path d="${MARK}"`);
+    expect(header).toMatch(/<svg class="tui-mark" aria-hidden="true"[^>]*>[\s\S]*<\/svg>\s*<b>sudo\.food<\/b>/);
   });
 
   it("shows the spec's filter examples at /docs/filters, each a link to the API", () => {

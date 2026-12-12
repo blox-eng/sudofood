@@ -118,6 +118,15 @@ body {
 .tui-bar a[aria-current="page"] {
   color: var(--green);
 }
+.tui-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+.tui-mark {
+  color: var(--green);
+  flex: none;
+}
 .tui-home b {
   background: var(--green);
   color: var(--ground);

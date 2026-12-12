@@ -5,6 +5,24 @@
   <link rel="stylesheet" href="{{ 'assets/stylesheets/tui.css' | url }}">
 {% endblock %}
 
+{# The icons and the link-preview card: scripts/make-icons.ts draws them. #}
+{% block extrahead %}
+  {% set card = config.extra.origin ~ "/og.png" %}
+  <link rel="icon" href="/favicon.ico" sizes="48x48">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="manifest" href="/site.webmanifest">
+  <meta name="theme-color" content="#0f1110">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name | e }}">
+  <meta property="og:title" content="{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}">
+  <meta property="og:description" content="{{ config.site_description | e }}">
+  <meta property="og:image" content="{{ card | e }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="The sudo.food fork, and: Tell your agents to sudo food. Every recipe is a guess. Every cook debugs it.">
+  <meta name="twitter:card" content="summary_large_image">
+{% endblock %}
+
 {# A page title is escaped here, never trusted as markup. #}
 {% block htmltitle %}
   <title>{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}</title>
@@ -13,7 +31,8 @@
 {% block header %}
   {% set sections = [("docs/", "[1] api docs"), ("docs/filters/", "[2] filters"), ("auth/account", "[3] account")] %}
   <header class="tui-bar" data-md-component="header">
-    <a class="tui-home" href="/"><b>sudo.food</b></a>
+    {#- The fork: the same path as scripts/make-icons.ts MARK. -#}
+    <a class="tui-home" href="/"><svg class="tui-mark" aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a>
     <nav aria-label="Site">
       {% for path, label in sections %}
         <a href="/{{ path }}"{% if page and page.url == path %} aria-current="page"{% endif %}>{{ label }}</a>

@@ -190,6 +190,17 @@ describe("the API and MCP hosts answer only for themselves", () => {
   });
 });
 
+describe("the icon on every host", () => {
+  // An assistant's connector list and a browser tab ask the host they know for its icon.
+  it.each([site, apiHost, mcpHost])("%s/favicon.ico answers with sudo.food's icon", async (host) => {
+    const res = await at(`${host}/favicon.ico`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/^image\//);
+    expect(new Uint8Array(await res.arrayBuffer()).subarray(0, 4)).toEqual(new Uint8Array([0, 0, 1, 0]));
+  });
+});
+
 describe("tokens on the MCP host", () => {
   it("refuses a token for the old audience https://sudo.food/mcp", async () => {
     await expectRefused(await rpc(mcpHost, bearer(await mint({ aud: `${site}/mcp` }))));

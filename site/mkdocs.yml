@@ -12,8 +12,14 @@ theme:
   custom_dir: overrides
   # The fonts are served from sudo.food itself (overrides/assets/fonts), never from Google.
   font: false
+  # The icons are drawn by scripts/make-icons.ts and served from the site's root.
+  favicon: favicon.svg
   language: en
   features: []
+
+# The link-preview card needs an absolute address: scripts/build-site.ts sets the site's origin.
+extra:
+  origin: !ENV [SITE_ORIGIN, "http://localhost:8787"]
 
 # No search: the worker it loads is weight for three pages.
 plugins:
