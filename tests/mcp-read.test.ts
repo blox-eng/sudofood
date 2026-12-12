@@ -55,7 +55,8 @@ describe("/mcp", () => {
   });
 
   it("gives a client with no kitchen each recipe's needs in list_recipes", async () => {
-    const { client } = await connect(fixture.cookA);
+    // Cook W, whose kitchen no test writes: tests/api-recipes.test.ts saves cook A's while this file runs.
+    const { client } = await connect(fixture.cookW);
     const body = json(await client.callTool({ name: "list_recipes", arguments: {} }));
 
     expect(body.items.length).toBeGreaterThan(0);
