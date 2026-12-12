@@ -1,12 +1,14 @@
 import { type Catalog, fit, type Kitchen, match, type Missing, type Swap, unknownIds } from "./fit.ts";
+import type { Replacement } from "./replace.ts";
 import { check } from "./safety.ts";
 import { scale } from "./scale.ts";
 import { problems, type Version, versionSchema, wellFormed } from "./version.ts";
 
 // One recipe version resolved for one kitchen and a number of servings: its own copy of the steps
 // and the weights, every swap with its reason, and the notes the cook should read.
-export type Cook = Omit<Version, "base_servings" | "steps"> & {
-  steps: (Version["steps"][number] & { notes?: string[] })[];
+export type Cook = Omit<Version, "base_servings" | "steps" | "ingredients"> & {
+  ingredients: (Version["ingredients"][number] & { replacement?: Replacement })[];
+  steps: (Version["steps"][number] & { notes?: string[]; replacement_notes?: string[] })[];
   servings: number;
   swaps: Swap[];
   notes: string[];
