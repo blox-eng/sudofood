@@ -166,3 +166,15 @@ describe("a pantry item keeps its Open Food Facts codes", () => {
     expect((await asB("PUT", { pantry: [{ ingredient_id: "egg" }] })).body).not.toHaveProperty("credit");
   });
 });
+
+describe("pantry codes are bounded", () => {
+  it("refuses a code over 100 characters, and more than 50 codes in one pantry", async () => {
+    const long = await asB("PUT", { pantry: [{ ingredient_id: "egg", codes: [`en:${"a".repeat(98)}`] }] });
+    expect(long.status).toBe(400);
+    expect(long.body.detail).toBe("A code is at most 100 characters.");
+    const pantry = Array.from({ length: 6 }, () => ({ ingredient_id: "egg", codes: Array.from({ length: 9 }, (_, n) => `${10000000 + n}`) }));
+    const many = await asB("PUT", { pantry });
+    expect(many.status).toBe(400);
+    expect(many.body.detail).toBe("A pantry holds at most 50 codes.");
+  });
+});

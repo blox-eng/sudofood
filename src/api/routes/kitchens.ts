@@ -14,7 +14,7 @@ const id = z
   .max(63, "An id is at most 63 characters.")
   .regex(slug, "An id is lowercase words joined by hyphens, such as cast-iron-pan.");
 
-const code = z.string().refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
+const code = z.string().max(100, "A code is at most 100 characters.").refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
 
 const fields = {
   equipment_ids: z
@@ -38,6 +38,8 @@ const fields = {
       }),
     )
     .max(200, "A pantry holds at most 200 ingredients.")
+    // Each new code is a row the Worker writes for the cook, so a pantry holds few.
+    .refine((pantry) => pantry.flatMap((item) => item.codes ?? []).length <= 50, "A pantry holds at most 50 codes.")
     .openapi({ description: "Ingredients on hand.", example: [{ ingredient_id: "egg", grade: "supermarket" }] }),
   avoided_technique_ids: z
     .array(id)
