@@ -64,6 +64,18 @@ describe("equipment", () => {
   });
 });
 
+describe("a technique and equipment answer by uuid", () => {
+  for (const [table, id] of [["techniques", "sear"], ["equipment", "cast-iron-pan"]]) {
+    it(`${table}: the uuid answers the same row as the slug`, async () => {
+      const bySlug = await get(`/v1/${table}/${id}`);
+      expect(bySlug.body.uuid).toMatch(/^[0-9a-f-]{36}$/);
+      const byUuid = await get(`/v1/${table}/${bySlug.body.uuid}`);
+      expect(byUuid.status).toBe(200);
+      expect(byUuid.body).toEqual(bySlug.body);
+    });
+  }
+});
+
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("/v1/capabilities");

@@ -15,7 +15,7 @@ function marked(row: Row, written: Written): Row {
 const cookWords: Written = (key) => key === "handle" || key === "notes";
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
-const serverSet = new Set(["id", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
+const serverSet = new Set(["id", "uuid", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
 const authorWords: Written = (key) => !serverSet.has(key);
 // A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);

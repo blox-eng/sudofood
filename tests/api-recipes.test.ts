@@ -104,6 +104,20 @@ describe("list_recipes", () => {
   });
 });
 
+describe("stable ids", () => {
+  it("list_recipes answers a uuid on every item", async () => {
+    const { body } = await get("/v1/recipes");
+    expect(body.items.length).toBeGreaterThan(0);
+    for (const item of body.items) expect(item.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+  });
+
+  it("an unknown uuid is 404", async () => {
+    const { status, body } = await get(`/v1/recipes/${crypto.randomUUID()}`);
+    expect(status).toBe(404);
+    expect(body.detail).toMatch(/^No recipe/);
+  });
+});
+
 describe("get_recipe", () => {
   it("weighs exactly twice as much for 4 as for 2", async () => {
     const two = await get("/v1/recipes/carbonara?servings=2");

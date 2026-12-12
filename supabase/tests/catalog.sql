@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(86);
+select plan(87);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -562,6 +562,12 @@ select is(
 select is(
   (select proconfig from pg_proc where oid = 'public.observed_failure_modes(text)'::regprocedure),
   array['search_path=""'], 'observed_failure_modes runs with an empty search_path'
+);
+
+-- A slug never looks like a UUID, so an id in a path names one row by its slug or by its uuid.
+select throws_ok(
+  $$ select private.check_slug('public.recipes', '0b9d6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80') $$,
+  'PT422', 'A slug cannot look like a UUID.', 'a UUID-shaped slug is refused'
 );
 
 select * from finish();

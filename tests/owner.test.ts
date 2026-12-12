@@ -277,6 +277,28 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     expect(after).not.toContain(dropped.recipe_id);
   });
 
+  it("a draft keeps its uuid through publish_draft", async () => {
+    const draft = await newDraft();
+    const before = (await (await send(undefined, "GET", `/v1/recipes/${draft.recipe_id}`)).json()) as { uuid: string };
+    expect(before.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+    const client = await open(fixture.owner);
+    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
+    const slug = `uuid-soup-${crypto.randomUUID().slice(0, 8)}`;
+    const published = await toolText(client, "publish_draft", { kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
+    expect(published.isError, published.text).toBe(false);
+    try {
+      for (const id of [slug, before.uuid]) {
+        const res = await send(undefined, "GET", `/v1/recipes/${id}`);
+        expect(res.status).toBe(200);
+        expect(await res.json()).toMatchObject({ id: slug, uuid: before.uuid });
+      }
+      const versions = (await (await send(undefined, "GET", `/v1/recipes/${before.uuid}/versions`)).json()) as { items: { version: number }[] };
+      expect(versions.items.map((item) => item.version)).toEqual([1]);
+    } finally {
+      await unpublishRecipe(slug);
+    }
+  });
+
   it("refuses a recipe draft named without its version", async () => {
     const res = await send(fixture.owner, "POST", "/v1/admin/rejections", { kind: "recipe", id: "carbonara", version: null });
     expect(res.status).toBe(400);

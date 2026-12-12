@@ -144,6 +144,12 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
 });
 
 describe("starting a cook", () => {
+  it("takes a recipe uuid, and keeps the slug", async () => {
+    const recipe = (await (await exports.default.fetch("http://localhost/v1/recipes/carbonara")).json()) as { uuid: string };
+    expect(recipe.uuid).toBeTypeOf("string");
+    expect(await started(recipe.uuid)).toMatchObject({ recipe_id: "carbonara" });
+  });
+
   it("swaps the salmon's grill for the pan, and the same PUT again returns the same cook", async () => {
     const id = crypto.randomUUID();
     const first = await start({ recipe_id: "salmon", servings: 2 }, id);

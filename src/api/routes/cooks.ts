@@ -14,7 +14,7 @@ import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuer
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
-import { listResponses, notFound, type Read, readList, readRows, slug } from "./catalog.ts";
+import { idOf, listResponses, notFound, type Read, readList, readRows, slug } from "./catalog.ts";
 import { swap } from "./recipes.ts";
 
 const cooks: FieldList = {
@@ -121,7 +121,7 @@ const ifMatch = z.object({
 });
 
 const putBody = z.strictObject({
-  recipe_id: z.string().regex(slug, "recipe_id is a recipe's id, such as carbonara.").openapi({ example: "salmon" }),
+  recipe_id: z.string().regex(slug, "recipe_id is a recipe's id or uuid, such as carbonara.").openapi({ example: "salmon" }),
   servings: z
     .int({ error: servingsMessage })
     .min(1, { error: servingsMessage })
@@ -590,7 +590,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(putCook, async (c) => {
       const { userId, token } = c.get("cook");
       const { id } = c.req.valid("param");
-      const wanted = c.req.valid("json");
+      const asked = c.req.valid("json");
+      const wanted = { ...asked, recipe_id: await idOf(db(c.env, token), "recipes", asked.recipe_id) };
       const same = (cook: CookRow) =>
         cook.recipe_id === wanted.recipe_id &&
         (wanted.servings === undefined || wanted.servings === cook.servings) &&

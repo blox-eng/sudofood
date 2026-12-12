@@ -433,6 +433,12 @@ Architecture:
 - Plan location: `docs/plans/`, the repository's convention.
 - `readCatalog` does not need `heats`: the raise works on the step that holds the target (second read, major 3), so the nit to read `heats` no longer applies.
 
+## Changes during build
+
+- Task 1: `idOf` is one helper in `src/api/routes/catalog.ts`, which the recipe and cook routes import, not one copy per route file: one owner per rule. It reads with the caller's chosen reader (the service key for a draft read by its link).
+- Task 1: the UUID is taken in every path id, in `update_recipe` and `update_technique`, and in `put_cook`'s `recipe_id`. Ids inside a kitchen (`equipment_ids`, `avoided_technique_ids`) and inside a recipe body stay slugs for now; proposed to the owner.
+- Task 1: `tests/api-observations.test.ts` lists a draft's exact top-level keys; `uuid` joins the list, as a server-set field.
+
 ## Cold read
 
 Cold read: 2026-12-12, 2 fresh readers. Blocker 6, major 31, nit 16. Fixed 49, contested 0, for the person 0, declined 4. Second read: 21 left (12 major, 9 nit). Each went to the owner with a proposed answer; the owner approved all 21 on 2026-12-12, keeping today's whole-pantry writes. Applied to Tasks 1, 2, 4, 6 to 12 and Calls; the readCatalog `heats` nit became moot (Calls).

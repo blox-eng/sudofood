@@ -14,6 +14,16 @@ import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema }
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 
 export const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const uuidField = z.uuid().openapi({ description: "Never changes, also when a draft's id becomes its slug." });
+
+// The slug of the row a path names by its slug or by its uuid. No slug looks like a UUID (0028), so
+// an unknown uuid comes back as it was and fails the caller's own lookup.
+export async function idOf(read: Read, table: string, idOrUuid: string): Promise<string> {
+  if (!uuidShape.test(idOrUuid)) return idOrUuid;
+  const [row] = await readRows<{ id: string }>(read, `/${table}?select=id&uuid=eq.${idOrUuid}`);
+  return row?.id ?? idOrUuid;
+}
 
 // PostgREST as the caller: as the signed-in cook, or as anyone.
 export async function reader(c: Context<ApiEnv>) {
@@ -61,7 +71,8 @@ export function missingDetail(noun: string, id: string, near: string[], otherwis
 const byLink = (env: Env): Read => (path) => privileged(env, path);
 
 // A published or draft row by its id.
-async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, id: string): Promise<Row> {
+async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, idOrUuid: string): Promise<Row> {
+  const id = await idOf(byLink(env), table, idOrUuid);
   const rows = slug.test(id)
     ? await readRows<Row>(byLink(env), `/${table}?select=${select}&id=eq.${id}&status=in.(published,draft)`)
     : [];
@@ -144,6 +155,7 @@ const failureMode = z.object({ id: z.string(), symptoms: z.array(z.string()), ca
 const techniqueSchema = z
   .object({
     id: z.string(),
+    uuid: uuidField,
     name: z.string(),
     status: z.enum(["published", "draft"]),
     principle: z.string().openapi({ description: "Why the technique works." }),
@@ -162,6 +174,7 @@ const techniqueSchema = z
 const equipmentSchema = z
   .object({
     id: z.string(),
+    uuid: uuidField,
     name: z.string(),
     status: z.enum(["published", "draft"]),
     capability_ids: z.array(z.string()),
@@ -241,8 +254,8 @@ const ingredients: FieldList = {
   },
 };
 
-const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,attachment_ids,verify,created_at,updated_at";
-const equipmentColumns = "id,name,status,capability_ids,basic,attachment_ids,verify,created_at,updated_at";
+const techniqueColumns = "id,uuid,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,attachment_ids,verify,created_at,updated_at";
+const equipmentColumns = "id,uuid,name,status,capability_ids,basic,attachment_ids,verify,created_at,updated_at";
 
 export const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
 
@@ -452,10 +465,10 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(row!, 201);
     })
     .openapi(updateTechnique, async (c) => {
-      const { id } = c.req.valid("param");
       const patch = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
+      const id = await idOf(write, "techniques", c.req.valid("param").id);
       const notYours = new ApiError(404, "not-found", `No technique of yours '${clip(id)}'.`);
       if (!slug.test(id)) throw notYours;
       const [before] = await readRows<z.infer<typeof techniqueSchema> & { author_id: string | null }>(
