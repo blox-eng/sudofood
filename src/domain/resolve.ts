@@ -1,5 +1,5 @@
 import { type Catalog, fit, type Kitchen, match, type Missing, type Swap, unknownIds } from "./fit.ts";
-import type { Replacement } from "./replace.ts";
+import { pantryMatches, type Replacement, replacementsFor, withReplacements } from "./replace.ts";
 import { check } from "./safety.ts";
 import { scale } from "./scale.ts";
 import { problems, type Version, versionSchema, wellFormed } from "./version.ts";
@@ -31,10 +31,17 @@ export function resolve(
   if (missing.length > 0) return { ok: false, missing, alternatives: kitchen ? alternatives(version, kitchen, catalog) : [] };
 
   const { base_servings: _, ...body } = version;
-  const cook: Cook = {
+  // A line whose swap the pantry holds starts with that swap as its replacement (spec §2, rules 1 and 3).
+  const matches = kitchen ? pantryMatches(version, kitchen.pantry, catalog) : {};
+  const started: Cook = {
     ...body,
     servings,
-    ingredients,
+    ingredients: ingredients.map((line) => {
+      const found = matches[line.id];
+      if (found?.match !== "swap") return line;
+      const replacement = replacementsFor({ ingredients }, line.id, [], catalog).find((offer) => offer.id === found.swap_id);
+      return replacement === undefined ? line : { ...line, replacement };
+    }),
     steps: version.steps.map((step, n) => {
       if (!matched) return step;
       const notes = matched.notes[n]!;
@@ -43,6 +50,7 @@ export function resolve(
     swaps: matched?.swaps ?? [],
     notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
   };
+  const cook = withReplacements(version, started);
   check(version, cook, kitchen, catalog);
   return { ok: true, cook };
 }

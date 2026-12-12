@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerCook } from "../../auth/verify.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
+import { pantryMatches } from "../../domain/replace.ts";
 import { type Refusal, resolve } from "../../domain/resolve.ts";
 import { forDisplay, servingsMessage } from "../../domain/scale.ts";
 import type { Capability, Equipment, Ingredient, Technique, Version } from "../../domain/version.ts";
@@ -502,6 +503,18 @@ async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
   return c.json(cook, 200);
 }
 
+// The cook's own cook while it cooks: each line says what the caller's pantry holds for it, read now
+// and never stored, so a done cook, which anyone may read, holds no pantry (spec, Surfaces).
+async function withPantry(read: Read, cook: CookRow): Promise<CookRow> {
+  const [[kitchen], ingredients] = await Promise.all([
+    readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry"),
+    readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale"),
+  ]);
+  const matches = pantryMatches({ ingredients: cook.body.ingredients as Version["ingredients"] }, kitchen?.pantry ?? [], { ingredients });
+  const lines = (cook.body.ingredients as Version["ingredients"]).map((line) => (matches[line.id] ? { ...line, pantry: matches[line.id] } : line));
+  return { ...cook, body: { ...cook.body, ingredients: lines } };
+}
+
 async function readCatalog(read: Read): Promise<Catalog> {
   const [recipes, techniques, equipment, capabilities, ingredients] = await Promise.all([
     readRows<Catalog["recipes"][number] & { version: number }>(read, "/recipes_current?select=id,status,version,body&status=eq.published"),
@@ -652,12 +665,14 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(getCook, async (c) => {
-      const { read, cook } = await readCook(c, c.req.valid("param").id);
+      const { read, cook, own } = await readCook(c, c.req.valid("param").id);
       c.header("vary", "Accept", { append: true });
       if (wantsMarkdown(c)) return c.body(markdown(cook), 200, { "content-type": "text/markdown; charset=utf-8" });
-      if (c.req.valid("query").expand === undefined) return withEtag(c, cook);
+      // The ETag is the stored cook's, so an If-Match from this read still matches it.
       c.header("etag", await etagOf(cook));
-      return c.json({ ...cook, attachments: await expandAttachments(c.env, read, cook.attachment_ids) }, 200);
+      const shown = own && cook.status === "cooking" ? await withPantry(read, cook) : cook;
+      if (c.req.valid("query").expand === undefined) return c.json(shown, 200);
+      return c.json({ ...shown, attachments: await expandAttachments(c.env, read, cook.attachment_ids) }, 200);
     })
     .openapi(updateCook, async (c) => {
       const { id } = c.req.valid("param");

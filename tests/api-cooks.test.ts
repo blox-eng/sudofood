@@ -8,6 +8,7 @@ const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 const cookD = decodeJwt(fixture.cookD).sub!;
 const cookE = decodeJwt(fixture.cookE).sub!;
 const cookF = decodeJwt(fixture.cookF).sub!;
+const cookX = decodeJwt(fixture.cookX).sub!;
 
 async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
   const res = await exports.default.fetch(`http://localhost${path}`, {
@@ -32,6 +33,7 @@ const asB = as(fixture.cookB);
 const asE = as(fixture.cookE);
 const asA = as(fixture.cookA);
 const asF = as(fixture.cookF);
+const asX = as(fixture.cookX);
 
 async function service(path: string, init: RequestInit = {}) {
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
@@ -43,7 +45,7 @@ async function service(path: string, init: RequestInit = {}) {
 }
 
 async function forget() {
-  for (const user of [cookD, cookE, cookF]) {
+  for (const user of [cookD, cookE, cookF, cookX]) {
     await service(`/cooks?user_id=eq.${user}`, { method: "DELETE" });
     await service(`/kitchens?user_id=eq.${user}`, { method: "DELETE" });
   }
@@ -442,5 +444,66 @@ describe("every API answer", () => {
     expect((await asF("DELETE", `/v1/cooks/${cook.id}`)).status).toBe(204);
     expect((await call("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
     expect((await call("GET", `/v1/cooks/${cook.id}/steps`)).status).toBe(404);
+  });
+});
+
+// Cook X's kitchen holds every piece of equipment, so the pantry alone changes what a cook says.
+async function kitchenX(pantry: Record<string, unknown>[]) {
+  await service(`/kitchens?user_id=eq.${cookX}`, { method: "DELETE" });
+  const equipment_ids = ((await (await exports.default.fetch("http://localhost/v1/equipment?limit=100")).json()) as { items: { id: string }[] }).items.map((e) => e.id);
+  await service("/kitchens", { method: "POST", body: JSON.stringify({ user_id: cookX, equipment_ids, pantry }) });
+}
+
+async function startedByX(recipe_id: string, servings = 2) {
+  const res = await asX("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id, servings });
+  expect(res.status, res.text).toBe(201);
+  return res.body;
+}
+
+describe("a cook starts with the swap the pantry holds", () => {
+  it("never shows my pantry's matches to another reader, and shows them to me only while I cook", async () => {
+    await kitchenX([{ ingredient_id: "pork" }]);
+    const cook = await startedByX("carbonara");
+    const mine = await asX("GET", `/v1/cooks/${cook.id}`);
+    expect(mine.body.body.ingredients.find((line: any) => line.id === "pancetta").pantry).toEqual({ match: "can-replace", ingredient_id: "pork" });
+    expect(cook.body.ingredients.find((line: any) => line.id === "pancetta")).not.toHaveProperty("pantry");
+
+    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    for (const path of [`/v1/cooks/${cook.id}`, `/v1/cooks/${cook.id}/steps`]) {
+      const other = await asB("GET", path);
+      expect(other.status).toBe(200);
+      expect(other.text).not.toMatch(/"pantry"|"match"/);
+    }
+    expect((await asX("GET", `/v1/cooks/${cook.id}`)).text).not.toContain('"pantry"');
+  });
+
+  it("an If-Match from my own read still matches the cook", async () => {
+    await kitchenX([{ ingredient_id: "pork" }]);
+    const cook = await startedByX("carbonara");
+    const mine = await asX("GET", `/v1/cooks/${cook.id}`);
+    const res = await asX("PATCH", `/v1/cooks/${cook.id}`, { notes: "crisp" }, { "if-match": mine.headers.get("etag")! });
+    expect(res.status, res.text).toBe(200);
+  });
+
+  it("uses the frozen calamari swap for a pantry of frozen squid, with its grams for 4", async () => {
+    await kitchenX([{ ingredient_id: "squid", grade: "frozen" }]);
+    const cook = await startedByX("calamari", 4);
+    expect(cook.body.ingredients.find((line: any) => line.id === "calamari").replacement).toEqual({
+      from: "swap",
+      id: "frozen-calamari",
+      name: "Frozen calamari tubes, thawed",
+      tags: ["calamari", "squid", "seafood"],
+      grade: "frozen",
+      grams: 700,
+    });
+  });
+
+  it("never changes fit: an empty pantry and a full one fit the calamari the same", async () => {
+    const fitOf = async () =>
+      ((await asX("GET", "/v1/recipes?filter=id:calamari")).body.items as { fit: string }[])[0]!.fit;
+    await kitchenX([]);
+    const empty = await fitOf();
+    await kitchenX([{ ingredient_id: "squid", grade: "frozen" }, { ingredient_id: "pork" }, { ingredient_id: "egg" }]);
+    expect(await fitOf()).toBe(empty);
   });
 });
