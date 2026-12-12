@@ -1,20 +1,17 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { ApiEnv } from "../../auth/verify.ts";
-import { codeKind, offCredit } from "../../domain/links.ts";
+import { offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
 import { db } from "../../store/db.ts";
-import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, serverErrorResponse, unavailable } from "../errors.ts";
-import { codesOf, missingDetail, type Read, readRows, slug } from "./catalog.ts";
+import { codesOf, linkIdsFor, missingDetail, offCode, type Read, readRows, slug } from "./catalog.ts";
 
 const id = z
   .string()
   .max(63, "An id is at most 63 characters.")
   .regex(slug, "An id is lowercase words joined by hyphens, such as cast-iron-pan.");
-
-const code = z.string().max(100, "A code is at most 100 characters.").refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
 
 const fields = {
   equipment_ids: z
@@ -28,7 +25,7 @@ const fields = {
         grade: id.optional().openapi({ description: "One of the ingredient's grades, when the cook knows it." }),
         grams: z.number().positive().max(100_000).optional().openapi({ description: "How much is on hand, when known." }),
         codes: z
-          .array(code)
+          .array(offCode)
           .max(10, "A pantry item holds at most 10 codes.")
           .optional()
           .openapi({
@@ -207,20 +204,7 @@ async function written(res: Response): Promise<StoredRow[]> {
 
 // Each item's codes become link ids, made by the Worker: no cook may write the links table.
 async function stored(env: Env, pantry: PantryItem[]): Promise<StoredItem[]> {
-  const codes = pantry.flatMap((item) => item.codes ?? []);
-  let ids: string[] = [];
-  if (codes.length > 0) {
-    const res = await privileged(env, "/rpc/link_ids_for", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ codes, code_kind: "category" }),
-    });
-    if (!res.ok) {
-      console.error("kitchens: link_ids_for answered", res.status, await res.text());
-      throw unavailable();
-    }
-    ids = (await res.json()) as string[];
-  }
+  const ids = await linkIdsFor(env, pantry.flatMap((item) => item.codes ?? []));
   return pantry.map(({ codes: given, ...item }) => (given === undefined ? item : { ...item, link_ids: ids.splice(0, given.length) }));
 }
 

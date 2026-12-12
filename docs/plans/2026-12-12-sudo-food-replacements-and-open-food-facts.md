@@ -439,6 +439,9 @@ Architecture:
 - Task 1: the UUID is taken in every path id, in `update_recipe` and `update_technique`, and in `put_cook`'s `recipe_id`. Ids inside a kitchen (`equipment_ids`, `avoided_technique_ids`) and inside a recipe body stay slugs for now; proposed to the owner.
 - Task 6: `withReplacements(version, cookBody)` takes no catalog: the standards and the cook's own lines are all it reads. `replacementsFor` takes a version or a cook body, so a cook's offers carry the cook's grams. A pantry replacement never carries the pantry item's link ids: a done cook is public, and its codes are the cook's.
 - Task 6: the porchetta test replaces the belly with chicken, so the roast's target rises to 74 °C while the crackle step, which has no target, gets the use note alone (answer 3 of the second read).
+- Task 7: a new fixture cook X (`tests/auth-setup.ts`) keeps a pantry for the replacement tests: every other cook belongs to one test file, and cook E's starts are counted by the hourly limit test.
+- Task 8: `list_replacements` keeps the list contract (`tests/api-contract.test.ts`): filter, sort, limit and next in, `{items, next}` out, each offer numbered `n` so the swaps stay first. It marks nothing: its offers come from the published recipe and the catalog. `put_cook`, `get_cook`, `update_cook`, `update_cook_step`, `replace_ingredient` and `clear_replacement` mark the cook alike.
+- Task 8: the code schema and the `link_ids_for` call live once, in `src/api/routes/catalog.ts` (`offCode`, `linkIdsFor`); `kitchens.ts` no longer imports the service client.
 - Task 1: `tests/api-observations.test.ts` lists a draft's exact top-level keys; `uuid` joins the list, as a server-set field.
 
 ## Cold read

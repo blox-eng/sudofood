@@ -507,3 +507,72 @@ describe("a cook starts with the swap the pantry holds", () => {
     expect(await fitOf()).toBe(empty);
   });
 });
+
+describe("the cook replaces an ingredient", () => {
+  const replacement = (id: string, line = "pancetta") => `/v1/cooks/${id}/ingredients/${line}/replacement`;
+
+  it("lets only the cook replace, and only while cooking", async () => {
+    await kitchenX([{ ingredient_id: "pork" }]);
+    const cook = await startedByX("carbonara");
+    const stranger = await asB("PUT", replacement(cook.id), { ingredient_id: "pork" });
+    expect(stranger.status).toBe(404);
+    expect(stranger.body.detail).toBe(`No cook '${cook.id}'.`);
+    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    const done = await asX("PUT", replacement(cook.id), { ingredient_id: "pork" });
+    expect(done.status).toBe(409);
+    expect(done.body.detail).toBe("A replacement is chosen while the cook is cooking.");
+  });
+
+  it("names the lines when the line is unknown, and takes one choice at a time", async () => {
+    const cook = await startedByX("carbonara");
+    const unknown = await asX("PUT", replacement(cook.id, "bacon"), { ingredient_id: "pork" });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.detail).toMatch(/^The cook has no line 'bacon'\. Its lines: tagliatelle, beef-sirloin, pancetta/);
+    const two = await asX("PUT", replacement(cook.id), { ingredient_id: "pork", name: "pork" });
+    expect(two.status).toBe(400);
+    expect(two.body.detail).toBe("Name one of swap_id, ingredient_id or name.");
+    const swapped = await asX("PUT", replacement(cook.id), { swap_id: "x", grams: 10 });
+    expect(swapped.status).toBe(400);
+    expect(swapped.body.detail).toBe("A swap brings its own tags, codes and grams.");
+  });
+
+  it("takes any kind, in the pantry or not", async () => {
+    await kitchenX([]);
+    const cook = await startedByX("carbonara");
+    expect((await asX("PUT", replacement(cook.id), { ingredient_id: "beef" })).status).toBe(200);
+  });
+
+  it("keeps an own replacement's codes, with the credit", async () => {
+    const cook = await startedByX("carbonara");
+    const res = await asX("PUT", replacement(cook.id), { name: "chicken thigh", tags: ["chicken"], codes: ["en:chicken-thighs"] });
+    expect(res.status, res.text).toBe(200);
+    const line = res.body.body.ingredients.find((one: any) => one.id === "pancetta");
+    expect(line.replacement).toMatchObject({ from: "own", name: "chicken thigh", codes: ["en:chicken-thighs"] });
+    expect(line.replacement).not.toHaveProperty("link_ids");
+    expect(res.body.credit).toBe("Open Food Facts codes © Open Food Facts contributors, ODbL");
+  });
+
+  it("offers pork for pancetta, and adds the use note to each step of the line", async () => {
+    await kitchenX([{ ingredient_id: "pork" }]);
+    const cook = await startedByX("carbonara");
+    const offers = await asX("GET", `/v1/cooks/${cook.id}/ingredients/pancetta/replacements`);
+    expect(offers.status, offers.text).toBe(200);
+    expect(offers.body.items.map((offer: any) => offer.id)).toEqual(["pork"]);
+    const res = await asX("PUT", replacement(cook.id), { ingredient_id: "pork" });
+    expect(res.status, res.text).toBe(200);
+    for (const step of res.body.body.steps.filter((s: any) => s.ingredient_ids.includes("pancetta"))) {
+      expect(step.replacement_notes).toContain("Use Pork in place of Pancetta, 70 g.");
+    }
+  });
+
+  it("raises step 3 to 74 °C for chicken thigh, and puts it back when cleared", async () => {
+    const cook = await startedByX("carbonara");
+    const raised = await asX("PUT", replacement(cook.id), { name: "chicken thigh", tags: ["chicken"] });
+    expect(raised.body.body.steps[2].target.core_c).toBe(74);
+    expect(raised.body.body.steps[2].replacement_notes).toContain("raised from 63 °C for chicken thigh");
+    const cleared = await asX("DELETE", replacement(cook.id));
+    expect(cleared.status, cleared.text).toBe(200);
+    expect(cleared.body.body.steps[2].target.core_c).toBe(63);
+    expect(cleared.body.body.steps[2]).not.toHaveProperty("replacement_notes");
+  });
+});

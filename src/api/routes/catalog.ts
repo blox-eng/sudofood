@@ -2,7 +2,7 @@ import type { Schema } from "@cfworker/json-schema";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
-import { offCredit } from "../../domain/links.ts";
+import { codeKind, offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
 import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
@@ -52,6 +52,27 @@ export async function readList<Row extends Record<string, unknown>>(
 ) {
   const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra)}`));
   return listPage(rows, query, list);
+}
+
+// An Open Food Facts code as a cook or an author sends it.
+export const offCode = z
+  .string()
+  .max(100, "A code is at most 100 characters.")
+  .refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
+
+// The link ids of codes, in order, made by the Worker: no cook may write the links table (0029).
+export async function linkIdsFor(env: Env, codes: string[]): Promise<string[]> {
+  if (codes.length === 0) return [];
+  const res = await privileged(env, "/rpc/link_ids_for", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ codes, code_kind: "category" }),
+  });
+  if (!res.ok) {
+    console.error("links: link_ids_for answered", res.status, await res.text());
+    throw unavailable();
+  }
+  return (await res.json()) as string[];
 }
 
 // The code of each link id, read in one query.

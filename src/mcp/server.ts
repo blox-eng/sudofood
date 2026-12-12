@@ -88,7 +88,7 @@ function annotationsFor(route: Route): ToolAnnotations {
 
 // The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
 // them. When only some rows are a stranger's, the others keep those keys at the top, so they stay there too.
-function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: boolean): z.ZodObject {
+function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: (key: string) => boolean): z.ZodObject {
   const own: Shape = {};
   const words: Shape = {};
   for (const [key, field] of Object.entries(schema.shape)) {
@@ -96,8 +96,8 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
       own[key] = field;
       continue;
     }
-    words[key] = field;
-    if (someRows) own[key] = field.optional();
+    words[key] = someRows(key) ? field.optional() : field;
+    if (someRows(key)) own[key] = field.optional();
   }
   return z.looseObject({ ...own, untrusted_text: z.looseObject(words).optional() });
 }
@@ -110,7 +110,7 @@ export function outputSchemaFor(route: Route): z.ZodObject | undefined {
   if (!(schema instanceof z.ZodObject)) return undefined;
   const written = writtenBy(route.operationId);
   if (written === undefined) return schema.loose();
-  const someRows = marksSomeRows(route.operationId);
+  const someRows = (key: string) => marksSomeRows(route.operationId, key);
   const { items } = schema.shape;
   if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) {
     return schema.extend({ items: z.array(marked(items.element, written, someRows)) }).loose();
