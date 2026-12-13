@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { call } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
@@ -74,6 +75,13 @@ test("/docs/filters shows the spec's filter examples, and each one answers from 
   const recipes = await call(await page.getByRole("link", { name: "total_minutes:[* TO 40] AND ingredients.tags:egg" }).getAttribute("href") as string);
   expect(recipes.items.map((recipe: { id: string }) => recipe.id)).toContain("carbonara");
   await clean(page);
+});
+
+test("/llms.txt answers the agent prompt as plain text", async ({ request }) => {
+  const response = await request.get(`${origin}/llms.txt`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toMatch(/^text\/plain/);
+  expect(await response.text()).toContain(agentPrompt(local.mcp));
 });
 
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {

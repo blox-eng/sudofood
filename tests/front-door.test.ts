@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 
 const files = [
   "README.md",
@@ -16,8 +17,7 @@ const files = [
 const read = (path: string) => readFileSync(path, "utf8");
 const readme = () => read("README.md");
 
-const AGENT_PROMPT =
-  "You can cook with sudo.food. Add `https://mcp.sudo.food` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.";
+const AGENT_PROMPT = agentPrompt("https://mcp.sudo.food");
 
 describe("the repo's front door", () => {
   it.each(files)("%s exists", (path) => {

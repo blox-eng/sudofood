@@ -1,0 +1,2 @@
+export const agentPrompt = (mcp: string): string =>
+  `You can cook with sudo.food. Add \`${mcp}\` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.`;

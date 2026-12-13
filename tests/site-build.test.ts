@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildSite, headers } from "../scripts/build-site.ts";
+import { buildSite, headers, llmsTxt } from "../scripts/build-site.ts";
 import { MARK } from "../scripts/make-icons.ts";
 import { readHosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 
 const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
 const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
@@ -49,6 +50,10 @@ describe("the built site", () => {
     await buildSite({ hosts: local, docs: join(dir, "docs"), out, cache: join(dir, "cache") });
   }, 300_000);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("writes llms.txt beside the pages", () => {
+    expect(readFileSync(join(out, "llms.txt"), "utf8")).toBe(llmsTxt(local));
+  });
 
   it("has no cookbook, recipe or cook folder", () => {
     const folders = readdirSync(out, { recursive: true, withFileTypes: true })
@@ -129,6 +134,17 @@ describe("the built site", () => {
     expect(page).toContain("Open Food Facts codes © Open Food Facts contributors, ODbL");
     expect(page).toContain('href="https://opendatacommons.org/licenses/odbl/1-0/"');
     expect(page).toContain('href="/docs/data/"');
+  });
+});
+
+describe("llms.txt", () => {
+  it("llmsTxt names the prompt, the REST base and the OpenAPI address", () => {
+    const text = llmsTxt({ site: "https://s.test", api: "https://a.test", mcp: "https://m.test" });
+    expect(text.startsWith("# sudo.food\n")).toBe(true);
+    expect(text).toContain(agentPrompt("https://m.test"));
+    expect(text).toContain("https://a.test");
+    expect(text).toContain("https://a.test/openapi.json");
+    expect(text).not.toContain("<");
   });
 });
 

@@ -11,6 +11,7 @@ import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
@@ -47,7 +48,23 @@ const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts).
-const home = (hosts: Hosts) => `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\n---\n`;
+const home = (hosts: Hosts) =>
+  `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\n---\n`;
+
+// What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
+export const llmsTxt = (hosts: Hosts): string => `# sudo.food
+
+> An open cookbook your assistant cooks from: recipes in grams, fitted to your kitchen.
+
+## Connect
+
+${agentPrompt(hosts.mcp)}
+
+## Read without an account
+
+- REST API: ${hosts.api}
+- OpenAPI: ${hosts.api}/openapi.json
+`;
 
 // The spec's filter examples, each a link that runs it on the API.
 const filterExamples = [
@@ -277,6 +294,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
 
   // The Worker answers unknown paths with its own 404 page; a sitemap needs a site_url, set at go-live.
   for (const file of ["404.html", "sitemap.xml", "sitemap.xml.gz"]) rmSync(join(out, file), { force: true });
+  writeFileSync(join(out, "llms.txt"), llmsTxt(hosts));
   writeFileSync(join(out, "_headers"), headers(out, hosts));
 }
 
