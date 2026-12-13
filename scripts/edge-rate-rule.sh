@@ -5,9 +5,11 @@
 # request and calls nothing.
 set -euo pipefail
 
-description="sudo.food anonymous reads"
+description="sudo.food: 40 requests per 10 s per address"
 # The free plan allows one rule, characteristics ip.src and cf.colo.id, a period of 10 seconds and a block of 10 seconds.
-expression='http.host eq "api.sudo.food"'
+# So the one rule covers all three hosts: it is the only edge guard for the site's sign-in and for MCP requests
+# that carry no token. The Worker's own limits (ANON_READ_LIMIT, READ_LIMIT) guard what gets past it.
+expression='(http.host in {"sudo.food" "api.sudo.food" "mcp.sudo.food"})'
 
 dry_run=false
 case "${1:-}" in
@@ -28,7 +30,7 @@ rule=$(jq -n --arg description "$description" --arg expression "$expression" '{
   ratelimit: {
     characteristics: ["ip.src", "cf.colo.id"],
     period: 10,
-    requests_per_period: 10,
+    requests_per_period: 40,
     mitigation_timeout: 10
   }
 }')
