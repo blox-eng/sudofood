@@ -522,7 +522,10 @@ const figure = document.querySelector<HTMLElement>(".hero-figure");
 if (figure) startHero(figure);
 const mantra = document.querySelector<HTMLElement>(".mantra");
 const pauses = [...document.querySelectorAll(".hero-pause, .assistants-pause")];
-if (mantra) startMantra(mantra, () => pauses.some((pause) => pause.getAttribute("aria-pressed") === "true"));
+const paused = () => pauses.some((pause) => pause.getAttribute("aria-pressed") === "true");
+if (mantra) {
+  startMantra(mantra, paused);
+}
 const copy = document.querySelector<HTMLElement>("[data-copy]");
 if (copy) startAddressCopy(copy);
 const quickStart = document.querySelector<HTMLButtonElement>(".quick-start");
@@ -534,3 +537,6 @@ const tabs = document.querySelector<HTMLElement>("[role=tablist]");
 if (tabs) startTabs(tabs);
 const line = document.querySelector<HTMLElement>(".assistants");
 if (line) startAssistantLine(line);
+// The cursor stops blinking too: a paused line holds still (WCAG 2.2.2). Set up last, so each pause
+// button's own handler has toggled aria-pressed before this one reads it.
+if (mantra) for (const pause of pauses) pause.addEventListener("click", () => mantra.classList.toggle("paused", paused()));

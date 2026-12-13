@@ -264,6 +264,9 @@ body {
   content: "▌";
   animation: cursor 1s steps(1) infinite;
 }
+.md-typeset .mantra.paused .typed::after {
+  animation: none;
+}
 .md-typeset .lede {
   color: var(--muted);
   max-width: 34em;

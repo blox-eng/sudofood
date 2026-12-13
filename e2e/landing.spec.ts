@@ -7,7 +7,7 @@ import { local, test } from "./hosts.ts";
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const document: any;
 declare const window: any;
-declare const getComputedStyle: (element: any) => { transform: string; animationName: string };
+declare const getComputedStyle: (element: any, pseudo?: string) => { transform: string; animationName: string };
 
 const mcp = local.mcp;
 const dishes = ["burger", "steak", "pizza", "spaghetti"];
@@ -491,6 +491,12 @@ test("the hero line types the first line, holds it, erases it and types another 
 });
 
 test("either pause button stops the hero line", async ({ page }) => {
+  // The worst case: the shortest line next ("Works on my stove."), the fastest keys, then the first line
+  // again as the third pick. A window that lets a third line in sees the first line and fails.
+  await page.addInitScript(() => {
+    let calls = 0;
+    Math.random = () => (calls++ === 0 ? 1.5 / 17 : 0);
+  });
   await page.clock.install();
   await open(page);
   await pauseClock(page);
@@ -499,13 +505,15 @@ test("either pause button stops the hero line", async ({ page }) => {
     await pause.click();
     await expect(pause).toHaveAttribute("aria-pressed", "true");
     const before = await shown(page).textContent();
+    expect(await page.locator(".mantra .typed").evaluate((typed) => getComputedStyle(typed, "::after").animationName), "the cursor stops blinking").toBe("none");
     await page.clock.runFor(20_000);
     await expect(shown(page)).toHaveText(before!);
     await pause.click();
     await expect(pause).toHaveAttribute("aria-pressed", "false");
   }
-  // Long enough to type the next line, too short for a third that could be the first again.
-  await page.clock.runFor(8000);
+  // Erasing resumes within one idle poll (250 ms) and takes 18 ms a key, so the spoken line has
+  // moved on within 2 s; a third line, which could be the first again, needs the 5 s hold first.
+  await page.clock.runFor(2000);
   await expect(spoken(page)).not.toHaveText(mantras[0]!);
 });
 
