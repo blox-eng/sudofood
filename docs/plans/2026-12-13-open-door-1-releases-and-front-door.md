@@ -5,7 +5,7 @@
 Spec: docs/specs/2026-12-13-sudo-food-open-door.md (sections 6, 7, 8, 9, the GitHub link of 1, and the joke of 3)
 Spec approved: 2026-12-13
 Test command: pnpm check
-Plan approved: no
+Plan approved: 2026-12-13 by the owner
 Next: builder:build
 
 **Goal:** A merged `feat:` or `fix:` PR tags a version, writes its GitHub release and deploys that exact commit; the repo is locked and reads like an open project.
