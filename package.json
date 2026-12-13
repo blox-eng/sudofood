@@ -36,7 +36,7 @@
     "@cloudflare/vitest-plugin": "^1.11.2",
     "@cloudflare/workers-types": "^5.20261209.1",
     "@modelcontextprotocol/client": "2.5.0",
-    "@playwright/test": "1.65.2",
+    "@playwright/test": "1.66.0",
     "@types/node": "^24.19.4",
     "esbuild": "0.28.2",
     "parse5": "8.1.1",
