@@ -19,6 +19,7 @@ import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import {
+  byLink,
   codesOf,
   draftError,
   draftResponses,
@@ -33,7 +34,6 @@ import {
   readList,
   readRows,
   slug,
-  byLink,
 } from "./catalog.ts";
 import { checkRecipeDraft, draftVersionResponse, swap, type VersionRow, versionColumns } from "./recipes.ts";
 
@@ -778,7 +778,6 @@ async function replaced(c: Context<ApiEnv>, before: CookRow, lineId: string, rep
   if (row === undefined) throw changed();
   return withEtag(c, { ...row, retry_of: before.retry_of });
 }
-
 
 // The cook's own cook while it cooks: each line says what the caller's pantry holds for it, read now
 // and never stored, so a done cook, which anyone may read, holds no pantry (spec, Surfaces).

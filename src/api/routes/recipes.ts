@@ -24,6 +24,7 @@ import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import {
+  byLink,
   checkDraft,
   codesOf,
   draftChanged,
@@ -44,7 +45,6 @@ import {
   readRows,
   slug,
   uuidField,
-  byLink,
 } from "./catalog.ts";
 
 const recipes: FieldList = {
