@@ -1,5 +1,6 @@
-// The landing page: the brick hero of docs/design/hero-reference.html, the copy box and the assistant
-// line's pause button. Bundled by scripts/build-site.ts into assets/hero.js.
+// The landing page: the brick hero of docs/design/hero-reference.html, the address and Quick start
+// copy buttons, the assistant tabs and the assistant line's pause button. Bundled by
+// scripts/build-site.ts into assets/hero.js.
 
 type Mask = (x: number, y: number) => boolean;
 // A layer is a name, a colour, a height in cells, the cells it covers on a 7x7 grid, and a brick size
@@ -254,21 +255,146 @@ function startHero(figure: HTMLElement) {
   build(dish);
 }
 
-function startCopy(box: HTMLElement) {
-  const address = box.querySelector("code")!;
+// True when the clipboard took the text; false when it is blocked or missing.
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const blockedMessage = "Press Ctrl+C or ⌘C to copy";
+
+// Cleared first, so a screen reader announces a second copy too. A blocked copy's message also shows.
+function announce(status: HTMLElement, message: string, blocked: boolean) {
+  status.textContent = "";
+  status.classList.toggle("sr-only", !blocked);
+  setTimeout(() => (status.textContent = message), 100);
+}
+
+// A copy button turns green with "✓ copied" for a while, then reads as before.
+function copied(button: HTMLButtonElement, ms: number, label: string) {
+  let timer = 0;
+  return () => {
+    clearTimeout(timer);
+    button.textContent = "✓ copied";
+    button.classList.add("copied");
+    timer = window.setTimeout(() => {
+      button.textContent = label;
+      button.classList.remove("copied");
+    }, ms);
+  };
+}
+
+function startAddressCopy(box: HTMLElement) {
+  const text = box.querySelector<HTMLElement>("[data-copy-text]")!;
   const status = box.querySelector<HTMLElement>("[role=status]")!;
-  box.querySelector("button")!.addEventListener("click", async () => {
-    // Cleared first, so a screen reader announces a second copy too.
-    status.textContent = "";
-    let message = "Copied";
-    try {
-      await navigator.clipboard.writeText(address.textContent!);
-    } catch {
-      getSelection()?.selectAllChildren(address);
-      message = "Press Ctrl+C or ⌘C to copy";
+  const button = box.querySelector("button")!;
+  const done = copied(button, 2500, button.textContent!);
+  button.addEventListener("click", async () => {
+    if (await copyText(text.textContent!)) {
+      done();
+      announce(status, "Copied", false);
+    } else {
+      getSelection()?.selectAllChildren(text);
+      announce(status, blockedMessage, true);
     }
-    setTimeout(() => (status.textContent = message), 100);
   });
+}
+
+// Milliseconds: per typed character, between lines, and the toast's stay.
+const TYPE = 8;
+const LINE = 120;
+const TOAST = 5000;
+const quickStartLines = ["$ sudo food quick-start", "[sudo] password for chef: ********"];
+
+function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
+  const prompt = button.dataset.prompt!;
+  const hero = button.parentElement!;
+  const box = hero.querySelector<HTMLTextAreaElement>(".prompt-box")!;
+  const status = hero.querySelector<HTMLElement>(".prompt-status")!;
+  const lines = toast.querySelector<HTMLElement>(".toast-lines")!;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const done = copied(button, TOAST, button.textContent!);
+  let timers: number[] = [];
+
+  function show(texts: string[]) {
+    timers.forEach(clearTimeout);
+    timers = [];
+    lines.replaceChildren();
+    toast.hidden = false;
+    timers.push(window.setTimeout(() => (toast.hidden = true), TOAST));
+    if (reduce.matches) {
+      for (const text of texts) lines.append(line(text));
+      return;
+    }
+    let at = 0;
+    for (const text of texts) {
+      const node = line("");
+      timers.push(window.setTimeout(() => lines.append(node), at));
+      for (let i = 1; i <= text.length; i++) timers.push(window.setTimeout(() => (node.textContent = text.slice(0, i)), at + i * TYPE));
+      at += text.length * TYPE + LINE;
+    }
+  }
+
+  function line(text: string) {
+    const node = document.createElement("div");
+    node.className = "toast-line";
+    node.textContent = text;
+    return node;
+  }
+
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    if (await copyText(prompt)) {
+      box.hidden = true;
+      done();
+      show([...quickStartLines, "✓ copied. paste it into your assistant."]);
+      announce(status, "Copied. Paste it into your assistant.", false);
+    } else {
+      show([...quickStartLines, "clipboard: permission denied", "✗ press Ctrl+C or ⌘C, then paste it into your assistant."]);
+      box.value = prompt;
+      box.hidden = false;
+      box.focus();
+      box.select();
+      announce(status, blockedMessage, true);
+    }
+  });
+}
+
+// The WAI-ARIA tabs pattern with automatic activation. In markup every panel shows; the script hides
+// all but the selected one.
+function startTabs(list: HTMLElement) {
+  const tabs = [...list.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  const panel = (tab: HTMLElement) => document.getElementById(tab.getAttribute("aria-controls")!)!;
+
+  function select(chosen: HTMLButtonElement, focus: boolean) {
+    for (const tab of tabs) {
+      const on = tab === chosen;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      panel(tab).hidden = !on;
+    }
+    if (focus) chosen.focus();
+  }
+
+  const keys: Record<string, (i: number) => number> = {
+    ArrowRight: (i) => (i + 1) % tabs.length,
+    ArrowLeft: (i) => (i - 1 + tabs.length) % tabs.length,
+    Home: () => 0,
+    End: () => tabs.length - 1,
+  };
+  list.addEventListener("keydown", (event) => {
+    const move = keys[event.key];
+    const index = tabs.indexOf(event.target as HTMLButtonElement);
+    if (!move || index < 0) return;
+    event.preventDefault();
+    select(tabs[move(index)]!, true);
+  });
+  for (const tab of tabs) tab.addEventListener("click", () => select(tab, false));
+  select(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]!, false);
 }
 
 function startAssistantLine(line: HTMLElement) {
@@ -282,7 +408,12 @@ function startAssistantLine(line: HTMLElement) {
 
 const figure = document.querySelector<HTMLElement>(".hero-figure");
 if (figure) startHero(figure);
-const copy = document.querySelector<HTMLElement>(".mcp");
-if (copy) startCopy(copy);
+const copy = document.querySelector<HTMLElement>("[data-copy]");
+if (copy) startAddressCopy(copy);
+const quickStart = document.querySelector<HTMLButtonElement>(".quick-start");
+const toast = document.querySelector<HTMLElement>(".toast");
+if (quickStart && toast) startPromptCopy(quickStart, toast);
+const tabs = document.querySelector<HTMLElement>("[role=tablist]");
+if (tabs) startTabs(tabs);
 const line = document.querySelector<HTMLElement>(".assistants");
 if (line) startAssistantLine(line);

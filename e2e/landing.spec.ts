@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
@@ -62,40 +63,6 @@ async function stillAfterPause(page: Page) {
   expect((await line(page)).currentTime).toBe(paused.currentTime);
 }
 
-test("Add to Claude shows the address and Claude's connector steps, with the help page they come from", async ({ page }) => {
-  await open(page);
-  const claude = page.getByRole("region", { name: "Add to Claude" });
-  await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
-  await expect(claude.locator("code").first()).toHaveText(mcp);
-  await expect(claude).toContainText('"Add custom connector"');
-  await expect(claude).not.toContainText("Sign in when needed");
-  await expect(claude.locator("ol li").last()).toHaveText('In a chat, click "+", then "Connectors", and switch sudo.food on.');
-  await expect(claude.locator("ol")).toContainText('Click "Add".');
-  await expect(claude.locator("ol")).not.toContainText("sign in with your email");
-  await expect(claude.locator(".signin")).toHaveText("sudo.food asks for your email the first time Claude connects, and sends you a link and a code.");
-  await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(claude.getByRole("link", { name: /Claude Help Center/ })).toHaveAttribute(
-    "href",
-    "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp",
-  );
-});
-
-test("Add to ChatGPT shows the address and ChatGPT's connector steps, with the help page they come from", async ({ page }) => {
-  await open(page);
-  const chatgpt = page.getByRole("region", { name: "Add to ChatGPT" });
-  await expect(chatgpt.getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("href", "https://chatgpt.com/plugins");
-  await expect(chatgpt.locator("code").first()).toHaveText(mcp);
-  await expect(chatgpt).toContainText('"Add custom MCP server"');
-  await expect(chatgpt).toContainText('"Create as a plugin"');
-  await expect(chatgpt).toContainText("Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web.");
-  await expect(chatgpt).not.toContainText(/\bonly\b|Plus|Pro\b/);
-  await expect(chatgpt.getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("rel", "noopener noreferrer");
-  await expect(chatgpt.getByRole("link", { name: /OpenAI Help Center/ })).toHaveAttribute(
-    "href",
-    "https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta",
-  );
-});
-
 test("the landing page names the kitchen, cooks and the open data in one line each, and links the API docs", async ({ page }) => {
   await open(page);
   const lines = page.locator(".pitch li");
@@ -108,16 +75,169 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
   await expect(page.locator("main")).not.toContainText("cookbook");
 });
 
-test("the hero says what to do, the mantra and the three steps, with no shell command", async ({ page }) => {
+const prompt = agentPrompt(mcp);
+const steps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."];
+const typed = ["$ sudo food quick-start", "[sudo] password for chef: ********", "✓ copied. paste it into your assistant."];
+const vendors = ["Claude", "ChatGPT", "Claude Code", "VS Code"];
+const quickStart = (page: Page) => page.locator(".hero-text").getByRole("button", { name: /Quick start|copied/ });
+const toastLines = (page: Page) => page.locator(".toast .toast-line");
+
+// Fake timers, paused: the test moves time on itself.
+async function pauseClock(page: Page) {
+  const now = await page.evaluate(() => Date.now());
+  await page.clock.pauseAt(now + 1000);
+}
+
+// Every text a status ever shows, from here on.
+async function recordStatus(page: Page) {
+  await page.evaluate(() => {
+    window.statusTexts_ = [];
+    for (const node of document.querySelectorAll("[role=status]"))
+      new window.MutationObserver(() => window.statusTexts_.push(node.textContent)).observe(node, { childList: true, characterData: true, subtree: true });
+  });
+}
+
+async function blockClipboard(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.Clipboard.prototype, "writeText", { value: () => Promise.reject(new Error("blocked")) });
+  });
+}
+
+test("the hero gives the address, the three steps and a Quick start button, and names no vendor", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tell your agents to sudo food.");
   await expect(page.locator(".mantra")).toHaveText("Every recipe is a guess. Every cook debugs it.");
-  const steps = page.locator(".hero-text .steps li");
-  await expect(steps).toHaveText(["add the address", "sign in with your email", 'ask "cook me a burger with sudo.food"']);
-  await expect(page.locator(".hero-text").getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "#add-claude");
-  await expect(page.locator(".hero-text").getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("href", "#add-chatgpt");
-  await expect(page.locator("main")).not.toContainText("$ sudo");
+  const hero = page.locator(".hero-text");
+  await expect(hero.locator(".copybox code")).toHaveText(mcp);
+  await expect(quickStart(page)).toBeVisible();
+  await expect(quickStart(page)).toHaveText("Quick start");
+  await expect(hero.locator(".steps li")).toHaveText(steps);
+  await expect(hero.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
+  await expect(hero.getByRole("link", { name: "Add to ChatGPT" })).toHaveCount(0);
+  await expect(hero).not.toContainText("Claude");
+  await expect(hero).not.toContainText("ChatGPT");
+  await expect(page.locator("body")).not.toContainText(prompt);
+  await expect(page.locator("body")).not.toContainText("save my kitchen");
   await expect(page.locator("main")).not.toContainText("Sign in when needed");
+});
+
+test("Quick start puts the agent prompt on the clipboard, and a terminal toast says to paste it into the assistant", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  const toast = page.locator(".toast");
+  await expect(toast).toBeHidden();
+  await quickStart(page).click();
+  await expect(toast).toBeVisible();
+  await expect(toast).toHaveAttribute("aria-hidden", "true");
+  await expect(toast.locator(".toast-bar")).toHaveText(/chef@sudo\.food: ~\s*quick start/);
+  // Typed, not shown at once.
+  await expect(toastLines(page)).not.toHaveText(typed);
+  await page.clock.runFor(3000);
+  await expect(toastLines(page)).toHaveText(typed);
+  expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(prompt);
+  await expect(page.locator(".prompt-status")).toHaveText("Copied. Paste it into your assistant.");
+  await expect(quickStart(page)).toHaveText("✓ copied");
+  await page.clock.runFor(2000);
+  await expect(toast).toBeHidden();
+  await expect(quickStart(page)).toHaveText("Quick start");
+});
+
+test("the address button turns to copied and back", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  const button = page.locator(".copybox button");
+  await button.click();
+  await expect(button).toHaveText("✓ copied");
+  await page.clock.runFor(2400);
+  await expect(button).toHaveText("✓ copied");
+  await page.clock.runFor(200);
+  await expect(button).toHaveText("Copy");
+});
+
+test("with the clipboard blocked, both Copy buttons select the text and say how to copy", async ({ page }) => {
+  await blockClipboard(page);
+  await open(page);
+  await recordStatus(page);
+
+  await page.locator(".copybox button").click();
+  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
+  expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
+  await expect(page.locator(".copybox button")).toHaveText("Copy");
+
+  await quickStart(page).click();
+  await expect(toastLines(page).last()).toHaveText("✗ press Ctrl+C or ⌘C, then paste it into your assistant.");
+  await expect(toastLines(page).nth(2)).toHaveText("clipboard: permission denied");
+  const box = page.getByRole("textbox", { name: "Agent prompt" });
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute("readonly", "");
+  await expect(box).toBeFocused();
+  expect(await box.evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe(prompt);
+  await expect(quickStart(page)).toHaveText("Quick start");
+  await expect(page.locator(".prompt-status")).toHaveText("Press Ctrl+C or ⌘C to copy");
+  expect(await page.evaluate(() => window.statusTexts_.join("|"))).not.toContain("Copied");
+});
+
+test("each assistant tab shows its steps, the address and its source with the date read", async ({ page }) => {
+  await open(page);
+  const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
+  await expect(tabs).toHaveText(vendors);
+  for (const vendor of vendors) {
+    await tabs.filter({ hasText: new RegExp(`^${vendor}$`) }).click();
+    await expect(tabs.filter({ hasText: new RegExp(`^${vendor}$`) })).toHaveAttribute("aria-selected", "true");
+    const panel = page.getByRole("tabpanel", { name: vendor, exact: true });
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText(mcp);
+    await expect(panel.locator(".source a")).toHaveAttribute("href", /^https:\/\//);
+    await expect(panel.locator(".source")).toContainText("read on 20");
+    await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
+  }
+});
+
+test("the tabs move with the arrow keys, Home and End", async ({ page }) => {
+  await open(page);
+  const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
+  const selected = async (index: number) => {
+    await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
+    await expect(tabs.nth(index)).toBeFocused();
+    await expect(page.locator("[role=tab][tabindex='0']")).toHaveCount(1);
+    await expect(tabs.nth(index)).toHaveAttribute("tabindex", "0");
+    await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
+  };
+  await tabs.first().focus();
+  await page.keyboard.press("ArrowRight");
+  await selected(1);
+  await page.keyboard.press("ArrowLeft");
+  await selected(0);
+  await page.keyboard.press("End");
+  await selected(vendors.length - 1);
+  await page.keyboard.press("ArrowRight");
+  await selected(0);
+  await page.keyboard.press("End");
+  await page.keyboard.press("Home");
+  await selected(0);
+});
+
+test("an assistant without MCP is told so", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".connect")).toContainText("Your assistant needs remote MCP. If it has none, sudo.food can't reach it yet.");
+  await expect(page.locator(".connect .other .steps li")).toHaveText(steps);
+});
+
+test.describe("without script", () => {
+  test.use({ javaScriptEnabled: false });
+
+  test("every assistant's steps show, and the address still shows", async ({ page }) => {
+    await open(page);
+    const panels = page.locator("[role=tabpanel]");
+    await expect(panels).toHaveCount(vendors.length);
+    for (const panel of await panels.all()) await expect(panel).toBeVisible();
+    await expect(page.locator(".copybox code")).toHaveText(mcp);
+    await expect(page.locator(".quick-start")).toBeHidden();
+  });
 });
 
 test("on a 390 px phone the animation comes first and the headline shows without scrolling", async ({ page }) => {
@@ -129,18 +249,12 @@ test("on a 390 px phone the animation comes first and the headline shows without
   expect(heading.y + heading.height).toBeLessThanOrEqual(844);
 });
 
-test("the generic instruction names the MCP address for any other assistant", async ({ page }) => {
-  await open(page);
-  await expect(page.locator(".generic")).toContainText(`Add ${mcp} as a remote MCP server, then sign in when your assistant asks.`);
-  await expect(page.locator(".generic")).not.toContainText("needs no sign-in");
-});
-
 test("the copy button copies the MCP address", { tag: "@hosts" }, async ({ page, context, hosts }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page, hosts.site);
-  await expect(page.locator(".mcp code")).toHaveText(hosts.mcp);
-  await page.locator(".mcp").getByRole("button", { name: "Copy" }).click();
-  await expect(page.locator(".mcp [role=status]")).toHaveText("Copied");
+  await expect(page.locator(".copybox code")).toHaveText(hosts.mcp);
+  await page.locator(".copybox button").click();
+  await expect(page.locator(".copybox [role=status]")).toHaveText("Copied");
   expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(hosts.mcp);
 });
 
@@ -148,14 +262,14 @@ test("the copy button copies the MCP address", { tag: "@hosts" }, async ({ page,
 test("a second Copy click clears the status first, so it is announced again", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await open(page);
-  const status = page.locator(".mcp [role=status]");
-  await page.locator(".mcp").getByRole("button", { name: "Copy" }).click();
+  const status = page.locator(".copybox [role=status]");
+  await page.locator(".copybox button").click();
   await expect(status).toHaveText("Copied");
   await status.evaluate((node) => {
     window.statusTexts_ = [];
     new window.MutationObserver(() => window.statusTexts_.push(node.textContent)).observe(node, { childList: true, characterData: true, subtree: true });
   });
-  await page.locator(".mcp").getByRole("button", { name: "Copy" }).click();
+  await page.locator(".copybox button").click();
   await expect.poll(() => page.evaluate(() => window.statusTexts_)).toEqual(["", "Copied"]);
 });
 
@@ -283,6 +397,15 @@ test.describe("under prefers-reduced-motion", () => {
     await page.waitForTimeout(500);
     expect(await frames(page)).toBeLessThanOrEqual(1);
     expect(problems).toEqual([]);
+  });
+
+  test("the Quick start toast shows all its lines at once", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await quickStart(page).click();
+    await expect(toastLines(page)).toHaveText(typed);
   });
 
   test("the assistant line stands still", async ({ page }) => {

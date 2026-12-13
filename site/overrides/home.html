@@ -5,6 +5,8 @@
 {% block content %}
 {% set mcp = page.meta.mcp_url | e %}
 {% set dishes = ["burger", "steak", "pizza", "spaghetti"] %}
+{% set steps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."] %}
+{% set vendors = [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("claude-code", "Claude Code"), ("vs-code", "VS Code")] %}
 {% set assistants = ["Claude", "ChatGPT", "Claude Code", "Cursor", "VS Code", "Windsurf", "Zed", "Goose", "Cline", "Continue", "LibreChat", "Raycast"] %}
 <div class="landing">
   <section class="hero" aria-labelledby="hero-title">
@@ -16,19 +18,16 @@
       <h1 id="hero-title">Tell your agents to <b>sudo food</b>.</h1>
       <p class="mantra">Every recipe is a guess. Every cook debugs it.</p>
       <p class="lede">One address. Your assistant cooks with you, step by step, in grams, fitted to your kitchen, and sudo.food keeps what worked.</p>
-      <div class="mcp">
-        <code>{{ mcp }}</code>
+      <div class="mcp copybox" data-copy>
+        <code data-copy-text>{{ mcp }}</code>
         <button type="button" class="copy">Copy</button>
-        <span class="copy-status" role="status"></span>
+        <span class="copy-status sr-only" role="status"></span>
       </div>
-      <div class="add">
-        <a class="launch" href="#add-claude">Add to Claude</a>
-        <a class="launch" href="#add-chatgpt">Add to ChatGPT</a>
-      </div>
+      <button type="button" class="quick-start" data-prompt="{{ page.meta.prompt | e }}" hidden>Quick start</button>
+      <textarea class="prompt-box" aria-label="Agent prompt" rows="6" readonly hidden></textarea>
+      <span class="copy-status prompt-status sr-only" role="status"></span>
       <ol class="steps">
-        <li>add the address</li>
-        <li>sign in with your email</li>
-        <li>ask "cook me a burger with sudo.food"</li>
+        {% for step in steps %}<li>{{ step }}</li>{% endfor %}
       </ol>
     </div>
   </section>
@@ -42,43 +41,75 @@
   </ul>
 
   <div class="connect">
-    <section class="panel vendor" id="add-claude" aria-label="Add to Claude">
-      <h2 class="panel-title">[1] claude</h2>
-      <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
-      <p class="address">address: <code>{{ mcp }}</code></p>
-      <ol>
-        <li>On claude.ai, open Customize, then Connectors. The button above goes there.</li>
-        <li>Click "+ Add", then "Add custom connector".</li>
-        <li>Paste <code>{{ mcp }}</code> and click "Continue".</li>
-        <li>For the sign-in method, keep "OAuth" with "Automatic registration (DCR)".</li>
-        <li>Click "Add".</li>
-        <li>In a chat, click "+", then "Connectors", and switch sudo.food on.</li>
-      </ol>
-      <p class="signin">sudo.food asks for your email the first time Claude connects, and sends you a link and a code.</p>
-      <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first in Organization settings, then Connectors.</p>
-      <p class="source">Steps from the <a href="https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp">Claude Help Center: custom connectors using remote MCP</a>, read on 2026-12-08.</p>
+    <section class="panel clicks" aria-labelledby="clicks-title">
+      <h2 class="panel-title" id="clicks-title">[1] exact clicks</h2>
+      <div class="tabs" role="tablist" aria-label="Exact clicks">
+        {% for id, name in vendors %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ name }}</button>{% endfor %}
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" tabindex="0">
+        <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
+        <p class="address">address: <code>{{ mcp }}</code></p>
+        <ol>
+          <li>On claude.ai, open Customize, then Connectors. The button above goes there.</li>
+          <li>Click "+ Add", then "Add custom connector".</li>
+          <li>Paste <code>{{ mcp }}</code> and click "Continue".</li>
+          <li>For the sign-in method, keep "OAuth" with "Automatic registration (DCR)".</li>
+          <li>Click "Add".</li>
+          <li>In a chat, click "+", then "Connectors", and switch sudo.food on.</li>
+        </ol>
+        <p class="signin">sudo.food asks for your email the first time Claude connects, and sends you a link and a code.</p>
+        <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first in Organization settings, then Connectors.</p>
+        <p class="source">Steps from the <a href="https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp">Claude Help Center: custom connectors using remote MCP</a>, read on 2026-12-08.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-chatgpt" aria-labelledby="tab-chatgpt" tabindex="0">
+        <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
+        <p class="address">address: <code>{{ mcp }}</code></p>
+        <ol>
+          <li>On chatgpt.com, open Plugins. The button above goes there.</li>
+          <li>Select "+", then "Add custom MCP server".</li>
+          <li>Name it sudo.food.</li>
+          <li>Under "Connection", paste <code>{{ mcp }}</code>.</li>
+          <li>Choose OAuth for authentication.</li>
+          <li>Tick "I understand and want to continue", then select "Create as a plugin".</li>
+          <li>In a chat, type @ and pick sudo.food.</li>
+        </ol>
+        <p class="fine">Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web. On Business, admins and owners create the plugin.</p>
+        <p class="source">Steps from the <a href="https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta">OpenAI Help Center: connecting custom MCP servers in ChatGPT</a>, read on 2026-12-08.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code" tabindex="0">
+        <p class="address">address: <code>{{ mcp }}</code></p>
+        <ol>
+          <li>In a terminal, run <code>claude mcp add --transport http sudofood {{ mcp }}</code>.</li>
+          <li>In Claude Code, run <code>/mcp</code> and pick sudofood.</li>
+          <li>Sign in in the browser that opens; sudo.food asks for your email.</li>
+        </ol>
+        <p class="source">Steps from the <a href="https://code.claude.com/docs/en/mcp">Claude Code docs: connect Claude Code to tools via MCP</a>, read on 2026-12-13.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-vs-code" aria-labelledby="tab-vs-code" tabindex="0">
+        <p class="address">address: <code>{{ mcp }}</code></p>
+        <ol>
+          <li>With Copilot selected, run "Chat: Open Customizations" from the Command Palette, then choose "MCP Servers".</li>
+          <li>Select "Add Server" (+) in the "User" group.</li>
+          <li>Choose "HTTP (HTTP or Server-Sent Events)" and paste <code>{{ mcp }}</code>.</li>
+          <li>Give it the ID sudofood.</li>
+          <li>Select "Global", then "Copilot Global".</li>
+          <li>Accept the trust request, then sign in with your email when sudo.food asks.</li>
+        </ol>
+        <p class="source">Steps from the <a href="https://code.visualstudio.com/docs/copilot/customization/mcp-servers">VS Code docs: add and manage MCP servers</a>, read on 2026-12-13.</p>
+      </div>
     </section>
 
-    <section class="panel vendor" id="add-chatgpt" aria-label="Add to ChatGPT">
-      <h2 class="panel-title">[2] chatgpt</h2>
-      <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
-      <p class="address">address: <code>{{ mcp }}</code></p>
-      <ol>
-        <li>On chatgpt.com, open Plugins. The button above goes there.</li>
-        <li>Select "+", then "Add custom MCP server".</li>
-        <li>Name it sudo.food.</li>
-        <li>Under "Connection", paste <code>{{ mcp }}</code>.</li>
-        <li>Choose OAuth for authentication.</li>
-        <li>Tick "I understand and want to continue", then select "Create as a plugin".</li>
-        <li>In a chat, type @ and pick sudo.food.</li>
+    <section class="panel other" aria-labelledby="other-title">
+      <h2 class="panel-title" id="other-title">[2] any other assistant</h2>
+      <ol class="steps">
+        {% for step in steps %}<li>{{ step }}</li>{% endfor %}
       </ol>
-      <p class="fine">Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web. On Business, admins and owners create the plugin.</p>
-      <p class="source">Steps from the <a href="https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta">OpenAI Help Center: connecting custom MCP servers in ChatGPT</a>, read on 2026-12-08.</p>
-    </section>
-
-    <section class="panel generic" aria-labelledby="generic-title">
-      <h2 class="panel-title" id="generic-title">[3] any other assistant</h2>
-      <p>Add <code>{{ mcp }}</code> as a remote MCP server, then sign in when your assistant asks.</p>
+      <p class="address">address: <code>{{ mcp }}</code></p>
+      <p>Your assistant needs remote MCP. If it has none, sudo.food can't reach it yet.</p>
       <p class="fine">Every tool needs a free sign-in with your email. Reading without one is on the <a href="/docs/">REST API</a>.</p>
     </section>
   </div>
@@ -94,6 +125,11 @@
   </div>
 
   <p class="more">Or <a href="/docs/">read the API docs</a>.</p>
+</div>
+
+<div class="toast" aria-hidden="true" hidden>
+  <div class="toast-bar"><span>chef@sudo.food: ~</span><span>quick start</span></div>
+  <div class="toast-lines"></div>
 </div>
 {% endblock %}
 
