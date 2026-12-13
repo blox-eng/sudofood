@@ -536,6 +536,17 @@ describe("the cook replaces an ingredient", () => {
     expect(swapped.body.detail).toBe("A swap brings its own tags, codes and grams.");
   });
 
+  it("makes no link for a replacement it refuses", async () => {
+    await kitchenX([]);
+    const cook = await startedByX("carbonara");
+    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    const probe = `en:probe-${crypto.randomUUID().slice(0, 8)}`;
+    const done = await asX("PUT", replacement(cook.id), { name: "chicken", tags: ["chicken"], codes: [probe] });
+    expect(done.status).toBe(409);
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/links?select=id&code=eq.${probe}`, { headers: { apikey: fixture.secretKey } });
+    expect(await res.json()).toEqual([]);
+  });
+
   it("takes any kind, in the pantry or not", async () => {
     await kitchenX([]);
     const cook = await startedByX("carbonara");

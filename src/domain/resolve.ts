@@ -50,7 +50,7 @@ export function resolve(
     swaps: matched?.swaps ?? [],
     notes: kitchen ? gradeNotes(version, kitchen, catalog) : ["No kitchen saved: cooking as written."],
   };
-  const cook = withReplacements(version, started);
+  const cook = withReplacements(version, started, (technique) => catalog.techniques.find((t) => t.id === technique)?.heats ?? true);
   check(version, cook, kitchen, catalog);
   return { ok: true, cook };
 }

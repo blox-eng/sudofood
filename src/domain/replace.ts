@@ -69,9 +69,10 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
 const wholeGrams = (grams: number) => `${Math.round(grams)} g`;
 
 // The cook's steps with every line's replacement applied again from the recipe's own targets: a use
-// note on each step of the line, and on the step that holds the line's target (the one targetProblems
-// reads), a target raised for a hotter food or a warning for a food with no known standard.
-export function withReplacements(version: Version, cook: Cook): Cook {
+// note on each step of the line; for a food with a standard hotter than a target of the line's steps,
+// that target raised, and a target on the line's last heating step when it has none (the step
+// targetProblems reads); for a food with no known standard that replaces one with a standard, a warning there.
+export function withReplacements(version: Version, cook: Cook, heats: (technique: string) => boolean): Cook {
   const steps = cook.steps.map((step, n) => {
     const { replacement_notes: _, target: __, ...rest } = step;
     const own = version.steps[n]?.target;
@@ -81,18 +82,25 @@ export function withReplacements(version: Version, cook: Cook): Cook {
   for (const line of cook.ingredients) {
     const replacement = line.replacement;
     if (replacement === undefined) continue;
-    steps.forEach((step, n) => {
-      if (step.ingredient_ids.includes(line.id)) notes[n]!.push(`Use ${replacement.name} in place of ${line.name}, ${wholeGrams(replacement.grams)}.`);
-    });
-    const at = steps.findIndex((step) => step.target !== undefined && step.ingredient_ids.includes(line.id));
-    if (at < 0 || hottestFor(line.tags, line.name) === null) continue;
-    const step = steps[at]!;
+    const holding = steps.flatMap((step, n) => (step.ingredient_ids.includes(line.id) ? [n] : []));
+    for (const n of holding) notes[n]!.push(`Use ${replacement.name} in place of ${line.name}, ${wholeGrams(replacement.grams)}.`);
+    const last = holding.filter((n) => heats(steps[n]!.technique)).at(-1);
     const standard = hottestFor(replacement.tags, replacement.name);
     if (standard === null) {
-      notes[at]!.push(`sudo.food has no safe temperature for ${replacement.name}; check it before you serve.`);
-    } else if (standard.core_c > step.target!.core_c) {
-      notes[at]!.push(`raised from ${version.steps[at]!.target!.core_c} °C for ${replacement.name}`);
-      step.target = { ...step.target!, core_c: standard.core_c };
+      if (last !== undefined && hottestFor(line.tags, line.name) !== null) {
+        notes[last]!.push(`sudo.food has no safe temperature for ${replacement.name}; check it before you serve.`);
+      }
+      continue;
+    }
+    for (const n of holding) {
+      const step = steps[n]!;
+      if (step.target === undefined || step.target.core_c >= standard.core_c) continue;
+      notes[n]!.push(`raised from ${version.steps[n]!.target!.core_c} °C for ${replacement.name}`);
+      step.target = { ...step.target, core_c: standard.core_c };
+    }
+    if (last !== undefined && steps[last]!.target === undefined) {
+      notes[last]!.push(`a target of ${standard.core_c} °C for ${replacement.name}`);
+      steps[last]!.target = { core_c: standard.core_c, rest_minutes: 0 };
     }
   }
   return { ...cook, steps: steps.map((step, n) => (notes[n]!.length > 0 ? { ...step, replacement_notes: notes[n] } : step)) };
@@ -127,12 +135,12 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   const verify = new Set(version.verify_fields);
   const steps = version.steps.map((step, n) => {
     const target = cook.steps[n]?.target;
-    const raised = target !== undefined && step.target !== undefined && target.core_c > step.target.core_c;
+    const raised = target !== undefined && (step.target === undefined || target.core_c > step.target.core_c);
     if (raised) verify.add(`/steps/${n}/target`);
     return {
       ...step,
       ingredient_ids: step.ingredient_ids.map((id) => renamed.get(id) ?? id),
-      ...(raised && { target: { ...step.target!, core_c: target.core_c } }),
+      ...(raised && { target: step.target === undefined ? target : { ...step.target, core_c: target.core_c } }),
     };
   });
   return {
@@ -164,13 +172,11 @@ export function swapFrom(replacement: Replacement, version: Pick<Version, "base_
   };
 }
 
-// The version with the swap on its line, or "no-line" when the version no longer has the line.
-export function swapOnto(version: Version, lineId: string, swap: RecipeSwap): Version | "no-line" {
-  if (!version.ingredients.some((line) => line.id === lineId)) return "no-line";
-  return {
-    ...version,
-    ingredients: version.ingredients.map((line) =>
-      line.id === lineId ? { ...line, swaps: [...(line.swaps ?? []).filter((one) => one.id !== swap.id), swap] } : line,
-    ),
-  };
+// The version with the swap on its line; "no-line" when the version no longer has the line, and
+// "taken" when the line has a swap of that id already, which the suggestion must never replace.
+export function swapOnto(version: Version, lineId: string, swap: RecipeSwap): Version | "no-line" | "taken" {
+  const target = version.ingredients.find((line) => line.id === lineId);
+  if (target === undefined) return "no-line";
+  if ((target.swaps ?? []).some((one) => one.id === swap.id)) return "taken";
+  return { ...version, ingredients: version.ingredients.map((line) => (line === target ? { ...line, swaps: [...(line.swaps ?? []), swap] } : line)) };
 }

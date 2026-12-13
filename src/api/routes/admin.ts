@@ -170,6 +170,7 @@ async function publishSwap(env: Env, draft: Named & { slug: string }): Promise<{
   if (current === undefined || newest === undefined) return { status: 404, message: `The recipe ${recipe.id} has no published version.` };
   const body = swapOnto(newest.body, line.id, swap);
   if (body === "no-line") return { status: 422, message: `The recipe changed and no longer has ${line.name ?? line.id}.` };
+  if (body === "taken") return { status: 422, message: `${line.name ?? line.id} has a swap '${swap.id}' already. Reject the suggestion.` };
   const target = newest.body.ingredients.find((one) => one.id === line.id)!;
   if (hottestFor(target.tags, target.name) !== null && hottestFor(swap.tags ?? [], swap.name) === null) {
     return { status: 422, message: `sudo.food has no safe temperature for ${swap.name}, so a cook could undercook it. Reject the suggestion; the cook can save the cook as a recipe of their own.` };

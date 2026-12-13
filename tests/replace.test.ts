@@ -7,7 +7,7 @@ import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
 import { problems, versionSchema } from "../src/domain/version.ts";
 import { codeKind, offCredit } from "../src/domain/links.ts";
-import { hottestFor } from "../src/domain/standards.ts";
+import { hottestFor, targetProblems } from "../src/domain/standards.ts";
 
 describe("links: codeKind", () => {
   it("knows a category and a barcode", () => {
@@ -40,6 +40,7 @@ describe("standards: hottestFor", () => {
 
 const library = loadLibrary(join(import.meta.dirname, "..", "library"));
 const catalog = { ...library, recipes: library.recipes.filter((r) => r.status === "published") };
+const heats = (technique: string) => library.techniques.find((t) => t.id === technique)?.heats ?? true;
 const body = (id: string) => library.recipes.find((r) => r.id === id)!.body;
 const everything: Kitchen = { equipment_ids: library.equipment.map((e) => e.id), pantry: [], avoided_technique_ids: [] };
 const cookOf = (id: string, servings = body(id).base_servings) => {
@@ -113,14 +114,14 @@ describe("withReplacements", () => {
   const pork: Replacement = { from: "pantry", id: "pork", name: "Pork", tags: ["pork", "meat"], grams: 70 };
 
   it("adds the use note to every step of the line, and keeps the targets of a food no hotter", () => {
-    const cook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", pork));
+    const cook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", pork), heats);
     for (const step of cook.steps.filter((s) => s.ingredient_ids.includes("pancetta"))) expect(step.replacement_notes).toContain("Use Pork in place of Pancetta, 70 g.");
     expect(cook.steps[2]!.target).toEqual(carbonara.steps[2]!.target);
     expect(() => check(carbonara, cook, everything, catalog)).not.toThrow();
   });
 
   it("raises the target for a hotter food, and says so", () => {
-    const cook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)));
+    const cook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), heats);
     expect(cook.steps[2]!.target).toEqual({ ...carbonara.steps[2]!.target, core_c: 74 });
     expect(cook.steps[2]!.replacement_notes).toContain("raised from 63 °C for chicken thigh");
     expect(() => check(carbonara, cook, everything, catalog)).not.toThrow();
@@ -128,7 +129,7 @@ describe("withReplacements", () => {
 
   it("changes only the step that holds the target: the porchetta's crackle step gets the use note alone", () => {
     const porchetta = body("porchetta");
-    const cook = withReplacements(porchetta, replaced(cookOf("porchetta"), "pork-belly", own("chicken", ["chicken"], 1750)));
+    const cook = withReplacements(porchetta, replaced(cookOf("porchetta"), "pork-belly", own("chicken", ["chicken"], 1750)), heats);
     expect(cook.steps[6]!.target!.core_c).toBe(74);
     expect(cook.steps[5]!.replacement_notes).toEqual(["Use chicken in place of Pork belly with skin, 1750 g."]);
     expect(cook.steps[5]).not.toHaveProperty("target");
@@ -136,17 +137,17 @@ describe("withReplacements", () => {
   });
 
   it("warns when a food with no known standard replaces one with a standard, and only then", () => {
-    const tofu = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("tofu", ["tofu"], 70)));
+    const tofu = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("tofu", ["tofu"], 70)), heats);
     expect(tofu.steps[2]!.replacement_notes).toContain("sudo.food has no safe temperature for tofu; check it before you serve.");
-    const greens = withReplacements(carbonara, replaced(cookOf("carbonara"), "asparagus", own("tofu", ["tofu"], 120)));
+    const greens = withReplacements(carbonara, replaced(cookOf("carbonara"), "asparagus", own("tofu", ["tofu"], 120)), heats);
     expect(JSON.stringify(greens.steps)).not.toContain("no safe temperature");
     expect(() => check(carbonara, tofu, everything, catalog)).not.toThrow();
   });
 
   it("puts a step back as it was when its replacement is cleared, and keeps another line's notes", () => {
     const start = cookOf("carbonara");
-    const both = withReplacements(carbonara, replaced(replaced(start, "pancetta", own("chicken thigh", ["chicken"], 70)), "asparagus", own("peas", ["peas"], 120)));
-    const cleared = withReplacements(carbonara, replaced(both, "pancetta", undefined));
+    const both = withReplacements(carbonara, replaced(replaced(start, "pancetta", own("chicken thigh", ["chicken"], 70)), "asparagus", own("peas", ["peas"], 120)), heats);
+    const cleared = withReplacements(carbonara, replaced(both, "pancetta", undefined), heats);
     expect(cleared.steps[2]).toEqual(start.steps[2]);
     expect(cleared.steps[3]!.replacement_notes).toEqual(["Use peas in place of Frozen asparagus spears, thawed, 120 g."]);
     expect(() => check(carbonara, cleared, everything, catalog)).not.toThrow();
@@ -155,7 +156,7 @@ describe("withReplacements", () => {
 
 describe("recipeFromCook", () => {
   const carbonara = body("carbonara");
-  const chicken = (cook = cookOf("carbonara"), grams = 70) => withReplacements(carbonara, replaced(cook, "pancetta", own("chicken thigh", ["chicken"], grams)));
+  const chicken = (cook = cookOf("carbonara"), grams = 70) => withReplacements(carbonara, replaced(cook, "pancetta", own("chicken thigh", ["chicken"], grams)), heats);
 
   it("writes the replacement in place of the line, with the raised target and the steps' ids", () => {
     const recipe = recipeFromCook(carbonara, chicken());
@@ -172,15 +173,15 @@ describe("recipeFromCook", () => {
 
   it("adds a raised target's path to verify_fields", () => {
     const bare = { ...carbonara, verify_fields: [] };
-    const cook = withReplacements(bare, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)));
+    const cook = withReplacements(bare, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), heats);
     expect(recipeFromCook(bare, cook).verify_fields).toEqual(["/steps/2/target"]);
   });
 
   it("numbers a replacement whose id another line holds", () => {
     const egg: Replacement = { from: "pantry", id: "egg", name: "Egg", tags: ["egg", "eggs"], grams: 36 };
-    const pantryEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", egg)));
+    const pantryEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", egg), heats));
     expect(pantryEgg.ingredients.map((one) => one.id)).toEqual(expect.arrayContaining(["egg", "egg-2"]));
-    const ownEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", own("Egg", ["egg"], 36))));
+    const ownEgg = recipeFromCook(carbonara, withReplacements(carbonara, replaced(cookOf("carbonara"), "egg-yolks", own("Egg", ["egg"], 36)), heats));
     expect(ownEgg.ingredients.map((one) => one.id)).toContain("egg-2");
   });
 
@@ -190,9 +191,9 @@ describe("recipeFromCook", () => {
   });
 
   it("names two replacements with and, and cuts a long title at a word", () => {
-    const two = withReplacements(carbonara, replaced(replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), "asparagus", own("peas", ["peas"], 120)));
+    const two = withReplacements(carbonara, replaced(replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), "asparagus", own("peas", ["peas"], 120)), heats);
     expect(recipeFromCook(carbonara, two).title).toMatch(/ with chicken thigh and peas$/);
-    const long = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("smoked ".repeat(30).trim(), ["chicken"], 70)));
+    const long = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("smoked ".repeat(30).trim(), ["chicken"], 70)), heats);
     const title = recipeFromCook(carbonara, long).title;
     expect(title.length).toBeLessThanOrEqual(200);
     expect(title.endsWith("smoked")).toBe(true);
@@ -214,8 +215,39 @@ describe("a suggested swap", () => {
   it("goes onto its line, and finds no line that is gone", () => {
     const swap = swapFrom(pork, carbonara, 4);
     const next = swapOnto(carbonara, "pancetta", swap);
-    expect(next === "no-line" ? [] : next.ingredients.find((line) => line.id === "pancetta")!.swaps).toEqual([swap]);
+    expect(typeof next === "string" ? [] : next.ingredients.find((line) => line.id === "pancetta")!.swaps).toEqual([swap]);
     expect(swapOnto(carbonara, "bacon", swap)).toBe("no-line");
+    expect(swapOnto(body("calamari"), "calamari", { id: "frozen-calamari", name: "Frozen calamari" })).toBe("taken");
     expect(carbonara.ingredients.find((line) => line.id === "pancetta")!.swaps).toBeUndefined();
+  });
+});
+
+describe("a replacement hotter than the line it replaces", () => {
+  const carbonara = body("carbonara");
+
+  it("gives the last heating step of a line with no standard a target for poultry, and the recipe from it passes the publish rule", () => {
+    const cook = withReplacements(carbonara, replaced(cookOf("carbonara"), "asparagus", own("chicken thigh", ["chicken"], 120)), heats);
+    expect(cook.steps[3]!.target).toMatchObject({ core_c: 74 });
+    expect(cook.steps[3]!.replacement_notes).toContain("a target of 74 °C for chicken thigh");
+    expect(() => check(carbonara, cook, everything, catalog)).not.toThrow();
+    const recipe = recipeFromCook(carbonara, cook);
+    expect(targetProblems(recipe, heats)).toEqual([]);
+    expect(recipe.verify_fields).toContain("/steps/3/target");
+  });
+
+  it("raises the frying step's target when chicken replaces the frying oil", () => {
+    const calamari = body("calamari");
+    const cook = withReplacements(calamari, replaced(cookOf("calamari"), "sunflower-oil", own("chicken", ["chicken"], 1000)), heats);
+    expect(cook.steps[7]!.target!.core_c).toBe(74);
+  });
+
+  it("raises every target of the line, the last heating step's too", () => {
+    const porchetta = structuredClone(body("porchetta"));
+    porchetta.steps[5]!.target = { core_c: 70, rest_minutes: 0 };
+    const start = resolve(porchetta, everything, 8, catalog);
+    if (!start.ok) throw new Error("porchetta does not resolve");
+    const cook = withReplacements(porchetta, replaced(start.cook, "pork-belly", own("chicken", ["chicken"], 1750)), heats);
+    expect([cook.steps[5]!.target!.core_c, cook.steps[6]!.target!.core_c]).toEqual([74, 74]);
+    expect(() => check(porchetta, cook, everything, catalog)).not.toThrow();
   });
 });

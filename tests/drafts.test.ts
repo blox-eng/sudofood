@@ -82,6 +82,23 @@ describe("drafts refuse what is not theirs", () => {
     }
   });
 
+  it("makes no link for a refused recipe, and holds at most 50 codes", async () => {
+    const probe = `en:probe-${crypto.randomUUID().slice(0, 8)}`;
+    const linksOf = async () => ((await (await rest(`/links?select=id&code=like.${probe}*`)).json()) as unknown[]).length;
+    const body = await recipeBody(`Link flood ${crypto.randomUUID()}`);
+    const ingredients = body.ingredients as Record<string, unknown>[];
+    const coded = (count: number) => ingredients.map((line, n) => (n === 0 ? { ...line, codes: Array.from({ length: count }, (_, k) => `${probe}-${k}`) } : line));
+    const refused = await send(author, "POST", "/v1/recipes", { ...body, level: "impossible", ingredients: coded(10) });
+    expect(refused.status).toBe(400);
+    const many = { ...body, ingredients: ingredients.map((line, n) => (n < 6 ? { ...line, codes: Array.from({ length: 9 }, (_, k) => `${probe}-${n}-${k}`) } : line)) };
+    const tooMany = await send(author, "POST", "/v1/recipes", many);
+    expect(tooMany.status).toBe(400);
+    expect(((await tooMany.json()) as { detail: string }).detail).toBe("A recipe holds at most 50 codes.");
+    const stranger = await send(fixture.cookM, "PATCH", "/v1/recipes/carbonara", { ingredients: coded(10) });
+    expect(stranger.status).toBe(404);
+    expect(await linksOf()).toBe(0);
+  });
+
   it("gives the draft an id of the server's, never one the author sends", async () => {
     const res = await send(author, "POST", "/v1/recipes", { ...(await recipeBody("Squatter")), id: "carbonara-2" });
     expect(res.status).toBe(400);

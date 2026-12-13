@@ -15,12 +15,13 @@ export function check(original: Version, cook: Cook, kitchen: Kitchen | null, ca
   cook.steps.forEach((step, n) => {
     const own = original.steps[n];
     if (step.technique !== own?.technique) throw new Error(`Step ${n + 1} changed its technique.`);
-    // A replacement may raise a target for a hotter food (spec §3); nothing lowers one.
+    // A replacement may raise a target, or give one to a step with none, for a hotter food (spec §3);
+    // nothing lowers or drops one.
     const [mine, theirs] = [step.target, own.target];
-    if ((mine === undefined) !== (theirs === undefined) || mine?.note !== theirs?.note || mine?.rest_minutes !== theirs?.rest_minutes) {
-      throw new Error(`Step ${n + 1} changed its target.`);
+    if (theirs !== undefined) {
+      if (mine === undefined || mine.note !== theirs.note || mine.rest_minutes !== theirs.rest_minutes) throw new Error(`Step ${n + 1} changed its target.`);
+      if (mine.core_c < theirs.core_c) throw new Error(`Step ${n + 1} lowered its target.`);
     }
-    if (mine !== undefined && theirs !== undefined && mine.core_c < theirs.core_c) throw new Error(`Step ${n + 1} lowered its target.`);
     if (own.ingredient_ids.some((id) => !step.ingredient_ids.includes(id))) {
       throw new Error(`Step ${n + 1} lost one of its ingredients.`);
     }

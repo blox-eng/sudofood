@@ -44,6 +44,7 @@ import {
   readRows,
   slug,
   uuidField,
+  byLink,
 } from "./catalog.ts";
 
 const recipes: FieldList = {
@@ -332,10 +333,6 @@ type RecipeRow = {
   based_on_version: number | null;
 };
 
-// A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
-// so the service key reads a recipe's rows by its exact id, and never a list.
-const byLink = (env: Env): Read => (path) => privileged(env, path);
-
 async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<RecipeRow> {
   const id = await idOf(byLink(env), "recipes", idOrUuid);
   const rows = slug.test(id)
@@ -446,27 +443,47 @@ async function codeConditions(read: Read, codes: string[]): Promise<string[] | n
   return conditions;
 }
 
-// A recipe body as an author sends it: each line's and swap's codes become link ids, made by the Worker.
-async function withLinkIds(env: Env, body: Record<string, unknown>): Promise<Record<string, unknown>> {
-  type Holder = { codes?: unknown; swaps?: Holder[] };
-  const lines = Array.isArray(body.ingredients) ? (body.ingredients as Holder[]) : undefined;
-  if (lines === undefined) return body;
-  const holders = lines.flatMap((line) => [line, ...(Array.isArray(line.swaps) ? line.swaps : [])]);
-  const sent = holders.filter((holder) => holder.codes !== undefined);
-  if (sent.length === 0) return body;
-  for (const holder of sent) {
-    const codes = holder.codes;
-    if (!Array.isArray(codes) || codes.length > 10 || codes.some((code) => typeof code !== "string" || code.length > 100 || codeKind(code) === null)) {
+type Holder = { codes?: unknown; link_ids?: string[]; swaps?: Holder[] };
+const holdersOf = (body: { ingredients?: unknown }) =>
+  (Array.isArray(body.ingredients) ? (body.ingredients as Holder[]) : []).flatMap((line) => [line, ...(Array.isArray(line.swaps) ? line.swaps : [])]);
+const mapHolders = (body: Record<string, unknown>, each: (holder: Holder) => Holder) =>
+  Array.isArray(body.ingredients)
+    ? { ...body, ingredients: (body.ingredients as Holder[]).map((line) => ({ ...each(line), ...(Array.isArray(line.swaps) && { swaps: line.swaps.map(each) }) })) }
+    : body;
+
+// The codes an author sends on lines and swaps, checked, in order. Nothing is made yet.
+function codesSent(body: Record<string, unknown>): string[] {
+  const codes: string[] = [];
+  for (const holder of holdersOf(body)) {
+    if (holder.codes === undefined) continue;
+    const sent = holder.codes;
+    if (!Array.isArray(sent) || sent.length > 10 || sent.some((code) => typeof code !== "string" || code.length > 100 || codeKind(code) === null)) {
       throw new ApiError(400, "bad-request", "codes is a list of up to 10 Open Food Facts codes, such as en:eggs or a barcode of 8 to 14 digits.");
     }
+    codes.push(...(sent as string[]));
   }
-  const ids = await linkIdsFor(env, sent.flatMap((holder) => holder.codes as string[]));
-  const linked = (holder: Holder): Holder => {
-    if (holder.codes === undefined) return holder;
-    const { codes, ...rest } = holder;
-    return { ...rest, link_ids: ids.splice(0, (codes as string[]).length) } as Holder;
-  };
-  return { ...body, ingredients: lines.map((line) => ({ ...linked(line), ...(Array.isArray(line.swaps) && { swaps: line.swaps.map(linked) }) })) };
+  if (codes.length > 50) throw new ApiError(400, "bad-request", "A recipe holds at most 50 codes.");
+  return codes;
+}
+
+const withoutCodes = (body: Record<string, unknown>) => mapHolders(body, ({ codes: _, ...holder }) => holder);
+
+// Links are rows no role deletes, so the Worker makes them only for a draft version already written,
+// past its checks, its author's ownership and the draft limit; then it writes their ids into that version.
+async function linkDraft(env: Env, sent: Record<string, unknown>, codes: string[], row: VersionRow, base: Record<string, unknown> = {}): Promise<VersionRow> {
+  if (codes.length === 0) return row;
+  const ids = await linkIdsFor(env, codes);
+  const linked = mapHolders(sent, ({ codes: given, ...holder }) => (given === undefined ? holder : { ...holder, link_ids: ids.splice(0, (given as string[]).length) }));
+  const body = merged(base, linked);
+  const res = await privileged(env, `/recipe_versions?recipe_id=eq.${row.recipe_id}&version=eq.${row.version}&status=eq.draft&select=${versionColumns}`, {
+    method: "PATCH",
+    headers: { prefer: "return=representation", "content-type": "application/json" },
+    body: JSON.stringify({ body }),
+  });
+  if (!res.ok) throw await draftError(res, "a recipe's codes");
+  const [written] = (await res.json()) as VersionRow[];
+  if (written === undefined) throw draftChanged();
+  return written;
 }
 
 // A body as a reader sees it: link ids as their codes, and the credit beside it when any code shows.
@@ -537,7 +554,8 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(createRecipe, async (c) => {
       const { attachment_ids = [], ...sent } = c.req.valid("json");
       refuseLinkIds(sent);
-      const body = await withLinkIds(c.env, sent);
+      const codes = codesSent(sent);
+      const body = withoutCodes(sent);
       const write = db(c.env, c.get("cook").token);
       await checkRecipeDraft(write, body);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
@@ -545,12 +563,13 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const id = (await res.json()) as string;
       const [row] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&version=eq.1`);
       if (row === undefined) throw unavailable();
-      return withVersionEtag(c, write, row, 201);
+      return withVersionEtag(c, write, await linkDraft(c.env, sent, codes, row), 201);
     })
     .openapi(updateRecipe, async (c) => {
       const { attachment_ids, ...sent } = c.req.valid("json");
       refuseLinkIds(sent);
-      const patch = await withLinkIds(c.env, sent);
+      const codes = codesSent(sent);
+      const patch = withoutCodes(sent);
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
       const id = await idOf(write, "recipes", c.req.valid("param").id);
@@ -598,7 +617,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");
       }
-      return withVersionEtag(c, write, row, 200);
+      return withVersionEtag(c, write, await linkDraft(c.env, sent, codes, row, newest.body as Record<string, unknown>), 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);

@@ -106,7 +106,7 @@ export function missingDetail(noun: string, id: string, near: string[], otherwis
 
 // A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
 // so the service key reads one row by its exact id, and never a list.
-const byLink = (env: Env): Read => (path) => privileged(env, path);
+export const byLink = (env: Env): Read => (path) => privileged(env, path);
 
 // A published or draft row by its id.
 async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, idOrUuid: string): Promise<Row> {

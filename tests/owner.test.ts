@@ -362,6 +362,9 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
       expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title });
       const origin = (await (await send(author, "GET", `/v1/recipes?filter=${encodeURIComponent(`based_on:${carbonara.uuid}`)}`)).json()) as { items: { id: string }[] };
       expect(origin.items.map((item) => item.id)).toEqual([slug]);
+      const later = await send(author, "POST", `/v1/cooks/${id}/recipe`, {});
+      expect(later.status).toBe(409);
+      expect(((await later.json()) as { detail: string }).detail).toBe(`This cook became the recipe '${slug}' already.`);
       expect(await carbonaraVersions()).toEqual(before);
     } finally {
       await unpublishRecipe(slug);
@@ -486,6 +489,10 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     const none = await suggest(cook, "asparagus");
     expect(none.status).toBe(409);
     expect(((await none.json()) as { detail: string }).detail).toBe("This line has no replacement in the cook.");
+    const sameId = await doneWith("calamari", "calamari", { name: "Frozen calamari", tags: ["squid"] });
+    const taken = await suggest(sameId, "calamari");
+    expect(taken.status).toBe(409);
+    expect(((await taken.json()) as { detail: string }).detail).toBe("That replacement is already a swap of the recipe.");
     const own = await doneWith("calamari", "calamari", { swap_id: "frozen-calamari" });
     const known = await suggest(own, "calamari");
     expect(known.status).toBe(409);
