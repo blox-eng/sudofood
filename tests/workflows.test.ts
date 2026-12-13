@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -97,6 +98,19 @@ function secretPaths(value: unknown, path = ""): string[] {
 const semrelVersion = "v2.31.0";
 const semrelSha256 = "b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3";
 const headSha = "${{ github.event.workflow_run.head_sha }}";
+// The plugins semantic-release v2.31.0 runs here, each at the version its registry served with v2.31.0,
+// with the sha256 its own release publishes for linux_amd64. dir is the folder under .semrel/linux_amd64/
+// it looks in (the plugin type and the name it is asked for), repo the release it comes from.
+const semrelPlugins = [
+  { env: "PROVIDER_GITHUB", dir: "provider-github", repo: "provider-github", version: "1.19.0", sha256: "71bdcfdc169f3d9d9b8ea4f8b7f077dfa6725775073f2b9df6dc71f28c338509" },
+  { env: "CONDITION_GITHUB", dir: "condition-github", repo: "condition-github", version: "1.11.0", sha256: "768ea08b520e2dee2f082b3f92d3c3c81a31bd586822a6dabd74d1dc8db0873d" },
+  { env: "COMMIT_ANALYZER", dir: "commit-analyzer-default", repo: "commit-analyzer-cz", version: "1.15.0", sha256: "992632c67f20338ff76dc81d7672f5eca51b8df3b690e5d0eb35ea4cf0a2de61" },
+  { env: "CHANGELOG_GENERATOR", dir: "changelog-generator-default", repo: "changelog-generator-default", version: "1.15.0", sha256: "166ba31b826f5e60d1b53a1190b2340e989295f35a28c45d668be1679b9b18ff" },
+];
+// The same versions, named to semantic-release, with batch prefetch off and the registry on a closed port:
+// a plugin not found in .semrel fails the run instead of being downloaded.
+const semrelArguments =
+  "--provider github@1.19.0 --ci-condition github@1.11.0 --commit-analyzer default@1.15.0 --changelog-generator default@1.15.0 --plugin-resolver-disable-batch-prefetch --plugin-resolver-endpoint http://127.0.0.1:9/";
 
 function releaseProblems(text: string): string[] {
   const problems = commonProblems(text, [], ["release"]);
@@ -128,15 +142,40 @@ function releaseProblems(text: string): string[] {
   }
 
   const action = release?.steps?.find((step) => step.uses?.startsWith("go-semantic-release/action@"));
-  if (JSON.stringify(workflow.concurrency) !== JSON.stringify({ group: "release", "cancel-in-progress": false })) {
-    problems.push("release.yml needs a concurrency group that never cancels a release in progress");
+  // Job-level, so a run whose release job is skipped (a failed CI, a fork's main) never joins the group, where a
+  // newer pending run replaces an older pending one: a skipped run would take a fresh run's place.
+  if (JSON.stringify(release?.concurrency) !== JSON.stringify({ group: "release", "cancel-in-progress": false })) {
+    problems.push("the release job needs a concurrency group that never cancels a release in progress");
   }
+  if (workflow.concurrency !== undefined) problems.push("release.yml must have no workflow-level concurrency: a skipped run would take a fresh run's place");
   const actionAt = release?.steps?.indexOf(action!) ?? -1;
   const checksum = release?.steps?.findIndex((step) => step.run?.includes("sha256sum -c")) ?? -1;
   const checksummed = release?.steps?.[checksum];
   if (!action || checksum < 0 || checksum > actionAt || checksummed?.env?.SEMREL_VERSION !== semrelVersion || checksummed?.env?.SEMREL_SHA256 !== semrelSha256 || !action.with?.bin) {
     problems.push(`the release job must fetch semantic-release ${semrelVersion}, check its sha256 with sha256sum -c, and only then run the action with bin`);
   }
+  const pluginsMessage = "the release job must fetch each semantic-release plugin at its pinned version into .semrel/linux_amd64, check its sha256 with sha256sum -c, and only then run the action";
+  const checkoutAt = release?.steps?.findIndex((step) => step.uses?.startsWith("actions/checkout@")) ?? -1;
+  const pluginsAt = release?.steps?.findIndex((step) => step.run?.includes(".semrel/linux_amd64/")) ?? -1;
+  const plugins = release?.steps?.[pluginsAt];
+  const pluginsChecked =
+    plugins !== undefined &&
+    /^\s*echo "\$4  \$dir\/\$file" \| sha256sum -c -$/m.test(plugins.run!) &&
+    semrelPlugins.every(
+      ({ env, dir, repo, version, sha256 }) =>
+        plugins.env?.[`${env}_VERSION`] === version &&
+        plugins.env?.[`${env}_SHA256`] === sha256 &&
+        new RegExp(`^\\s*fetch ${dir} ${repo} "\\$${env}_VERSION" "\\$${env}_SHA256"$`, "m").test(plugins.run!),
+    );
+  if (pluginsAt <= checkoutAt || pluginsAt > actionAt || !pluginsChecked) problems.push(pluginsMessage);
+  // Every download in the release job is checked before the next one starts, and before the action runs.
+  for (const [at, step] of (release?.steps ?? []).entries()) {
+    const lines = (step.run ?? "").split("\n");
+    const downloads = lines.flatMap((line, i) => (/\b(curl|wget)\b/.test(line) ? [i] : []));
+    const unchecked = downloads.some((i, n) => !lines.slice(i + 1, downloads[n + 1] ?? lines.length).some((line) => line.includes("sha256sum -c")));
+    if (downloads.length > 0 && (unchecked || at > actionAt)) problems.push(`every download in the release job must be checked with sha256sum -c before the next one and before the action: ${step.name ?? step.id ?? at}`);
+  }
+  if (action?.with?.["custom-arguments"] !== semrelArguments) problems.push(`the semantic-release action must name its pinned plugins and never download one: custom-arguments: ${semrelArguments}`);
   const freshAt = release?.steps?.findIndex((step) => step.id === "fresh" && /\$GITHUB_SHA\b.*\$HEAD_SHA\b/.test(step.run ?? "") && step.run!.includes("fresh=true") && step.env?.HEAD_SHA === headSha) ?? -1;
   if (freshAt < 0 || freshAt > actionAt || action?.if !== "steps.fresh.outputs.fresh == 'true'") {
     problems.push("the release job must compare GITHUB_SHA with the commit CI passed before the action, and run the action only when they match");
@@ -219,13 +258,13 @@ on:
     types: [completed]
 permissions:
   contents: read
-concurrency:
-  group: release
-  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-24.04
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
@@ -246,7 +285,18 @@ jobs:
         env:
           SEMREL_VERSION: ${semrelVersion}
           SEMREL_SHA256: ${semrelSha256}
-      - id: fresh
+      - id: plugins
+        run: |
+          fetch() {
+            dir=".semrel/linux_amd64/\$1/\$3"
+            file="\${2}_v\${3}_linux_amd64"
+            mkdir -p "\$dir"
+            curl -fsSL -o "\$dir/\$file" "https://github.com/go-semantic-release/\$2/releases/download/v\$3/\$file"
+            echo "\$4  \$dir/\$file" | sha256sum -c -
+            chmod +x "\$dir/\$file"
+          }
+${semrelPlugins.map(({ env, dir, repo }) => `          fetch ${dir} ${repo} "$${env}_VERSION" "$${env}_SHA256"\n`).join("")}        env:
+${semrelPlugins.map(({ env, version, sha256 }) => `          ${env}_VERSION: ${version}\n          ${env}_SHA256: ${sha256}\n`).join("")}      - id: fresh
         run: |
           if [ "$GITHUB_SHA" = "$HEAD_SHA" ]; then
             echo "fresh=true" >> "$GITHUB_OUTPUT"
@@ -260,6 +310,7 @@ jobs:
           bin: \${{ steps.fetch.outputs.bin }}
           allow-initial-development-versions: true
           changelog-file: .release-notes.md
+          custom-arguments: ${semrelArguments}
         env:
           GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
   deploy:
@@ -382,9 +433,19 @@ describe("the workflow guard refuses", () => {
   });
 
   it("releases that can overlap or cancel each other", () => {
-    const message = "release.yml needs a concurrency group that never cancels a release in progress";
-    expect(releaseProblems(goodRelease.replace("concurrency:\n  group: release\n  cancel-in-progress: false\n", ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("group: release\n  cancel-in-progress: false", "group: release\n  cancel-in-progress: true"))).toContain(message);
+    const message = "the release job needs a concurrency group that never cancels a release in progress";
+    const group = "    concurrency:\n      group: release\n      cancel-in-progress: false\n";
+    expect(releaseProblems(goodRelease.replace(group, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: release\n      cancel-in-progress: false", "group: release\n      cancel-in-progress: true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: release\n", "group: other\n"))).toContain(message);
+  });
+
+  it("a workflow-level release group, which a skipped run joins and where it replaces a pending fresh run", () => {
+    const message = "release.yml must have no workflow-level concurrency: a skipped run would take a fresh run's place";
+    const workflowLevel = "concurrency:\n  group: release\n  cancel-in-progress: false\n";
+    expect(releaseProblems(goodRelease.replace("jobs:\n", `${workflowLevel}jobs:\n`))).toContain(message);
+    const moved = goodRelease.replace("    concurrency:\n      group: release\n      cancel-in-progress: false\n", "").replace("jobs:\n", `${workflowLevel}jobs:\n`);
+    expect(releaseProblems(moved)).toEqual(expect.arrayContaining([message, "the release job needs a concurrency group that never cancels a release in progress"]));
   });
 
   it("a deploy that runs without a new version", () => {
@@ -433,6 +494,38 @@ describe("the workflow guard refuses", () => {
     expect(releaseProblems(goodRelease.replace("          bin: ${{ steps.fetch.outputs.bin }}\n", ""))).toContain(message);
     const fetch = /      - id: fetch\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
     expect(releaseProblems(goodRelease.replace(fetch, "").replace("  deploy:\n", `${fetch}  deploy:\n`))).toContain(message);
+  });
+
+  it("a semantic-release plugin that is not pinned and checksummed before the action", () => {
+    const message = "the release job must fetch each semantic-release plugin at its pinned version into .semrel/linux_amd64, check its sha256 with sha256sum -c, and only then run the action";
+    const download = "every download in the release job must be checked with sha256sum -c before the next one and before the action: plugins";
+    const [provider, , analyzer] = semrelPlugins;
+    expect(releaseProblems(goodRelease.replace(provider!.sha256, provider!.sha256.replace("71bd", "71be")))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(`${analyzer!.env}_VERSION: ${analyzer!.version}`, `${analyzer!.env}_VERSION: 1.16.0`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(`          fetch ${analyzer!.dir} ${analyzer!.repo} "$${analyzer!.env}_VERSION" "$${analyzer!.env}_SHA256"\n`, ""))).toContain(message);
+    const check = '            echo "$4  $dir/$file" | sha256sum -c -\n';
+    expect(releaseProblems(goodRelease.replace(check, ""))).toEqual(expect.arrayContaining([message, download]));
+    expect(releaseProblems(goodRelease.replace(check, check.replace("sha256sum -c -", "sha256sum - || true")))).toContain(message);
+    const step = /      - id: plugins\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(step, "").replace("  deploy:\n", `${step}  deploy:\n`))).toEqual(expect.arrayContaining([message, download]));
+    const checkoutStep = /      - uses: actions\/checkout@.*\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(checkoutStep, "").replace(step, `${step}${checkoutStep}`))).toContain(message);
+  });
+
+  it("a download in the release job that is not checked before the next one", () => {
+    const extra = '          curl -fsSL -o "$RUNNER_TEMP/extra" "https://example.com/extra"\n';
+    const unchecked = goodRelease.replace('          chmod +x "$dest"\n', `${extra}          chmod +x "$dest"\n`);
+    expect(releaseProblems(unchecked).join()).toContain("every download in the release job must be checked with sha256sum -c before the next one and before the action");
+  });
+
+  it("a semantic-release action that may pick or download its own plugins", () => {
+    const message = `the semantic-release action must name its pinned plugins and never download one: custom-arguments: ${semrelArguments}`;
+    expect(releaseProblems(goodRelease.replace(`          custom-arguments: ${semrelArguments}\n`, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("--provider github@1.19.0", "--provider github"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(" --plugin-resolver-endpoint http://127.0.0.1:9/", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(" --plugin-resolver-disable-batch-prefetch", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(semrelArguments, `${semrelArguments} --download-plugins`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(semrelArguments, `${semrelArguments} --hooks exec`))).toContain(message);
   });
 
   it("a release that changes the semantic-release settings, or the token anywhere else", () => {
@@ -495,7 +588,7 @@ describe("the workflow guard refuses", () => {
   it("a deploy whose runs can overlap or cancel each other", () => {
     const message = "the deploy job needs a concurrency group that never cancels a deploy in progress";
     expect(releaseProblems(goodRelease.replace("    concurrency:\n      group: deploy\n      cancel-in-progress: false\n", ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("      cancel-in-progress: false", "      cancel-in-progress: true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: deploy\n      cancel-in-progress: false", "group: deploy\n      cancel-in-progress: true"))).toContain(message);
   });
 
   it("a secret written into a run script, or one the plan does not name", () => {
@@ -690,6 +783,60 @@ describe("release.yml's photo seed step", () => {
   }, 60_000);
 });
 
+// semantic-release v2.31.0 looks for each plugin in .semrel/<os>_<arch>/<type>-<name>/<version>/ under its
+// working directory. A stand-in curl on PATH writes the URL it was asked for as the file, so the step's
+// layout and its checks run for real against sha256s of those stand-in files.
+describe("release.yml's plugin step", () => {
+  const step = (parse(read("release.yml")) as Workflow).jobs!.release!.steps!.find((s) => s.id === "plugins")!;
+  const url = ({ repo, version }: (typeof semrelPlugins)[number]) => `https://github.com/go-semantic-release/${repo}/releases/download/v${version}/${repo}_v${version}_linux_amd64`;
+  const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+  function run(shas: Record<string, string>): { dir: string; fetched: string[]; error?: unknown } {
+    const dir = mkdtempSync(join(tmpdir(), "sudofood-plugins-"));
+    const bin = join(dir, "bin");
+    execFileSync("mkdir", [bin]);
+    writeFileSync(join(bin, "curl"), '#!/bin/sh\nwhile [ "$1" != "-o" ]; do shift; done\nprintf %s "$3" > "$2"\necho "$3" >> "$FETCHED"\n', { mode: 0o755 });
+    const work = join(dir, "work");
+    execFileSync("mkdir", [work]);
+    const env = { ...process.env, ...step.env, ...shas, PATH: `${bin}:${process.env.PATH}`, FETCHED: join(dir, "fetched") };
+    try {
+      execFileSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", step.run!], { cwd: work, env, stdio: "pipe" });
+      return { dir, fetched: readFileSync(join(dir, "fetched"), "utf8").trim().split("\n") };
+    } catch (error) {
+      return { dir, fetched: [], error };
+    }
+  }
+  const stand = Object.fromEntries(semrelPlugins.map((plugin) => [`${plugin.env}_SHA256`, sha(url(plugin))]));
+
+  it("fetches each pinned plugin from its release, checks it and lays it out where semantic-release looks", () => {
+    const { dir, fetched, error } = run(stand);
+    try {
+      expect(error).toBeUndefined();
+      expect(fetched).toEqual(semrelPlugins.map(url));
+      for (const plugin of semrelPlugins) {
+        const file = join(dir, "work", ".semrel", "linux_amd64", plugin.dir, plugin.version, `${plugin.repo}_v${plugin.version}_linux_amd64`);
+        expect(readFileSync(file, "utf8")).toBe(url(plugin));
+        expect(statSync(file).mode & 0o100).not.toBe(0);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("stops at a plugin whose sha256 does not match, before it is made executable", () => {
+    const [, condition] = semrelPlugins;
+    const { dir, error } = run({ ...stand, [`${condition!.env}_SHA256`]: sha("something else") });
+    try {
+      expect(error).toBeDefined();
+      const file = join(dir, "work", ".semrel", "linux_amd64", condition!.dir, condition!.version, `${condition!.repo}_v${condition!.version}_linux_amd64`);
+      expect(statSync(file).mode & 0o100).toBe(0);
+      expect(existsSync(join(dir, "work", ".semrel", "linux_amd64", semrelPlugins[2]!.dir))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 // A dependency bump's PR title becomes the squash commit semantic-release reads; a type that makes no release leaves a security fix undeployed.
 describe("dependabot", () => {
   type Update = { "package-ecosystem": string; "commit-message"?: { prefix?: string; "prefix-development"?: string; include?: string } };
@@ -701,6 +848,13 @@ describe("dependabot", () => {
       expect(prefix, update["package-ecosystem"]).toBeTruthy();
       expect(conventionalTitle(`${prefix}(deps): bump x`), update["package-ecosystem"]).toBeUndefined();
     }
+  });
+
+  // The Worker and CI run Node 24: types for a newer Node let code compile against APIs the runtime
+  // lacks (Dependabot offered @types/node 26, declined 2026-12-13).
+  it("never offers a major @types/node bump", () => {
+    const npm = updates.find((u) => u["package-ecosystem"] === "npm") as Update & { ignore?: { "dependency-name": string; "update-types"?: string[] }[] };
+    expect(npm.ignore).toContainEqual({ "dependency-name": "@types/node", "update-types": ["version-update:semver-major"] });
   });
 
   it("releases npm and pip bumps as fixes", () => {

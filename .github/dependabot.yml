@@ -8,6 +8,10 @@ updates:
       prefix: "fix"
       prefix-development: "chore"
       include: "scope"
+    # The Worker and CI run Node 24: types for a newer Node let code compile against APIs it lacks.
+    ignore:
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
     groups:
       patches:
         update-types: [patch]
