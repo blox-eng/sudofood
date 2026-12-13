@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 
 const files = [
   "README.md",
@@ -16,8 +17,7 @@ const files = [
 const read = (path: string) => readFileSync(path, "utf8");
 const readme = () => read("README.md");
 
-const AGENT_PROMPT =
-  "You can cook with sudo.food. Add `https://mcp.sudo.food` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.";
+const AGENT_PROMPT = agentPrompt("https://mcp.sudo.food");
 
 describe("the repo's front door", () => {
   it.each(files)("%s exists", (path) => {
@@ -26,6 +26,22 @@ describe("the repo's front door", () => {
 
   it("README opens with the logo", () => {
     expect(readme().trimStart()).toMatch(/^<img [^>]*src="site\/overrides\/favicon\.svg"/);
+  });
+
+  it("README puts the headline in bold under the logo, before anything else", () => {
+    const [logo, title, tagline] = readme().trimStart().split("\n").filter((line) => line.trim() !== "");
+    expect(logo).toMatch(/^<img /);
+    expect(title).toBe("# sudo.food");
+    expect(tagline).toBe("**Give your agents root access to the kitchen.**");
+  });
+
+  it("README's pitch carries the intent line, and keeps the owner's lines", () => {
+    const text = readme();
+    expect(text).toContain(
+      "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.",
+    );
+    expect(text).toContain("I love to cook. I hate maintaining recipes and their 1000 variations.");
+    expect(text).toContain("No app. No subscription. No ads. No bullshit.");
   });
 
   it("README holds the joke", () => {

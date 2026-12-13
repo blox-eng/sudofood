@@ -13,6 +13,7 @@ import { privileged } from "./store/privileged.ts";
 import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
+import { siteStats } from "./web/stats.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
@@ -67,6 +68,8 @@ app.use(async (c, next) => {
   if (ownMcpHost && path === "/mcp") return c.redirect(mcp.href, 308);
   // The metadata names the MCP host's resource, so only that host serves it.
   if (ownMcpHost && metadataPaths.includes(path)) return notFoundPage(c);
+  // The landing page's totals, on the site only.
+  if (path === "/stats.json" && (c.req.method === "GET" || c.req.method === "HEAD")) return siteStats(c);
   // The site's built files come first, as they would with no Worker in front of them.
   if (c.req.method === "GET" || c.req.method === "HEAD") {
     const asset = await c.env.ASSETS.fetch(c.req.raw);

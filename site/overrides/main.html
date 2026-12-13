@@ -14,18 +14,18 @@
   <meta name="theme-color" content="#0f1110">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="{{ config.site_name | e }}">
-  <meta property="og:title" content="{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}">
+  <meta property="og:title" content="{% if page and page.meta and page.meta.headline %}{{ config.site_name | e }} · {{ page.meta.headline | e }}{% elif page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {{ config.site_name | e }}{% else %}{{ config.site_name | e }}{% endif %}">
   <meta property="og:description" content="{{ config.site_description | e }}">
   <meta property="og:image" content="{{ card | e }}">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="The sudo.food fork, and: Tell your agents to sudo food. Every recipe is a guess. Every cook debugs it.">
+  <meta property="og:image:alt" content="The sudo.food fork, and: Give your agents root access to the kitchen. You cook by feel.">
   <meta name="twitter:card" content="summary_large_image">
 {% endblock %}
 
-{# A page title is escaped here, never trusted as markup. #}
+{# A page title is escaped here, never trusted as markup. The landing page leads with its headline; og:title says the same. #}
 {% block htmltitle %}
-  <title>{% if page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {% endif %}{{ config.site_name | e }}</title>
+  <title>{% if page and page.meta and page.meta.headline %}{{ config.site_name | e }} · {{ page.meta.headline | e }}{% elif page and page.meta and page.meta.title %}{{ page.meta.title | e }} · {{ config.site_name | e }}{% else %}{{ config.site_name | e }}{% endif %}</title>
 {% endblock %}
 
 {% block header %}

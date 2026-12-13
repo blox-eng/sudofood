@@ -11,7 +11,9 @@ import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
+import { mantras } from "../site/mantras.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const site = join(root, "site");
@@ -46,8 +48,27 @@ function mkdocs(): string {
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
-// The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts).
-const home = (hosts: Hosts) => `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\n---\n`;
+const HEADLINE = "Give your agents root access to the kitchen.";
+
+// The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
+// its hero line without script is the first approved line. Its headline titles the page.
+const home = (hosts: Hosts) =>
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+
+// What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
+export const llmsTxt = (hosts: Hosts): string => `# sudo.food
+
+> You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.
+
+## Connect
+
+${agentPrompt(hosts.mcp)}
+
+## Read without an account
+
+- REST API: ${hosts.api}
+- OpenAPI: ${hosts.api}/openapi.json
+`;
 
 // The spec's filter examples, each a link that runs it on the API.
 const filterExamples = [
@@ -100,6 +121,7 @@ function dataDoc(): string {
 </section>
 <section class="panel" aria-labelledby="personal-title"><h2 class="panel-title" id="personal-title">personal data</h2>
 <p>No personal data is a condition of use. Reading on the website and the REST API needs no account; the MCP needs one. An account needs an email address, which stays private. Your handle is public, your kitchen is yours alone, and a location sent for a shopping list is used for that request and never stored. For 90 days sudo.food keeps a record of each MCP tool call: the account, the tool, the time, the outcome, the duration and the name the client gives itself. It never keeps a call&#39;s arguments, an email or a token.</p>
+<p>The numbers under Quick start are totals: accounts, recipes with a published version, cooks by status, saved kitchens, and cooks started per hour over the last hour, day and week. They name nobody.</p>
 </section>`,
   );
 }
@@ -277,6 +299,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
 
   // The Worker answers unknown paths with its own 404 page; a sitemap needs a site_url, set at go-live.
   for (const file of ["404.html", "sitemap.xml", "sitemap.xml.gz"]) rmSync(join(out, file), { force: true });
+  writeFileSync(join(out, "llms.txt"), llmsTxt(hosts));
   writeFileSync(join(out, "_headers"), headers(out, hosts));
 }
 

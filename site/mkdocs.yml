@@ -1,6 +1,6 @@
 # Built by scripts/build-site.ts, which writes docs/ from the OpenAPI spec first.
 site_name: sudo.food
-site_description: Recipes fitted to your kitchen, step by step, for cooks and their assistants.
+site_description: "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads."
 # scripts/build-site.ts sets both; tests build into temporary folders.
 docs_dir: !ENV [SITE_DOCS, docs]
 site_dir: !ENV [SITE_OUT, ../dist]
