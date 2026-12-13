@@ -44,6 +44,36 @@ jobs:
         env:
           SEMREL_VERSION: v2.31.0
           SEMREL_SHA256: b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3
+      # semantic-release runs each plugin from .semrel/<os>_<arch>/<type>-<name>/<version>/ in its working
+      # directory, and downloads any it does not find there from its plugin registry. The four it uses are
+      # fetched here at pinned versions from their own releases, each checked against the sha256 that release
+      # publishes. The action's custom-arguments ask for the same versions, turn off batch prefetch and point
+      # the registry at a closed port, so a plugin missing here fails the release instead of downloading.
+      # After the checkout, which would clean them away.
+      - id: plugins
+        name: Fetch semantic-release's plugins and check their sha256
+        run: |
+          fetch() {
+            dir=".semrel/linux_amd64/$1/$3"
+            file="${2}_v${3}_linux_amd64"
+            mkdir -p "$dir"
+            curl -fsSL -o "$dir/$file" "https://github.com/go-semantic-release/$2/releases/download/v$3/$file"
+            echo "$4  $dir/$file" | sha256sum -c -
+            chmod +x "$dir/$file"
+          }
+          fetch provider-github provider-github "$PROVIDER_GITHUB_VERSION" "$PROVIDER_GITHUB_SHA256"
+          fetch condition-github condition-github "$CONDITION_GITHUB_VERSION" "$CONDITION_GITHUB_SHA256"
+          fetch commit-analyzer-default commit-analyzer-cz "$COMMIT_ANALYZER_VERSION" "$COMMIT_ANALYZER_SHA256"
+          fetch changelog-generator-default changelog-generator-default "$CHANGELOG_GENERATOR_VERSION" "$CHANGELOG_GENERATOR_SHA256"
+        env:
+          PROVIDER_GITHUB_VERSION: 1.19.0
+          PROVIDER_GITHUB_SHA256: 71bdcfdc169f3d9d9b8ea4f8b7f077dfa6725775073f2b9df6dc71f28c338509
+          CONDITION_GITHUB_VERSION: 1.11.0
+          CONDITION_GITHUB_SHA256: 768ea08b520e2dee2f082b3f92d3c3c81a31bd586822a6dabd74d1dc8db0873d
+          COMMIT_ANALYZER_VERSION: 1.15.0
+          COMMIT_ANALYZER_SHA256: 992632c67f20338ff76dc81d7672f5eca51b8df3b690e5d0eb35ea4cf0a2de61
+          CHANGELOG_GENERATOR_VERSION: 1.15.0
+          CHANGELOG_GENERATOR_SHA256: 166ba31b826f5e60d1b53a1190b2340e989295f35a28c45d668be1679b9b18ff
       # semantic-release tags GITHUB_SHA, the tip of main when the event fired. Release only when that is the
       # commit this CI run passed; otherwise the newer push's own run releases it.
       - id: fresh
@@ -63,6 +93,7 @@ jobs:
           bin: ${{ steps.fetch.outputs.bin }}
           allow-initial-development-versions: true
           changelog-file: .release-notes.md
+          custom-arguments: --provider github@1.19.0 --ci-condition github@1.11.0 --commit-analyzer default@1.15.0 --changelog-generator default@1.15.0 --plugin-resolver-disable-batch-prefetch --plugin-resolver-endpoint http://127.0.0.1:9/
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
