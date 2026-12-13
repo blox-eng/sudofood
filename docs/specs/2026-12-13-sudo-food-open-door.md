@@ -39,6 +39,28 @@ Ways it goes wrong:
 - The clipboard is blocked (an old browser, an iframe): the button selects the text instead and says "Press Ctrl+C". Nothing claims "Copied" when nothing was copied.
 - An assistant has no MCP support: the three steps say so plainly ("Your assistant needs remote MCP. If it has none, sudo.food can't reach it yet.").
 
+**1b. The hero line rotates.** The hero's tagline is one of these lines (the owner approved all of them, 2026-12-13):
+- Every recipe is a guess. Every cook debugs it.
+- Every recipe is a skill issue.
+- Works on my stove.
+- It compiled. It tasted wrong.
+- Undercooked is a bug. Burnt is a feature request.
+- Salt to taste is not a spec.
+- Your grandma never wrote unit tests.
+- 1000 variations. One source of truth.
+- Grams, not vibes.
+- Recipes are code. Cooks are the test suite.
+- If in doubt, more butter.
+- With enough butter, anything is a feature.
+- Salt from a great height. Grams from sudo.food.
+- The sprinkle is 4 g. We measured.
+- It's raw. Check the core temperature.
+- Season it. Taste it. Commit it.
+- Butter is a dependency, not a vulnerability.
+- Your choice. Your stock cube. Your grams.
+
+The page loads with the first line (it matches the social card). After 8 seconds the line fades to a random other one, and so on. The marquee's pause button pauses it too. With reduced motion asked for, the first line stays. No line names a person.
+
 **2. The agent prompt** (the copy button, and the body of `/llms.txt`). In the owner's voice, proposed:
 > You can cook with sudo.food. Add `https://mcp.sudo.food` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.
 
