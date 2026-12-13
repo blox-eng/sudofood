@@ -1,0 +1,25 @@
+name: Recipe correction
+description: A recipe has a wrong gram, time or step.
+labels: [recipe]
+body:
+  - type: input
+    id: slug
+    attributes:
+      label: Recipe slug
+      description: The last part of https://sudo.food/recipes/<slug>
+      placeholder: tagliatelle-carbonara
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: measured
+    attributes:
+      label: What did you measure or see?
+      description: Grams, minutes, temperatures, how the step looked when it was done.
+    validations:
+      required: true

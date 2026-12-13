@@ -1,22 +1,49 @@
+<img src="site/overrides/favicon.svg" alt="sudo.food" width="96">
+
 # sudo.food
 
-Recipes your AI assistant can cook with you. Ask it what to make, and cook it step by step.
+I love to cook. I hate maintaining recipes and their 1000 variations.
 
-sudo.food is a site, a REST API and an MCP server, served by one Cloudflare Worker. In production the site is `https://sudo.food`, the API `https://api.sudo.food` and MCP `https://mcp.sudo.food` (the settings `PUBLIC_ORIGIN`, `API_URL` and `MCP_URL`). Locally, with `API_URL` and `MCP_URL` unset, the API is `http://api.localhost:8787` and MCP is `/mcp` on the site.
+sudo.food is an open cookbook your assistant cooks from. Claude, ChatGPT, Cursor, whatever. Recipes in grams, fitted to your kitchen, versioned when they get better.
 
-## Connect an assistant
+No app. No subscription. No ads. No bullshit.
 
-The address is `https://mcp.sudo.food`. Every tool needs a sudo.food sign-in, which is free: you ask for an email link or a 6-digit code, and either one signs you in. The assistant opens the sign-in itself the first time.
+[![CI](https://github.com/blox-eng/sudofood/actions/workflows/ci.yml/badge.svg)](https://github.com/blox-eng/sudofood/actions/workflows/ci.yml)
+[![Latest release](https://img.shields.io/github/v/release/blox-eng/sudofood)](https://github.com/blox-eng/sudofood/releases)
+[![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
+[![MCP](https://img.shields.io/badge/MCP-mcp.sudo.food-blue)](https://mcp.sudo.food)
+
+```
+$ sudo food carbonara --for 2
+[sudo] password for chef: ********
+chef is in the sudoers file. This incident will be reported to your stomach.
+```
+
+It's not a shell command. Say it to your assistant.
+
+## Connect any assistant
+
+The address is `https://mcp.sudo.food`. It works the same in any assistant:
+
+1. Add a remote MCP server.
+2. Paste the address.
+3. Sign in with your email when it asks. It's free: an email link or a 6-digit code.
+
+An assistant without remote MCP can't reach sudo.food yet.
 
 - **Claude:** Settings, Connectors, Add custom connector. Paste the address.
-- **ChatGPT:** add the address as a connector in developer mode.
+- **ChatGPT:** custom MCP servers are for ChatGPT Business or Enterprise/Edu on the web. On Business, admins and owners create the plugin. Steps are on https://sudo.food.
 - **Claude Code:** `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp` to sign in.
+
+Or paste this into your assistant:
+
+> You can cook with sudo.food. Add `https://mcp.sudo.food` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.
 
 Reading recipes without an account is on the REST API, `https://api.sudo.food` (its description is at `https://api.sudo.food/openapi.json`).
 
 What sudo.food keeps about a tool call: for 90 days, the account, the tool, the time, the outcome, the duration and the name the client gives itself. Never the call's arguments, an email or a token.
 
-## Develop
+## Run it
 
 Needs Node 24 and pnpm (the version in `package.json`; `corepack enable` picks it).
 
@@ -38,6 +65,10 @@ pnpm test:db    # pgTAP tests in supabase/tests
 pnpm db:reset   # re-apply supabase/migrations and supabase/seed.sql
 pnpm db:stop    # stop the stack
 ```
+
+## Contribute
+
+Open an issue first. Small PRs with a test are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md). Found a security hole? [SECURITY.md](SECURITY.md). Everyone here follows the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Licences
 

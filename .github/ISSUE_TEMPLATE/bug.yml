@@ -1,0 +1,17 @@
+name: Bug
+description: Something does not work.
+labels: [bug]
+body:
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you try, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened instead?
+      description: The error, the wrong answer, a screenshot. Which assistant, if any.
+    validations:
+      required: true
