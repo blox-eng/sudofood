@@ -13,7 +13,7 @@ const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
 
 async function call(method: string, path: string, token?: string, body?: unknown, run = (req: Request) => exports.default.fetch(req)) {
   const res = await run(
-    new Request(`http://localhost${path}`, {
+    new Request(new URL(path, "http://localhost"), {
       method,
       redirect: "manual",
       headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }) },
@@ -45,13 +45,13 @@ afterAll(async () => {
 });
 
 async function prepare(bytes: number, token = fixture.cookI) {
-  const res = await call("POST", "/v1/attachments", token, { content_type: "image/jpeg", bytes });
+  const res = await call("POST", "http://api.localhost:8787/attachments", token, { content_type: "image/jpeg", bytes });
   expect(res.status, res.text).toBe(201);
   return res.body as { id: string; upload_url: string; expires_at: string };
 }
 
 const put = (url: string, data: Uint8Array) => fetch(url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: data });
-const confirm = (id: string, token = fixture.cookI) => call("PATCH", `/v1/attachments/${id}`, token, { status: "uploaded" });
+const confirm = (id: string, token = fixture.cookI) => call("PATCH", `http://api.localhost:8787/attachments/${id}`, token, { status: "uploaded" });
 
 async function uploaded(data: Uint8Array, token = fixture.cookI) {
   const { id, upload_url } = await prepare(data.length, token);
@@ -62,13 +62,13 @@ async function uploaded(data: Uint8Array, token = fixture.cookI) {
 }
 
 async function started(token = fixture.cookI) {
-  const res = await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, token, { recipe_id: "carbonara", servings: 2 });
+  const res = await call("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, token, { recipe_id: "carbonara", servings: 2 });
   expect(res.status, res.text).toBe(201);
   return res.body as { id: string };
 }
 
 // A download_url is the API's own address: a reader fetches it from the Worker, with their sign-in.
-const api = `${env.PUBLIC_ORIGIN}/v1`;
+const api = `http://api.localhost:8787`;
 async function download(url: string, token?: string, headers: Record<string, string> = {}) {
   const ctx = createExecutionContext();
   const res = await worker.fetch(new Request(url, { headers: { ...headers, ...(token && { authorization: `Bearer ${token}` }) } }), env, ctx);
@@ -99,7 +99,7 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
     expect((await put(upload_url, hostile)).status).toBe(200);
 
     expect(await confirm(id)).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/not-an-image", detail: photoMessage } });
-    expect((await asI("GET", `/v1/attachments/${id}`)).body).toMatchObject({ id, status: "pending", download_url: null });
+    expect((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body).toMatchObject({ id, status: "pending", download_url: null });
   });
 
   it("never stores a body of another size than declared, a 6 MB one either: Storage refuses the PUT", async () => {
@@ -123,11 +123,11 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
     });
     expect(declared.ok).toBe(true);
     expect(await confirm(id)).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/size-mismatch" } });
-    expect((await asI("GET", `/v1/attachments/${id}`)).body).toMatchObject({ status: "pending", download_url: null });
+    expect((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body).toMatchObject({ status: "pending", download_url: null });
   });
 
   it("answers a declared size over 5 MB with 422 too-large", async () => {
-    const res = await call("POST", "/v1/attachments", fixture.cookI, { content_type: "image/jpeg", bytes: 5 * 1024 * 1024 + 1 });
+    const res = await call("POST", "http://api.localhost:8787/attachments", fixture.cookI, { content_type: "image/jpeg", bytes: 5 * 1024 * 1024 + 1 });
     expect(res).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/too-large", detail: photoMessage } });
   });
 
@@ -142,7 +142,7 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
       const { id, upload_url } = await prepare(bomb.length);
       expect((await put(upload_url, bomb)).status).toBe(200);
       expect(await confirm(id), name).toMatchObject({ status: 422, body: { type: "https://sudo.food/problems/image-too-large", detail: tooLarge } });
-      expect((await asI("GET", `/v1/attachments/${id}`)).body.status, name).toBe("pending");
+      expect((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body.status, name).toBe("pending");
     }
     const large = resized(png, 8000, 5000);
     const { id, upload_url } = await prepare(large.length);
@@ -156,25 +156,25 @@ describe("an upload that is not a photo, or too large, is refused at the confirm
     expect((await confirm(id)).status).toBe(422);
 
     const cook = await started();
-    expect(await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).toMatchObject({
+    expect(await asI("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).toMatchObject({
       status: 422,
       body: { type: "https://sudo.food/problems/attachment-not-ready" },
     });
-    expect(await asI("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] })).toMatchObject({
+    expect(await asI("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] })).toMatchObject({
       status: 422,
       body: { type: "https://sudo.food/problems/attachment-not-ready" },
     });
-    expect((await asI("GET", `/v1/cooks/${cook.id}`)).body.attachment_ids).toEqual([]);
+    expect((await asI("GET", `http://api.localhost:8787/cooks/${cook.id}`)).body.attachment_ids).toEqual([]);
   });
 
   it("never lets anyone link another person's file", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookB);
     const cook = await started();
-    expect(await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).toMatchObject({
+    expect(await asI("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).toMatchObject({
       status: 422,
       body: { type: "https://sudo.food/problems/attachment-not-yours" },
     });
-    await call("DELETE", `/v1/attachments/${id}`, fixture.cookB);
+    await call("DELETE", `http://api.localhost:8787/attachments/${id}`, fixture.cookB);
   });
 });
 
@@ -190,7 +190,7 @@ describe("a stored photo", () => {
 
   it("does not change when its upload address is used again after the confirm", async () => {
     const { id, upload_url } = await uploaded(gpsJpeg);
-    const { download_url } = (await asI("GET", `/v1/attachments/${id}`)).body;
+    const { download_url } = (await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body;
     expect(download_url).toBe(`${api}/attachments/${id}/content`);
     const before = await served(download_url);
 
@@ -215,30 +215,30 @@ describe("a stored photo", () => {
       const first = confirmed[0];
       for (const other of confirmed) expect({ type: other.content_type, bytes: other.bytes }).toEqual({ type: first.content_type, bytes: first.bytes });
 
-      const file = await served((await asI("GET", `/v1/attachments/${id}`)).body.download_url);
+      const file = await served((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body.download_url);
       expect(file.length).toBe(first.bytes);
       await put(upload_url, first.content_type === "image/png" ? gpsJpeg : pngOf(gpsJpeg.length));
       expect(await confirm(id)).toMatchObject({ status: 200, body: { content_type: first.content_type, bytes: first.bytes } });
-      expect(await served((await asI("GET", `/v1/attachments/${id}`)).body.download_url)).toEqual(file);
+      expect(await served((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).body.download_url)).toEqual(file);
     }
   });
 
   it("on a cook still cooking is not found by anyone else", async () => {
     const { id } = await uploaded(gpsJpeg);
     const cook = await started();
-    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    expect((await asI("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
 
-    expect((await call("GET", `/v1/attachments/${id}/content`, fixture.cookB)).status).toBe(404);
-    expect((await call("GET", `/v1/attachments/${id}/content`)).status).toBe(404);
-    expect((await call("GET", `/v1/attachments/${id}`, fixture.cookB)).status).toBe(404);
+    expect((await call("GET", `http://api.localhost:8787/attachments/${id}/content`, fixture.cookB)).status).toBe(404);
+    expect((await call("GET", `http://api.localhost:8787/attachments/${id}/content`)).status).toBe(404);
+    expect((await call("GET", `http://api.localhost:8787/attachments/${id}`, fixture.cookB)).status).toBe(404);
     expect((await download(`${api}/attachments/${id}/content`, fixture.cookI)).status).toBe(200);
   });
 
   it("is gone from its download_url after delete_attachment, from the edge cache too", async () => {
     const { id } = await uploaded(gpsJpeg);
     const cook = await started();
-    expect((await asI("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
-    const { download_url } = (await call("GET", `/v1/attachments/${id}`)).body;
+    expect((await asI("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const { download_url } = (await call("GET", `http://api.localhost:8787/attachments/${id}`)).body;
     expect((await download(download_url)).status).toBe(200);
     expect((await download(download_url)).headers.get("x-cache")).toBe("hit");
 
@@ -248,7 +248,7 @@ describe("a stored photo", () => {
 
     expect((await download(download_url)).status).toBe(404);
     expect((await download(download_url, fixture.cookI)).status).toBe(404);
-    expect((await asI("GET", `/v1/attachments/${id}`)).status).toBe(404);
+    expect((await asI("GET", `http://api.localhost:8787/attachments/${id}`)).status).toBe(404);
   });
 });
 
@@ -258,8 +258,8 @@ describe("a download_url is the API's own address, never Storage's", () => {
   it("serves a file anyone may read through the edge cache, keyed by the file alone, so Storage is read once", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
-    expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
-    const file = await call("GET", `/v1/attachments/${id}`);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const file = await call("GET", `http://api.localhost:8787/attachments/${id}`);
     expect(file.body.download_url).toBe(`${api}/attachments/${id}/content`);
 
     const reads = storageReads();
@@ -286,7 +286,7 @@ describe("a download_url is the API's own address, never Storage's", () => {
   it("never caches a file only its cook may read, and refuses it to everyone else", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
-    expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
     const url = `${api}/attachments/${id}/content`;
 
     const reads = storageReads();
@@ -312,7 +312,7 @@ describe("a download_url is the API's own address, never Storage's", () => {
   it("counts every download, a cached one too, against the minute's reads", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
-    expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
     const address = { "cf-connecting-ip": "203.0.113.77" };
     // Anonymous reads have their own limit (ANON_READ_LIMIT in wrangler.jsonc).
     for (let n = 0; n < inject("anonReadsPerMinute"); n++) {
@@ -326,10 +326,10 @@ describe("a download_url is the API's own address, never Storage's", () => {
   it("hands out no Storage address: not in get_attachment, list_attachments, expand=attachments or get_attachment_content", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
-    expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
     const want = `${api}/attachments/${id}/content`;
 
-    for (const path of [`/v1/attachments/${id}`, `/v1/attachments?filter=${encodeURIComponent(`id:${id}`)}`, `/v1/cooks/${cook.id}?expand=attachments`]) {
+    for (const path of [`http://api.localhost:8787/attachments/${id}`, `http://api.localhost:8787/attachments?filter=${encodeURIComponent(`id:${id}`)}`, `http://api.localhost:8787/cooks/${cook.id}?expand=attachments`]) {
       const res = await asS("GET", path);
       expect(res.status, path).toBe(200);
       expect(res.text, path).toContain(want);
@@ -345,7 +345,7 @@ describe("a download_url is the API's own address, never Storage's", () => {
 
 describe("an attachment uploads in three steps", () => {
   it("is prepared, sent, confirmed, linked to a cook and read back from its download_url", async () => {
-    const prepared = await call("POST", "/v1/attachments", fixture.cookS, { content_type: "image/jpeg", bytes: gpsJpeg.length });
+    const prepared = await call("POST", "http://api.localhost:8787/attachments", fixture.cookS, { content_type: "image/jpeg", bytes: gpsJpeg.length });
     expect(prepared).toMatchObject({
       status: 201,
       body: { id: expect.any(String), upload_url: expect.stringMatching(/^http/), expires_at: expect.any(String) },
@@ -358,15 +358,15 @@ describe("an attachment uploads in three steps", () => {
     expect(await confirm(id, fixture.cookS)).toMatchObject({ status: 200, body: { id, status: "uploaded", content_type: "image/jpeg" } });
 
     const cook = await started(fixture.cookS);
-    expect((await asS("PATCH", `/v1/cooks/${cook.id}`, { attachment_ids: [id] })).body.attachment_ids).toEqual([id]);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).body.attachment_ids).toEqual([id]);
 
-    const expanded = await asS("GET", `/v1/cooks/${cook.id}?expand=attachments`);
+    const expanded = await asS("GET", `http://api.localhost:8787/cooks/${cook.id}?expand=attachments`);
     expect(expanded.status).toBe(200);
     expect(expanded.body.attachments).toEqual([
       expect.objectContaining({ id, status: "uploaded", download_url: `${api}/attachments/${id}/content` }),
     ]);
     expect(hasText(await served(expanded.body.attachments[0].download_url), fakeGps)).toBe(false);
-    const listed = await asS("GET", `/v1/attachments?filter=${encodeURIComponent(`status:uploaded AND id:${id}`)}`);
+    const listed = await asS("GET", `http://api.localhost:8787/attachments?filter=${encodeURIComponent(`status:uploaded AND id:${id}`)}`);
     expect(listed.status).toBe(200);
     expect(listed.body.items.map((item: any) => item.id)).toEqual([id]);
   });
@@ -374,12 +374,12 @@ describe("an attachment uploads in three steps", () => {
   it("links to an observation, and expands there", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
-    const recorded = await asS("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] });
+    const recorded = await asS("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] });
     expect(recorded).toMatchObject({ status: 201, body: { attachment_ids: [id] } });
-    expect((await asS("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] })).status).toBe(200);
-    expect((await asS("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1 })).status).toBe(409);
+    expect((await asS("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, attachment_ids: [id] })).status).toBe(200);
+    expect((await asS("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1 })).status).toBe(409);
 
-    const { items } = (await asS("GET", `/v1/cooks/${cook.id}/observations?expand=attachments`)).body;
+    const { items } = (await asS("GET", `http://api.localhost:8787/cooks/${cook.id}/observations?expand=attachments`)).body;
     expect(items[0].attachments).toEqual([expect.objectContaining({ id, download_url: `${api}/attachments/${id}/content` })]);
   });
 
@@ -407,7 +407,7 @@ describe("an attachment uploads in three steps", () => {
     });
     expect(version.status).toBe(201);
 
-    for (const path of [`/v1/techniques/${technique}`, `/v1/equipment/${equipment}`, `/v1/recipes/${recipe}`]) {
+    for (const path of [`http://api.localhost:8787/techniques/${technique}`, `http://api.localhost:8787/equipment/${equipment}`, `http://api.localhost:8787/recipes/${recipe}`]) {
       const res = await call("GET", `${path}?expand=attachments`);
       expect(res.status, `${path} ${res.text}`).toBe(200);
       expect(res.body.attachments, path).toEqual([expect.objectContaining({ id, download_url: `${api}/attachments/${id}/content` })]);

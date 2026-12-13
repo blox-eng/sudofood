@@ -21,7 +21,7 @@ describe.each(settings)("with %s", (_, overrides) => {
   const photosOff = { ...env, ...overrides } as Env;
   const call = (method: string, path: string, body?: unknown) =>
     worker.fetch(
-      new Request(`http://localhost:8787${path}`, {
+      new Request(new URL(path, "http://localhost:8787"), {
         method,
         redirect: "manual",
         headers: { authorization: `Bearer ${fixture.cookI}`, ...(body !== undefined && { "content-type": "application/json" }) },
@@ -32,11 +32,11 @@ describe.each(settings)("with %s", (_, overrides) => {
     );
 
   it.each([
-    ["POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 1000 }],
-    ["PATCH", `/v1/attachments/${id}`, { status: "uploaded" }],
-    ["DELETE", `/v1/attachments/${id}`, undefined],
-    ["GET", `/v1/attachments/${id}/content`, undefined],
-    ["GET", `/v1/cooks/${id}/photo-link`, undefined],
+    ["POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 1000 }],
+    ["PATCH", `http://api.localhost:8787/attachments/${id}`, { status: "uploaded" }],
+    ["DELETE", `http://api.localhost:8787/attachments/${id}`, undefined],
+    ["GET", `http://api.localhost:8787/attachments/${id}/content`, undefined],
+    ["GET", `http://api.localhost:8787/cooks/${id}/photo-link`, undefined],
   ])("answers %s %s with 503 photos-not-ready", async (method, path, body) => {
     const res = await call(method, path, body);
     expect(res.status).toBe(503);
@@ -54,8 +54,8 @@ describe.each(settings)("with %s", (_, overrides) => {
   });
 
   it("serves everything else, and a recipe's photos as ids with no download address", async () => {
-    expect((await call("GET", "/v1/recipes")).status).toBe(200);
-    const res = await call("GET", "/v1/recipes/porchetta?expand=attachments");
+    expect((await call("GET", "http://api.localhost:8787/recipes")).status).toBe(200);
+    const res = await call("GET", "http://api.localhost:8787/recipes/porchetta?expand=attachments");
     expect(res.status).toBe(200);
     const recipe = (await res.json()) as { attachment_ids: string[]; attachments: { id: string; download_url: string | null }[] };
     expect(recipe.attachments.length).toBeGreaterThan(0);

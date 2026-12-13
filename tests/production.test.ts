@@ -15,7 +15,7 @@ const vars = production.vars as Record<string, string>;
 describe("env.production", () => {
   it("puts the site, REST and MCP on three different https hosts", () => {
     const hosts = readHosts(vars);
-    expect(hosts).toEqual({ site: "https://sudo.food", api: "https://api.sudo.food/v1", mcp: "https://mcp.sudo.food" });
+    expect(hosts).toEqual({ site: "https://sudo.food", api: "https://api.sudo.food", mcp: "https://mcp.sudo.food" });
     expect(new Set([hosts.site, new URL(hosts.api).origin, new URL(hosts.mcp).origin]).size).toBe(3);
   });
 

@@ -27,7 +27,7 @@ const dumpSchema = z
 
 export const listExports = createRoute({
   ...publicRead,
-  path: "/v1/exports",
+  path: "/exports",
   operationId: "list_exports",
   summary: "List the data exports",
   description:

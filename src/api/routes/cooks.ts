@@ -203,7 +203,7 @@ const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } a
 export const putCook = createRoute({
   ...cookWrite,
   method: "put",
-  path: "/v1/cooks/{id}",
+  path: "/cooks/{id}",
   operationId: "put_cook",
   summary: "Start a cook",
   description:
@@ -232,7 +232,7 @@ export const putCook = createRoute({
 
 export const listCooks = createRoute({
   ...publicRead,
-  path: "/v1/cooks",
+  path: "/cooks",
   operationId: "list_cooks",
   summary: "List cooks",
   description:
@@ -243,7 +243,7 @@ export const listCooks = createRoute({
 
 export const getCook = createRoute({
   ...publicRead,
-  path: "/v1/cooks/{id}",
+  path: "/cooks/{id}",
   operationId: "get_cook",
   summary: "Get a cook",
   description:
@@ -271,7 +271,7 @@ export const getCook = createRoute({
 export const updateCook = createRoute({
   ...cookWrite,
   method: "patch",
-  path: "/v1/cooks/{id}",
+  path: "/cooks/{id}",
   operationId: "update_cook",
   summary: "Change a cook",
   description:
@@ -290,7 +290,7 @@ export const deleteCook = createRoute({
   method: "delete",
   "x-access": "cook",
   "x-effect": "destroy",
-  path: "/v1/cooks/{id}",
+  path: "/cooks/{id}",
   operationId: "delete_cook",
   summary: "Delete a cook",
   description: "Deletes one of your cooks, done or not, with its observations. Needs a sudo.food sign-in.",
@@ -300,7 +300,7 @@ export const deleteCook = createRoute({
 
 export const listCookSteps = createRoute({
   ...publicRead,
-  path: "/v1/cooks/{id}/steps",
+  path: "/cooks/{id}/steps",
   operationId: "list_cook_steps",
   summary: "List a cook's steps",
   description: "Lists a cook's steps as resolved for its kitchen, each with its number n and state. Filter with Lucene, for example state:todo.",
@@ -315,7 +315,7 @@ export const listCookSteps = createRoute({
 export const updateCookStep = createRoute({
   ...cookWrite,
   method: "patch",
-  path: "/v1/cooks/{id}/steps/{n}",
+  path: "/cooks/{id}/steps/{n}",
   operationId: "update_cook_step",
   summary: "Mark a step",
   description:
@@ -339,7 +339,7 @@ export const getPhotoLink = createRoute({
   method: "get",
   "x-access": "cook",
   "x-effect": "read",
-  path: "/v1/cooks/{id}/photo-link",
+  path: "/cooks/{id}/photo-link",
   operationId: "get_photo_link",
   summary: "Get a cook's photo link",
   description:
@@ -370,7 +370,7 @@ const reportBody = z.strictObject({
 export const reportCook = createRoute({
   ...cookWrite,
   method: "post",
-  path: "/v1/cooks/{id}/reports",
+  path: "/cooks/{id}/reports",
   operationId: "report_cook",
   summary: "Report a cook",
   description:
@@ -421,7 +421,7 @@ const shoppingListSchema = z
               ingredient_id: z.string().openapi({ description: "The ingredient's id in the cook." }),
               name: z.string().openapi({ description: "The product, as the shop names it." }),
               grams: z.number(),
-              grade: z.string().openapi({ description: "The product's grade on its ingredient's scale (GET /v1/ingredients)." }),
+              grade: z.string().openapi({ description: "The product's grade on its ingredient's scale (GET /ingredients)." }),
               price: z.number().openapi({ description: "The price of these grams." }),
               currency: z.string().openapi({ description: "The price's currency, ISO 4217, such as EUR." }),
             }),
@@ -434,7 +434,7 @@ const shoppingListSchema = z
 
 export const getShoppingList = createRoute({
   ...publicRead,
-  path: "/v1/cooks/{id}/shopping-list",
+  path: "/cooks/{id}/shopping-list",
   operationId: "get_shopping_list",
   summary: "Get a cook's shopping list",
   description:
@@ -485,7 +485,7 @@ export const listReplacements = createRoute({
   method: "get",
   "x-access": "cook",
   "x-effect": "read",
-  path: "/v1/cooks/{id}/ingredients/{line}/replacements",
+  path: "/cooks/{id}/ingredients/{line}/replacements",
   operationId: "list_replacements",
   summary: "List what can replace an ingredient",
   description:
@@ -521,7 +521,7 @@ const replaceBody = z
 export const replaceIngredient = createRoute({
   ...cookWrite,
   method: "put",
-  path: "/v1/cooks/{id}/ingredients/{line}/replacement",
+  path: "/cooks/{id}/ingredients/{line}/replacement",
   operationId: "replace_ingredient",
   summary: "Replace an ingredient",
   description:
@@ -546,7 +546,7 @@ export const replaceIngredient = createRoute({
 export const clearReplacement = createRoute({
   ...cookWrite,
   method: "delete",
-  path: "/v1/cooks/{id}/ingredients/{line}/replacement",
+  path: "/cooks/{id}/ingredients/{line}/replacement",
   operationId: "clear_replacement",
   summary: "Clear a replacement",
   description: "Puts one ingredient of your cook back as the recipe has it, and its steps with it. Returns the cook. Needs a sudo.food sign-in.",
@@ -563,7 +563,7 @@ export const clearReplacement = createRoute({
 export const saveCookAsRecipe = createRoute({
   ...draftWrite,
   method: "post",
-  path: "/v1/cooks/{id}/recipe",
+  path: "/cooks/{id}/recipe",
   operationId: "save_cook_as_recipe",
   summary: "Save a cook as a recipe",
   description:
@@ -602,7 +602,7 @@ const suggestionSchema = z
 export const suggestSwap = createRoute({
   ...draftWrite,
   method: "post",
-  path: "/v1/cooks/{id}/suggestions",
+  path: "/cooks/{id}/suggestions",
   operationId: "suggest_swap",
   summary: "Suggest a swap",
   description:
@@ -709,7 +709,7 @@ function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missi
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
 // one leaves at once. apiUrl is any address on the API's host.
 export async function forgetAtEdge(apiUrl: string, id: string) {
-  const paths = [`/v1/cooks/${id}`, `/v1/cooks/${id}/steps`, `/v1/cooks/${id}/observations`];
+  const paths = [`/cooks/${id}`, `/cooks/${id}/steps`, `/cooks/${id}/observations`];
   await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, apiUrl)))));
 }
 
@@ -903,7 +903,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       ]);
       const recipe = catalog.recipes.find((r) => r.id === wanted.recipe_id) as (Catalog["recipes"][number] & { version: number }) | undefined;
       if (recipe === undefined) {
-        throw await notFound(read, "recipes", "recipe", wanted.recipe_id, "See them all at /v1/recipes.");
+        throw await notFound(read, "recipes", "recipe", wanted.recipe_id, "See them all at /recipes.");
       }
       const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
       if (!result.ok) throw cannotCook(recipe.id, recipe.body, result, catalog);
@@ -1050,7 +1050,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         const kind = ingredients.find((one) => one.id === sent.ingredient_id);
         if (kind === undefined) {
           const ids = ingredients.map((one) => one.id);
-          throw new ApiError(404, "not-found", missingDetail("ingredient", sent.ingredient_id, closest(sent.ingredient_id, ids), "See them all at /v1/ingredients."));
+          throw new ApiError(404, "not-found", missingDetail("ingredient", sent.ingredient_id, closest(sent.ingredient_id, ids), "See them all at /ingredients."));
         }
         const grade = kitchen?.pantry.find((item) => item.ingredient_id === kind.id)?.grade;
         replacement = { from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(grade !== undefined && { grade }), grams };

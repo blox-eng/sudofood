@@ -162,10 +162,10 @@ describe("the static pages' headers", () => {
     }
   });
 
-  it("let pages connect to the site, and to the API when it has a host of its own, and nowhere else", () => {
+  it("let pages connect to the site and the API host, and nowhere else", () => {
     const dir = pageWith("<p>cook logs</p>");
     try {
-      expect(headers(dir, local)).toContain("; connect-src 'self'; ");
+      expect(headers(dir, local)).toContain("; connect-src 'self' http://api.localhost:8787; ");
       expect(headers(dir, split)).toContain("; connect-src 'self' https://api.sudo.food; ");
     } finally {
       rmSync(dir, { recursive: true, force: true });

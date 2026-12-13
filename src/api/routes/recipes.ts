@@ -154,7 +154,7 @@ const { 400: badRequest, 401: badSignIn, 429: tooMany, 500: failed, 503: down } 
 
 export const listRecipes = createRoute({
   ...publicRead,
-  path: "/v1/recipes",
+  path: "/recipes",
   operationId: "list_recipes",
   summary: "List recipes",
   description:
@@ -169,7 +169,7 @@ export const listRecipes = createRoute({
 
 export const getRecipe = createRoute({
   ...publicRead,
-  path: "/v1/recipes/{id}",
+  path: "/recipes/{id}",
   operationId: "get_recipe",
   summary: "Get a recipe",
   description:
@@ -201,7 +201,7 @@ export const getRecipe = createRoute({
 
 export const listRecipeVersions = createRoute({
   ...publicRead,
-  path: "/v1/recipes/{id}/versions",
+  path: "/recipes/{id}/versions",
   operationId: "list_recipe_versions",
   summary: "List a recipe's versions",
   description: "Lists the published versions of a recipe. A published version never changes; a cook keeps the version it started from.",
@@ -215,7 +215,7 @@ export const listRecipeVersions = createRoute({
 
 export const getRecipeVersion = createRoute({
   ...publicRead,
-  path: "/v1/recipes/{id}/versions/{version}",
+  path: "/recipes/{id}/versions/{version}",
   operationId: "get_recipe_version",
   summary: "Get a recipe version",
   description: "Returns one version of a recipe as written, at its base servings.",
@@ -276,7 +276,7 @@ export const draftVersionResponse = (description: string) => ({
 export const createRecipe = createRoute({
   ...draftWrite,
   method: "post",
-  path: "/v1/recipes",
+  path: "/recipes",
   operationId: "create_recipe",
   summary: "Send a recipe",
   description:
@@ -295,7 +295,7 @@ export const createRecipe = createRoute({
 export const updateRecipe = createRoute({
   ...draftWrite,
   method: "patch",
-  path: "/v1/recipes/{id}",
+  path: "/recipes/{id}",
   operationId: "update_recipe",
   summary: "Change a recipe of yours",
   description:
@@ -338,7 +338,7 @@ async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<Recip
   const rows = slug.test(id)
     ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,uuid,status,current_version,attachment_ids,based_on_uuid,based_on_version&id=eq.${id}&status=in.(published,draft)`)
     : [];
-  if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, "See them all at /v1/recipes.");
+  if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, "See them all at /recipes.");
   return rows[0];
 }
 

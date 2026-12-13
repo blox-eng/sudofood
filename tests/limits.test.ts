@@ -33,7 +33,7 @@ const newAddress = () => `198.51.100.${++lastOctet}`;
 const call = (path: string, init: RequestInit = {}, address?: string) => {
   const headers = new Headers(init.headers);
   if (address) headers.set("cf-connecting-ip", address);
-  return exports.default.fetch(new Request(`${origin}${path}`, { ...init, headers }));
+  return exports.default.fetch(new Request(new URL(path, origin), { ...init, headers }));
 };
 
 async function times(n: number, send: () => Promise<Response>, status: number) {
@@ -102,16 +102,16 @@ describe("limits per minute", () => {
 
   it("stop anonymous REST reads past the minute's limit, and not a signed-in cook's own routes from the same address", async () => {
     const address = newAddress();
-    await times(anonReadsPerMinute, () => call("/v1/recipes/carbonara", {}, address), 200);
-    const res = await call("/v1/recipes/carbonara", {}, address);
+    await times(anonReadsPerMinute, () => call("http://api.localhost:8787/recipes/carbonara", {}, address), 200);
+    const res = await call("http://api.localhost:8787/recipes/carbonara", {}, address);
     expect(res.status).toBe(429);
     expect(await res.json()).toEqual(problem(429, "rate-limited", words.network));
 
-    const elsewhere = await call("/v1/recipes/carbonara", {}, newAddress());
+    const elsewhere = await call("http://api.localhost:8787/recipes/carbonara", {}, newAddress());
     expect(elsewhere.status).toBe(200);
     await elsewhere.body?.cancel();
 
-    const cook = await call("/v1/me", { headers: { authorization: `Bearer ${cookF}` } }, address);
+    const cook = await call("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${cookF}` } }, address);
     expect(cook.status).toBe(200);
     await cook.body?.cancel();
   });
@@ -119,7 +119,7 @@ describe("limits per minute", () => {
   it("count a signed-in cook's public REST reads per cook, apart from the address", async () => {
     const address = newAddress();
     const read = (token?: string) =>
-      call("/v1/recipes/carbonara", token ? { headers: { authorization: `Bearer ${token}` } } : {}, address);
+      call("http://api.localhost:8787/recipes/carbonara", token ? { headers: { authorization: `Bearer ${token}` } } : {}, address);
     await times(readsPerMinute, () => read(cookD), 200);
     const res = await read(cookD);
     expect(res.status).toBe(429);
@@ -164,7 +164,7 @@ describe("limits per minute", () => {
 
   it("leave a signed-in cook's own routes out of the minute's reads", async () => {
     const address = newAddress();
-    await times(readsPerMinute + 5, () => call("/v1/me", { headers: { authorization: `Bearer ${cookE}` } }, address), 200);
+    await times(readsPerMinute + 5, () => call("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${cookE}` } }, address), 200);
   });
 
   it("refuse a batch of more than 20 messages", async () => {
@@ -258,7 +258,7 @@ describe("anonymous reads", () => {
     return { batches, stop: () => spy.mockRestore() };
   }
   const read = (address: string, token?: string) =>
-    call("/v1/recipes/carbonara", token ? { headers: { authorization: `Bearer ${token}` } } : {}, address);
+    call("http://api.localhost:8787/recipes/carbonara", token ? { headers: { authorization: `Bearer ${token}` } } : {}, address);
   // n allowed anonymous reads, each address sending no more than the minute's limit.
   async function readFresh(n: number) {
     for (let left = n; left > 0; left -= anonReadsPerMinute) await times(Math.min(left, anonReadsPerMinute), () => read(newAddress()), 200);

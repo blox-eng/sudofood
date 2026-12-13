@@ -4,7 +4,7 @@ import { test } from "./hosts.ts";
 
 // The Worker behind wrangler dev, static assets included, on hosts of its own for REST and MCP: what
 // tests/hosts.test.ts checks on the Worker alone, here with the asset layer in front of it.
-test.beforeEach(({ hosts }) => test.skip(new URL(hosts.api).origin === hosts.site, "needs REST and MCP on hosts of their own"));
+test.beforeEach(({ hosts }) => test.skip(new URL(hosts.mcp).origin === hosts.site, "needs MCP on a host of its own"));
 test.afterAll(deleteCooks);
 
 const initialize = {

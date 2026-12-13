@@ -5,7 +5,7 @@ import { errorResponse, serverErrorResponse } from "../errors.ts";
 
 export const me = createRoute({
   method: "get",
-  path: "/v1/me",
+  path: "/me",
   operationId: "me",
   summary: "Who is signed in",
   description:

@@ -7,12 +7,12 @@ const fixture = inject("auth");
 const bearer = (token: string) => ({ authorization: `Bearer ${token}` });
 
 async function get(path: string, headers: Record<string, string> = {}) {
-  const res = await exports.default.fetch(`http://localhost${path}`, { headers });
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), { headers });
   return { status: res.status, headers: res.headers, body: (await res.json()) as any };
 }
 
 async function ids(filter: string): Promise<string[]> {
-  const { status, body } = await get(`/v1/recipes?filter=${encodeURIComponent(filter)}`);
+  const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`);
   expect(status, JSON.stringify(body)).toBe(200);
   return body.items.map((item: { id: string }) => item.id);
 }
@@ -46,21 +46,21 @@ describe("list_recipes", () => {
   });
 
   it("answers a stranger's filter on drafts with an empty list", async () => {
-    expect((await get("/v1/recipes?filter=status:draft")).body).toEqual({ items: [], next: "" });
+    expect((await get("http://api.localhost:8787/recipes?filter=status:draft")).body).toEqual({ items: [], next: "" });
     expect(await ids("*")).not.toContain("smash-burger");
   });
 
   it("refuses a fraction on a whole-number field, and a field it does not have", async () => {
-    expect(await get("/v1/recipes?filter=total_minutes:1.5")).toMatchObject({
+    expect(await get("http://api.localhost:8787/recipes?filter=total_minutes:1.5")).toMatchObject({
       status: 400,
       body: { type: "https://sudo.food/problems/invalid-filter", detail: "`total_minutes` takes a whole number, not `1.5`." },
     });
-    expect((await get("/v1/recipes?filter=secret:1")).body.detail).toMatch(/^You can't filter recipes on `secret`\. Fields: id, title, /);
+    expect((await get("http://api.localhost:8787/recipes?filter=secret:1")).body.detail).toMatch(/^You can't filter recipes on `secret`\. Fields: id, title, /);
   });
 
   it("pages by total time with next, and next is empty on the last page", async () => {
-    const first = await get("/v1/recipes?sort=-total_minutes&limit=3");
-    const second = await get(`/v1/recipes?sort=-total_minutes&limit=3&next=${first.body.next}`);
+    const first = await get("http://api.localhost:8787/recipes?sort=-total_minutes&limit=3");
+    const second = await get(`http://api.localhost:8787/recipes?sort=-total_minutes&limit=3&next=${first.body.next}`);
     expect(second.body.next).toBe("");
     const minutes = [...first.body.items, ...second.body.items].map((item: any) => item.total_minutes);
     expect(minutes).toHaveLength(5);
@@ -68,7 +68,7 @@ describe("list_recipes", () => {
   });
 
   it("gives each recipe what it needs without a kitchen, each capability with its ask", async () => {
-    const { body } = await get("/v1/recipes?filter=id:porchetta");
+    const { body } = await get("http://api.localhost:8787/recipes?filter=id:porchetta");
     expect(body.items[0]).toMatchObject({ id: "porchetta", version: 1, total_minutes: expect.any(Number) });
     expect(body.items[0].needs).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
     expect(body.items[0]).not.toHaveProperty("fit");
@@ -81,7 +81,7 @@ describe("list_recipes", () => {
     afterAll(() => kitchens({ method: "DELETE", query: `?user_id=eq.${cookA}` }));
 
     it("puts fit on each item", async () => {
-      const { status, body } = await get("/v1/recipes", bearer(fixture.cookA));
+      const { status, body } = await get("http://api.localhost:8787/recipes", bearer(fixture.cookA));
       expect(status).toBe(200);
       const byId = Object.fromEntries(body.items.map((item: any) => [item.id, item]));
       expect(byId.carbonara).toMatchObject({ fit: "fits" });
@@ -94,25 +94,25 @@ describe("list_recipes", () => {
   });
 
   it("is public for a minute without a sign-in, and private with one", async () => {
-    expect((await get("/v1/recipes")).headers.get("cache-control")).toBe("public, max-age=60");
-    expect((await get("/v1/recipes", bearer(fixture.cookA))).headers.get("cache-control")).toBe("private, no-store");
-    expect((await get("/v1/recipes/carbonara", bearer(fixture.cookA))).headers.get("cache-control")).toBe("private, no-store");
+    expect((await get("http://api.localhost:8787/recipes")).headers.get("cache-control")).toBe("public, max-age=60");
+    expect((await get("http://api.localhost:8787/recipes", bearer(fixture.cookA))).headers.get("cache-control")).toBe("private, no-store");
+    expect((await get("http://api.localhost:8787/recipes/carbonara", bearer(fixture.cookA))).headers.get("cache-control")).toBe("private, no-store");
   });
 
   it("refuses a sign-in that is not valid", async () => {
-    expect((await get("/v1/recipes", bearer("not-a-token"))).status).toBe(401);
+    expect((await get("http://api.localhost:8787/recipes", bearer("not-a-token"))).status).toBe(401);
   });
 });
 
 describe("stable ids", () => {
   it("list_recipes answers a uuid on every item", async () => {
-    const { body } = await get("/v1/recipes");
+    const { body } = await get("http://api.localhost:8787/recipes");
     expect(body.items.length).toBeGreaterThan(0);
     for (const item of body.items) expect(item.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
   });
 
   it("an unknown uuid is 404", async () => {
-    const { status, body } = await get(`/v1/recipes/${crypto.randomUUID()}`);
+    const { status, body } = await get(`http://api.localhost:8787/recipes/${crypto.randomUUID()}`);
     expect(status).toBe(404);
     expect(body.detail).toMatch(/^No recipe/);
   });
@@ -122,7 +122,7 @@ describe("list_recipes by Open Food Facts code", () => {
   const codeMessage = "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.";
 
   it("finds the recipes whose lines or swaps are of a kind that holds the code", async () => {
-    const { status, body } = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"en:pork"')}`);
+    const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent('ingredients.code:"en:pork"')}`);
     expect(status, JSON.stringify(body)).toBe(200);
     expect(body.items.map((item: { id: string }) => item.id).sort()).toEqual(["carbonara", "porchetta"]);
     for (const item of body.items) {
@@ -132,17 +132,17 @@ describe("list_recipes by Open Food Facts code", () => {
   });
 
   it("answers an empty page for a code nothing holds", async () => {
-    const { status, body } = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"en:durian"')}`);
+    const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent('ingredients.code:"en:durian"')}`);
     expect(status).toBe(200);
     expect(body.items).toEqual([]);
   });
 
   it("refuses a code that is not an Open Food Facts code, and a code under NOT or inside OR", async () => {
-    const malformed = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"pork"')}`);
+    const malformed = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent('ingredients.code:"pork"')}`);
     expect(malformed.status).toBe(400);
     expect(malformed.body.detail).toBe(codeMessage);
     for (const filter of ['NOT ingredients.code:"en:pork"', 'level:easy OR ingredients.code:"en:pork"']) {
-      const refused = await get(`/v1/recipes?filter=${encodeURIComponent(filter)}`);
+      const refused = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`);
       expect(refused.status, filter).toBe(400);
       expect(refused.body.detail).toBe('ingredients.code works only as a plain term, such as ingredients.code:"en:pork".');
     }
@@ -156,39 +156,39 @@ describe("list_recipes by Open Food Facts code", () => {
 
 describe("get_recipe", () => {
   it("weighs exactly twice as much for 4 as for 2", async () => {
-    const two = await get("/v1/recipes/carbonara?servings=2");
-    const four = await get("/v1/recipes/carbonara?servings=4");
+    const two = await get("http://api.localhost:8787/recipes/carbonara?servings=2");
+    const four = await get("http://api.localhost:8787/recipes/carbonara?servings=4");
     expect(four.body).toMatchObject({ id: "carbonara", status: "published", version: 1, servings: 4 });
     expect(grams(four.body)).toEqual(grams(two.body).map((g: number | undefined) => (g === undefined ? undefined : g * 2)));
   });
 
   it("weighs exactly half as much for 4 as for 8", async () => {
-    const eight = await get("/v1/recipes/porchetta?servings=8");
-    const four = await get("/v1/recipes/porchetta?servings=4");
+    const eight = await get("http://api.localhost:8787/recipes/porchetta?servings=8");
+    const four = await get("http://api.localhost:8787/recipes/porchetta?servings=4");
     expect(grams(four.body)).toEqual(grams(eight.body).map((g: number | undefined) => (g === undefined ? undefined : g / 2)));
   });
 
   it("cooks for the recipe's own servings when none are asked for", async () => {
-    const { body } = await get("/v1/recipes/porchetta");
+    const { body } = await get("http://api.localhost:8787/recipes/porchetta");
     expect(body.servings).toBe(body.base_servings);
   });
 
   // tests/auth-setup.ts uploads the library's photos with scripts/seed-library-photos.ts, as the deploy does.
   it("shows the library's photos with expand=attachments, each with a download_url", async () => {
-    const { status, body } = await get("/v1/recipes/porchetta?expand=attachments");
+    const { status, body } = await get("http://api.localhost:8787/recipes/porchetta?expand=attachments");
     expect(status).toBe(200);
     expect(body.attachments.length).toBeGreaterThan(0);
     expect(body.attachments.map((file: { id: string }) => file.id)).toEqual(body.attachment_ids);
     const [cover] = body.attachments;
     expect(cover).toMatchObject({ status: "uploaded", content_type: "image/jpeg", download_url: expect.any(String) });
-    expect(cover.download_url).toBe(`${env.PUBLIC_ORIGIN}/v1/attachments/${cover.id}/content`);
+    expect(cover.download_url).toBe(`http://api.localhost:8787/attachments/${cover.id}/content`);
     const download = await exports.default.fetch(new Request(cover.download_url));
     expect(download.status).toBe(200);
     expect(new Uint8Array(await download.arrayBuffer()).slice(0, 2)).toEqual(Uint8Array.from([0xff, 0xd8]));
   });
 
   it("returns a draft to anyone with its id, marked draft", async () => {
-    const { status, body } = await get("/v1/recipes/smash-burger");
+    const { status, body } = await get("http://api.localhost:8787/recipes/smash-burger");
     expect(status).toBe(200);
     expect(body).toMatchObject({ id: "smash-burger", status: "draft", version: 1, title: "Smash Burger" });
   });
@@ -197,10 +197,10 @@ describe("get_recipe", () => {
     const created = await service("/recipes", { method: "POST", body: JSON.stringify({ title: "Impostor" }) });
     const { id } = ((await created.json()) as { id: string }[])[0]!;
     try {
-      const carbonara = (await get("/v1/recipes/carbonara/versions/1")).body.body;
+      const carbonara = (await get("http://api.localhost:8787/recipes/carbonara/versions/1")).body.body;
       const lies = { id: "carbonara", status: "published", version: 42, servings: 99 };
       await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara, ...lies } }) });
-      const { status, body } = await get(`/v1/recipes/${id}?servings=4`);
+      const { status, body } = await get(`http://api.localhost:8787/recipes/${id}?servings=4`);
       expect(status).toBe(200);
       expect(body).toMatchObject({ id, status: "draft", version: 1, servings: 4 });
     } finally {
@@ -209,17 +209,17 @@ describe("get_recipe", () => {
   });
 
   it("answers an unknown recipe with the ids it may mean", async () => {
-    expect(await get("/v1/recipes/porchetto")).toMatchObject({
+    expect(await get("http://api.localhost:8787/recipes/porchetto")).toMatchObject({
       status: 404,
       body: problem(404, "not-found", "No recipe 'porchetto'. Did you mean 'porchetta'?"),
     });
-    expect((await get("/v1/recipes/x%22%29%2Cor%3D(status.eq.draft")).body.detail).toBe(
-      "No recipe 'x\"),or=(status.eq.draft'. See them all at /v1/recipes.",
+    expect((await get("http://api.localhost:8787/recipes/x%22%29%2Cor%3D(status.eq.draft")).body.detail).toBe(
+      "No recipe 'x\"),or=(status.eq.draft'. See them all at /recipes.",
     );
   });
 
   it("refuses servings outside 1 to 100", async () => {
-    expect(await get("/v1/recipes/carbonara?servings=0")).toMatchObject({
+    expect(await get("http://api.localhost:8787/recipes/carbonara?servings=0")).toMatchObject({
       status: 400,
       body: problem(400, "bad-request", "Servings must be between 1 and 100."),
     });
@@ -228,7 +228,7 @@ describe("get_recipe", () => {
 
 describe("recipe versions", () => {
   it("lists the published versions of a recipe", async () => {
-    const { body } = await get("/v1/recipes/carbonara/versions");
+    const { body } = await get("http://api.localhost:8787/recipes/carbonara/versions");
     expect(body).toEqual({
       items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String) }],
       next: "",
@@ -236,17 +236,17 @@ describe("recipe versions", () => {
   });
 
   it("returns one version's body", async () => {
-    const { status, body } = await get("/v1/recipes/carbonara/versions/1");
+    const { status, body } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
     expect(status).toBe(200);
     expect(body).toMatchObject({ recipe_id: "carbonara", version: 1, status: "published", body: { base_servings: 2, main: expect.any(String) } });
     expect(body.body.steps.length).toBeGreaterThan(0);
   });
 
   it("answers a version that does not exist with 404", async () => {
-    expect(await get("/v1/recipes/carbonara/versions/9")).toMatchObject({
+    expect(await get("http://api.localhost:8787/recipes/carbonara/versions/9")).toMatchObject({
       status: 404,
       body: problem(404, "not-found", "The recipe 'carbonara' has no version 9."),
     });
-    expect((await get("/v1/recipes/porchetto/versions")).status).toBe(404);
+    expect((await get("http://api.localhost:8787/recipes/porchetto/versions")).status).toBe(404);
   });
 });

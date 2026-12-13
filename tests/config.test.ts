@@ -51,10 +51,10 @@ describe("readAccessConfig", () => {
 describe("readHosts", () => {
   const supabase = { SUPABASE_URL: "http://127.0.0.1:54321", AUTH_JWKS_URL: "http://127.0.0.1:54321/auth/v1/.well-known/jwks.json" };
 
-  it("puts REST and MCP on the site when API_URL and MCP_URL are unset", () => {
+  it("puts REST on api. before the site's host, and MCP on the site, when API_URL and MCP_URL are unset", () => {
     expect(readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" })).toEqual({
       site: "http://localhost:8787",
-      api: "http://localhost:8787/v1",
+      api: "http://api.localhost:8787",
       mcp: "http://localhost:8787/mcp",
     });
     expect(readAuthConfig({ PUBLIC_ORIGIN: "http://localhost:8787", ...supabase }).resource).toBe("http://localhost:8787/mcp");
@@ -62,21 +62,21 @@ describe("readHosts", () => {
 
   it("takes a host of their own for each", () => {
     const vars = { PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" };
-    expect(readHosts(vars)).toEqual({ site: "https://sudo.food", api: "https://api.sudo.food/v1", mcp: "https://mcp.sudo.food" });
+    expect(readHosts(vars)).toEqual({ site: "https://sudo.food", api: "https://api.sudo.food", mcp: "https://mcp.sudo.food" });
     expect(readAuthConfig({ ...vars, ...supabase }).resource).toBe("https://mcp.sudo.food");
   });
 
   it("takes plain http on a localhost name", () => {
     expect(readHosts({ PUBLIC_ORIGIN: "http://localhost:8788", API_URL: "http://api.localhost:8788", MCP_URL: "http://mcp.localhost:8788" })).toEqual({
       site: "http://localhost:8788",
-      api: "http://api.localhost:8788/v1",
+      api: "http://api.localhost:8788",
       mcp: "http://mcp.localhost:8788",
     });
   });
 
   it.each([
     ["API_URL", "http://api.sudo.food", "API_URL must be an https origin, such as https://api.sudo.food (http only on localhost). Got 'http://api.sudo.food'."],
-    ["API_URL", "https://api.sudo.food/v1", "Got 'https://api.sudo.food/v1'."],
+    ["API_URL", "https://api.sudo.food/", "Got 'https://api.sudo.food/'."],
     ["MCP_URL", "https://mcp.sudo.food/", "MCP_URL must be an https origin, such as https://mcp.sudo.food (http only on localhost). Got 'https://mcp.sudo.food/'."],
     ["MCP_URL", "https://sudo.food/mcp", "Got 'https://sudo.food/mcp'."],
     ["MCP_URL", "http://localhost.evil.example", "Got 'http://localhost.evil.example'."],

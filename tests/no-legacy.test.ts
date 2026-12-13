@@ -89,7 +89,7 @@ it("finds a template image nested under public/images", () => {
   expect(findLegacy(plant(["public/images/old/hero.svg"]))).toEqual(["public/images/old/hero.svg"]);
 });
 
-const oldModel = ["GITHUB_APP", "cook_sessions", "cook_logs", "/v1/logs", "suggest_recipe"];
+const oldModel = ["GITHUB_APP", "cook_sessions", "cook_logs", "http://api.localhost:8787/logs", "suggest_recipe"];
 // site/docs and site/.cache are build output (scripts/build-site.ts).
 const builtDirs = ["site/docs", "site/.cache"];
 

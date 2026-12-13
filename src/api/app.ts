@@ -86,7 +86,7 @@ for (const route of routes.filter((candidate) => candidate["x-access"] === "publ
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
   if (route.method === "get" && !ownCache.has(route.operationId)) app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), neverKept.has(route.operationId) ? noStore : edgeCache);
 }
-app.get("/v1/openapi.json", readLimit);
+app.get("/openapi.json", readLimit);
 export const api = addOwnerRoutes(
   addMeRoutes(
     addExportRoutes(
@@ -109,7 +109,7 @@ export const openApiInfo = {
   },
 };
 
-api.doc31("/v1/openapi.json", (c) => ({
+api.doc31("/openapi.json", (c) => ({
   openapi: "3.1.0",
   info: openApiInfo,
   servers: [{ url: new URL(readHosts(c.env).api).origin }],

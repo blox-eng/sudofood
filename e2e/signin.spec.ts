@@ -103,7 +103,7 @@ test("a cook signs in with an email code, picks a handle, adds a passkey and sig
   await expect(page.getByText(`handle ${handle}`)).toBeVisible();
 });
 
-test("an assistant asks to cook, the cook approves, and its token works on /v1/me until revoked", async ({ page }) => {
+test("an assistant asks to cook, the cook approves, and its token works on /me until revoked", async ({ page }) => {
   // Sign in again by code: a fresh browser context.
   await page.goto("/auth/sign-in");
   await turnstilePassed(page);
@@ -146,7 +146,7 @@ test("an assistant asks to cook, the cook approves, and its token works on /v1/m
       body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirectUri, client_id: clientId, code_verifier: verifier }),
     })
   ).json();
-  const me = await fetch(`${origin}/v1/me`, { headers: { authorization: `Bearer ${tokens.access_token}` } });
+  const me = await fetch(`http://api.localhost:8787/me`, { headers: { authorization: `Bearer ${tokens.access_token}` } });
   expect(await me.json()).toEqual({ handle });
 
   await page.goto("/auth/account");

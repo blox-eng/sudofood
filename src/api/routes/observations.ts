@@ -88,7 +88,7 @@ export const putObservation = createRoute({
   method: "put",
   "x-access": "cook",
   "x-effect": "write",
-  path: "/v1/cooks/{id}/observations/{obsId}",
+  path: "/cooks/{id}/observations/{obsId}",
   operationId: "put_observation",
   summary: "Record an observation",
   description:
@@ -115,7 +115,7 @@ export const listObservations = createRoute({
   method: "get",
   "x-access": "public",
   "x-effect": "read",
-  path: "/v1/cooks/{id}/observations",
+  path: "/cooks/{id}/observations",
   operationId: "list_observations",
   summary: "List a cook's observations",
   description:

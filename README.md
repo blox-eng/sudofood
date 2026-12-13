@@ -2,7 +2,7 @@
 
 Recipes your AI assistant can cook with you. Ask it what to make, and cook it step by step.
 
-sudo.food is a site, a REST API and an MCP server, served by one Cloudflare Worker. In production the site is `https://sudo.food`, the API `https://api.sudo.food/v1` and MCP `https://mcp.sudo.food` (the settings `PUBLIC_ORIGIN`, `API_URL` and `MCP_URL`). Locally, with `API_URL` and `MCP_URL` unset, the API is `/v1` and MCP is `/mcp` on the site.
+sudo.food is a site, a REST API and an MCP server, served by one Cloudflare Worker. In production the site is `https://sudo.food`, the API `https://api.sudo.food` and MCP `https://mcp.sudo.food` (the settings `PUBLIC_ORIGIN`, `API_URL` and `MCP_URL`). Locally, with `API_URL` and `MCP_URL` unset, the API is `/` and MCP is `/mcp` on the site.
 
 ## Connect an assistant
 
@@ -12,7 +12,7 @@ The address is `https://mcp.sudo.food`. Every tool needs a sudo.food sign-in, wh
 - **ChatGPT:** add the address as a connector in developer mode.
 - **Claude Code:** `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp` to sign in.
 
-Reading recipes without an account is on the REST API, `https://api.sudo.food/v1` (its description is at `https://api.sudo.food/v1/openapi.json`).
+Reading recipes without an account is on the REST API, `https://api.sudo.food` (its description is at `https://api.sudo.food/openapi.json`).
 
 What sudo.food keeps about a tool call: for 90 days, the account, the tool, the time, the outcome, the duration and the name the client gives itself. Never the call's arguments, an email or a token.
 

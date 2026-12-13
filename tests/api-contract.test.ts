@@ -18,7 +18,7 @@ const verbs = ["start", "finish", "next", "answer", "convert", "debug", "confirm
 const listParameters = ["filter", "sort", "limit", "next"];
 // Singleton resources, each named by its parent rather than an id: the caller's kitchen and a cook's
 // shopping list.
-const singletons = ["/v1/kitchens/me", "/v1/cooks/{id}/shopping-list"];
+const singletons = ["/kitchens/me", "/cooks/{id}/shopping-list"];
 
 // Every property named status in a schema, at any depth.
 function statuses(schema: unknown, at: string, found: [string, Schema][] = []): [string, Schema][] {
@@ -116,8 +116,8 @@ function checkContract(doc: Doc): string[] {
 }
 
 describe("the REST contract", () => {
-  it("holds for every operation of /v1/openapi.json", async () => {
-    const doc = (await (await worker.fetch(new Request("http://localhost:8787/v1/openapi.json"), env)).json()) as Doc;
+  it("holds for every operation of /openapi.json", async () => {
+    const doc = (await (await worker.fetch(new Request("http://api.localhost:8787/openapi.json"), env)).json()) as Doc;
     expect(Object.values(doc.paths).flatMap((methods) => Object.values(methods)).length).toBeGreaterThan(30);
     expect(checkContract(doc), incident).toEqual([]);
   });
@@ -126,34 +126,34 @@ describe("the REST contract", () => {
     // Also: a verb in a camelCase word, parameters behind $refs, a list under anyOf or oneOf, a list
     // in any 2xx JSON answer (with a charset too), and a list read whose operation id starts with get_.
     expect(checkContract(bad as Doc)).toEqual([
-      "/v1/cooks/{code}/next: 'next' is a verb",
-      "GET /v1/tags (list_tags): a list answers a bare array, not {items, next}",
-      "/v1/cooks/{id}/steps:next: 'next' is a verb",
-      "/v1/search-recipes: 'search' is a verb",
-      "GET /v1/search-recipes (search_recipes): default is not application/problem+json",
-      "/v1/cooks/{id}/Start: 'Start' is a verb",
-      "GET /v1/pages (list_pages): a list answers {data, next}, not {items, next}",
-      "GET /v1/pages (list_pages): a list lacks filter, sort, limit, next",
-      "GET /v1/labels (list_labels): a list answers a bare array, not {items, next}",
-      "GET /v1/folders (list_folders): a list answers {count, items}, not {items, next}",
-      "POST /v1/notes (create_note): query status takes published",
-      "GET /v1/notes (list_notes): a list answers {count, items}, not {items, next}",
-      "GET /v1/notes (list_notes): a list lacks filter, sort, next",
-      "GET /v1/notes (list_notes): 404 is not application/problem+json",
-      "PATCH /v1/notes/{id} (update_note): a change lacks If-Match and 412",
-      "PATCH /v1/notes/{id} (update_note): update_note.status takes published",
-      "/v1/cooks/{id}/nextStep: 'next' is a verb",
-      "POST /v1/boards (create_board): query status takes published",
-      "GET /v1/shelves (list_shelves): a list answers a bare array, not {items, next}",
-      "GET /v1/racks (list_racks): a list answers {items, total}, not {items, next}",
-      "GET /v1/bins (list_bins): a list answers {bins}, not {items, next}",
-      "GET /v1/drawers (get_drawers): a list answers {drawers}, not {items, next}",
-      "GET /v1/drawers (get_drawers): a list lacks filter, sort, limit, next",
+      "/cooks/{code}/next: 'next' is a verb",
+      "GET /tags (list_tags): a list answers a bare array, not {items, next}",
+      "/cooks/{id}/steps:next: 'next' is a verb",
+      "/search-recipes: 'search' is a verb",
+      "GET /search-recipes (search_recipes): default is not application/problem+json",
+      "/cooks/{id}/Start: 'Start' is a verb",
+      "GET /pages (list_pages): a list answers {data, next}, not {items, next}",
+      "GET /pages (list_pages): a list lacks filter, sort, limit, next",
+      "GET /labels (list_labels): a list answers a bare array, not {items, next}",
+      "GET /folders (list_folders): a list answers {count, items}, not {items, next}",
+      "POST /notes (create_note): query status takes published",
+      "GET /notes (list_notes): a list answers {count, items}, not {items, next}",
+      "GET /notes (list_notes): a list lacks filter, sort, next",
+      "GET /notes (list_notes): 404 is not application/problem+json",
+      "PATCH /notes/{id} (update_note): a change lacks If-Match and 412",
+      "PATCH /notes/{id} (update_note): update_note.status takes published",
+      "/cooks/{id}/nextStep: 'next' is a verb",
+      "POST /boards (create_board): query status takes published",
+      "GET /shelves (list_shelves): a list answers a bare array, not {items, next}",
+      "GET /racks (list_racks): a list answers {items, total}, not {items, next}",
+      "GET /bins (list_bins): a list answers {bins}, not {items, next}",
+      "GET /drawers (get_drawers): a list answers {drawers}, not {items, next}",
+      "GET /drawers (get_drawers): a list lacks filter, sort, limit, next",
     ]);
   });
 
   it("lists the resets member of a problem, for a limit that lifts tomorrow", async () => {
-    const doc = (await (await worker.fetch(new Request("http://localhost:8787/v1/openapi.json"), env)).json()) as Doc;
+    const doc = (await (await worker.fetch(new Request("http://api.localhost:8787/openapi.json"), env)).json()) as Doc;
     const problem = doc.components?.schemas?.Problem as Schema;
     expect(problem.properties?.resets).toMatchObject({ enum: ["tomorrow"] });
   });

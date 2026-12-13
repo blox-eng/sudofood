@@ -117,7 +117,7 @@ async function readOne<Row>(env: Env, read: Read, table: string, select: string,
   const rows = slug.test(id)
     ? await readRows<Row>(byLink(env), `/${table}?select=${select}&id=eq.${id}&status=in.(published,draft)`)
     : [];
-  if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /v1/${table}.`);
+  if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /${table}.`);
   return rows[0];
 }
 
@@ -309,7 +309,7 @@ const expanded = <Schema extends z.ZodObject>(schema: Schema) => schema.extend({
 
 export const listTechniques = createRoute({
   ...publicRead,
-  path: "/v1/techniques",
+  path: "/techniques",
   operationId: "list_techniques",
   summary: "List techniques",
   description:
@@ -321,7 +321,7 @@ export const listTechniques = createRoute({
 
 export const getTechnique = createRoute({
   ...publicRead,
-  path: "/v1/techniques/{id}",
+  path: "/techniques/{id}",
   operationId: "get_technique",
   summary: "Get a technique",
   description: "Returns one technique by id, published or draft. expand=attachments adds its photos with their download addresses.",
@@ -331,7 +331,7 @@ export const getTechnique = createRoute({
 
 export const listEquipment = createRoute({
   ...publicRead,
-  path: "/v1/equipment",
+  path: "/equipment",
   operationId: "list_equipment",
   summary: "List equipment",
   description: "Lists the published equipment with its capabilities. Filter with Lucene, for example capability_ids:core-reading.",
@@ -341,7 +341,7 @@ export const listEquipment = createRoute({
 
 export const getEquipment = createRoute({
   ...publicRead,
-  path: "/v1/equipment/{id}",
+  path: "/equipment/{id}",
   operationId: "get_equipment",
   summary: "Get a piece of equipment",
   description:
@@ -352,7 +352,7 @@ export const getEquipment = createRoute({
 
 export const listCapabilities = createRoute({
   ...publicRead,
-  path: "/v1/capabilities",
+  path: "/capabilities",
   operationId: "list_capabilities",
   summary: "List capabilities",
   description: "Lists what equipment can do, and what a cook says when their kitchen lacks it.",
@@ -362,7 +362,7 @@ export const listCapabilities = createRoute({
 
 export const listIngredients = createRoute({
   ...publicRead,
-  path: "/v1/ingredients",
+  path: "/ingredients",
   operationId: "list_ingredients",
   summary: "List ingredients",
   description: "Lists the ingredient kinds with their tags and quality grades. Filter with Lucene, for example tags:pork.",
@@ -435,7 +435,7 @@ const techniqueResponse = (description: string) => ({
 export const createTechnique = createRoute({
   ...draftWrite,
   method: "post",
-  path: "/v1/techniques",
+  path: "/techniques",
   operationId: "create_technique",
   summary: "Send a technique",
   description:
@@ -453,7 +453,7 @@ export const createTechnique = createRoute({
 export const updateTechnique = createRoute({
   ...draftWrite,
   method: "patch",
-  path: "/v1/techniques/{id}",
+  path: "/techniques/{id}",
   operationId: "update_technique",
   summary: "Change a technique draft",
   description:

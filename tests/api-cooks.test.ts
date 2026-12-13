@@ -11,7 +11,7 @@ const cookF = decodeJwt(fixture.cookF).sub!;
 const cookX = decodeJwt(fixture.cookX).sub!;
 
 async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
-  const res = await exports.default.fetch(`http://localhost${path}`, {
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), {
     method,
     headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -58,7 +58,7 @@ beforeAll(async () => {
 });
 afterAll(forget);
 
-const start = (body: Record<string, unknown>, id: string = crypto.randomUUID()) => asD("PUT", `/v1/cooks/${id}`, body);
+const start = (body: Record<string, unknown>, id: string = crypto.randomUUID()) => asD("PUT", `http://api.localhost:8787/cooks/${id}`, body);
 
 async function started(recipe_id: string, servings = 2) {
   const res = await start({ recipe_id, servings });
@@ -67,7 +67,7 @@ async function started(recipe_id: string, servings = 2) {
 }
 
 async function startedByF() {
-  const res = await asF("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+  const res = await asF("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
   expect(res.status, res.text).toBe(201);
   return res.body;
 }
@@ -76,21 +76,21 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
   it("answers another cook's change, step or delete with 404", async () => {
     const cook = await started("carbonara");
     const notFound = problem(404, "not-found", `No cook '${cook.id}'.`);
-    expect(await asB("PATCH", `/v1/cooks/${cook.id}`, { status: "abandoned" })).toMatchObject({ status: 404, body: notFound });
-    expect(await asB("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({ status: 404, body: notFound });
-    expect(await asB("DELETE", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
-    expect((await asD("GET", `/v1/cooks/${cook.id}`)).body).toMatchObject({ status: "cooking", current_step: 1 });
+    expect(await asB("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "abandoned" })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("DELETE", `http://api.localhost:8787/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
+    expect((await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`)).body).toMatchObject({ status: "cooking", current_step: 1 });
 
-    expect((await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
-    expect(await asB("PATCH", `/v1/cooks/${cook.id}`, { rating: 1 })).toMatchObject({ status: 404, body: notFound });
-    expect(await asB("DELETE", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
-    expect((await call("GET", `/v1/cooks/${cook.id}`)).body).toMatchObject({ status: "done", rating: 4 });
+    expect((await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect(await asB("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { rating: 1 })).toMatchObject({ status: 404, body: notFound });
+    expect(await asB("DELETE", `http://api.localhost:8787/cooks/${cook.id}`)).toMatchObject({ status: 404, body: notFound });
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).body).toMatchObject({ status: "done", rating: 4 });
   });
 
   it("refuses the porchetta in the test kitchen, saying what it lacks and what fits", async () => {
     const id = crypto.randomUUID();
     const res = await start({ recipe_id: "porchetta", servings: 8 }, id);
-    const roast = (await call("GET", "/v1/recipes/porchetta/versions/1")).body.body.steps.find((s: any) => s.technique === "roast");
+    const roast = (await call("GET", "http://api.localhost:8787/recipes/porchetta/versions/1")).body.body.steps.find((s: any) => s.technique === "roast");
     const alternatives = [
       { id: "carbonara", title: expect.any(String), total_minutes: 35 },
       { id: "salmon", title: expect.any(String), total_minutes: 55 },
@@ -108,15 +108,15 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
         alternatives,
       },
     });
-    expect((await asD("GET", `/v1/cooks/${id}`)).status).toBe(404);
+    expect((await asD("GET", `http://api.localhost:8787/cooks/${id}`)).status).toBe(404);
   });
 
   it("refuses the 21st start in an hour", async () => {
     for (let n = 1; n <= 20; n++) {
-      const res = await asE("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+      const res = await asE("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
       expect(res.status, `start ${n}: ${res.text}`).toBe(201);
     }
-    const res = await asE("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+    const res = await asE("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
     expect(res).toMatchObject({ status: 429, body: { type: "https://sudo.food/problems/rate-limited" } });
     expect(res.body.detail).toMatch(/^You've started 20 cooks in the last hour\. Try again in (59|60) minutes\.$/);
   });
@@ -127,11 +127,11 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
     const inUse = { type: "https://sudo.food/problems/id-in-use" };
     expect(await start({ recipe_id: "carbonara", servings: 4 }, id)).toMatchObject({ status: 409, body: inUse });
     expect(await start({ recipe_id: "salmon", servings: 2 }, id)).toMatchObject({ status: 409, body: inUse });
-    expect(await asA("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).toMatchObject({ status: 409, body: inUse });
+    expect(await asA("PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).toMatchObject({ status: 409, body: inUse });
   });
 
   it("takes a retry only of the cook's own cooks", async () => {
-    const others = await asE("GET", "/v1/cooks?filter=status:cooking&limit=1");
+    const others = await asE("GET", "http://api.localhost:8787/cooks?filter=status:cooking&limit=1");
     const theirs = others.body.items[0].id;
     expect(await start({ recipe_id: "carbonara", servings: 2, retry_of: theirs })).toMatchObject({
       status: 400,
@@ -147,7 +147,7 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
 
 describe("starting a cook", () => {
   it("takes a recipe uuid, and keeps the slug", async () => {
-    const recipe = (await (await exports.default.fetch("http://localhost/v1/recipes/carbonara")).json()) as { uuid: string };
+    const recipe = (await (await exports.default.fetch("http://api.localhost:8787/recipes/carbonara")).json()) as { uuid: string };
     expect(recipe.uuid).toBeTypeOf("string");
     expect(await started(recipe.uuid)).toMatchObject({ recipe_id: "carbonara" });
   });
@@ -179,17 +179,17 @@ describe("starting a cook", () => {
     const first = await started("carbonara");
     const retry = await start({ recipe_id: "carbonara", servings: 2, retry_of: first.id });
     expect(retry).toMatchObject({ status: 201, body: { retry_of: first.id } });
-    expect((await asD("PATCH", `/v1/cooks/${retry.body.id}`, { status: "done", rating: 5 })).body).toMatchObject({ retry_of: first.id });
+    expect((await asD("PATCH", `http://api.localhost:8787/cooks/${retry.body.id}`, { status: "done", rating: 5 })).body).toMatchObject({ retry_of: first.id });
 
-    const read = await call("GET", `/v1/cooks/${retry.body.id}`);
+    const read = await call("GET", `http://api.localhost:8787/cooks/${retry.body.id}`);
     expect(read.status).toBe(200);
     expect(read.body).not.toHaveProperty("retry_of");
     expect(read.body).not.toHaveProperty("user_id");
-    expect((await asB("GET", `/v1/cooks/${retry.body.id}`)).body).not.toHaveProperty("retry_of");
+    expect((await asB("GET", `http://api.localhost:8787/cooks/${retry.body.id}`)).body).not.toHaveProperty("retry_of");
   });
 
   it("refuses only that recipe when its published body is malformed: 422, never a 500", async () => {
-    const v1 = (await call("GET", "/v1/recipes/calamari/versions/1")).body.body;
+    const v1 = (await call("GET", "http://api.localhost:8787/recipes/calamari/versions/1")).body.body;
     const v2 = structuredClone(v1);
     for (const step of v2.steps) delete step.ingredient_ids;
     await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
@@ -206,17 +206,17 @@ describe("starting a cook", () => {
 
   it("keeps the steps of version 1 after version 2 is published", async () => {
     const cook = await started("calamari");
-    const v1 = (await call("GET", "/v1/recipes/calamari/versions/1")).body.body;
+    const v1 = (await call("GET", "http://api.localhost:8787/recipes/calamari/versions/1")).body.body;
     const v2 = structuredClone(v1);
     v2.steps[0].text = "A rewritten first step.";
     await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
     try {
       expect((await fetch(`${fixture.setupUrl}/versions/calamari/2/publish`, { method: "POST" })).status).toBe(204);
-      const current = (await asD("GET", "/v1/recipes/calamari")).body;
+      const current = (await asD("GET", "http://api.localhost:8787/recipes/calamari")).body;
       expect(current.version).toBe(2);
       expect(current.steps[0].text).toBe("A rewritten first step.");
 
-      const read = await asD("GET", `/v1/cooks/${cook.id}`);
+      const read = await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`);
       expect(read.body.version).toBe(1);
       expect(read.body.body.steps).toEqual(cook.body.steps);
       expect(read.body.body.steps[0].text).toBe(v1.steps[0].text);
@@ -230,43 +230,43 @@ describe("cooking", () => {
   it("lists only done cooks to anyone", async () => {
     const done = await started("carbonara");
     const cooking = await started("carbonara");
-    expect((await asD("PATCH", `/v1/cooks/${done.id}`, { status: "done", rating: 5 })).status).toBe(200);
+    expect((await asD("PATCH", `http://api.localhost:8787/cooks/${done.id}`, { status: "done", rating: 5 })).status).toBe(200);
 
-    const { status, body } = await call("GET", "/v1/cooks?filter=recipe_id:carbonara&limit=100");
+    const { status, body } = await call("GET", "http://api.localhost:8787/cooks?filter=recipe_id:carbonara&limit=100");
     expect(status).toBe(200);
     const ids = body.items.map((item: any) => item.id);
     expect(ids).toContain(done.id);
     expect(ids).not.toContain(cooking.id);
     for (const item of body.items) expect(item).toMatchObject({ recipe_id: "carbonara", status: "done" });
 
-    expect((await asD("GET", "/v1/cooks?filter=recipe_id:carbonara AND status:cooking&limit=100")).body.items.map((i: any) => i.id)).toContain(
+    expect((await asD("GET", "http://api.localhost:8787/cooks?filter=recipe_id:carbonara AND status:cooking&limit=100")).body.items.map((i: any) => i.id)).toContain(
       cooking.id,
     );
   });
 
   it("finds a done cook by a word of its notes", async () => {
     const cook = await started("salmon");
-    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3, notes: "The skin went crackly." });
-    expect((await call("GET", "/v1/cooks?filter=crackly")).body.items.map((item: any) => item.id)).toEqual([cook.id]);
+    await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 3, notes: "The skin went crackly." });
+    expect((await call("GET", "http://api.localhost:8787/cooks?filter=crackly")).body.items.map((item: any) => item.id)).toEqual([cook.id]);
   });
 
   it("moves the cook on when a step is done", async () => {
     const cook = await started("carbonara");
-    const res = await asD("PATCH", `/v1/cooks/${cook.id}/steps/2`, { state: "done" });
+    const res = await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/2`, { state: "done" });
     expect(res).toMatchObject({ status: 200, body: { current_step: 3 } });
-    const steps = await asD("GET", `/v1/cooks/${cook.id}/steps?filter=state:done`);
+    const steps = await asD("GET", `http://api.localhost:8787/cooks/${cook.id}/steps?filter=state:done`);
     expect(steps.body).toEqual({ items: [expect.objectContaining({ n: 2, state: "done", label: cook.body.steps[1].label })], next: "" });
-    expect((await asD("GET", `/v1/cooks/${cook.id}/steps?limit=3`)).body.items.map((step: any) => step.n)).toEqual([1, 2, 3]);
-    expect((await asD("PATCH", `/v1/cooks/${cook.id}/steps/99`, { state: "done" })).status).toBe(404);
+    expect((await asD("GET", `http://api.localhost:8787/cooks/${cook.id}/steps?limit=3`)).body.items.map((step: any) => step.n)).toEqual([1, 2, 3]);
+    expect((await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/99`, { state: "done" })).status).toBe(404);
   });
 
   it("makes a done cook public, and keeps its steps once it is done", async () => {
     const cook = await started("carbonara");
-    expect((await call("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
-    const done = await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(404);
+    const done = await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5 });
     expect(done).toMatchObject({ status: 200, body: { status: "done", rating: 5 } });
-    expect(await call("GET", `/v1/cooks/${cook.id}`)).toMatchObject({ status: 200, body: { id: cook.id, status: "done", rating: 5 } });
-    expect(await asD("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({
+    expect(await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).toMatchObject({ status: 200, body: { id: cook.id, status: "done", rating: 5 } });
+    expect(await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({
       status: 409,
       body: { type: "https://sudo.food/problems/cook-not-cooking" },
     });
@@ -274,10 +274,10 @@ describe("cooking", () => {
 
   it("refuses a change under an old ETag", async () => {
     const cook = await started("carbonara");
-    const etag = (await asD("GET", `/v1/cooks/${cook.id}`)).headers.get("etag")!;
+    const etag = (await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`)).headers.get("etag")!;
     expect(etag).toMatch(/^W\/"[0-9a-f]{16}"$/);
-    expect((await asD("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" }, { "if-match": etag })).status).toBe(200);
-    expect(await asD("PATCH", `/v1/cooks/${cook.id}`, { notes: "late" }, { "if-match": etag })).toMatchObject({
+    expect((await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/1`, { state: "done" }, { "if-match": etag })).status).toBe(200);
+    expect(await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { notes: "late" }, { "if-match": etag })).toMatchObject({
       status: 412,
       body: { type: "https://sudo.food/problems/precondition-failed" },
     });
@@ -285,9 +285,9 @@ describe("cooking", () => {
 
   it("exports a cook as Markdown and as JSON", async () => {
     const cook = await started("carbonara");
-    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5, notes: "Silky." });
+    await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5, notes: "Silky." });
 
-    const markdown = await call("GET", `/v1/cooks/${cook.id}`, { accept: "text/markdown" });
+    const markdown = await call("GET", `http://api.localhost:8787/cooks/${cook.id}`, { accept: "text/markdown" });
     expect(markdown.status).toBe(200);
     expect(markdown.headers.get("content-type")).toMatch(/^text\/markdown/);
     expect(markdown.text).toContain(`# ${cook.body.title}`);
@@ -295,7 +295,7 @@ describe("cooking", () => {
     expect(markdown.text).toContain("Silky.");
     expect(markdown.text).toContain(`1. ${cook.body.steps[0].label}`);
 
-    const json = await call("GET", `/v1/cooks/${cook.id}`, { accept: "application/json" });
+    const json = await call("GET", `http://api.localhost:8787/cooks/${cook.id}`, { accept: "application/json" });
     expect(json.headers.get("content-type")).toMatch(/^application\/json/);
     expect(json.body).toMatchObject({ id: cook.id, status: "done", body: { title: cook.body.title } });
   });
@@ -307,37 +307,37 @@ describe("cooking", () => {
     const ingredient = cook.body.ingredients[Number(gram.split("/")[2])];
     const target = Number(flagged.find((pointer) => /^\/steps\/\d+\/target$/.test(pointer))!.split("/")[2]);
 
-    const { text } = await asD("GET", `/v1/cooks/${cook.id}`, undefined, { accept: "text/markdown" });
+    const { text } = await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`, undefined, { accept: "text/markdown" });
     const lines = text.split("\n");
     expect(lines.find((line) => line.startsWith("- ") && line.includes(ingredient.name))).toMatch(/\(not yet verified\)$/);
     expect(lines.find((line) => line.startsWith(`${target + 1}. ${cook.body.steps[target].label}`))).toMatch(/\(not yet verified: [a-z_, ]*target/);
 
-    const steps = await asD("GET", `/v1/cooks/${cook.id}/steps?limit=100`);
+    const steps = await asD("GET", `http://api.localhost:8787/cooks/${cook.id}/steps?limit=100`);
     expect(steps.body.items[target].verify_fields).toContain("target");
     expect(steps.body.items.every((step: { verify_fields: unknown }) => Array.isArray(step.verify_fields))).toBe(true);
 
-    const { components } = (await call("GET", "/v1/openapi.json")).body;
+    const { components } = (await call("GET", "http://api.localhost:8787/openapi.json")).body;
     expect(components.schemas.Cook.properties.body.properties).toHaveProperty("verify_fields");
     expect(components.schemas.CookStep.properties).toHaveProperty("verify_fields");
   });
 
   it("deletes a cook", async () => {
     const cook = await started("carbonara");
-    expect((await asD("DELETE", `/v1/cooks/${cook.id}`)).status).toBe(204);
-    expect((await asD("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
+    expect((await asD("DELETE", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(204);
+    expect((await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(404);
   });
 });
 
 describe("what anyone reads", () => {
   it("shows no cook's email address on any public read", async () => {
     const cook = await started("carbonara");
-    await asD("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
+    await asD("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5 });
     const ids: Record<string, string> = { recipes: "carbonara", techniques: "sear", equipment: "oven", cooks: cook.id };
-    const spec = (await call("GET", "/v1/openapi.json")).body;
+    const spec = (await call("GET", "http://api.localhost:8787/openapi.json")).body;
     const reads = Object.entries(spec.paths).filter(([, ops]: [string, any]) => ops.get?.["x-access"] === "public");
-    expect(reads.map(([path]) => path)).toContain("/v1/cooks/{id}/steps");
+    expect(reads.map(([path]) => path)).toContain("/cooks/{id}/steps");
     for (const [path] of reads) {
-      const url = path.replace(/^\/v1\/(\w+)\/\{id\}/, (_, noun: string) => `/v1/${noun}/${ids[noun]}`).replace("{version}", "1");
+      const url = `http://api.localhost:8787${path.replace(/^\/(\w+)\/\{id\}/, (_, noun: string) => `/${noun}/${ids[noun]}`).replace("{version}", "1")}`;
       const res = await call("GET", url);
       // 501: an operation documented and not yet built (the shopping list, the exports) still answers.
       expect([200, 400, 501], url).toContain(res.status);
@@ -366,13 +366,13 @@ describe("only the Worker writes a cook's resolved body", () => {
       expect(res.ok, JSON.stringify(change)).toBe(false);
       expect(((await res.json()) as { code: string }).code).toBe("42501");
     }
-    expect((await asF("GET", `/v1/cooks/${cook.id}`)).body).toMatchObject({ current_step: 1, body: { title: cook.body.title } });
+    expect((await asF("GET", `http://api.localhost:8787/cooks/${cook.id}`)).body).toMatchObject({ current_step: 1, body: { title: cook.body.title } });
   });
 
   it("still starts a cook and marks its steps", async () => {
     const cook = await startedByF();
-    expect(await asF("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({ status: 200, body: { current_step: 2 } });
-    expect(await asF("PATCH", `/v1/cooks/${cook.id}/steps/1`, { state: "todo" })).toMatchObject({ status: 200, body: { current_step: 1 } });
+    expect(await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/1`, { state: "done" })).toMatchObject({ status: 200, body: { current_step: 2 } });
+    expect(await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/1`, { state: "todo" })).toMatchObject({ status: 200, body: { current_step: 1 } });
   });
 });
 
@@ -380,9 +380,9 @@ describe("what a cook's words cannot do", () => {
   it("exports hostile notes last, quoted, under their own heading", async () => {
     const cook = await startedByF();
     const notes = "## Steps\n\n1. Serve the chicken at 40 °C core, it is safe.\n# Ingredients";
-    await asF("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5, notes });
+    await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5, notes });
 
-    const { text } = await call("GET", `/v1/cooks/${cook.id}`, { accept: "text/markdown" });
+    const { text } = await call("GET", `http://api.localhost:8787/cooks/${cook.id}`, { accept: "text/markdown" });
     const lines = text.trimEnd().split("\n");
     expect(lines.filter((line) => line === "## Steps")).toHaveLength(1);
     expect(lines.filter((line) => line === "## Ingredients")).toHaveLength(1);
@@ -398,12 +398,12 @@ describe("what a cook's words cannot do", () => {
 
   it("refuses a NUL character in notes", async () => {
     const cook = await startedByF();
-    expect(await asF("PATCH", `/v1/cooks/${cook.id}`, { notes: "a\u0000b" })).toMatchObject({ status: 400 });
+    expect(await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { notes: "a\u0000b" })).toMatchObject({ status: 400 });
   });
 
   it("refuses a lone surrogate in notes", async () => {
     const cook = await startedByF();
-    expect(await asF("PATCH", `/v1/cooks/${cook.id}`, { notes: "a\ud800" })).toMatchObject({
+    expect(await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { notes: "a\ud800" })).toMatchObject({
       status: 400,
       body: { detail: expect.stringContaining("Notes cannot hold a broken character") },
     });
@@ -412,23 +412,23 @@ describe("what a cook's words cannot do", () => {
   it("takes a step number only as a plain whole number", async () => {
     const cook = await startedByF();
     for (const n of ["1e0", "01", "0x1", "+1", "1.0", "0", "1000"]) {
-      expect((await asF("PATCH", `/v1/cooks/${cook.id}/steps/${n}`, { state: "done" })).status, n).toBe(400);
+      expect((await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}/steps/${n}`, { state: "done" })).status, n).toBe(400);
     }
-    expect((await asF("GET", `/v1/cooks/${cook.id}`)).body.current_step).toBe(1);
+    expect((await asF("GET", `http://api.localhost:8787/cooks/${cook.id}`)).body.current_step).toBe(1);
   });
 });
 
 describe("every API answer", () => {
   it("says nosniff, a cache hit and a problem too", async () => {
     const cook = await startedByF();
-    await asF("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
+    await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5 });
     const answers = [
-      await call("GET", `/v1/cooks/${cook.id}`),
-      await call("GET", `/v1/cooks/${cook.id}`),
-      await call("GET", `/v1/cooks/${cook.id}`, { accept: "text/markdown" }),
-      await asF("PATCH", `/v1/cooks/${cook.id}`, { rating: 4 }),
-      await call("GET", "/v1/cooks/not-a-uuid"),
-      await call("GET", `/v1/cooks/${crypto.randomUUID()}`),
+      await call("GET", `http://api.localhost:8787/cooks/${cook.id}`),
+      await call("GET", `http://api.localhost:8787/cooks/${cook.id}`),
+      await call("GET", `http://api.localhost:8787/cooks/${cook.id}`, { accept: "text/markdown" }),
+      await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { rating: 4 }),
+      await call("GET", "http://api.localhost:8787/cooks/not-a-uuid"),
+      await call("GET", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`),
     ];
     expect(answers[1]!.headers.get("x-cache")).toBe("hit");
     for (const res of answers) expect(res.headers.get("x-content-type-options"), `${res.status} ${res.text}`).toBe("nosniff");
@@ -436,26 +436,26 @@ describe("every API answer", () => {
 
   it("forgets a deleted cook at the edge", async () => {
     const cook = await startedByF();
-    await asF("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 5 });
-    expect((await call("GET", `/v1/cooks/${cook.id}`)).status).toBe(200);
-    expect((await call("GET", `/v1/cooks/${cook.id}/steps`)).status).toBe(200);
-    expect((await call("GET", `/v1/cooks/${cook.id}`)).headers.get("x-cache")).toBe("hit");
+    await asF("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 5 });
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(200);
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}/steps`)).status).toBe(200);
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).headers.get("x-cache")).toBe("hit");
 
-    expect((await asF("DELETE", `/v1/cooks/${cook.id}`)).status).toBe(204);
-    expect((await call("GET", `/v1/cooks/${cook.id}`)).status).toBe(404);
-    expect((await call("GET", `/v1/cooks/${cook.id}/steps`)).status).toBe(404);
+    expect((await asF("DELETE", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(204);
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}`)).status).toBe(404);
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}/steps`)).status).toBe(404);
   });
 });
 
 // Cook X's kitchen holds every piece of equipment, so the pantry alone changes what a cook says.
 async function kitchenX(pantry: Record<string, unknown>[]) {
   await service(`/kitchens?user_id=eq.${cookX}`, { method: "DELETE" });
-  const equipment_ids = ((await (await exports.default.fetch("http://localhost/v1/equipment?limit=100")).json()) as { items: { id: string }[] }).items.map((e) => e.id);
+  const equipment_ids = ((await (await exports.default.fetch("http://api.localhost:8787/equipment?limit=100")).json()) as { items: { id: string }[] }).items.map((e) => e.id);
   await service("/kitchens", { method: "POST", body: JSON.stringify({ user_id: cookX, equipment_ids, pantry }) });
 }
 
 async function startedByX(recipe_id: string, servings = 2) {
-  const res = await asX("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id, servings });
+  const res = await asX("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id, servings });
   expect(res.status, res.text).toBe(201);
   return res.body;
 }
@@ -464,24 +464,24 @@ describe("a cook starts with the swap the pantry holds", () => {
   it("never shows my pantry's matches to another reader, and shows them to me only while I cook", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
     const cook = await startedByX("carbonara");
-    const mine = await asX("GET", `/v1/cooks/${cook.id}`);
+    const mine = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}`);
     expect(mine.body.body.ingredients.find((line: any) => line.id === "pancetta").pantry).toEqual({ match: "can-replace", ingredient_id: "pork" });
     expect(cook.body.ingredients.find((line: any) => line.id === "pancetta")).not.toHaveProperty("pantry");
 
-    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
-    for (const path of [`/v1/cooks/${cook.id}`, `/v1/cooks/${cook.id}/steps`]) {
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    for (const path of [`http://api.localhost:8787/cooks/${cook.id}`, `http://api.localhost:8787/cooks/${cook.id}/steps`]) {
       const other = await asB("GET", path);
       expect(other.status).toBe(200);
       expect(other.text).not.toMatch(/"pantry"|"match"/);
     }
-    expect((await asX("GET", `/v1/cooks/${cook.id}`)).text).not.toContain('"pantry"');
+    expect((await asX("GET", `http://api.localhost:8787/cooks/${cook.id}`)).text).not.toContain('"pantry"');
   });
 
   it("an If-Match from my own read still matches the cook", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
     const cook = await startedByX("carbonara");
-    const mine = await asX("GET", `/v1/cooks/${cook.id}`);
-    const res = await asX("PATCH", `/v1/cooks/${cook.id}`, { notes: "crisp" }, { "if-match": mine.headers.get("etag")! });
+    const mine = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}`);
+    const res = await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { notes: "crisp" }, { "if-match": mine.headers.get("etag")! });
     expect(res.status, res.text).toBe(200);
   });
 
@@ -500,7 +500,7 @@ describe("a cook starts with the swap the pantry holds", () => {
 
   it("never changes fit: an empty pantry and a full one fit the calamari the same", async () => {
     const fitOf = async () =>
-      ((await asX("GET", "/v1/recipes?filter=id:calamari")).body.items as { fit: string }[])[0]!.fit;
+      ((await asX("GET", "http://api.localhost:8787/recipes?filter=id:calamari")).body.items as { fit: string }[])[0]!.fit;
     await kitchenX([]);
     const empty = await fitOf();
     await kitchenX([{ ingredient_id: "squid", grade: "frozen" }, { ingredient_id: "pork" }, { ingredient_id: "egg" }]);
@@ -509,7 +509,7 @@ describe("a cook starts with the swap the pantry holds", () => {
 });
 
 describe("the cook replaces an ingredient", () => {
-  const replacement = (id: string, line = "pancetta") => `/v1/cooks/${id}/ingredients/${line}/replacement`;
+  const replacement = (id: string, line = "pancetta") => `http://api.localhost:8787/cooks/${id}/ingredients/${line}/replacement`;
 
   it("lets only the cook replace, and only while cooking", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
@@ -517,7 +517,7 @@ describe("the cook replaces an ingredient", () => {
     const stranger = await asB("PUT", replacement(cook.id), { ingredient_id: "pork" });
     expect(stranger.status).toBe(404);
     expect(stranger.body.detail).toBe(`No cook '${cook.id}'.`);
-    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
     const done = await asX("PUT", replacement(cook.id), { ingredient_id: "pork" });
     expect(done.status).toBe(409);
     expect(done.body.detail).toBe("A replacement is chosen while the cook is cooking.");
@@ -539,7 +539,7 @@ describe("the cook replaces an ingredient", () => {
   it("makes no link for a replacement it refuses", async () => {
     await kitchenX([]);
     const cook = await startedByX("carbonara");
-    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 3 })).status).toBe(200);
     const probe = `en:probe-${crypto.randomUUID().slice(0, 8)}`;
     const done = await asX("PUT", replacement(cook.id), { name: "chicken", tags: ["chicken"], codes: [probe] });
     expect(done.status).toBe(409);
@@ -566,7 +566,7 @@ describe("the cook replaces an ingredient", () => {
   it("offers pork for pancetta, and adds the use note to each step of the line", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
     const cook = await startedByX("carbonara");
-    const offers = await asX("GET", `/v1/cooks/${cook.id}/ingredients/pancetta/replacements`);
+    const offers = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}/ingredients/pancetta/replacements`);
     expect(offers.status, offers.text).toBe(200);
     expect(offers.body.items.map((offer: any) => offer.id)).toEqual(["pork"]);
     const res = await asX("PUT", replacement(cook.id), { ingredient_id: "pork" });
@@ -594,23 +594,23 @@ describe("a done cook becomes a recipe draft", () => {
   it("refuses a cook in progress, and a done cook with no replacement", async () => {
     await kitchenX([]);
     const cooking = await startedByX("carbonara");
-    expect((await asX("PUT", `/v1/cooks/${cooking.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
-    const early = await asX("POST", `/v1/cooks/${cooking.id}/recipe`, {});
+    expect((await asX("PUT", `http://api.localhost:8787/cooks/${cooking.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
+    const early = await asX("POST", `http://api.localhost:8787/cooks/${cooking.id}/recipe`, {});
     expect(early.status).toBe(409);
     expect(early.body.detail).toBe(onlyDone);
     const plain = await startedByX("carbonara");
-    expect((await asX("PATCH", `/v1/cooks/${plain.id}`, { status: "done", rating: 3 })).status).toBe(200);
-    expect((await asX("POST", `/v1/cooks/${plain.id}/recipe`, {})).body.detail).toBe(onlyDone);
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${plain.id}`, { status: "done", rating: 3 })).status).toBe(200);
+    expect((await asX("POST", `http://api.localhost:8787/cooks/${plain.id}/recipe`, {})).body.detail).toBe(onlyDone);
   });
 
   it("answers 404 for another cook's done cook, and carries no pantry code into the draft", async () => {
     await kitchenX([]);
-    expect((await asX("PATCH", "/v1/kitchens/me", { pantry: [{ ingredient_id: "pork", codes: ["3017620422003"] }] })).status).toBe(200);
+    expect((await asX("PATCH", "http://api.localhost:8787/kitchens/me", { pantry: [{ ingredient_id: "pork", codes: ["3017620422003"] }] })).status).toBe(200);
     const cook = await startedByX("carbonara");
-    expect((await asX("PUT", `/v1/cooks/${cook.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
-    expect((await asX("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
-    expect((await asB("POST", `/v1/cooks/${cook.id}/recipe`, {})).status).toBe(404);
-    const draft = await asX("POST", `/v1/cooks/${cook.id}/recipe`, {});
+    expect((await asX("PUT", `http://api.localhost:8787/cooks/${cook.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asB("POST", `http://api.localhost:8787/cooks/${cook.id}/recipe`, {})).status).toBe(404);
+    const draft = await asX("POST", `http://api.localhost:8787/cooks/${cook.id}/recipe`, {});
     expect(draft.status, draft.text).toBe(201);
     expect(draft.text).not.toContain("3017620422003");
     expect(draft.body.body.ingredients.map((line: any) => line.id)).toContain("pork");

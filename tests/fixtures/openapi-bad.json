@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": { "title": "A contract breaker", "version": "1" },
   "paths": {
-    "/v1/cooks/{code}/next": {
+    "/cooks/{code}/next": {
       "post": {
         "operationId": "next_step",
         "parameters": [{ "name": "code", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -11,7 +11,7 @@
         }
       }
     },
-    "/v1/tags": {
+    "/tags": {
       "get": {
         "operationId": "list_tags",
         "responses": {
@@ -22,7 +22,7 @@
         }
       }
     },
-    "/v1/cooks/{id}/steps:next": {
+    "/cooks/{id}/steps:next": {
       "post": {
         "operationId": "next_cook_step",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -31,7 +31,7 @@
         }
       }
     },
-    "/v1/search-recipes": {
+    "/search-recipes": {
       "get": {
         "operationId": "search_recipes",
         "responses": {
@@ -40,7 +40,7 @@
         }
       }
     },
-    "/v1/cooks/{id}/Start": {
+    "/cooks/{id}/Start": {
       "post": {
         "operationId": "start_cook",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -49,7 +49,7 @@
         }
       }
     },
-    "/v1/pages": {
+    "/pages": {
       "get": {
         "operationId": "list_pages",
         "responses": {
@@ -67,7 +67,7 @@
         }
       }
     },
-    "/v1/labels": {
+    "/labels": {
       "get": {
         "operationId": "list_labels",
         "responses": {
@@ -78,7 +78,7 @@
         }
       }
     },
-    "/v1/folders": {
+    "/folders": {
       "get": {
         "operationId": "list_folders",
         "parameters": [
@@ -104,7 +104,7 @@
         }
       }
     },
-    "/v1/notes": {
+    "/notes": {
       "post": {
         "operationId": "create_note",
         "parameters": [{ "name": "status", "in": "query", "schema": { "type": "string" } }],
@@ -121,7 +121,7 @@
         }
       }
     },
-    "/v1/notes/{id}": {
+    "/notes/{id}": {
       "patch": {
         "operationId": "update_note",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -137,7 +137,7 @@
         }
       }
     },
-    "/v1/cooks/{id}/nextStep": {
+    "/cooks/{id}/nextStep": {
       "post": {
         "operationId": "advance_cook",
         "parameters": [{ "name": "id", "in": "path", "required": true, "schema": { "type": "string" } }],
@@ -146,7 +146,7 @@
         }
       }
     },
-    "/v1/boards": {
+    "/boards": {
       "get": {
         "operationId": "list_boards",
         "parameters": [
@@ -177,7 +177,7 @@
         }
       }
     },
-    "/v1/boards/{id}": {
+    "/boards/{id}": {
       "patch": {
         "operationId": "update_board",
         "parameters": [
@@ -190,7 +190,7 @@
         }
       }
     },
-    "/v1/shelves": {
+    "/shelves": {
       "get": {
         "operationId": "list_shelves",
         "responses": {
@@ -201,7 +201,7 @@
         }
       }
     },
-    "/v1/racks": {
+    "/racks": {
       "get": {
         "operationId": "list_racks",
         "parameters": [
@@ -229,7 +229,7 @@
         }
       }
     },
-    "/v1/bins": {
+    "/bins": {
       "get": {
         "operationId": "list_bins",
         "parameters": [
@@ -255,7 +255,7 @@
         }
       }
     },
-    "/v1/drawers": {
+    "/drawers": {
       "get": {
         "operationId": "get_drawers",
         "responses": {

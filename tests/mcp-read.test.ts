@@ -15,7 +15,7 @@ function json(result: any): any {
 }
 
 async function rest(path: string): Promise<unknown> {
-  return (await exports.default.fetch(`http://localhost${path}`)).json();
+  return (await exports.default.fetch(new URL(path, "http://localhost"))).json();
 }
 
 describe("/mcp", () => {
@@ -24,7 +24,7 @@ describe("/mcp", () => {
     const instructions = client.getInstructions() ?? "";
 
     expect(instructions).toContain("sudo.food");
-    expect(instructions).toContain("Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food/v1.");
+    expect(instructions).toContain("Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.");
     expect(instructions).toContain(
       "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com",
     );
@@ -88,7 +88,7 @@ describe("/mcp", () => {
     const { client } = await connect(fixture.cookA);
     const body = json(await client.callTool({ name: "get_recipe", arguments: { id: "porchetta", servings: 4 } }));
 
-    expect(body).toEqual(await rest("/v1/recipes/porchetta?servings=4"));
+    expect(body).toEqual(await rest("http://api.localhost:8787/recipes/porchetta?servings=4"));
   });
 
   it("returns the API's error message as a tool error", async () => {
@@ -112,7 +112,7 @@ describe("/mcp", () => {
 
     const read = await client.readResource({ uri: "sudofood://recipes/carbonara" });
     expect(read.contents[0]).toMatchObject({ uri: "sudofood://recipes/carbonara", mimeType: "application/json" });
-    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual(await rest("/v1/recipes/carbonara"));
+    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual(await rest("http://api.localhost:8787/recipes/carbonara"));
   });
 
   it("a draft's title arrives only under untrusted_text in structuredContent", async () => {

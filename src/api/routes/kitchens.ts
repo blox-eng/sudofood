@@ -17,11 +17,11 @@ const fields = {
   equipment_ids: z
     .array(id)
     .max(200, "A kitchen holds at most 200 pieces of equipment.")
-    .openapi({ description: "The equipment the cook has, by id (GET /v1/equipment).", example: ["oven", "cast-iron-pan"] }),
+    .openapi({ description: "The equipment the cook has, by id (GET /equipment).", example: ["oven", "cast-iron-pan"] }),
   pantry: z
     .array(
       z.strictObject({
-        ingredient_id: id.openapi({ description: "An ingredient kind (GET /v1/ingredients)." }),
+        ingredient_id: id.openapi({ description: "An ingredient kind (GET /ingredients)." }),
         grade: id.optional().openapi({ description: "One of the ingredient's grades, when the cook knows it." }),
         grams: z.number().positive().max(100_000).optional().openapi({ description: "How much is on hand, when known." }),
         codes: z
@@ -41,7 +41,7 @@ const fields = {
   avoided_technique_ids: z
     .array(id)
     .max(50, "A kitchen avoids at most 50 techniques.")
-    .openapi({ description: "Techniques the cook will not use, by id (GET /v1/techniques).", example: ["deep-fry"] }),
+    .openapi({ description: "Techniques the cook will not use, by id (GET /techniques).", example: ["deep-fry"] }),
 };
 
 const kitchenSchema = z
@@ -87,7 +87,7 @@ const signInResponses = {
   503: errorResponse("Sign-in is unavailable, or sudo.food is not answering. Try again in a few minutes."),
 };
 
-const cookRoute = { path: "/v1/kitchens/me", "x-access": "cook" } as const;
+const cookRoute = { path: "/kitchens/me", "x-access": "cook" } as const;
 
 export const getKitchen = createRoute({
   ...cookRoute,
@@ -100,7 +100,7 @@ export const getKitchen = createRoute({
   "x-effect": "read",
   responses: {
     200: kitchenResponse("The cook's kitchen."),
-    404: errorResponse("No kitchen saved yet. Save one with PUT /v1/kitchens/me."),
+    404: errorResponse("No kitchen saved yet. Save one with PUT /kitchens/me."),
     ...signInResponses,
   },
 });
@@ -151,7 +151,7 @@ export const updateKitchen = createRoute({
   responses: {
     200: kitchenResponse("The changed kitchen."),
     400: errorResponse("The body is not a kitchen patch, or names an id the catalog does not have. The detail names it."),
-    404: errorResponse("No kitchen saved yet. Save one with PUT /v1/kitchens/me."),
+    404: errorResponse("No kitchen saved yet. Save one with PUT /kitchens/me."),
     412: errorResponse("The kitchen changed since the ETag in If-Match. Read it again and send the change again."),
     415: errorResponse("The body is not JSON."),
     ...signInResponses,
@@ -161,10 +161,10 @@ export const updateKitchen = createRoute({
 export const kitchensRoutes = [getKitchen, putKitchen, updateKitchen];
 
 const changed = () =>
-  new ApiError(412, "precondition-failed", "Your kitchen changed since you read it. Read it again with GET /v1/kitchens/me and send the change again.");
+  new ApiError(412, "precondition-failed", "Your kitchen changed since you read it. Read it again with GET /kitchens/me and send the change again.");
 
 function unknownId(noun: string, table: string, wanted: string, ids: string[]): ApiError {
-  return new ApiError(400, "bad-request", missingDetail(noun, wanted, closest(wanted, ids), `See them all at /v1/${table}.`));
+  return new ApiError(400, "bad-request", missingDetail(noun, wanted, closest(wanted, ids), `See them all at /${table}.`));
 }
 
 // Every id the cook sends must be in the published catalog, and a grade on its ingredient's scale.
@@ -231,7 +231,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
   const own = (c: Context<ApiEnv>) => ({ read: db(c.env, c.get("cook").token), userId: c.get("cook").userId });
   const current = async (read: Read, userId: string) => {
     const [row] = await readRows<StoredRow>(read, `/kitchens?select=${kitchenColumns}&user_id=eq.${userId}`);
-    if (row === undefined) throw new ApiError(404, "not-found", "You have no kitchen saved yet. Save one with PUT /v1/kitchens/me.");
+    if (row === undefined) throw new ApiError(404, "not-found", "You have no kitchen saved yet. Save one with PUT /kitchens/me.");
     return shown(read, row);
   };
 

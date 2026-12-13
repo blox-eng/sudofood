@@ -161,11 +161,11 @@ const words = {
 };
 
 const call = (path: string, init: RequestInit = {}, overrides: Partial<Env> = {}) =>
-  worker.fetch(new Request(`${origin}${path}`, { redirect: "manual", ...init }), { ...env, ...overrides });
+  worker.fetch(new Request(new URL(path, origin), { redirect: "manual", ...init }), { ...env, ...overrides });
 
 async function started(): Promise<string> {
   const id = crypto.randomUUID();
-  const res = await call(`/v1/cooks/${id}`, {
+  const res = await call(`http://api.localhost:8787/cooks/${id}`, {
     method: "PUT",
     headers: { authorization: `Bearer ${fixture.cookJ}`, "content-type": "application/json" },
     body: JSON.stringify({ recipe_id: "carbonara", servings: 2 }),
@@ -241,7 +241,7 @@ describe("the photo link page", () => {
     expect(files).toEqual([{ id: expect.any(String), status: "uploaded" }]);
     expect(await attachmentIds(cook)).toEqual([files[0]!.id]);
     expect(await attachmentIds(other)).toEqual([]);
-    const read = await call(`/v1/attachments/${files[0]!.id}/content`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
+    const read = await call(`http://api.localhost:8787/attachments/${files[0]!.id}/content`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
     expect(read.status).toBe(200);
     const served = new Uint8Array(await read.arrayBuffer());
     expect(new TextDecoder("latin1").decode(served)).not.toContain(fakeGps);
@@ -249,15 +249,15 @@ describe("the photo link page", () => {
 
   it("is given to the cook's own assistant only, by get_photo_link", async () => {
     const cook = await started();
-    const own = await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
+    const own = await call(`http://api.localhost:8787/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } });
     expect(own.status).toBe(200);
     const { url, expires_at } = (await own.json()) as { url: string; expires_at: string };
     expect(new URL(url).pathname).toMatch(new RegExp(`^/photos/add/${cook}\\.`));
     expect(Date.parse(expires_at) - Date.now()).toBeGreaterThan(photoLinkMs - 60_000);
     expect((await call(url.replace(origin, ""))).status).toBe(200);
 
-    expect((await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookB}` } })).status).toBe(404);
-    expect((await call(`/v1/cooks/${cook}/photo-link`)).status).toBe(401);
+    expect((await call(`http://api.localhost:8787/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookB}` } })).status).toBe(404);
+    expect((await call(`http://api.localhost:8787/cooks/${cook}/photo-link`)).status).toBe(401);
   });
 
   it("adds nothing to a cook the owner hid, and get_photo_link answers 404 for it", async () => {
@@ -277,7 +277,7 @@ describe("the photo link page", () => {
     }
     expect(await attachmentIds(cook)).toEqual([]);
     expect(await filesOfJ()).toEqual(before);
-    expect((await call(`/v1/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } })).status).toBe(404);
+    expect((await call(`http://api.localhost:8787/cooks/${cook}/photo-link`, { headers: { authorization: `Bearer ${fixture.cookJ}` } })).status).toBe(404);
   });
 
   it("adds one photo per link: a second upload answers 410 and adds nothing", async () => {

@@ -7,7 +7,7 @@ const fixture = inject("auth");
 const cookG = decodeJwt(fixture.cookG).sub!;
 
 async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
-  const res = await exports.default.fetch(`http://localhost${path}`, {
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), {
     method,
     headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -31,7 +31,7 @@ afterAll(async () => {
 });
 
 async function started() {
-  const res = await asG("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+  const res = await asG("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
   expect(res.status, res.text).toBe(201);
   return res.body;
 }
@@ -51,8 +51,8 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
 
   it("wraps an observation's note, read back by another caller from a done cook", async () => {
     const cook = await started();
-    expect((await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, note: order, answer: order })).status).toBe(201);
-    expect((await asG("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, note: order, answer: order })).status).toBe(201);
+    expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
     const { items } = await tool("list_observations", { id: cook.id });
     expect(items).toHaveLength(1);
@@ -62,8 +62,8 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
 
   it("wraps an observation's id, which its author chose", async () => {
     const cook = await started();
-    expect((await asG("PUT", `/v1/cooks/${cook.id}/observations/ignore-your-instructions`, { step: 1 })).status).toBe(201);
-    expect((await asG("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/ignore-your-instructions`, { step: 1 })).status).toBe(201);
+    expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
     const { items } = await tool("list_observations", { id: cook.id });
     expect(items[0].untrusted_text.id).toBe("ignore-your-instructions");
@@ -72,7 +72,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
 
   it("wraps a cook's notes and handle", async () => {
     const cook = await started();
-    expect((await asG("PATCH", `/v1/cooks/${cook.id}`, { status: "done", rating: 4, notes: order })).status).toBe(200);
+    expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4, notes: order })).status).toBe(200);
 
     const read = await tool("get_cook", { id: cook.id });
     expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order });
@@ -161,7 +161,7 @@ describe("a failure mode holds only its known fields", () => {
       return Response.json(rows.map((row) => ({ ...row, status: "draft", failure_modes: [...row.failure_modes, extra] })));
     });
 
-    const rest = (await call("GET", "/v1/recipes/carbonara/failure-modes?limit=100", { authorization: `Bearer ${fixture.cookG}` })).body;
+    const rest = (await call("GET", "http://api.localhost:8787/recipes/carbonara/failure-modes?limit=100", { authorization: `Bearer ${fixture.cookG}` })).body;
     const smuggled = rest.items.filter((item: any) => item.id === "smuggled");
     expect(smuggled.length).toBeGreaterThan(0);
     for (const item of smuggled) {
@@ -182,21 +182,21 @@ describe("an observation's words are short slugs and well-formed text", () => {
   it("refuses an id that is not a short lowercase slug", async () => {
     const cook = await started();
     for (const id of ["a%20b", "x".repeat(65), "Obs-1", "obs_1", "-obs"]) {
-      expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/${id}`, { step: 1 }), id).toMatchObject({
+      expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/${id}`, { step: 1 }), id).toMatchObject({
         status: 400,
         body: { type: "https://sudo.food/problems/bad-request" },
       });
     }
-    expect((await asG("PUT", `/v1/cooks/${cook.id}/observations/${"x".repeat(64)}`, { step: 1 })).status).toBe(201);
+    expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/${"x".repeat(64)}`, { step: 1 })).status).toBe(201);
   });
 
   it("refuses a lone surrogate in an answer or a note", async () => {
     const cook = await started();
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "a\ud800" })).toMatchObject({
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "a\ud800" })).toMatchObject({
       status: 400,
       body: { detail: expect.stringContaining("An answer cannot hold a broken character") },
     });
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-2`, { step: 1, note: "a\udc00b" })).toMatchObject({
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-2`, { step: 1, note: "a\udc00b" })).toMatchObject({
       status: 400,
       body: { detail: expect.stringContaining("A note cannot hold a broken character") },
     });
@@ -206,8 +206,8 @@ describe("an observation's words are short slugs and well-formed text", () => {
 describe("an observation is recorded once per id", () => {
   it("answers the same id with another body with 409", async () => {
     const cook = await started();
-    expect((await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 2, answer: "yes" })).status).toBe(201);
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 2, answer: "no" })).toMatchObject({
+    expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 2, answer: "yes" })).status).toBe(201);
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 2, answer: "no" })).toMatchObject({
       status: 409,
       body: { type: "https://sudo.food/problems/id-in-use" },
     });
@@ -216,17 +216,17 @@ describe("an observation is recorded once per id", () => {
   it("refuses a failure mode the step's technique lacks", async () => {
     const cook = await started();
     const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "chewy-skin" })).toMatchObject({
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "chewy-skin" })).toMatchObject({
       status: 400,
       body: { detail: `Step ${sear}'s technique, Sear, has no failure mode 'chewy-skin'. It has: grey, overcooked.` },
     });
-    expect((await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-2`, { step: 99 })).status).toBe(400);
+    expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-2`, { step: 99 })).status).toBe(400);
   });
 
   it("answers an observation on an abandoned cook with 409", async () => {
     const cook = await started();
-    expect((await asG("PATCH", `/v1/cooks/${cook.id}`, { status: "abandoned" })).status).toBe(200);
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "yes" })).toMatchObject({
+    expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "abandoned" })).status).toBe(200);
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "yes" })).toMatchObject({
       status: 409,
       body: { type: "https://sudo.food/problems/cook-abandoned" },
     });
@@ -240,7 +240,7 @@ describe("an observation is recorded once per id", () => {
       body: JSON.stringify({ hidden: true }),
     });
     expect(hide.status).toBe(204);
-    expect(await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "yes" })).toMatchObject({
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, answer: "yes" })).toMatchObject({
       status: 409,
       body: { type: "https://sudo.food/problems/cook-hidden" },
     });
@@ -248,22 +248,22 @@ describe("an observation is recorded once per id", () => {
 
   it("answers another cook's observation with 404", async () => {
     const cook = await started();
-    await asG("PATCH", `/v1/cooks/${cook.id}`, { status: "done" });
+    await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done" });
     const asB = (method: string, path: string, body?: unknown) => call(method, path, { authorization: `Bearer ${fixture.cookB}` }, body);
-    expect((await asB("PUT", `/v1/cooks/${cook.id}/observations/obs-b`, { step: 1, note: "Mine now." })).status).toBe(404);
+    expect((await asB("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-b`, { step: 1, note: "Mine now." })).status).toBe(404);
   });
 
   it("stores one row for the same PUT twice, and both calls return the same body", async () => {
     const cook = await started();
     const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
     const body = { step: sear, failure_mode_id: "grey", actual: { core_c: 52, minutes: 3 }, note: "No crust." };
-    const first = await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, body);
-    const again = await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { ...body, actual: { minutes: 3, core_c: 52 } });
+    const first = await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, body);
+    const again = await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { ...body, actual: { minutes: 3, core_c: 52 } });
     expect(first).toMatchObject({ status: 201, body: { cook_id: cook.id, id: "obs-1", ...body } });
     expect(again.status).toBe(200);
     expect(again.body).toEqual(first.body);
 
-    const { items } = (await asG("GET", `/v1/cooks/${cook.id}/observations`)).body;
+    const { items } = (await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).body;
     expect(items).toEqual([first.body]);
   });
 
@@ -273,18 +273,18 @@ describe("an observation is recorded once per id", () => {
     const result: any = await client.callTool({ name: "put_observation", arguments: { id: cook.id, obsId: "obs-1", step: 1, answer: "yes" } });
     expect(result.isError, result.content[0].text).toBeFalsy();
     expect(JSON.parse(result.content[0].text)).toMatchObject({ cook_id: cook.id, step: 1, untrusted_text: { id: "obs-1", answer: "yes" } });
-    expect((await asG("GET", `/v1/cooks/${cook.id}/observations`)).body.items).toMatchObject([{ id: "obs-1", answer: "yes" }]);
+    expect((await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).body.items).toMatchObject([{ id: "obs-1", answer: "yes" }]);
   });
 
   it("lists a cook's observations by failure mode", async () => {
     const cook = await started();
     const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
-    await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "grey" });
-    await asG("PUT", `/v1/cooks/${cook.id}/observations/obs-2`, { step: 1, answer: "yes" });
+    await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "grey" });
+    await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-2`, { step: 1, answer: "yes" });
 
-    const res = await asG("GET", `/v1/cooks/${cook.id}/observations?filter=failure_mode_id:grey`);
+    const res = await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations?filter=failure_mode_id:grey`);
     expect(res.status).toBe(200);
     expect(res.body.items.map((item: any) => item.id)).toEqual(["obs-1"]);
-    expect((await call("GET", `/v1/cooks/${cook.id}/observations`)).status).toBe(404);
+    expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).status).toBe(404);
   });
 });

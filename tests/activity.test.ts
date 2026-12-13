@@ -44,7 +44,7 @@ async function open(token: string, era: "legacy" | "modern" = "legacy"): Promise
 }
 
 const ownerGet = (path: string) =>
-  worker.fetch(new Request(`${origin}${path}`, { headers: { authorization: `Bearer ${fixture.owner}` } }), env, createExecutionContext());
+  worker.fetch(new Request(new URL(path, origin), { headers: { authorization: `Bearer ${fixture.owner}` } }), env, createExecutionContext());
 
 const handle = (async () => {
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/profiles?select=handle&user_id=eq.${cookId}`, { headers: { apikey: fixture.secretKey } });
@@ -57,7 +57,7 @@ async function activity(extra = "", ready: (rows: Row[]) => boolean = () => true
   let rows: Row[] = [];
   await vi.waitFor(async () => {
     const filter = `handle:"${await handle}"${extra === "" ? "" : ` AND ${extra}`}`;
-    const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent(filter)}`);
+    const res = await ownerGet(`http://api.localhost:8787/admin/activity?limit=100&filter=${encodeURIComponent(filter)}`);
     expect(res.status).toBe(200);
     rows = ((await res.json()) as { items: Row[] }).items;
     expect(ready(rows)).toBe(true);
@@ -186,14 +186,14 @@ describe("a cook's refused owner calls", () => {
   it("past the read limit a refused owner call answers 429 and writes no row", async () => {
     const readsPerMinute = inject("readsPerMinute");
     for (let n = 0; n < readsPerMinute; n++) {
-      const read = await worker.fetch(new Request(`${origin}/v1/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": "198.51.100.200" } }), env, createExecutionContext());
+      const read = await worker.fetch(new Request(`http://api.localhost:8787/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": "198.51.100.200" } }), env, createExecutionContext());
       await read.body?.cancel();
     }
     const res = await modernCall("list_drafts", {}, "over", fixture.cookV, "198.51.100.200");
     expect(res.status).toBe(429);
     await res.body?.cancel();
     await new Promise((resolve) => setTimeout(resolve, 300));
-    const viaOwner = await ownerGet(`/v1/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
+    const viaOwner = await ownerGet(`http://api.localhost:8787/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
     const items = ((await viaOwner.json()) as { items: Row[] }).items;
     expect(items.filter((row) => row.user_id === decodeJwt(fixture.cookV).sub)).toEqual([]);
   });
@@ -216,7 +216,7 @@ describe("the activity record of a checkpoint question", () => {
   }
 
   const refusedRows = async () => {
-    const res = await ownerGet(`/v1/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
+    const res = await ownerGet(`http://api.localhost:8787/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
     return ((await res.json()) as { items: Row[] }).items;
   };
 
@@ -273,7 +273,7 @@ describe("the activity record of a checkpoint question", () => {
     const address = "198.51.100.201";
     const readsPerMinute = inject("readsPerMinute");
     for (let n = 0; n < readsPerMinute; n++) {
-      const read = await worker.fetch(new Request(`${origin}/v1/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": address } }), env, createExecutionContext());
+      const read = await worker.fetch(new Request(`http://api.localhost:8787/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": address } }), env, createExecutionContext());
       await read.body?.cancel();
     }
     const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, garbage);
@@ -352,13 +352,13 @@ describe("the activity record", () => {
     expect(page.next).not.toBe("");
     expect(page.items[0]!.untrusted_text?.handle).toBe(await handle);
 
-    const second = await ownerGet(`/v1/admin/activity?limit=2&next=${page.next}&filter=${encodeURIComponent(`handle:"${await handle}"`)}`);
+    const second = await ownerGet(`http://api.localhost:8787/admin/activity?limit=2&next=${page.next}&filter=${encodeURIComponent(`handle:"${await handle}"`)}`);
     const rest = ((await second.json()) as { items: Row[] }).items;
     expect(rest.every((row) => !page.items.some((seen) => seen.id === row.id))).toBe(true);
   });
 
   it("a cook cannot read the activity", async () => {
-    const res = await worker.fetch(new Request(`${origin}/v1/admin/activity`, { headers: { authorization: `Bearer ${cook}` } }), env, createExecutionContext());
+    const res = await worker.fetch(new Request(`http://api.localhost:8787/admin/activity`, { headers: { authorization: `Bearer ${cook}` } }), env, createExecutionContext());
     expect(res.status).toBe(403);
   });
 

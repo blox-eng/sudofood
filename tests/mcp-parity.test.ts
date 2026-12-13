@@ -32,7 +32,7 @@ const attachmentOperations = [
 const effects = ["read", "write", "destroy"];
 
 async function allOperations() {
-  const spec = (await (await workerFetch("http://localhost/v1/openapi.json")).json()) as any;
+  const spec = (await (await workerFetch("http://api.localhost:8787/openapi.json")).json()) as any;
   return Object.values(spec.paths).flatMap((path: any) =>
     Object.entries(path).map(([method, op]: [string, any]) => ({ method, ...op })),
   );

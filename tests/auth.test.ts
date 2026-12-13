@@ -34,11 +34,11 @@ function unsigned(claims: JWTPayload): string {
   return `${part({ alg: "none", typ: "JWT" })}.${part(claims)}.`;
 }
 
-const get = (path: string, headers: Record<string, string> = {}) => exports.default.fetch(`http://localhost${path}`, { headers });
+const get = (path: string, headers: Record<string, string> = {}) => exports.default.fetch(new URL(path, "http://localhost"), { headers });
 
 // The Worker with other settings, as a deploy with a different JWKS address would run.
 const withEnv = (overrides: Partial<Env>) => (path: string, headers: Record<string, string> = {}) =>
-  worker.fetch(new Request(`http://localhost${path}`, { headers }), { ...env, ...overrides });
+  worker.fetch(new Request(new URL(path, "http://localhost"), { headers }), { ...env, ...overrides });
 
 async function expectRefused(res: Response, wwwAuthenticate = invalidChallenge) {
   expect(res.status).toBe(401);
@@ -49,42 +49,42 @@ async function expectRefused(res: Response, wwwAuthenticate = invalidChallenge) 
 
 describe("a cook route without a good token", () => {
   it("answers 401 with the challenge that names the resource metadata", async () => {
-    const res = await get("/v1/me");
+    const res = await get("http://api.localhost:8787/me");
 
     await expectRefused(res, challenge);
   });
 
   it("ignores a token in the query string", async () => {
-    await expectRefused(await get(`/v1/me?access_token=${fixture.cookA}`), challenge);
+    await expectRefused(await get(`http://api.localhost:8787/me?access_token=${fixture.cookA}`), challenge);
   });
 
   it("refuses a token for another audience", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ aud: "https://elsewhere.example/mcp" }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ aud: "https://elsewhere.example/mcp" }))));
   });
 
   it("refuses a first-party sign-in token (aud authenticated)", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ aud: ["authenticated"] }))));
-    await expectRefused(await get("/v1/me", bearer(fixture.cookAFirstParty)));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ aud: ["authenticated"] }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(fixture.cookAFirstParty)));
   });
 
   it("refuses another issuer", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ iss: "https://evil.example/auth/v1" }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ iss: "https://evil.example/auth/v1" }))));
   });
 
   it("refuses an expired token", async () => {
     const past = Math.floor(Date.now() / 1000) - 3600;
-    await expectRefused(await get("/v1/me", bearer(await mint({ iat: past - 600, exp: past }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ iat: past - 600, exp: past }))));
   });
 
   it("refuses a token signed by a key that is not in the JWKS", async () => {
     const { privateKey } = await generateKeyPair("ES256");
-    await expectRefused(await get("/v1/me", bearer(await mint({}, privateKey))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({}, privateKey))));
   });
 
   it("refuses an unsigned token (alg none)", async () => {
     const now = Math.floor(Date.now() / 1000);
     const token = unsigned({ sub: crypto.randomUUID(), iss: fixture.issuer, aud: resource, iat: now, exp: now + 600 });
-    await expectRefused(await get("/v1/me", bearer(token)));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(token)));
   });
 
   it("refuses an HMAC token signed with a guessable secret", async () => {
@@ -94,24 +94,24 @@ describe("a cook route without a good token", () => {
       .setAudience(resource)
       .setExpirationTime("10m")
       .sign(new TextEncoder().encode("a-guessable-shared-secret-of-32-characters-or-more"));
-    await expectRefused(await get("/v1/me", bearer(token)));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(token)));
   });
 
   it("refuses a header that is not a bearer token", async () => {
-    await expectRefused(await get("/v1/me", { authorization: `Basic ${btoa("cook:pass")}` }));
+    await expectRefused(await get("http://api.localhost:8787/me", { authorization: `Basic ${btoa("cook:pass")}` }));
   });
 });
 
 describe("a cook route with a live sudo.food token", () => {
   it("reaches the route and answers the cook's handle, never an email", async () => {
-    const res = await get("/v1/me", bearer(fixture.cookA));
+    const res = await get("http://api.localhost:8787/me", bearer(fixture.cookA));
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ handle: fixture.handleA });
   });
 
   it("answers handle null for a cook who has not chosen one", async () => {
-    const res = await get("/v1/me", bearer(fixture.cookB));
+    const res = await get("http://api.localhost:8787/me", bearer(fixture.cookB));
 
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({ handle: null });
@@ -120,8 +120,8 @@ describe("a cook route with a live sudo.food token", () => {
   it("checks real tokens against the local stack's own JWKS", async () => {
     const real = withEnv({ AUTH_JWKS_URL: fixture.stackJwksUrl });
 
-    expect((await real("/v1/me", bearer(fixture.cookA))).status).toBe(200);
-    await expectRefused(await real("/v1/me", bearer(fixture.cookAFirstParty)));
+    expect((await real("http://api.localhost:8787/me", bearer(fixture.cookA))).status).toBe(200);
+    await expectRefused(await real("http://api.localhost:8787/me", bearer(fixture.cookAFirstParty)));
 
     // The first-party token's signature and issuer pass; only its audience is wrong.
     const config = readAuthConfig({ ...env, AUTH_JWKS_URL: fixture.stackJwksUrl });
@@ -142,29 +142,29 @@ describe("the claims of a well-signed token", () => {
   });
 
   it("refuses an aud list that also names another audience", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ aud: [resource, "authenticated"] }))));
-    await expectRefused(await get("/v1/me", bearer(await mint({ aud: [resource, "https://elsewhere.example/mcp"] }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ aud: [resource, "authenticated"] }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ aud: [resource, "https://elsewhere.example/mcp"] }))));
   });
 
   it("refuses a token with no iat, or one issued more than 10 minutes ago", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ iat: undefined }))));
-    await expectRefused(await get("/v1/me", bearer(await mint({ iat: now() - 11 * 60, exp: now() + 600 }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ iat: undefined }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ iat: now() - 11 * 60, exp: now() + 600 }))));
   });
 
   it("refuses an iat more than 60 seconds ahead, and allows a little clock skew", async () => {
-    await expectRefused(await get("/v1/me", bearer(await mint({ iat: now() + 120 }))));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ iat: now() + 120 }))));
     await expect(verifyToken(await mint({ iat: now() + 30 }), config)).resolves.toBeDefined();
   });
 
   it("refuses a sub that is missing, empty or not a string", async () => {
     for (const sub of [undefined, "", 42]) {
-      await expectRefused(await get("/v1/me", bearer(await mint({ sub: sub as string }))), invalidChallenge);
+      await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint({ sub: sub as string }))), invalidChallenge);
     }
   });
 
   it("answers 401 with the challenge when the database refuses a token the Worker accepted", async () => {
     // Signed with the test key: the Worker's JWKS has it, the stack's PostgREST does not.
-    await expectRefused(await get("/v1/me", bearer(await mint())));
+    await expectRefused(await get("http://api.localhost:8787/me", bearer(await mint())));
   });
 });
 
@@ -197,15 +197,15 @@ describe("when the JWKS cannot be fetched", () => {
   const down = withEnv({ AUTH_JWKS_URL: deadJwks });
 
   it("answers a cook route 503 in plain words", async () => {
-    const res = await down("/v1/me", bearer(await mint()));
+    const res = await down("http://api.localhost:8787/me", bearer(await mint()));
 
     expect(res.status).toBe(503);
     expect(await res.json()).toEqual(problem(503, "sign-in-unavailable", unavailable));
   });
 
   it("still answers reads, with or without a token", async () => {
-    expect((await down("/v1/recipes?filter=total_minutes:%5B*%20TO%2040%5D")).status).toBe(200);
-    expect((await down("/v1/recipes/carbonara", bearer(await mint()))).status).toBe(200);
+    expect((await down("http://api.localhost:8787/recipes?filter=total_minutes:%5B*%20TO%2040%5D")).status).toBe(200);
+    expect((await down("http://api.localhost:8787/recipes/carbonara", bearer(await mint()))).status).toBe(200);
   });
 });
 
@@ -213,7 +213,7 @@ describe("a cook write", () => {
   // A write route on the real middleware; Task 11 brings the first real ones.
   const write = createRoute({
     method: "post",
-    path: "/v1/test-write",
+    path: "/test-write",
     operationId: "test_write",
     "x-access": "cook",
     "x-effect": "write",
@@ -224,7 +224,7 @@ describe("a cook write", () => {
   app.onError(onError);
   app.openapi(write, (c) => c.json({ ok: true }, 200));
   const post = (token: string) =>
-    app.request("http://localhost/v1/test-write", { method: "POST", headers: bearer(token) }, env);
+    app.request("http://localhost/test-write", { method: "POST", headers: bearer(token) }, env);
 
   it("works with a live session and is refused once the session is revoked", async () => {
     expect((await post(fixture.revocable)).status).toBe(200);
@@ -261,7 +261,7 @@ describe("the protected resource metadata", () => {
 
 describe("the route table", () => {
   async function operations() {
-    const spec = (await (await get("/v1/openapi.json")).json()) as any;
+    const spec = (await (await get("http://api.localhost:8787/openapi.json")).json()) as any;
     return Object.entries(spec.paths).flatMap(([path, methods]: [string, any]) =>
       Object.entries(methods).map(([method, op]: [string, any]) => ({ path, method, ...op })),
     );
@@ -273,7 +273,7 @@ describe("the route table", () => {
 
   it("has no handler outside the documented operations", async () => {
     const documented = new Set((await operations()).map((op) => `${op.method.toUpperCase()} ${op.path.replace(/\{(\w+)\}/g, ":$1")}`));
-    documented.add("GET /v1/openapi.json");
+    documented.add("GET /openapi.json");
     const handlers = api.routes.filter((route) => route.method !== "ALL").map((route) => `${route.method} ${route.path}`);
 
     for (const handler of new Set(handlers)) expect(documented, handler).toContain(handler);
@@ -282,7 +282,7 @@ describe("the route table", () => {
   it("asks for sign-in on every cook operation", async () => {
     for (const op of (await operations()).filter((candidate) => candidate["x-access"] === "cook")) {
       const path = op.path.replace(/\{\w+\}/g, "x");
-      const res = await exports.default.fetch(`http://localhost${path}`, { method: op.method.toUpperCase() });
+      const res = await exports.default.fetch(new URL(path, "http://api.localhost:8787"), { method: op.method.toUpperCase() });
       expect(res.status, op.operationId).toBe(401);
       expect(res.headers.get("www-authenticate"), op.operationId).toBe(challenge);
     }

@@ -10,7 +10,7 @@ const cookA = decodeJwt(fixture.cookA).sub!;
 const cookB = decodeJwt(fixture.cookB).sub!;
 
 async function call(method: string, path: string, headers: Record<string, string> = {}, body?: unknown) {
-  const res = await exports.default.fetch(`http://localhost${path}`, {
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), {
     method,
     headers: { ...(body !== undefined && { "content-type": "application/json" }), ...headers },
     ...(body !== undefined && { body: typeof body === "string" ? body : JSON.stringify(body) }),
@@ -19,7 +19,7 @@ async function call(method: string, path: string, headers: Record<string, string
 }
 
 const asB = (method: string, body?: unknown, headers: Record<string, string> = {}) =>
-  call(method, "/v1/kitchens/me", { ...bearer(fixture.cookB), ...headers }, body);
+  call(method, "http://api.localhost:8787/kitchens/me", { ...bearer(fixture.cookB), ...headers }, body);
 
 async function kitchenRows(query: string): Promise<{ user_id: string; equipment_ids: string[] }[]> {
   const res = await fetch(`${env.SUPABASE_URL}/rest/v1/kitchens?select=user_id,equipment_ids&${query}`, {
@@ -42,7 +42,7 @@ afterAll(forgetB);
 
 describe("a kitchen is its cook's alone", () => {
   it.each(["GET", "PUT", "PATCH"])("answers %s without a token with the sign-in challenge", async (method) => {
-    const res = await call(method, "/v1/kitchens/me", {}, method === "GET" ? undefined : { equipment_ids: ["oven"] });
+    const res = await call(method, "http://api.localhost:8787/kitchens/me", {}, method === "GET" ? undefined : { equipment_ids: ["oven"] });
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toMatch(/^Bearer resource_metadata=/);
     expect(res.body).toEqual(problem(401, "sign-in-required", "This needs a sudo.food sign-in."));
@@ -61,9 +61,9 @@ describe("a kitchen is its cook's alone", () => {
   });
 
   it("offers no operation on another cook's kitchen", async () => {
-    const spec = (await call("GET", "/v1/openapi.json")).body;
-    expect(Object.keys(spec.paths).filter((path) => path.includes("kitchen"))).toEqual(["/v1/kitchens/me"]);
-    expect((await call("GET", `/v1/kitchens/${cookA}`, bearer(fixture.cookB))).status).toBe(404);
+    const spec = (await call("GET", "http://api.localhost:8787/openapi.json")).body;
+    expect(Object.keys(spec.paths).filter((path) => path.includes("kitchen"))).toEqual(["/kitchens/me"]);
+    expect((await call("GET", `http://api.localhost:8787/kitchens/${cookA}`, bearer(fixture.cookB))).status).toBe(404);
 
     expect(await asB("PUT", { user_id: cookA, equipment_ids: ["mandoline"] })).toMatchObject({ status: 400 });
     expect((await asB("PUT", { equipment_ids: ["mandoline"] })).status).toBe(200);
@@ -129,7 +129,7 @@ describe("the cook saves and edits their kitchen", () => {
   });
 
   it("sends an ETag with every single-resource read", async () => {
-    for (const path of ["/v1/recipes/carbonara", "/v1/recipes/carbonara/versions/1", "/v1/techniques/sear", "/v1/equipment/oven"]) {
+    for (const path of ["http://api.localhost:8787/recipes/carbonara", "http://api.localhost:8787/recipes/carbonara/versions/1", "http://api.localhost:8787/techniques/sear", "http://api.localhost:8787/equipment/oven"]) {
       expect((await call("GET", path)).headers.get("etag"), path).toMatch(tag);
     }
   });
@@ -158,7 +158,7 @@ describe("a pantry item keeps its Open Food Facts codes", () => {
   });
 
   it("another cook never reads my pantry's codes", async () => {
-    const other = await call("GET", "/v1/kitchens/me", bearer(fixture.cookA));
+    const other = await call("GET", "http://api.localhost:8787/kitchens/me", bearer(fixture.cookA));
     expect(JSON.stringify(other.body)).not.toContain(barcode);
   });
 

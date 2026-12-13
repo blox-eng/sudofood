@@ -257,7 +257,7 @@ describe("a photo through MCP alone, but for the bytes", () => {
     expect((await call(client, "update_cook", { id: cook.id, attachment_ids: [id] })).attachment_ids).toEqual([id]);
 
     const { attachments } = await call(client, "get_cook", { id: cook.id, expand: "attachments" });
-    expect(attachments).toEqual([expect.objectContaining({ id, download_url: `${env.PUBLIC_ORIGIN}/v1/attachments/${id}/content` })]);
+    expect(attachments).toEqual([expect.objectContaining({ id, download_url: `http://api.localhost:8787/attachments/${id}/content` })]);
 
     // A tool returns no bytes: get_attachment_content gives the address, fetched with the cook's sign-in.
     const { download_url } = await call(client, "get_attachment_content", { id });

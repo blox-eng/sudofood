@@ -13,7 +13,7 @@ const breather = "sudo.food is taking a breather. Try again tomorrow.";
 const storageFull = "sudo.food has no room for more photos right now. Try again in a few days.";
 
 async function call(method: string, path: string, body?: unknown) {
-  const res = await exports.default.fetch(`http://localhost${path}`, {
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), {
     method,
     headers: { authorization: `Bearer ${fixture.cookQ}`, ...(body !== undefined && { "content-type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -46,8 +46,8 @@ afterAll(async () => {
 
 async function doneCook() {
   const id = crypto.randomUUID();
-  expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
-  expect((await call("PATCH", `/v1/cooks/${id}`, { status: "done", rating: 4 })).status).toBe(200);
+  expect((await call("PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+  expect((await call("PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 4 })).status).toBe(200);
   return id;
 }
 
@@ -61,34 +61,34 @@ describe("the daily pools for everyone", () => {
   it("refuse a cook past the day's pool of cooks", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_cooks_per_day");
-    expectDailyLimit(await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 }));
+    expectDailyLimit(await call("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 }));
   });
 
   it("refuse an observation past the day's pool of observations", async () => {
     const id = crypto.randomUUID();
-    expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await call("PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_observations_per_day");
-    expectDailyLimit(await call("PUT", `/v1/cooks/${id}/observations/obs-1`, { step: 1, answer: "yes" }));
+    expectDailyLimit(await call("PUT", `http://api.localhost:8787/cooks/${id}/observations/obs-1`, { step: 1, answer: "yes" }));
   });
 
   it("refuse a file past the day's pool of files", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_attachments_per_day");
-    expectDailyLimit(await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 }));
+    expectDailyLimit(await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 2000 }));
   });
 
   it("refuse a draft past the day's pool of drafts", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_drafts_per_day");
-    expectDailyLimit(await call("POST", "/v1/techniques", { name: `Pool ${crypto.randomUUID()}`, principle: "x", heats: true, failure_modes: [] }));
+    expectDailyLimit(await call("POST", "http://api.localhost:8787/techniques", { name: `Pool ${crypto.randomUUID()}`, principle: "x", heats: true, failure_modes: [] }));
   });
 
   it("refuse a signed-in report past the day's pool of signed-in reports", async () => {
     const id = await doneCook();
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_signed_in_reports_per_day");
-    expectDailyLimit(await call("POST", `/v1/cooks/${id}/reports`, { reason: "spam" }));
+    expectDailyLimit(await call("POST", `http://api.localhost:8787/cooks/${id}/reports`, { reason: "spam" }));
   });
 
   it("show MCP's daily-limit words, not the down words", async () => {
@@ -104,7 +104,7 @@ describe("the daily pools for everyone", () => {
 describe("an account's files for the day", () => {
   it("refuse a file past the account's daily cap", async () => {
     await lower("limit_attachment_per_day");
-    const res = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 });
+    const res = await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 2000 });
     expect(res.status).toBe(429);
     expect(res.body).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
   });
@@ -149,13 +149,13 @@ describe("an account's activity rows for the day", () => {
 
 describe("the storage ceiling", () => {
   it("refuses to prepare an upload once the stored files are over it", async () => {
-    const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
+    const prepared = await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
     expect(prepared.status).toBe(201);
     expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
-    expect((await call("PATCH", `/v1/attachments/${prepared.body.id}`, { status: "uploaded" })).status).toBe(200);
+    expect((await call("PATCH", `http://api.localhost:8787/attachments/${prepared.body.id}`, { status: "uploaded" })).status).toBe(200);
     const logged = vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_storage_bytes", String(jpeg.length - 1));
-    const res = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 2000 });
+    const res = await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 2000 });
     expect(res.status).toBe(507);
     expect(res.type).toContain("application/problem+json");
     expect(res.body).toMatchObject({ type: "https://sudo.food/problems/storage-full", detail: storageFull });
@@ -176,8 +176,8 @@ describe("the storage ceiling", () => {
     const held = rows.reduce((sum, row) => sum + (row.status === "uploaded" ? row.bytes! : fiveMiB), 0);
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_storage_bytes", String(held + fiveMiB - 1));
-    expect((await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 1 })).status).toBe(201);
-    expect(await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: 1 })).toMatchObject({
+    expect((await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 1 })).status).toBe(201);
+    expect(await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 1 })).toMatchObject({
       status: 507,
       body: { type: "https://sudo.food/problems/storage-full", detail: storageFull },
     });
@@ -187,19 +187,19 @@ describe("the storage ceiling", () => {
 describe("the day's downloads from Storage", () => {
   const resting = "Photos are resting until tomorrow; everything else works.";
   const download = (id: string, token?: string) =>
-    exports.default.fetch(`http://localhost/v1/attachments/${id}/content`, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
-  const evict = async (id: string) => expect(await caches.default.delete(`http://localhost/v1/attachments/${id}/content`)).toBe(true);
+    exports.default.fetch(`http://api.localhost:8787/attachments/${id}/content`, token === undefined ? {} : { headers: { authorization: `Bearer ${token}` } });
+  const evict = async (id: string) => expect(await caches.default.delete(`http://api.localhost:8787/attachments/${id}/content`)).toBe(true);
 
   // A file of cook Q's on a done public cook, so anyone may read it.
   async function publicFile(): Promise<string> {
-    const prepared = await call("POST", "/v1/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
+    const prepared = await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
     expect(prepared.status).toBe(201);
     expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
     const { id } = prepared.body as { id: string };
-    expect((await call("PATCH", `/v1/attachments/${id}`, { status: "uploaded" })).status).toBe(200);
+    expect((await call("PATCH", `http://api.localhost:8787/attachments/${id}`, { status: "uploaded" })).status).toBe(200);
     const cook = crypto.randomUUID();
-    expect((await call("PUT", `/v1/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
-    expect((await call("PATCH", `/v1/cooks/${cook}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    expect((await call("PUT", `http://api.localhost:8787/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await call("PATCH", `http://api.localhost:8787/cooks/${cook}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
     return id;
   }
 
@@ -257,8 +257,8 @@ describe("the photo link page", () => {
 
   async function sendPhoto(): Promise<Response> {
     const id = crypto.randomUUID();
-    expect((await call("PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
-    const { url } = (await call("GET", `/v1/cooks/${id}/photo-link`)).body as { url: string };
+    expect((await call("PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    const { url } = (await call("GET", `http://api.localhost:8787/cooks/${id}/photo-link`)).body as { url: string };
     const form = new FormData();
     form.set("photo", new File([jpeg], "plate.jpg", { type: "image/jpeg" }));
     form.set("cf-turnstile-response", dummyToken);
@@ -285,7 +285,7 @@ describe("the daily pool for anonymous reads", () => {
     await lower("limit_anonymous_reads_daily");
     vi.spyOn(console, "error").mockImplementation(() => {});
     const read = (address: string, headers: Record<string, string> = {}) =>
-      exports.default.fetch(new Request("http://localhost/v1/recipes/carbonara", { headers: { ...headers, "cf-connecting-ip": address } }));
+      exports.default.fetch(new Request("http://api.localhost:8787/recipes/carbonara", { headers: { ...headers, "cf-connecting-ip": address } }));
     for (let i = 0; i < 50; i++) await (await read(`203.0.113.${i + 1}`)).body?.cancel();
 
     await vi.waitFor(async () => {

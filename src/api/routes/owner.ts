@@ -148,7 +148,7 @@ const reportSchema = z
 
 export const listDrafts = createRoute({
   ...ownerRead,
-  path: "/v1/admin/drafts",
+  path: "/admin/drafts",
   operationId: "list_drafts",
   summary: "List drafts",
   description:
@@ -166,7 +166,7 @@ const named = { kind, id: draftId, version: draftVersion };
 
 export const publishDraft = createRoute({
   ...ownerWrite,
-  path: "/v1/admin/publications",
+  path: "/admin/publications",
   operationId: "publish_draft",
   summary: "Publish a draft",
   description:
@@ -198,7 +198,7 @@ export const publishDraft = createRoute({
 
 export const rejectDraft = createRoute({
   ...ownerWrite,
-  path: "/v1/admin/rejections",
+  path: "/admin/rejections",
   operationId: "reject_draft",
   summary: "Reject a draft",
   description:
@@ -214,7 +214,7 @@ export const rejectDraft = createRoute({
 
 export const listReports = createRoute({
   ...ownerRead,
-  path: "/v1/admin/reports",
+  path: "/admin/reports",
   operationId: "list_reports",
   summary: "List reports",
   description:
@@ -245,7 +245,7 @@ const activitySchema = z
 
 export const listActivity = createRoute({
   ...ownerRead,
-  path: "/v1/admin/activity",
+  path: "/admin/activity",
   operationId: "list_activity",
   summary: "List activity",
   description:
@@ -263,7 +263,7 @@ export const listActivity = createRoute({
 
 export const hideCookRoute = createRoute({
   ...ownerWrite,
-  path: "/v1/admin/cooks/{id}/hide",
+  path: "/admin/cooks/{id}/hide",
   operationId: "hide_cook",
   summary: "Hide a cook",
   description: "Hides any cook from everyone but its cook, at once. Only sudo.food's owner can do this.",
@@ -280,7 +280,7 @@ export const removeCook = createRoute({
   method: "delete",
   "x-access": "owner",
   "x-effect": "destroy",
-  path: "/v1/admin/cooks/{id}",
+  path: "/admin/cooks/{id}",
   operationId: "remove_cook",
   summary: "Remove a cook",
   description:

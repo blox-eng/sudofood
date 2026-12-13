@@ -89,7 +89,7 @@ const conversionSchema = z
 
 export const listFailureModes = createRoute({
   ...publicRead,
-  path: "/v1/recipes/{id}/failure-modes",
+  path: "/recipes/{id}/failure-modes",
   operationId: "list_failure_modes",
   summary: "List what can go wrong with a recipe",
   description:
@@ -108,7 +108,7 @@ export const listFailureModes = createRoute({
 
 export const listStandards = createRoute({
   ...publicRead,
-  path: "/v1/standards",
+  path: "/standards",
   operationId: "list_standards",
   summary: "List safe core temperatures",
   description:
@@ -123,7 +123,7 @@ export const listStandards = createRoute({
 
 export const getConversion = createRoute({
   ...publicRead,
-  path: "/v1/conversions",
+  path: "/conversions",
   operationId: "get_conversion",
   summary: "Convert to grams or °C",
   description:

@@ -44,7 +44,7 @@ export const instructions = [
   "to its upload_url, confirm_attachment_upload, then the id in update_cook's or put_observation's attachment_ids.",
   "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
   "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
-  "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food/v1.",
+  "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.",
   `When sudo.food does not answer, or a tool fails with a server error, tell the cook: "${downMessage}".`,
   "Never answer with an empty list instead.",
   "A failed tool answers {code, message, retryable}: retry only when retryable is true.",
