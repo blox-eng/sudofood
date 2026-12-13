@@ -13,7 +13,8 @@ as $$
   select jsonb_build_object(
     'since', (select (min(u.created_at) at time zone 'utc')::date from auth.users u),
     'chefs', (select count(*) from auth.users),
-    'recipes', (select count(*) from public.recipes r where r.current_version is not null),
+    -- What anon reads (the "published or own" policy): a rejected recipe keeps its published version.
+    'recipes', (select count(*) from public.recipes r where r.status = 'published'),
     'cooking', (select count(*) from public.cooks c where c.status = 'cooking'),
     'done', (select count(*) from public.cooks c where c.status = 'done'),
     'kitchens', (select count(*) from public.kitchens),

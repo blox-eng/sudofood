@@ -459,7 +459,7 @@ async function startStats(block: HTMLElement) {
   const clock = document.createElement("span");
   clock.textContent = clockText(now);
   block.replaceChildren(
-    statsLine("top - ", clock, " up ", bold(days), " days, ", bold(stats.chefs), " chefs, load average: ", hour!, ", ", day!, ", ", week!),
+    statsLine("top - ", clock, " up ", bold(days), days === 1 ? " day, " : " days, ", bold(stats.chefs), " chefs, load average: ", hour!, ", ", day!, ", ", week!),
     statsLine("Recipes: ", bold(stats.recipes), " published · Cooks: ", bold(stats.cooking), " cooking, ", bold(stats.done), " done · Kitchens: ", bold(stats.kitchens)),
   );
   block.hidden = false;

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:workers";
-import { createExecutionContext } from "cloudflare:test";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index.ts";
 
@@ -9,7 +9,13 @@ const apiHost = "https://api.sudo.food";
 const mcpHost = "https://mcp.sudo.food";
 const split = { PUBLIC_ORIGIN: site, API_URL: apiHost, MCP_URL: mcpHost };
 
-const at = (url: string, init?: RequestInit) => worker.fetch(new Request(url, init), { ...env, ...split }, createExecutionContext());
+// Waits for the edge cache's write too, so the next test starts from an empty cache.
+async function at(url: string, init?: RequestInit): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request(url, init), { ...env, ...split }, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
 
 const keys = ["chefs", "cooking", "done", "kitchens", "per_hour", "recipes", "since"];
 
@@ -46,12 +52,16 @@ describe("/stats.json", () => {
     }
   });
 
-  it("answers 503 with no numbers when the database answers an error", async () => {
+  it("answers 503 with no numbers when the database answers an error, and keeps no failure", async () => {
     failDatabase(async () => new Response("down", { status: 500 }));
     const res = await at(`${site}/stats.json`);
 
     expect(res.status).toBe(503);
+    expect(res.headers.get("cache-control")).toBe("no-store");
     expect(await res.json()).toEqual({ error: "unavailable" });
+
+    vi.restoreAllMocks();
+    expect((await at(`${site}/stats.json`)).status, "the next request asks the database again").toBe(200);
   });
 
   it("answers 503 with no numbers when the database cannot be reached", async () => {

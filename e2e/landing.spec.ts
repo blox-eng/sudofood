@@ -199,7 +199,7 @@ function topLines(s: Stats, now: Date): string[] {
   const clock = `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
   const load = s.per_hour.map((n) => n.toFixed(2)).join(", ");
   return [
-    `top - ${clock} up ${days} days, ${s.chefs} chefs, load average: ${load}`,
+    `top - ${clock} up ${days} ${days === 1 ? "day" : "days"}, ${s.chefs} chefs, load average: ${load}`,
     `Recipes: ${s.recipes} published · Cooks: ${s.cooking} cooking, ${s.done} done · Kitchens: ${s.kitchens}`,
   ];
 }
@@ -215,7 +215,7 @@ test("under Quick start, the site's totals read like top, with the numbers from 
   await pauseClock(page);
   await page.clock.runFor(1000);
   await expect(block.locator(".stats-line")).toHaveText(topLines(s, await pageNow(page)));
-  const days = (await block.locator(".stats-line").first().innerText()).match(/ up (\d+) days/)![1];
+  const days = (await block.locator(".stats-line").first().innerText()).match(/ up (\d+) days?,/)![1];
   await expect(block.locator("b")).toHaveText(
     [days!, s.chefs, ...s.per_hour.map((n) => n.toFixed(2)), s.recipes, s.cooking, s.done, s.kitchens].map(String),
   );
@@ -248,6 +248,29 @@ test("the totals' clock ticks at most once a second", async ({ page }) => {
   const texts: string[] = await page.evaluate(() => window.clockTexts_);
   expect(new Set(texts).size).toBeGreaterThanOrEqual(4);
   expect(new Set(texts).size).toBeLessThanOrEqual(5);
+});
+
+const fakeStats: Stats = { since: null, chefs: 3, recipes: 7, cooking: 2, done: 5, kitchens: 4, per_hour: [0, 0.5, 0.25] };
+const serveStats = (page: Page, body: object) =>
+  page.route("**/stats.json", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
+
+test("a site one day old is up 1 day, as top says", async ({ page }) => {
+  const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await serveStats(page, { ...fakeStats, since });
+  await open(page);
+  await expect(stats(page).locator(".stats-line").first()).toContainText(" up 1 day, 3 chefs, load average: 0.00, 0.50, 0.25");
+});
+
+test("an answer with a number missing leaves the totals hidden", async ({ page }) => {
+  const { done: _, ...partial } = fakeStats;
+  await serveStats(page, partial);
+  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
+  await open(page);
+  await answered;
+  await page.waitForTimeout(300);
+  await expect(quickStart(page)).toBeVisible();
+  await expect(stats(page)).toBeHidden();
+  expect(await stats(page).evaluate((block) => block.textContent.trim())).toBe("");
 });
 
 test("when /stats.json fails, the totals stay hidden and show no 0", async ({ page }) => {
