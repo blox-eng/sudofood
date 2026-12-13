@@ -108,6 +108,8 @@ describe("the built site", () => {
     expect(page).toContain("Database Contents License (DbCL) v1.0");
     expect(page).toContain("Photos are CC BY-SA 4.0");
     expect(page).toContain("No personal data is a condition of use");
+    expect(page).toContain("Open Food Facts codes © Open Food Facts contributors, ODbL");
+    expect(page).toContain('href="https://opendatacommons.org/licenses/odbl/1-0/"');
     expect(page).toContain('href="/docs/data/"');
   });
 });

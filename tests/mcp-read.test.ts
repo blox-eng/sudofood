@@ -30,6 +30,14 @@ describe("/mcp", () => {
     );
   });
 
+  it("update_kitchen's description gives the barcode flow, as the instructions have no room for it", async () => {
+    const { client } = await connect(fixture.cookA);
+    const kitchen = (await client.listTools()).tools.find((tool) => tool.name === "update_kitchen")!.description ?? "";
+    for (const words of ["Open Food Facts", "no grade on the label", "doesn't have that ingredient yet", "15 requests a minute", "change nothing"]) {
+      expect(kitchen, words).toContain(words);
+    }
+  });
+
   it("leads with the kitchen, then names the cook's flow in order", async () => {
     const { client } = await connect(fixture.cookA);
     const instructions = client.getInstructions() ?? "";
