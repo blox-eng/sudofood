@@ -128,9 +128,12 @@ function releaseProblems(text: string): string[] {
   }
 
   const action = release?.steps?.find((step) => step.uses?.startsWith("go-semantic-release/action@"));
-  if (JSON.stringify(workflow.concurrency) !== JSON.stringify({ group: "release", "cancel-in-progress": false })) {
-    problems.push("release.yml needs a concurrency group that never cancels a release in progress");
+  // Job-level, so a run whose release job is skipped (a failed CI, a fork's main) never joins the group, where a
+  // newer pending run replaces an older pending one: a skipped run would take a fresh run's place.
+  if (JSON.stringify(release?.concurrency) !== JSON.stringify({ group: "release", "cancel-in-progress": false })) {
+    problems.push("the release job needs a concurrency group that never cancels a release in progress");
   }
+  if (workflow.concurrency !== undefined) problems.push("release.yml must have no workflow-level concurrency: a skipped run would take a fresh run's place");
   const actionAt = release?.steps?.indexOf(action!) ?? -1;
   const checksum = release?.steps?.findIndex((step) => step.run?.includes("sha256sum -c")) ?? -1;
   const checksummed = release?.steps?.[checksum];
@@ -219,13 +222,13 @@ on:
     types: [completed]
 permissions:
   contents: read
-concurrency:
-  group: release
-  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-24.04
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
@@ -382,9 +385,19 @@ describe("the workflow guard refuses", () => {
   });
 
   it("releases that can overlap or cancel each other", () => {
-    const message = "release.yml needs a concurrency group that never cancels a release in progress";
-    expect(releaseProblems(goodRelease.replace("concurrency:\n  group: release\n  cancel-in-progress: false\n", ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("group: release\n  cancel-in-progress: false", "group: release\n  cancel-in-progress: true"))).toContain(message);
+    const message = "the release job needs a concurrency group that never cancels a release in progress";
+    const group = "    concurrency:\n      group: release\n      cancel-in-progress: false\n";
+    expect(releaseProblems(goodRelease.replace(group, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: release\n      cancel-in-progress: false", "group: release\n      cancel-in-progress: true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: release\n", "group: other\n"))).toContain(message);
+  });
+
+  it("a workflow-level release group, which a skipped run joins and where it replaces a pending fresh run", () => {
+    const message = "release.yml must have no workflow-level concurrency: a skipped run would take a fresh run's place";
+    const workflowLevel = "concurrency:\n  group: release\n  cancel-in-progress: false\n";
+    expect(releaseProblems(goodRelease.replace("jobs:\n", `${workflowLevel}jobs:\n`))).toContain(message);
+    const moved = goodRelease.replace("    concurrency:\n      group: release\n      cancel-in-progress: false\n", "").replace("jobs:\n", `${workflowLevel}jobs:\n`);
+    expect(releaseProblems(moved)).toEqual(expect.arrayContaining([message, "the release job needs a concurrency group that never cancels a release in progress"]));
   });
 
   it("a deploy that runs without a new version", () => {
@@ -495,7 +508,7 @@ describe("the workflow guard refuses", () => {
   it("a deploy whose runs can overlap or cancel each other", () => {
     const message = "the deploy job needs a concurrency group that never cancels a deploy in progress";
     expect(releaseProblems(goodRelease.replace("    concurrency:\n      group: deploy\n      cancel-in-progress: false\n", ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("      cancel-in-progress: false", "      cancel-in-progress: true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: deploy\n      cancel-in-progress: false", "group: deploy\n      cancel-in-progress: true"))).toContain(message);
   });
 
   it("a secret written into a run script, or one the plan does not name", () => {

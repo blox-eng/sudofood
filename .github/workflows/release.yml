@@ -11,17 +11,18 @@ on:
 permissions:
   contents: read
 
-# One release at a time, and a release in progress always finishes.
-concurrency:
-  group: release
-  cancel-in-progress: false
-
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # A fork's pull request from a branch named main also finishes a ci run: only a push to this repo releases.
     if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    # One release at a time, and a release in progress always finishes. On the job, not the workflow: a
+    # run whose release job is skipped then never joins the group, where a newer pending run replaces an
+    # older pending one, so a skipped run cannot take the place of a run that would have released.
+    concurrency:
+      group: release
+      cancel-in-progress: false
     permissions:
       contents: write
     outputs:
