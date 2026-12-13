@@ -3,7 +3,7 @@
 // own, then adds the static pages' headers.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -24,7 +24,14 @@ function mkdocs(): string {
   const requirements = join(site, "requirements.txt");
   const pinned = readFileSync(requirements, "utf8");
   const stamp = join(venv, "sudofood-requirements.txt");
-  if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== pinned) {
+  // Read once, a missing stamp as stale: no gap between a check and its use (CodeQL js/file-system-race).
+  let installed: string | undefined;
+  try {
+    installed = readFileSync(stamp, "utf8");
+  } catch {
+    installed = undefined;
+  }
+  if (installed !== pinned) {
     execFileSync("python3", ["-m", "venv", "--clear", venv], { stdio: "inherit" });
     execFileSync(join(venv, "bin", "pip"), ["install", "--quiet", "--require-hashes", "-r", requirements], { stdio: "inherit" });
     writeFileSync(stamp, pinned);
