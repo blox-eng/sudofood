@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -20,6 +20,24 @@ const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
     code.startsWith("#") ? String.fromCharCode(Number(code.slice(1))) : { lt: "<", gt: ">", quot: '"', amp: "&" }[code]!,
   );
+
+// Dependabot's pip updater rewrites a pip-compile output only when its input is *.in and the output is the
+// matching *.txt with pip-compile's header; the build installs that output, hashes and all.
+describe("the site's Python requirements", () => {
+  it("are pip-compile's requirements.in and its hashed requirements.txt, which the build installs with --require-hashes", () => {
+    expect(existsSync("site/requirements.in")).toBe(true);
+    expect(existsSync("site/requirements.lock")).toBe(false);
+    const output = readFileSync("site/requirements.txt", "utf8");
+    expect(output).toMatch(/^#\s+pip-compile .*--output-file=requirements\.txt.* requirements\.in$/m);
+    expect(output).toMatch(/--hash=sha256:[0-9a-f]{64}/);
+    expect(output).toContain("# via -r requirements.in");
+    expect(output).not.toMatch(/requirements\.lock|-r requirements\.txt/);
+    const build = readFileSync("scripts/build-site.ts", "utf8");
+    expect(build).toMatch(/const requirements = join\(site, "requirements\.txt"\);/);
+    expect(build).toMatch(/"install", "--quiet", "--require-hashes", "-r", requirements\]/);
+    expect(build).not.toContain("requirements.lock");
+  });
+});
 
 describe("the built site", () => {
   let dir: string;

@@ -17,16 +17,17 @@ const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const site = join(root, "site");
 const venv = join(root, ".venv");
 
-// The venv is made once and refreshed when site/requirements.lock changes. The lock pins every
-// package with its hashes (pip-compile --generate-hashes from site/requirements.txt, Python 3.12),
-// and pip refuses anything that does not match them.
+// The venv is made once and refreshed when site/requirements.txt changes. It pins every package
+// with its hashes (pip-compile --generate-hashes from site/requirements.in, Python 3.12), and pip
+// refuses anything that does not match them.
 function mkdocs(): string {
-  const lock = readFileSync(join(site, "requirements.lock"), "utf8");
-  const stamp = join(venv, "sudofood-requirements.lock");
-  if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== lock) {
+  const requirements = join(site, "requirements.txt");
+  const pinned = readFileSync(requirements, "utf8");
+  const stamp = join(venv, "sudofood-requirements.txt");
+  if (!existsSync(stamp) || readFileSync(stamp, "utf8") !== pinned) {
     execFileSync("python3", ["-m", "venv", "--clear", venv], { stdio: "inherit" });
-    execFileSync(join(venv, "bin", "pip"), ["install", "--quiet", "--require-hashes", "-r", join(site, "requirements.lock")], { stdio: "inherit" });
-    writeFileSync(stamp, lock);
+    execFileSync(join(venv, "bin", "pip"), ["install", "--quiet", "--require-hashes", "-r", requirements], { stdio: "inherit" });
+    writeFileSync(stamp, pinned);
   }
   return join(venv, "bin", "mkdocs");
 }
