@@ -413,11 +413,18 @@ body {
   background: var(--green);
   border-color: var(--green);
 }
-/* Without script every panel shows, one under the other. */
-.md-typeset .vendor + .vendor {
+/* Without script the tablist stays hidden, and every panel shows under its own heading. */
+.md-typeset .vendor-title {
+  margin: 0 0 0.5rem;
+  font-size: inherit;
+  color: var(--green);
+}
+.md-typeset .tabs[hidden] ~ .vendor + .vendor {
   border-top: 1px dashed var(--line);
   padding-top: 0.8rem;
 }
+.md-typeset .tabs[hidden],
+.md-typeset .vendor-title[hidden],
 .md-typeset .vendor[hidden] {
   display: none;
 }

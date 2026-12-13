@@ -78,8 +78,15 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
 const prompt = agentPrompt(mcp);
 const steps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."];
 const typed = ["$ sudo food quick-start", "[sudo] password for chef: ********", "✓ copied. paste it into your assistant."];
-const vendors = ["Claude", "ChatGPT", "Claude Code", "VS Code"];
-const quickStart = (page: Page) => page.locator(".hero-text").getByRole("button", { name: /Quick start|copied/ });
+// Each vendor tab and the page its steps come from.
+const sources: [vendor: string, href: string][] = [
+  ["Claude", "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp"],
+  ["ChatGPT", "https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta"],
+  ["Claude Code", "https://code.claude.com/docs/en/mcp"],
+  ["VS Code", "https://code.visualstudio.com/docs/copilot/customization/mcp-servers"],
+];
+const vendors = sources.map(([vendor]) => vendor);
+const quickStart = (page: Page) => page.locator(".hero-text .quick-start");
 const toastLines = (page: Page) => page.locator(".toast .toast-line");
 
 // Fake timers, paused: the test moves time on itself.
@@ -103,6 +110,26 @@ async function blockClipboard(page: Page) {
   });
 }
 
+// As on a page served over plain HTTP: no clipboard at all.
+async function removeClipboard(page: Page) {
+  await page.addInitScript(() => {
+    Object.defineProperty(window.Navigator.prototype, "clipboard", { get: () => undefined });
+  });
+}
+
+// Quick start with the clipboard blocked: the toast says so, and the prompt opens selected under the button.
+async function expectPromptBlocked(page: Page) {
+  await expect(toastLines(page).last()).toHaveText("✗ press Ctrl+C or ⌘C, then paste it into your assistant.");
+  await expect(toastLines(page).nth(2)).toHaveText("clipboard: permission denied");
+  const box = page.getByRole("textbox", { name: "Agent prompt" });
+  await expect(box).toBeVisible();
+  await expect(box).toHaveAttribute("readonly", "");
+  await expect(box).toBeFocused();
+  expect(await box.evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe(prompt);
+  await expect(quickStart(page)).toHaveText("Quick start");
+  await expect(page.locator(".prompt-status")).toHaveText("Press Ctrl+C or ⌘C to copy");
+}
+
 test("the hero gives the address, the three steps and a Quick start button, and names no vendor", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tell your agents to sudo food.");
@@ -110,6 +137,7 @@ test("the hero gives the address, the three steps and a Quick start button, and 
   const hero = page.locator(".hero-text");
   await expect(hero.locator(".copybox code")).toHaveText(mcp);
   await expect(quickStart(page)).toBeVisible();
+  await expect(quickStart(page)).toHaveRole("button");
   await expect(quickStart(page)).toHaveText("Quick start");
   await expect(hero.locator(".steps li")).toHaveText(steps);
   await expect(hero.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
@@ -139,7 +167,10 @@ test("Quick start puts the agent prompt on the clipboard, and a terminal toast s
   expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(prompt);
   await expect(page.locator(".prompt-status")).toHaveText("Copied. Paste it into your assistant.");
   await expect(quickStart(page)).toHaveText("✓ copied");
-  await page.clock.runFor(2000);
+  await page.clock.runFor(1900);
+  await expect(toast).toBeVisible();
+  await expect(quickStart(page)).toHaveText("✓ copied");
+  await page.clock.runFor(100);
   await expect(toast).toBeHidden();
   await expect(quickStart(page)).toHaveText("Quick start");
 });
@@ -169,32 +200,88 @@ test("with the clipboard blocked, both Copy buttons select the text and say how 
   await expect(page.locator(".copybox button")).toHaveText("Copy");
 
   await quickStart(page).click();
-  await expect(toastLines(page).last()).toHaveText("✗ press Ctrl+C or ⌘C, then paste it into your assistant.");
-  await expect(toastLines(page).nth(2)).toHaveText("clipboard: permission denied");
-  const box = page.getByRole("textbox", { name: "Agent prompt" });
-  await expect(box).toBeVisible();
-  await expect(box).toHaveAttribute("readonly", "");
-  await expect(box).toBeFocused();
-  expect(await box.evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe(prompt);
-  await expect(quickStart(page)).toHaveText("Quick start");
-  await expect(page.locator(".prompt-status")).toHaveText("Press Ctrl+C or ⌘C to copy");
+  await expectPromptBlocked(page);
   expect(await page.evaluate(() => window.statusTexts_.join("|"))).not.toContain("Copied");
+});
+
+test("with no clipboard at all, both Copy buttons take the blocked path", async ({ page }) => {
+  await removeClipboard(page);
+  await open(page);
+  await recordStatus(page);
+  await page.locator(".copybox button").click();
+  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
+  expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
+  await quickStart(page).click();
+  await expectPromptBlocked(page);
+  expect(await page.evaluate(() => window.statusTexts_.join("|"))).not.toContain("Copied");
+});
+
+// The clipboard takes the first copy and refuses the second, within the first's "✓ copied" time.
+test("a blocked copy right after a success does not read copied", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  const address = page.locator(".copybox button");
+  await address.click();
+  await quickStart(page).click();
+  await expect(address).toHaveText("✓ copied");
+  await expect(quickStart(page)).toHaveText("✓ copied");
+
+  await page.evaluate(() => {
+    window.Object.defineProperty(window.Clipboard.prototype, "writeText", { value: () => Promise.reject(new Error("blocked")) });
+  });
+  await address.click();
+  await expect(address).toHaveText("Copy");
+  await quickStart(page).click();
+  await expect(quickStart(page)).toHaveText("Quick start");
+  await expect(quickStart(page)).not.toHaveClass(/copied/);
+  await expect(address).not.toHaveClass(/copied/);
+  await page.clock.runFor(3000);
+  await expectPromptBlocked(page);
+  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
 });
 
 test("each assistant tab shows its steps, the address and its source with the date read", async ({ page }) => {
   await open(page);
   const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
   await expect(tabs).toHaveText(vendors);
-  for (const vendor of vendors) {
+  for (const [vendor, href] of sources) {
     await tabs.filter({ hasText: new RegExp(`^${vendor}$`) }).click();
     await expect(tabs.filter({ hasText: new RegExp(`^${vendor}$`) })).toHaveAttribute("aria-selected", "true");
     const panel = page.getByRole("tabpanel", { name: vendor, exact: true });
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(mcp);
-    await expect(panel.locator(".source a")).toHaveAttribute("href", /^https:\/\//);
+    await expect(panel.locator(".source a")).toHaveAttribute("href", href);
+    await expect(panel.getByRole("heading")).toHaveCount(0);
     await expect(panel.locator(".source")).toContainText("read on 20");
     await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
   }
+});
+
+test("every link that opens a new tab has rel=noopener noreferrer", async ({ page }) => {
+  await open(page);
+  const links = page.locator("a[target=_blank]");
+  expect(await links.count()).toBeGreaterThan(0);
+  for (const link of await links.all()) await expect(link).toHaveAttribute("rel", "noopener noreferrer");
+});
+
+test("the Claude and ChatGPT tabs keep their launch links, last steps and plan lines", async ({ page }) => {
+  await open(page);
+  const tabs = page.getByRole("tablist", { name: "Exact clicks" });
+  const claude = page.locator("#panel-claude");
+  await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
+  await expect(claude).toContainText('"Add custom connector"');
+  await expect(claude.locator("ol li").last()).toHaveText('In a chat, click "+", then "Connectors", and switch sudo.food on.');
+  await expect(claude.locator(".signin")).toHaveText("sudo.food asks for your email the first time Claude connects, and sends you a link and a code.");
+
+  await tabs.getByRole("tab", { name: "ChatGPT" }).click();
+  const chatgpt = page.locator("#panel-chatgpt");
+  await expect(chatgpt.getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("href", "https://chatgpt.com/plugins");
+  await expect(chatgpt).toContainText('"Add custom MCP server"');
+  await expect(chatgpt).toContainText('"Create as a plugin"');
+  await expect(chatgpt).toContainText("Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web.");
+  await expect(chatgpt).not.toContainText(/\bonly\b|Plus|Pro\b/);
 });
 
 test("the tabs move with the arrow keys, Home and End", async ({ page }) => {
@@ -234,7 +321,12 @@ test.describe("without script", () => {
     await open(page);
     const panels = page.locator("[role=tabpanel]");
     await expect(panels).toHaveCount(vendors.length);
-    for (const panel of await panels.all()) await expect(panel).toBeVisible();
+    for (const [i, panel] of (await panels.all()).entries()) {
+      await expect(panel).toBeVisible();
+      await expect(panel.getByRole("heading", { level: 3 })).toHaveText(vendors[i]!);
+    }
+    await expect(page.getByRole("tab")).toHaveCount(0);
+    await expect(page.locator("[role=tab]:visible")).toHaveCount(0);
     await expect(page.locator(".copybox code")).toHaveText(mcp);
     await expect(page.locator(".quick-start")).toBeHidden();
   });

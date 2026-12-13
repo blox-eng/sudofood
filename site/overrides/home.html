@@ -43,11 +43,12 @@
   <div class="connect">
     <section class="panel clicks" aria-labelledby="clicks-title">
       <h2 class="panel-title" id="clicks-title">[1] exact clicks</h2>
-      <div class="tabs" role="tablist" aria-label="Exact clicks">
+      <div class="tabs" role="tablist" aria-label="Exact clicks" hidden>
         {% for id, name in vendors %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ name }}</button>{% endfor %}
       </div>
 
       <div class="vendor" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" tabindex="0">
+        <h3 class="vendor-title">Claude</h3>
         <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
         <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
@@ -64,6 +65,7 @@
       </div>
 
       <div class="vendor" role="tabpanel" id="panel-chatgpt" aria-labelledby="tab-chatgpt" tabindex="0">
+        <h3 class="vendor-title">ChatGPT</h3>
         <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
         <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
@@ -80,6 +82,7 @@
       </div>
 
       <div class="vendor" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code" tabindex="0">
+        <h3 class="vendor-title">Claude Code</h3>
         <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
           <li>In a terminal, run <code>claude mcp add --transport http sudofood {{ mcp }}</code>.</li>
@@ -90,6 +93,7 @@
       </div>
 
       <div class="vendor" role="tabpanel" id="panel-vs-code" aria-labelledby="tab-vs-code" tabindex="0">
+        <h3 class="vendor-title">VS Code</h3>
         <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
           <li>With Copilot selected, run "Chat: Open Customizations" from the Command Palette, then choose "MCP Servers".</li>

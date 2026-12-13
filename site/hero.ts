@@ -274,26 +274,31 @@ function announce(status: HTMLElement, message: string, blocked: boolean) {
   setTimeout(() => (status.textContent = message), 100);
 }
 
-// A copy button turns green with "✓ copied" for a while, then reads as before.
-function copied(button: HTMLButtonElement, ms: number, label: string) {
+// A copy button turns green with "✓ copied" for a while, then reads as before. Every click resets it
+// first, so a blocked copy right after a success never reads "✓ copied".
+function copied(button: HTMLButtonElement, ms: number) {
+  const label = button.textContent!;
   let timer = 0;
-  return () => {
+  const reset = () => {
     clearTimeout(timer);
+    button.textContent = label;
+    button.classList.remove("copied");
+  };
+  const done = () => {
     button.textContent = "✓ copied";
     button.classList.add("copied");
-    timer = window.setTimeout(() => {
-      button.textContent = label;
-      button.classList.remove("copied");
-    }, ms);
+    timer = window.setTimeout(reset, ms);
   };
+  return { reset, done };
 }
 
 function startAddressCopy(box: HTMLElement) {
   const text = box.querySelector<HTMLElement>("[data-copy-text]")!;
   const status = box.querySelector<HTMLElement>("[role=status]")!;
   const button = box.querySelector("button")!;
-  const done = copied(button, 2500, button.textContent!);
+  const { reset, done } = copied(button, 2500);
   button.addEventListener("click", async () => {
+    reset();
     if (await copyText(text.textContent!)) {
       done();
       announce(status, "Copied", false);
@@ -317,7 +322,7 @@ function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
   const status = hero.querySelector<HTMLElement>(".prompt-status")!;
   const lines = toast.querySelector<HTMLElement>(".toast-lines")!;
   const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const done = copied(button, TOAST, button.textContent!);
+  const { reset, done } = copied(button, TOAST);
   let timers: number[] = [];
 
   function show(texts: string[]) {
@@ -348,6 +353,7 @@ function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
 
   button.hidden = false;
   button.addEventListener("click", async () => {
+    reset();
     if (await copyText(prompt)) {
       box.hidden = true;
       done();
@@ -364,8 +370,9 @@ function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
   });
 }
 
-// The WAI-ARIA tabs pattern with automatic activation. In markup every panel shows; the script hides
-// all but the selected one.
+// The WAI-ARIA tabs pattern with automatic activation. In markup the tablist is hidden and every panel
+// shows under its own heading; the script shows the tablist, drops the headings and hides all panels
+// but the selected one.
 function startTabs(list: HTMLElement) {
   const tabs = [...list.querySelectorAll<HTMLButtonElement>("[role=tab]")];
   const panel = (tab: HTMLElement) => document.getElementById(tab.getAttribute("aria-controls")!)!;
@@ -394,6 +401,8 @@ function startTabs(list: HTMLElement) {
     select(tabs[move(index)]!, true);
   });
   for (const tab of tabs) tab.addEventListener("click", () => select(tab, false));
+  for (const tab of tabs) panel(tab).querySelector<HTMLElement>(".vendor-title")!.hidden = true;
+  list.hidden = false;
   select(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]!, false);
 }
 
