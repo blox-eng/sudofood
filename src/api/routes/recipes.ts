@@ -138,7 +138,7 @@ const versionSchema = z
   .object({ recipe_id: z.string(), version: z.int(), status: z.enum(["published", "draft"]), title: z.string(), created_at: z.string() })
   .openapi("RecipeVersion");
 
-export const versionBodySchema = versionSchema
+const versionBodySchema = versionSchema
   .omit({ title: true })
   .extend({
     body: z.looseObject({}).openapi({ description: "The version as written, at its base servings." }),
