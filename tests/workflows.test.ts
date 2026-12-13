@@ -432,10 +432,19 @@ describe("the workflows", () => {
     expect(ciProblems(read("ci.yml"))).toEqual([]);
   });
 
-  it("ci.yml's title job checks the pull request title through env, never inside the script", () => {
-    const job = (parse(read("ci.yml")) as Workflow).jobs?.title;
-    expect(job?.if).toBe("github.event_name == 'pull_request'");
-    expect(job?.steps?.some((step) => step.run === "node scripts/pr-title.ts" && step.env?.PR_TITLE === "${{ github.event.pull_request.title }}")).toBe(true);
+  it("title.yml passes the common guard and runs the title check on a title edit", () => {
+    const text = read("title.yml");
+    expect(commonProblems(text)).toEqual([]);
+    const workflow = parse(text) as Workflow & { on: { pull_request: { types: string[] } } };
+    expect(workflow.on.pull_request.types).toContain("edited");
+    expect(Object.keys(workflow.jobs ?? {})).toEqual(["title"]);
+    const job = workflow.jobs!.title as Job & { name?: string };
+    expect(job.name).toBe("title");
+    expect(job.steps?.some((step) => step.run === "node scripts/pr-title.ts" && step.env?.PR_TITLE === "${{ github.event.pull_request.title }}")).toBe(true);
+  });
+
+  it("ci.yml has only the check job", () => {
+    expect(Object.keys((parse(read("ci.yml")) as Workflow).jobs ?? {})).toEqual(["check"]);
   });
 
   it("deploy.yml deploys only from main, after pnpm check", () => {
