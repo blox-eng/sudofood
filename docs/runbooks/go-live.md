@@ -238,7 +238,7 @@ Rule shape (2026-12-11, chosen at the MCP deploy; kept 2026-12-13): one rule for
    - `TURNSTILE_SIGNIN_SITE_KEY`: the `sudofood-signin` widget's site key.
    Check: `CLOUDFLARE_ENV=production pnpm build:site` builds without the "still holds go-live placeholders" error.
 2. Merge the pull request. Type its title `feat:` or `fix:`: a merge of only `docs:`, `test:` or `chore:` commits makes no release and no deploy. Once CI passes on `main`, the release (`.github/workflows/release.yml`) tags the next version and deploys that commit: it builds the site, checks Supabase's captcha, applies the migrations, uploads the library's photos once photos are switched on (until then it warns) and deploys the Worker to the three custom domains of `env.production.routes`.
-   Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow release --limit 1 --json databaseId -q '.[0].databaseId')` ends with success. A failed deploy is re-run with "Re-run failed jobs" on that release run: it deploys the same commit and cuts no second tag.
+   Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow release --event workflow_run --commit <merge-sha> --json databaseId -q '.[0].databaseId')` ends with success, with the deploy job run (not skipped): that is the release run for your merge commit. A failed deploy is re-run with "Re-run failed jobs" on that run: it deploys the same commit and cuts no second tag.
 3. Check the hosts:
    - `curl -s https://mcp.sudo.food/.well-known/oauth-protected-resource | jq -r .resource` shows `https://mcp.sudo.food`.
    - `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/recipes` shows `404`: REST answers only on its own host.
@@ -266,7 +266,7 @@ Until this is done, every photo operation (prepare, confirm, delete and download
    done
    ```
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names.
-5. Merge the pull request of step 2. The deploy runs again, uploads the library's photos and deploys the Worker with the region. To re-run a failed deploy without a change: `gh run rerun --failed --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow release --limit 1 --json databaseId -q '.[0].databaseId')`.
+5. Merge the pull request of step 2, titled `fix:` (a `chore:` title makes no release and no deploy). The deploy runs again, uploads the library's photos and deploys the Worker with the region. To redeploy without a change, re-run the deploy job alone, not the whole run (a whole re-run re-runs `release`, finds no new version and skips the deploy): `gh run rerun <run-id> --job <deploy-job-id> --repo "$ORG/sudofood"`, with the job id from `gh run view <run-id> --repo "$ORG/sudofood" --json jobs`. Re-running the deploy of an older release after a newer one shipped rolls production back.
    Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
 
 ### 13. The done-when checks

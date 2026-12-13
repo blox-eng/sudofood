@@ -127,11 +127,18 @@ function releaseProblems(text: string): string[] {
   }
 
   const action = release?.steps?.find((step) => step.uses?.startsWith("go-semantic-release/action@"));
+  if (JSON.stringify(workflow.concurrency) !== JSON.stringify({ group: "release", "cancel-in-progress": false })) {
+    problems.push("release.yml needs a concurrency group that never cancels a release in progress");
+  }
   const actionAt = release?.steps?.indexOf(action!) ?? -1;
   const checksum = release?.steps?.findIndex((step) => step.run?.includes("sha256sum -c")) ?? -1;
   const checksummed = release?.steps?.[checksum];
   if (!action || checksum < 0 || checksum > actionAt || checksummed?.env?.SEMREL_VERSION !== semrelVersion || checksummed?.env?.SEMREL_SHA256 !== semrelSha256 || !action.with?.bin) {
     problems.push(`the release job must fetch semantic-release ${semrelVersion}, check its sha256 with sha256sum -c, and only then run the action with bin`);
+  }
+  const freshAt = release?.steps?.findIndex((step) => step.id === "fresh" && /\$GITHUB_SHA\b.*\$HEAD_SHA\b/.test(step.run ?? "") && step.run!.includes("fresh=true") && step.env?.HEAD_SHA === headSha) ?? -1;
+  if (freshAt < 0 || freshAt > actionAt || action?.if !== "steps.fresh.outputs.fresh == 'true'") {
+    problems.push("the release job must compare GITHUB_SHA with the commit CI passed before the action, and run the action only when they match");
   }
   if (action?.id !== "semrel") problems.push("the semantic-release step must have the id semrel");
   if (action?.with?.["allow-initial-development-versions"] !== true) problems.push("the release must allow initial development versions, so the first tag is v0.1.0");
@@ -208,6 +215,9 @@ on:
     types: [completed]
 permissions:
   contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -232,7 +242,15 @@ jobs:
         env:
           SEMREL_VERSION: ${semrelVersion}
           SEMREL_SHA256: ${semrelSha256}
+      - id: fresh
+        run: |
+          if [ "$GITHUB_SHA" = "$HEAD_SHA" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          fi
+        env:
+          HEAD_SHA: \${{ github.event.workflow_run.head_sha }}
       - id: semrel
+        if: steps.fresh.outputs.fresh == 'true'
         uses: go-semantic-release/action@2e9dc4247a6004f8377781bef4cb9dad273a741f # v1.24.1
         with:
           bin: \${{ steps.fetch.outputs.bin }}
@@ -345,6 +363,25 @@ describe("the workflow guard refuses", () => {
     expect(releaseProblems(goodRelease.replace("github.event.workflow_run.event == 'push' && ", ""))).toContain(gate);
   });
 
+  it("a release that can tag a commit CI did not pass", () => {
+    const message = "the release job must compare GITHUB_SHA with the commit CI passed before the action, and run the action only when they match";
+    const fresh = /      # semantic-release tags GITHUB_SHA.*\n.*\n      - id: fresh\n(        .*\n)+?(?=      - )/.exec(goodRelease)?.[0] ?? /      - id: fresh\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(fresh, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("        if: steps.fresh.outputs.fresh == 'true'\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("steps.fresh.outputs.fresh == 'true'", "always()"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace('[ "$GITHUB_SHA" = "$HEAD_SHA" ]', "true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}\n", "          HEAD_SHA: ${{ github.sha }}\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(fresh, "").replace("  deploy:\n", `${fresh}  deploy:\n`))).toContain(message);
+    const inline = goodRelease.replace('"$HEAD_SHA"', '"${{ github.event.workflow_run.head_sha }}"');
+    expect(releaseProblems(inline).join()).toContain("untrusted input in a run script");
+  });
+
+  it("releases that can overlap or cancel each other", () => {
+    const message = "release.yml needs a concurrency group that never cancels a release in progress";
+    expect(releaseProblems(goodRelease.replace("concurrency:\n  group: release\n  cancel-in-progress: false\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("group: release\n  cancel-in-progress: false", "group: release\n  cancel-in-progress: true"))).toContain(message);
+  });
+
   it("a deploy that runs without a new version", () => {
     const message = "the deploy job must need the release job and run only when it cut a version";
     expect(releaseProblems(goodRelease.replace("    needs: release\n", ""))).toContain(message);
@@ -448,7 +485,7 @@ describe("the workflow guard refuses", () => {
   it("a deploy whose runs can overlap or cancel each other", () => {
     const message = "the deploy job needs a concurrency group that never cancels a deploy in progress";
     expect(releaseProblems(goodRelease.replace("    concurrency:\n      group: deploy\n      cancel-in-progress: false\n", ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("cancel-in-progress: false", "cancel-in-progress: true"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      cancel-in-progress: false", "      cancel-in-progress: true"))).toContain(message);
   });
 
   it("a secret written into a run script, or one the plan does not name", () => {

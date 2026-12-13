@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# One release at a time, and a release in progress always finishes.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
   release:
     runs-on: ubuntu-24.04
@@ -38,7 +43,20 @@ jobs:
         env:
           SEMREL_VERSION: v2.31.0
           SEMREL_SHA256: b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3
+      # semantic-release tags GITHUB_SHA, the tip of main when the event fired. Release only when that is the
+      # commit this CI run passed; otherwise the newer push's own run releases it.
+      - id: fresh
+        name: Check that main has not moved on since this CI run
+        run: |
+          if [ "$GITHUB_SHA" = "$HEAD_SHA" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main moved on since this CI run; the newer push's run releases it."
+          fi
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
       - id: semrel
+        if: steps.fresh.outputs.fresh == 'true'
         uses: go-semantic-release/action@2e9dc4247a6004f8377781bef4cb9dad273a741f # v1.24.1
         with:
           bin: ${{ steps.fetch.outputs.bin }}
