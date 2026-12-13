@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 import { unstable_readConfig } from "wrangler";
 import { isPlaceholder } from "../src/config.ts";
+import { conventionalTitle } from "../scripts/pr-title.ts";
 
 type Env = { env?: Record<string, unknown> };
 type Step = Env & { id?: string; name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
@@ -678,4 +679,24 @@ describe("release.yml's photo seed step", () => {
     });
     expect(out).toContain("::warning::Photos aren't switched on");
   }, 60_000);
+});
+
+// A dependency bump's PR title becomes the squash commit semantic-release reads; a type that makes no release leaves a security fix undeployed.
+describe("dependabot", () => {
+  type Update = { "package-ecosystem": string; "commit-message"?: { prefix?: string; "prefix-development"?: string; include?: string } };
+  const updates = (parse(readFileSync(".github/dependabot.yml", "utf8")) as { updates: Update[] }).updates;
+
+  it("titles every bump as a Conventional Commit", () => {
+    for (const update of updates) {
+      const prefix = update["commit-message"]?.prefix;
+      expect(prefix, update["package-ecosystem"]).toBeTruthy();
+      expect(conventionalTitle(`${prefix}(deps): bump x`), update["package-ecosystem"]).toBeUndefined();
+    }
+  });
+
+  it("releases npm and pip bumps as fixes", () => {
+    for (const ecosystem of ["npm", "pip"]) {
+      expect(updates.find((u) => u["package-ecosystem"] === ecosystem)?.["commit-message"]?.prefix).toBe("fix");
+    }
+  });
 });

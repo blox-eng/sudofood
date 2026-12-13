@@ -6,8 +6,8 @@ body:
     id: slug
     attributes:
       label: Recipe slug
-      description: The last part of https://sudo.food/recipes/<slug>
-      placeholder: tagliatelle-carbonara
+      description: The recipe's id, as the API and your assistant show it (for example `carbonara`)
+      placeholder: carbonara
     validations:
       required: true
   - type: textarea
