@@ -149,6 +149,18 @@ test("the hero gives the address, the three steps and a Quick start button, and 
   await expect(page.locator("main")).not.toContainText("Sign in when needed");
 });
 
+test("the joke is text to read, with its line, outside any copy box", async ({ page }) => {
+  await open(page);
+  const joke = page.locator("pre.joke");
+  await expect(joke).toHaveCount(1);
+  await expect(joke).toHaveText(
+    "$ sudo food carbonara --for 2\n[sudo] password for chef: ********\nchef is in the sudoers file. This incident will be reported to your stomach.",
+  );
+  await expect(joke.locator("xpath=following-sibling::*[1]")).toHaveText("It's not a shell command. Say it to your assistant.");
+  await expect(page.locator(".copybox pre.joke, .hero-text pre.joke")).toHaveCount(0);
+  await expect(joke.locator("button")).toHaveCount(0);
+});
+
 test("Quick start puts the agent prompt on the clipboard, and a terminal toast says to paste it into the assistant", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.clock.install();

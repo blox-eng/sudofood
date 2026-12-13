@@ -499,6 +499,16 @@ body {
 .md-typeset .pitch b {
   color: var(--green);
 }
+.md-typeset pre.joke {
+  margin: 1.2rem 0 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  white-space: pre;
+}
+.md-typeset .joke-line {
+  margin: 0.4rem 0 0;
+}
 .md-typeset .more {
   margin: 1.2rem 0 0;
 }
