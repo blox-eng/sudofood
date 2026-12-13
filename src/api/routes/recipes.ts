@@ -1,4 +1,5 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
+import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
@@ -19,9 +20,12 @@ import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
+import { type Node, parse } from "../lucene.ts";
+import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import {
   checkDraft,
+  codesOf,
   draftChanged,
   draftError,
   draftRejected,
@@ -29,6 +33,7 @@ import {
   draftWrite,
   idOf,
   ifMatch,
+  linkIdsFor,
   listResponses,
   merged,
   notFound,
@@ -53,6 +58,7 @@ const recipes: FieldList = {
     total_minutes: { column: "total_minutes", type: "integer", sort: true },
     version: { column: "version", type: "integer" },
     "ingredients.tags": { column: "ingredient_tags", type: "array" },
+    based_on: { column: "based_on_uuid", type: "uuid" },
     technique_ids: { column: "technique_ids", type: "array" },
     equipment_ids: { column: "equipment_ids", type: "array" },
     created_at: { column: "created_at", type: "date", sort: true },
@@ -114,6 +120,7 @@ const recipeSchema = z
     servings: z.int(),
     attachment_ids: z.array(z.uuid()).openapi({ description: "The recipe's photos; expand=attachments adds them with download addresses." }),
     attachments: z.array(attachmentSchema).optional(),
+    credit: z.string().optional().openapi({ description: `When an ingredient shows a code, "${offCredit}": show it wherever you show a code.` }),
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string() })
       .nullable()
@@ -133,7 +140,10 @@ const versionSchema = z
 
 export const versionBodySchema = versionSchema
   .omit({ title: true })
-  .extend({ body: z.looseObject({}).openapi({ description: "The version as written, at its base servings." }) })
+  .extend({
+    body: z.looseObject({}).openapi({ description: "The version as written, at its base servings." }),
+    credit: z.string().optional().openapi({ description: `When an ingredient shows a code, "${offCredit}": show it wherever you show a code.` }),
+  })
   .openapi("RecipeVersionBody");
 
 const recipeId = z.string().openapi({ param: { name: "id", in: "path" }, description: "The recipe id.", example: "carbonara" });
@@ -148,6 +158,8 @@ export const listRecipes = createRoute({
   summary: "List recipes",
   description:
     "Lists the published recipes. Filter with Lucene, for example total_minutes:[* TO 40] AND ingredients.tags:egg. " +
+    "ingredients.code:\"en:pork\" finds the recipes with an ingredient of a kind that holds an Open Food Facts code, or that carries the code; " +
+    "based_on:<uuid> finds the recipes made from that recipe. " +
     "Signed in with a saved kitchen, each recipe says whether it fits it (fit, with swaps or missing); without one, " +
     "each recipe lists the capabilities it needs.",
   request: { query: strictQuery(listQuery(recipes).shape) },
@@ -392,6 +404,94 @@ function refuseLinkIds(sent: { ingredients?: unknown }) {
   if (smuggled) throw new ApiError(400, "bad-request", "link_ids are set by sudo.food; send codes.");
 }
 
+const plainCode = 'ingredients.code works only as a plain term, such as ingredients.code:"en:pork".';
+const codeField = "ingredients.code";
+
+// The filter with its ingredients.code terms taken out, and their codes. A code term stands only at
+// the top, alone or joined by AND: under NOT or inside OR it has no meaning here.
+function takeCodes(filter: string | undefined): { rest: Node | null; codes: string[] } | undefined {
+  if (filter === undefined) return undefined;
+  const node = parse(filter);
+  const top = node.kind === "and" ? node.nodes : [node];
+  const codes: string[] = [];
+  const rest = top.filter((one) => {
+    if (one.kind !== "field" || one.field !== codeField) return true;
+    if (one.value === null) throw new ApiError(400, "invalid-filter", plainCode);
+    codes.push(one.value.value);
+    return false;
+  });
+  const nested = (one: Node): boolean =>
+    ("field" in one && one.field === codeField) || ("nodes" in one && one.nodes.some(nested)) || (one.kind === "not" && nested(one.node));
+  if (codes.length === 0 && !nested(node)) return undefined;
+  if (rest.some(nested)) throw new ApiError(400, "invalid-filter", plainCode);
+  const invalid = codes.find((code) => codeKind(code) === null);
+  if (invalid !== undefined) throw new ApiError(400, "invalid-filter", "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
+  return { rest: rest.length === 0 ? null : rest.length === 1 ? rest[0]! : { kind: "and", nodes: rest }, codes };
+}
+
+// For each code, the condition a recipe meets: a line or swap of a kind holding it, or carrying it.
+// null when some code is held by nothing, so no recipe can match.
+async function codeConditions(read: Read, codes: string[]): Promise<string[] | null> {
+  const [links, kinds] = await Promise.all([
+    readRows<{ id: string; code: string }>(read, `/links?select=id,code&code=in.(${codes.map((code) => `"${code}"`).join(",")})`),
+    readRows<{ id: string; link_ids: string[]; grade_link_ids: Record<string, string[]> }>(read, "/ingredients?select=id,link_ids,grade_link_ids"),
+  ]);
+  const conditions: string[] = [];
+  for (const code of codes) {
+    const ids = links.filter((link) => link.code === code).map((link) => link.id);
+    if (ids.length === 0) return null;
+    const holding = kinds.filter((kind) => [...kind.link_ids, ...Object.values(kind.grade_link_ids).flat()].some((id) => ids.includes(id))).map((kind) => kind.id);
+    conditions.push(`or(${[...(holding.length > 0 ? [`kind_tags.ov.{${holding.join(",")}}`] : []), `link_ids.ov.{${ids.join(",")}}`].join(",")})`);
+  }
+  return conditions;
+}
+
+// A recipe body as an author sends it: each line's and swap's codes become link ids, made by the Worker.
+async function withLinkIds(env: Env, body: Record<string, unknown>): Promise<Record<string, unknown>> {
+  type Holder = { codes?: unknown; swaps?: Holder[] };
+  const lines = Array.isArray(body.ingredients) ? (body.ingredients as Holder[]) : undefined;
+  if (lines === undefined) return body;
+  const holders = lines.flatMap((line) => [line, ...(Array.isArray(line.swaps) ? line.swaps : [])]);
+  const sent = holders.filter((holder) => holder.codes !== undefined);
+  if (sent.length === 0) return body;
+  for (const holder of sent) {
+    const codes = holder.codes;
+    if (!Array.isArray(codes) || codes.length > 10 || codes.some((code) => typeof code !== "string" || code.length > 100 || codeKind(code) === null)) {
+      throw new ApiError(400, "bad-request", "codes is a list of up to 10 Open Food Facts codes, such as en:eggs or a barcode of 8 to 14 digits.");
+    }
+  }
+  const ids = await linkIdsFor(env, sent.flatMap((holder) => holder.codes as string[]));
+  const linked = (holder: Holder): Holder => {
+    if (holder.codes === undefined) return holder;
+    const { codes, ...rest } = holder;
+    return { ...rest, link_ids: ids.splice(0, (codes as string[]).length) } as Holder;
+  };
+  return { ...body, ingredients: lines.map((line) => ({ ...linked(line), ...(Array.isArray(line.swaps) && { swaps: line.swaps.map(linked) }) })) };
+}
+
+// A body as a reader sees it: link ids as their codes, and the credit beside it when any code shows.
+async function withCodes<Body extends { ingredients?: unknown }>(read: Read, body: Body): Promise<{ body: Body; credit?: string }> {
+  type Holder = { link_ids?: string[]; swaps?: Holder[] };
+  const lines = (body.ingredients ?? []) as Holder[];
+  const ids = lines.flatMap((line) => [...(line.link_ids ?? []), ...(line.swaps ?? []).flatMap((swap) => swap.link_ids ?? [])]);
+  if (ids.length === 0) return { body };
+  const codeOf = await codesOf(read, ids);
+  const shown = (holder: Holder) => {
+    if (holder.link_ids === undefined) return holder;
+    const { link_ids, ...rest } = holder;
+    return { ...rest, codes: link_ids.map(codeOf) };
+  };
+  const ingredients = lines.map((line) => ({ ...shown(line), ...(line.swaps && { swaps: line.swaps.map(shown) }) }));
+  return { body: { ...body, ingredients }, credit: offCredit };
+}
+
+// A version as answered: its ETag is the stored row's, which If-Match compares, and its body shows codes.
+async function withVersionEtag<Status extends 200 | 201>(c: Context<ApiEnv>, read: Read, row: VersionRow, status: Status) {
+  c.header("etag", await etagOf(row));
+  const { body, credit } = await withCodes(read, row.body as { ingredients?: unknown });
+  return c.json({ ...row, body, ...(credit && { credit }) }, status);
+}
+
 type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
@@ -400,8 +500,12 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const token = await readerToken(c);
       const read = db(c.env, token);
       const select = "id,uuid,title,version,level,main,total_minutes,created_at,updated_at,body";
+      const query = c.req.valid("query");
+      const taken = takeCodes(query.filter);
+      const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
+      if (more === null) return c.json({ items: [], next: "" }, 200);
       const [page, fitOf] = await Promise.all([
-        readList<SummaryRow>(read, "recipes_current", c.req.valid("query"), recipes, { select, status: "eq.published" }),
+        readList<SummaryRow>(read, "recipes_current", query, recipes, { select, status: "eq.published" }, taken?.rest, more),
         matcher(read, token !== undefined),
       ]);
       const items = page.items.map(({ body, ...row }) => ({ ...row, base_servings: body.base_servings, ...fitOf(body) }));
@@ -412,9 +516,11 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const { recipe, row } = await currentVersion(c.env, read, c.req.valid("param").id);
       const { id, uuid } = recipe;
       const { servings = row.body.base_servings, expand } = c.req.valid("query");
-      const ingredients = scaledIngredients(row.body, servings);
+      const coded = await withCodes(read, { ingredients: scaledIngredients(row.body, servings) });
+      const ingredients = coded.body.ingredients;
       const body = {
         ...row.body,
+        ...(coded.credit && { credit: coded.credit }),
         id,
         uuid,
         status: recipe.status,
@@ -429,8 +535,9 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json({ ...body, attachments: await expandAttachments(c.env, byLink(c.env), recipe.attachment_ids) }, 200);
     })
     .openapi(createRecipe, async (c) => {
-      const { attachment_ids = [], ...body } = c.req.valid("json");
-      refuseLinkIds(body);
+      const { attachment_ids = [], ...sent } = c.req.valid("json");
+      refuseLinkIds(sent);
+      const body = await withLinkIds(c.env, sent);
       const write = db(c.env, c.get("cook").token);
       await checkRecipeDraft(write, body);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
@@ -438,12 +545,12 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const id = (await res.json()) as string;
       const [row] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&version=eq.1`);
       if (row === undefined) throw unavailable();
-      c.header("etag", await etagOf(row));
-      return c.json(row, 201);
+      return withVersionEtag(c, write, row, 201);
     })
     .openapi(updateRecipe, async (c) => {
-      const { attachment_ids, ...patch } = c.req.valid("json");
-      refuseLinkIds(patch);
+      const { attachment_ids, ...sent } = c.req.valid("json");
+      refuseLinkIds(sent);
+      const patch = await withLinkIds(c.env, sent);
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
       const id = await idOf(write, "recipes", c.req.valid("param").id);
@@ -491,8 +598,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");
       }
-      c.header("etag", await etagOf(row));
-      return c.json(row, 200);
+      return withVersionEtag(c, write, row, 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);
@@ -512,7 +618,6 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
       );
       if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);
-      c.header("etag", await etagOf(row));
-      return c.json(row, 200);
+      return withVersionEtag(c, byLink(c.env), row, 200);
     });
 }

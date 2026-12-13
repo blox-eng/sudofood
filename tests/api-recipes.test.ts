@@ -118,6 +118,42 @@ describe("stable ids", () => {
   });
 });
 
+describe("list_recipes by Open Food Facts code", () => {
+  const codeMessage = "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.";
+
+  it("finds the recipes whose lines or swaps are of a kind that holds the code", async () => {
+    const { status, body } = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"en:pork"')}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.items.map((item: { id: string }) => item.id).sort()).toEqual(["carbonara", "porchetta"]);
+    for (const item of body.items) {
+      expect(item).not.toHaveProperty("codes");
+      expect(item).not.toHaveProperty("credit");
+    }
+  });
+
+  it("answers an empty page for a code nothing holds", async () => {
+    const { status, body } = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"en:durian"')}`);
+    expect(status).toBe(200);
+    expect(body.items).toEqual([]);
+  });
+
+  it("refuses a code that is not an Open Food Facts code, and a code under NOT or inside OR", async () => {
+    const malformed = await get(`/v1/recipes?filter=${encodeURIComponent('ingredients.code:"pork"')}`);
+    expect(malformed.status).toBe(400);
+    expect(malformed.body.detail).toBe(codeMessage);
+    for (const filter of ['NOT ingredients.code:"en:pork"', 'level:easy OR ingredients.code:"en:pork"']) {
+      const refused = await get(`/v1/recipes?filter=${encodeURIComponent(filter)}`);
+      expect(refused.status, filter).toBe(400);
+      expect(refused.body.detail).toBe('ingredients.code works only as a plain term, such as ingredients.code:"en:pork".');
+    }
+  });
+
+  it("combines the code with the filter's other conditions", async () => {
+    expect(await ids('ingredients.code:"en:pork" AND id:porchetta')).toEqual(["porchetta"]);
+    expect(await ids('id:salmon AND ingredients.code:"en:pork"')).toEqual([]);
+  });
+});
+
 describe("get_recipe", () => {
   it("weighs exactly twice as much for 4 as for 2", async () => {
     const two = await get("/v1/recipes/carbonara?servings=2");

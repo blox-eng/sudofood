@@ -447,6 +447,7 @@ Architecture:
 - Task 10: the suggestion tests live in `tests/owner.test.ts` (with a new fixture cook Y), not `tests/drafts.test.ts`, which has no owner to list drafts. The admin page test in `tests/admin.test.ts` files its suggestion with the service key: cook L's drafts already spend its day, and the draft limit is one setting for everyone, which two files running at once cannot both change.
 - Task 10: the insert policy asks `private.own_done_cook(cook_id)`, a definer function, because cooks have no select grant on `public.cooks` (0013).
 - Task 10: the publish refusal for a recipe that moved on between the Worker's read and the lock is PT409 "The recipe changed while publishing; list the drafts again." (no test: two owners publishing the same second is not reachable from one test).
+- Task 11: the read-only production check printed carbonara and porchetta (2026-12-13). `listParams` and `readList` take an already parsed filter and extra PostgREST conditions, so the code term leaves the filter before `compile()` and its condition joins the filter's in `and` (the keyset `or` stays the list's). The "code on a line itself" test runs as cook Y: cook T's drafts already spend its day.
 - Task 1: `tests/api-observations.test.ts` lists a draft's exact top-level keys; `uuid` joins the list, as a server-set field.
 
 ## Cold read

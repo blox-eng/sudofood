@@ -360,6 +360,8 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
       const carbonara = (await (await send(undefined, "GET", "/v1/recipes/carbonara")).json()) as { uuid: string; title: string };
       const recipe = (await (await send(undefined, "GET", `/v1/recipes/${slug}`)).json()) as { based_on: unknown };
       expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title });
+      const origin = (await (await send(author, "GET", `/v1/recipes?filter=${encodeURIComponent(`based_on:${carbonara.uuid}`)}`)).json()) as { items: { id: string }[] };
+      expect(origin.items.map((item) => item.id)).toEqual([slug]);
       expect(await carbonaraVersions()).toEqual(before);
     } finally {
       await unpublishRecipe(slug);
@@ -529,6 +531,29 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     expect(rejected.isError, rejected.text).toBe(false);
     expect(await carbonaraVersions()).toEqual(before);
     expect((await suggest(cook, "pancetta")).status).toBe(201);
+  });
+
+  it("finds a recipe by a code on its own line, and answers the code with the credit", async () => {
+    const body = ((await (await send(undefined, "GET", "/v1/recipes/carbonara/versions/1")).json()) as { body: any }).body;
+    const ingredients = body.ingredients.map((line: { id: string }) => (line.id === "egg" ? { ...line, codes: ["3017620422003"] } : line));
+    const created = await send(suggester, "POST", "/v1/recipes", { ...body, ingredients, title: `Coded carbonara ${crypto.randomUUID().slice(0, 8)}` });
+    expect(created.status, await created.clone().text()).toBe(201);
+    const { recipe_id } = (await created.json()) as { recipe_id: string };
+    const client = await open(fixture.owner);
+    const [listed] = (JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${recipe_id}"` })).text) as { items: { sha256: string }[] }).items;
+    const slug = `coded-${crypto.randomUUID().slice(0, 8)}`;
+    expect((await toolText(client, "publish_draft", { kind: "recipe", id: recipe_id, version: 1, sha256: listed!.sha256, slug })).isError).toBe(false);
+    try {
+      const found = (await (await send(suggester, "GET", `/v1/recipes?filter=${encodeURIComponent('ingredients.code:"3017620422003"')}`)).json()) as { items: { id: string }[] };
+      expect(found.items.map((item) => item.id)).toEqual([slug]);
+      const recipe = (await (await send(suggester, "GET", `/v1/recipes/${slug}`)).json()) as { credit: string; ingredients: { id: string; codes?: string[]; link_ids?: unknown }[] };
+      const egg = recipe.ingredients.find((line) => line.id === "egg")!;
+      expect(egg.codes).toEqual(["3017620422003"]);
+      expect(egg).not.toHaveProperty("link_ids");
+      expect(recipe.credit).toBe("Open Food Facts codes © Open Food Facts contributors, ODbL");
+    } finally {
+      await unpublishRecipe(slug);
+    }
   });
 
   describe("on the suggester's own copy of the carbonara", () => {

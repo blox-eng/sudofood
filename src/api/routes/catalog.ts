@@ -11,6 +11,7 @@ import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
+import type { Node } from "../lucene.ts";
 import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 
@@ -49,8 +50,10 @@ export async function readList<Row extends Record<string, unknown>>(
   query: ListQuery,
   list: FieldList,
   extra: Record<string, string>,
+  filter?: Node | null,
+  more?: string[],
 ) {
-  const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra)}`));
+  const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra, filter, more)}`));
   return listPage(rows, query, list);
 }
 

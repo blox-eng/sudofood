@@ -1,7 +1,7 @@
 import { z } from "@hono/zod-openapi";
 import { ApiError, clip, unavailable } from "./errors.ts";
 import { compile, type FieldList, isDate, isInteger, isNumber, isUuid, quote } from "./filter.ts";
-import { parse } from "./lucene.ts";
+import { type Node, parse } from "./lucene.ts";
 import { match } from "./match.ts";
 
 const limit = z.coerce
@@ -65,9 +65,16 @@ const contractKeys = ["and", "or", "order", "limit"];
 
 // extra holds the list's own conditions, such as status=eq.published. The filter's conditions all
 // sit in `and`, so a filter can never replace one of them.
-export function listParams(query: ListQuery, list: FieldList, extra: Record<string, string>): URLSearchParams {
+// filter, when given, stands for query.filter already parsed, as a list that took a term out of it.
+// more holds conditions in PostgREST's own form, joined to the filter's in `and`.
+export function listParams(query: ListQuery, list: FieldList, extra: Record<string, string>, filter?: Node | null, more: string[] = []): URLSearchParams {
   const keys = sortKeys(query.sort, list);
-  const params = query.filter === undefined ? new URLSearchParams() : compile(parse(query.filter), list);
+  const node = filter !== undefined ? filter : query.filter === undefined ? null : parse(query.filter);
+  const params = node === null ? new URLSearchParams() : compile(node, list);
+  if (more.length > 0) {
+    const and = params.get("and");
+    params.set("and", `(${[...(and === null ? [] : [and.slice(1, -1)]), ...more].join(",")})`);
+  }
   for (const [name, value] of Object.entries(extra)) {
     if (contractKeys.includes(name)) throw new Error(`A list sets ${name} itself.`);
     params.set(name, value);
