@@ -27,7 +27,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      # The site build installs site/requirements.lock (made with Python 3.12) with --require-hashes.
+      # The site build installs site/requirements.txt (made with Python 3.12) with --require-hashes.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
