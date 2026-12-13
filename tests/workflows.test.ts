@@ -36,20 +36,25 @@ function steps(workflow: Workflow): Step[] {
   return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
 }
 
-function permissionProblems(workflow: Workflow): string[] {
+// CodeQL's analyze job may write security-events (it uploads the alerts), and nothing else may.
+function permissionProblems(workflow: Workflow, mayWriteSecurityEvents: string[] = []): string[] {
   const problems: string[] = [];
   if (JSON.stringify(workflow.permissions) !== JSON.stringify({ contents: "read" })) {
     problems.push("the workflow must set permissions to { contents: read }");
   }
   for (const [name, job] of Object.entries(workflow.jobs ?? {})) {
     if (job.permissions === undefined) continue;
-    const values = typeof job.permissions === "string" ? [job.permissions] : Object.values(job.permissions as object);
-    if (values.some((value) => value !== "read" && value !== "none")) problems.push(`job ${name} asks for more than read permissions`);
+    const granted = typeof job.permissions === "string" ? { all: job.permissions } : (job.permissions as Record<string, string>);
+    const askedMore = Object.entries(granted).some(([scope, value]) => {
+      if (value === "read" || value === "none") return false;
+      return !(scope === "security-events" && value === "write" && mayWriteSecurityEvents.includes(name));
+    });
+    if (askedMore) problems.push(`job ${name} asks for more than read permissions`);
   }
   return problems;
 }
 
-function commonProblems(text: string): string[] {
+function commonProblems(text: string, mayWriteSecurityEvents: string[] = []): string[] {
   const problems: string[] = [];
   const workflow = parse(text) as Workflow;
   if (text.includes("pull_request_target")) problems.push("pull_request_target runs a stranger's pull request with secrets");
@@ -62,8 +67,12 @@ function commonProblems(text: string): string[] {
     if (step.run && untrusted.test(step.run)) problems.push(`untrusted input in a run script: ${step.name ?? step.run}`);
     if (step.run && /\$\{\{\s*secrets\./.test(step.run)) problems.push(`a secret written into a run script: ${step.name ?? step.run}`);
   }
-  problems.push(...permissionProblems(workflow));
+  problems.push(...permissionProblems(workflow, mayWriteSecurityEvents));
   return problems;
+}
+
+function codeqlProblems(text: string): string[] {
+  return commonProblems(text, ["analyze"]);
 }
 
 function ciProblems(text: string): string[] {
@@ -405,9 +414,28 @@ describe("the workflow guard refuses", () => {
   });
 });
 
+describe("codeql.yml", () => {
+  const good = read("codeql.yml");
+
+  it("passes the common guard, with security-events: write only in the analyze job", () => {
+    expect(codeqlProblems(good)).toEqual([]);
+  });
+
+  it("is refused write permission in any other job, or any other scope", () => {
+    expect(commonProblems(good)).toContain("job analyze asks for more than read permissions");
+    expect(codeqlProblems(good.replace("contents: read\n    steps", "contents: write\n    steps"))).toContain("job analyze asks for more than read permissions");
+  });
+});
+
 describe("the workflows", () => {
   it("ci.yml runs pnpm check on pull requests with no secret", () => {
     expect(ciProblems(read("ci.yml"))).toEqual([]);
+  });
+
+  it("ci.yml's title job checks the pull request title through env, never inside the script", () => {
+    const job = (parse(read("ci.yml")) as Workflow).jobs?.title;
+    expect(job?.if).toBe("github.event_name == 'pull_request'");
+    expect(job?.steps?.some((step) => step.run === "node scripts/pr-title.ts" && step.env?.PR_TITLE === "${{ github.event.pull_request.title }}")).toBe(true);
   });
 
   it("deploy.yml deploys only from main, after pnpm check", () => {
