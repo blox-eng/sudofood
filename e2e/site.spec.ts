@@ -90,6 +90,14 @@ test("/docs lists every operation and the MCP instructions", async ({ page }) =>
   await clean(page);
 });
 
+test("the footer links to the source on the home page and a docs page", async ({ page }) => {
+  for (const path of ["/", "/docs/filters/"]) {
+    await open(page, path);
+    await expect(page.locator("footer").getByRole("link", { name: "source", exact: true }), path).toHaveAttribute("href", "https://github.com/blox-eng/sudofood");
+    await expect(page.locator("footer").getByRole("link", { name: /data ODbL/ }), path).toHaveAttribute("href", "/docs/data/");
+  }
+});
+
 test("pages fit a 360 px phone", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
   for (const path of ["/", "/docs/", "/docs/filters/", "/no-such-page"]) {

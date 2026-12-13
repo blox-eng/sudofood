@@ -1,0 +1,16 @@
+name: Feature
+description: Something a person can't do yet.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What do you want to be able to do?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why? What do you do today instead?
+    validations:
+      required: true

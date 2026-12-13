@@ -1,26 +1,86 @@
-name: deploy
+name: release
 
+# A passing push to main tags a release and deploys that commit. A push whose commits make no release
+# (docs, test, chore, ci, refactor) tags nothing and deploys nothing.
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
     branches: [main]
+    types: [completed]
 
 permissions:
   contents: read
 
-# One deploy at a time, and a deploy in progress always finishes.
+# One release at a time, and a release in progress always finishes.
 concurrency:
-  group: deploy
+  group: release
   cancel-in-progress: false
 
 jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # A fork's pull request from a branch named main also finishes a ci run: only a push to this repo releases.
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.semrel.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: fetch
+        name: Fetch semantic-release and check its sha256
+        run: |
+          dest="$RUNNER_TEMP/semantic-release"
+          curl -fsSL -o "$dest" "https://github.com/go-semantic-release/semantic-release/releases/download/${SEMREL_VERSION}/semantic-release_${SEMREL_VERSION}_linux_amd64"
+          echo "${SEMREL_SHA256}  ${dest}" | sha256sum -c -
+          chmod +x "$dest"
+          echo "bin=$dest" >> "$GITHUB_OUTPUT"
+        env:
+          SEMREL_VERSION: v2.31.0
+          SEMREL_SHA256: b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3
+      # semantic-release tags GITHUB_SHA, the tip of main when the event fired. Release only when that is the
+      # commit this CI run passed; otherwise the newer push's own run releases it.
+      - id: fresh
+        name: Check that main has not moved on since this CI run
+        run: |
+          if [ "$GITHUB_SHA" = "$HEAD_SHA" ]; then
+            echo "fresh=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::main moved on since this CI run; the newer push's run releases it."
+          fi
+        env:
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+      - id: semrel
+        if: steps.fresh.outputs.fresh == 'true'
+        uses: go-semantic-release/action@2e9dc4247a6004f8377781bef4cb9dad273a741f # v1.24.1
+        with:
+          bin: ${{ steps.fetch.outputs.bin }}
+          allow-initial-development-versions: true
+          changelog-file: .release-notes.md
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
   deploy:
+    needs: release
+    if: needs.release.outputs.version != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     # The eight secrets are environment secrets of `production`, which only `main` may use.
     environment: production
+    # One deploy at a time, and a deploy in progress always finishes.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
     steps:
+      # The commit whose ci run passed, not whatever main is by now.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.workflow_run.head_sha }}
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
@@ -34,9 +94,7 @@ jobs:
       - name: Install psql
         run: command -v psql || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec playwright install --with-deps chromium
-      - run: pnpm check
-      # The site and the Worker take wrangler.jsonc's env.production; pnpm check above keeps the local values.
+      # The site and the Worker take wrangler.jsonc's env.production.
       - run: pnpm build:site
         env:
           CLOUDFLARE_ENV: production

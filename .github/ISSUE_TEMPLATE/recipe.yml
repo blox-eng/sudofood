@@ -1,0 +1,25 @@
+name: Recipe correction
+description: A recipe has a wrong gram, time or step.
+labels: [recipe]
+body:
+  - type: input
+    id: slug
+    attributes:
+      label: Recipe slug
+      description: The recipe's id, as the API and your assistant show it (for example `carbonara`)
+      placeholder: carbonara
+    validations:
+      required: true
+  - type: textarea
+    id: wrong
+    attributes:
+      label: What is wrong?
+    validations:
+      required: true
+  - type: textarea
+    id: measured
+    attributes:
+      label: What did you measure or see?
+      description: Grams, minutes, temperatures, how the step looked when it was done.
+    validations:
+      required: true
