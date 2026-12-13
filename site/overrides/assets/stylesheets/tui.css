@@ -370,6 +370,19 @@ body {
   display: block;
   margin-top: 0.4rem;
 }
+/* The site's totals, like the header of top: numbers in green, the rest muted. */
+.md-typeset .stats {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  white-space: pre;
+  overflow-x: auto;
+}
+.md-typeset .stats[hidden] {
+  display: none;
+}
+.md-typeset .stats b {
+  color: var(--green);
+}
 /* Material sizes a figure to its content; the hero's fills its column. */
 .md-typeset .hero-figure {
   margin: 0;

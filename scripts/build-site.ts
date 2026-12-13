@@ -119,6 +119,7 @@ function dataDoc(): string {
 </section>
 <section class="panel" aria-labelledby="personal-title"><h2 class="panel-title" id="personal-title">personal data</h2>
 <p>No personal data is a condition of use. Reading on the website and the REST API needs no account; the MCP needs one. An account needs an email address, which stays private. Your handle is public, your kitchen is yours alone, and a location sent for a shopping list is used for that request and never stored. For 90 days sudo.food keeps a record of each MCP tool call: the account, the tool, the time, the outcome, the duration and the name the client gives itself. It never keeps a call&#39;s arguments, an email or a token.</p>
+<p>The numbers under Quick start are totals: accounts, recipes with a published version, cooks by status, saved kitchens, and cooks started per hour over the last hour, day and week. They name nobody.</p>
 </section>`,
   );
 }

@@ -26,6 +26,7 @@
       <button type="button" class="quick-start" data-prompt="{{ page.meta.prompt | e }}" hidden>Quick start</button>
       <textarea class="prompt-box" aria-label="Agent prompt" rows="6" readonly hidden></textarea>
       <span class="copy-status prompt-status sr-only" role="status"></span>
+      <section class="stats" aria-label="sudo.food right now" tabindex="0" hidden></section>
       <ol class="steps">
         {% for step in steps %}<li>{{ step }}</li>{% endfor %}
       </ol>

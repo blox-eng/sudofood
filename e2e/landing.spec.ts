@@ -182,6 +182,84 @@ test("the joke is text to read, with its line, outside any copy box", async ({ p
   await expect(joke.locator("button")).toHaveCount(0);
 });
 
+type Stats = { since: string | null; chefs: number; recipes: number; cooking: number; done: number; kitchens: number; per_hour: number[] };
+const stats = (page: Page) => page.locator(".hero-text section.stats");
+const two = (n: number) => String(n).padStart(2, "0");
+
+// The page's own answer from /stats.json, read as the page loads it.
+async function openWithStats(page: Page): Promise<Stats> {
+  const answer = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
+  await open(page);
+  return (await (await answer).json()) as Stats;
+}
+
+// The block's two lines for these totals, with the clock at `now` in the visitor's own time zone.
+function topLines(s: Stats, now: Date): string[] {
+  const days = s.since === null ? 0 : Math.max(0, Math.floor((now.getTime() - Date.parse(`${s.since}T00:00:00Z`)) / 86_400_000));
+  const clock = `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
+  const load = s.per_hour.map((n) => n.toFixed(2)).join(", ");
+  return [
+    `top - ${clock} up ${days} days, ${s.chefs} chefs, load average: ${load}`,
+    `Recipes: ${s.recipes} published · Cooks: ${s.cooking} cooking, ${s.done} done · Kitchens: ${s.kitchens}`,
+  ];
+}
+
+const pageNow = async (page: Page) => new Date(await page.evaluate(() => Date.now()));
+
+test("under Quick start, the site's totals read like top, with the numbers from /stats.json", async ({ page }) => {
+  await page.clock.install();
+  const s = await openWithStats(page);
+  const block = stats(page);
+  await expect(block).toBeVisible();
+  await expect(block).toHaveAttribute("aria-label", "sudo.food right now");
+  await pauseClock(page);
+  await page.clock.runFor(1000);
+  await expect(block.locator(".stats-line")).toHaveText(topLines(s, await pageNow(page)));
+  const days = (await block.locator(".stats-line").first().innerText()).match(/ up (\d+) days/)![1];
+  await expect(block.locator("b")).toHaveText(
+    [days!, s.chefs, ...s.per_hour.map((n) => n.toFixed(2)), s.recipes, s.cooking, s.done, s.kitchens].map(String),
+  );
+  // Directly under the button, above the steps.
+  const button = (await quickStart(page).boundingBox())!;
+  const box = (await block.boundingBox())!;
+  const steps = (await page.locator(".hero-text .steps").boundingBox())!;
+  expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(box.y + box.height).toBeLessThanOrEqual(steps.y);
+  // Not a live region: a screen reader is not read the clock every second.
+  for (const node of [block, block.locator("*")]) {
+    for (const element of await node.all()) {
+      expect(await element.getAttribute("aria-live")).toBeNull();
+      expect(["status", "log", "timer", "alert", "marquee"]).not.toContain(await element.getAttribute("role"));
+    }
+  }
+});
+
+test("the totals' clock ticks at most once a second", async ({ page }) => {
+  await page.clock.install();
+  await openWithStats(page);
+  await expect(stats(page)).toBeVisible();
+  await pauseClock(page);
+  await page.evaluate(() => {
+    window.clockTexts_ = [];
+    const line = document.querySelector("section.stats .stats-line");
+    new window.MutationObserver(() => window.clockTexts_.push(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
+  });
+  await page.clock.runFor(5000);
+  const texts: string[] = await page.evaluate(() => window.clockTexts_);
+  expect(new Set(texts).size).toBeGreaterThanOrEqual(4);
+  expect(new Set(texts).size).toBeLessThanOrEqual(5);
+});
+
+test("when /stats.json fails, the totals stay hidden and show no 0", async ({ page }) => {
+  await page.route("**/stats.json", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' }));
+  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
+  await page.goto("/");
+  await answered;
+  await expect(quickStart(page)).toBeVisible();
+  await expect(stats(page)).toBeHidden();
+  expect(await stats(page).evaluate((block) => block.textContent.trim())).toBe("");
+});
+
 test("Quick start puts the agent prompt on the clipboard, and a terminal toast says to paste it into the assistant", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.clock.install();
@@ -414,6 +492,7 @@ test.describe("without script", () => {
     await expect(page.locator("[role=tab]:visible")).toHaveCount(0);
     await expect(page.locator(".copybox code")).toHaveText(mcp);
     await expect(page.locator(".quick-start")).toBeHidden();
+    await expect(page.locator("section.stats")).toBeHidden();
     await expect(spoken(page)).toHaveText(mantras[0]!);
     await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
   });
@@ -585,6 +664,18 @@ test.describe("under prefers-reduced-motion", () => {
     await pauseClock(page);
     await quickStart(page).click();
     await expect(toastLines(page)).toHaveText(typed);
+  });
+
+  test("the totals' clock shows the load time and stands still", async ({ page }) => {
+    await page.clock.install();
+    const s = await openWithStats(page);
+    await expect(stats(page)).toBeVisible();
+    const first = await stats(page).locator(".stats-line").first().innerText();
+    expect(first).toMatch(/^top - \d{2}:\d{2}:\d{2} up /);
+    expect(first).toContain(`${s.chefs} chefs`);
+    await pauseClock(page);
+    await page.clock.runFor(5000);
+    await expect(stats(page).locator(".stats-line").first()).toHaveText(first);
   });
 
   test("the hero line stays the first line, and its cursor does not blink", async ({ page }) => {
