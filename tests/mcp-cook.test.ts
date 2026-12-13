@@ -309,3 +309,16 @@ describe("a recipe from a cook is a draft, and its words are the cook's", () => 
     expect(JSON.stringify(rest)).not.toContain(name);
   });
 });
+
+describe("a cook deleted through MCP", () => {
+  it("leaves the API host's edge cache at once", async () => {
+    const client = await open();
+    const { id } = await call(client, "put_cook", { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 });
+    await call(client, "update_cook", { id, status: "done", rating: 4 });
+    const anonymous = () => exports.default.fetch(`http://api.localhost:8787/cooks/${id}`);
+    expect((await anonymous()).status).toBe(200);
+    expect((await anonymous()).headers.get("x-cache")).toBe("hit");
+    await texts(client, "delete_cook", { id });
+    expect((await anonymous()).status).toBe(404);
+  });
+});

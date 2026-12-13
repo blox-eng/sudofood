@@ -19,7 +19,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
-import { photosReady, readConfig } from "../config.ts";
+import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
@@ -227,7 +227,8 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
   let path = route.path;
   for (const [key, value] of pick(params)) path = path.replace(`{${key}}`, encodeURIComponent(String(value)));
   const search = new URLSearchParams(pick(query).map(([key, value]) => [key, String(value)]));
-  const url = `${readConfig(env).publicOrigin}${path}${search.size > 0 ? `?${search}` : ""}`;
+  // The API host's own address, as a REST client calls it: the edge cache keys and purges on it.
+  const url = `${readHosts(env).api}${path}${search.size > 0 ? `?${search}` : ""}`;
 
   const headers = new Headers(caller.authorization ? { authorization: caller.authorization } : {});
   const init: RequestInit = { method: route.method.toUpperCase(), headers };
