@@ -153,7 +153,10 @@ function releaseProblems(text: string): string[] {
   if (/toJSON\(\s*secrets\s*\)|\bsecrets\s*\[/.test(text)) problems.push("toJSON(secrets) or secrets[...] hands over more than one named secret");
 
   const jobs = Object.values(workflow.jobs ?? {});
-  const order = ["pnpm build:site", "scripts/check-captcha.ts", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
+  // The CLI reads supabase/config.toml for every command, db push included, and the config names
+  // supabase/signing_keys.json, which only the local test setup makes: the deploy makes a throwaway one
+  // first (the v0.1.0 deploy failed without it, 2026-12-13).
+  const order = ["pnpm build:site", "scripts/check-captcha.ts", "scripts/ensure-signing-key.sh", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
   const at = order.map((command) => deploy?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
   if (at.some((index) => index < 0) || at.some((index, i) => i > 0 && index <= at[i - 1]!)) {
     problems.push(`release.yml must run ${order.join(", then ")} in the deploy job, in that order`);
@@ -280,6 +283,7 @@ jobs:
         env:
           SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
           SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
+      - run: pnpm exec sh scripts/ensure-signing-key.sh
       - run: pnpm exec supabase db push --remote="$SUPABASE_DB_URL" --yes
         env:
           SUPABASE_DB_URL: \${{ secrets.SUPABASE_DB_URL }}
@@ -440,12 +444,17 @@ describe("the workflow guard refuses", () => {
     expect(releaseProblems(goodRelease.replace("      version: ${{ steps.semrel.outputs.version }}\n", ""))).toContain("the release job must output the version of the semantic-release step");
   });
 
+  it("a db push without the CLI's local signing key", () => {
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm exec sh scripts/ensure-signing-key.sh\n", ""))).toContain(message);
+  });
+
   it("deploy.yml still exists", () => {
     expect(existsSync(".github/workflows/deploy.yml")).toBe(false);
   });
 
   it("a release that deploys before it builds the site, or without it", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const build = "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n";
     expect(releaseProblems(goodRelease.replace(build, ""))).toContain(message);
     const late = goodRelease.replace(build, "").replace("      - run: pnpm install --frozen-lockfile\n", "      - run: pnpm install --frozen-lockfile\n      - run: pnpm exec wrangler deploy --dry-run\n").concat(build);
@@ -453,7 +462,7 @@ describe("the workflow guard refuses", () => {
   });
 
   it("a release that deploys without checking that Supabase's sign-in captcha is on, or checks it after the db push", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const check = /      - run: node scripts\/check-captcha\.ts\n(        .*\n)+?(?=      - )/;
     const step = check.exec(goodRelease)![0];
     expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
@@ -464,7 +473,7 @@ describe("the workflow guard refuses", () => {
   });
 
   it("a release that deploys the Worker without the library's photos, or uploads them before the migrations", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const step = /      - run: pnpm seed:photos\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
     expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
     expect(releaseProblems(goodRelease.replace(step, "").replace("      - run: pnpm exec supabase db push", `${step}      - run: pnpm exec supabase db push`))).toContain(message);
