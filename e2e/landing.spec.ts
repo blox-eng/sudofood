@@ -390,8 +390,10 @@ test("each assistant tab shows its steps, the address and its source with the da
   const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
   await expect(tabs).toHaveText(vendors);
   for (const [vendor, href] of sources) {
-    await tabs.filter({ hasText: new RegExp(`^${vendor}$`) }).click();
-    await expect(tabs.filter({ hasText: new RegExp(`^${vendor}$`) })).toHaveAttribute("aria-selected", "true");
+    // By its exact name, not a pattern: "Claude" must not match "Claude Code".
+    const tab = page.getByRole("tab", { name: vendor, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = page.getByRole("tabpanel", { name: vendor, exact: true });
     await expect(panel).toBeVisible();
     await expect(panel).toContainText(mcp);
