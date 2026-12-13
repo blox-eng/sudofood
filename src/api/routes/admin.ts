@@ -3,10 +3,12 @@
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { asciiLower, readAccessConfig } from "../../config.ts";
 import { writeRefusal } from "../../limits.ts";
-import { problems, type Version, versionSchema } from "../../domain/version.ts";
+import { swapOnto } from "../../domain/replace.ts";
+import { hottestFor } from "../../domain/standards.ts";
+import { type Ingredient, problems, type RecipeSwap, swapGradeProblems, type Version, versionSchema } from "../../domain/version.ts";
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, clip, unavailable } from "../errors.ts";
-import { draftTechniqueSchema } from "./catalog.ts";
+import { draftTechniqueSchema, readRows } from "./catalog.ts";
 import { draftTargetProblems } from "./recipes.ts";
 
 // One cached key set per team, for the isolate's life; jose refetches on an unknown key id.
@@ -39,7 +41,7 @@ export async function isOwner(env: Env, request: Request): Promise<boolean> {
 // --- what the owner reviews and does on /admin, through the service key ---
 
 export type Draft = {
-  kind: "recipe" | "technique" | "equipment";
+  kind: "recipe" | "technique" | "equipment" | "swap";
   id: string;
   version: number | null;
   content: Record<string, unknown>;
@@ -55,12 +57,18 @@ export type Report = {
   cooks: { handle: string; status: string; hidden: boolean; title: string } | null;
 };
 
-// The draft's title, or a technique's or a piece of equipment's name.
-export const draftTitle = (draft: Draft) => String((draft.content.body as { title?: string } | undefined)?.title ?? draft.content.name ?? "");
+// The draft's title, a suggested swap's, or a technique's or a piece of equipment's name.
+export const draftTitle = (draft: Draft) =>
+  String((draft.content.body as { title?: string } | undefined)?.title ?? draft.content.title ?? draft.content.name ?? "");
+
+// What a suggested swap's content holds (0030's swap_content).
+type SwapContent = { recipe: { id: string; uuid: string; title: string }; line: { id: string; name: string | null }; swap: RecipeSwap; base_version: number };
 
 // A slug the owner starts from: the draft's title or name in lowercase words.
 export const suggestedSlug = (draft: Draft) =>
-  draft.id.startsWith("draft-")
+  draft.kind === "swap"
+    ? (draft.content as SwapContent).recipe.id
+    : draft.id.startsWith("draft-")
     ? draftTitle(draft)
         .toLowerCase()
         .replace(/[^a-z0-9]+/g, "-")
@@ -106,8 +114,23 @@ async function unpublishable(env: Env, draft: Named): Promise<string | undefined
   const { body } = shown.content as { body: unknown };
   const found = invalid(problems(versionSchema, body));
   if (found !== undefined) return found;
-  const unsafe = await draftTargetProblems((path) => privileged(env, path), body as Version);
-  return unsafe.length > 0 ? `The draft is not safe: ${unsafe.join(" ")}` : undefined;
+  const read = (path: string) => privileged(env, path);
+  const unsafe = await draftTargetProblems(read, body as Version);
+  if (unsafe.length > 0) return `The draft is not safe: ${unsafe.join(" ")}`;
+  // A cook may write a draft's body past the Worker's checks, straight to the database: check again here.
+  return invalid([...swapGradeProblems(body as Version, await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale")), ...(await unknownLinks(read, body as Version))]);
+}
+
+// Each pointer to link_ids that names a row public.links does not hold.
+async function unknownLinks(read: (path: string) => Promise<Response>, body: Version): Promise<string[]> {
+  const held = body.ingredients.flatMap((line, i) => [
+    { at: `/ingredients/${i}/link_ids`, ids: line.link_ids ?? [] },
+    ...(line.swaps ?? []).map((swap, j) => ({ at: `/ingredients/${i}/swaps/${j}/link_ids`, ids: swap.link_ids ?? [] })),
+  ]);
+  const ids = [...new Set(held.flatMap((one) => one.ids))];
+  if (ids.length === 0) return [];
+  const known = new Set((await readRows<{ id: string }>(read, `/links?select=id&id=in.(${ids.join(",")})`)).map((row) => row.id));
+  return held.filter((one) => one.ids.some((id) => !known.has(id))).map((one) => `${one.at} names a link sudo.food does not have`);
 }
 
 // Publishes the draft whose content had the hash the owner saw, under the slug the owner chose.
@@ -116,6 +139,7 @@ export async function publish(
   env: Env,
   draft: Named & { slug: string },
 ): Promise<{ status: 404 | 409 | 422; message: string } | undefined> {
+  if (draft.kind === "swap") return publishSwap(env, draft);
   const refused = await unpublishable(env, draft);
   if (refused !== undefined) return { status: 422, message: refused };
   const [fn, args] =
@@ -133,7 +157,47 @@ export async function publish(
   return { status, message };
 }
 
-const tables = { recipe: "recipe_versions", technique: "techniques", equipment: "equipment" };
+// A suggested swap goes onto the recipe's newest published version, as its next version, after the
+// checks any recipe draft meets and one more: a food with no known standard never replaces one that has one.
+async function publishSwap(env: Env, draft: Named & { slug: string }): Promise<{ status: 404 | 409 | 422; message: string } | undefined> {
+  const shown = (await drafts(env)).find((d) => d.kind === "swap" && d.id === draft.id && d.sha256 === draft.sha256);
+  if (shown === undefined) return { status: 404, message: "No suggested swap with that id and sha256. List the drafts again." };
+  const { recipe, line, swap } = shown.content as SwapContent;
+  if (draft.slug !== recipe.id) return { status: 422, message: `A suggested swap is published under its recipe's id, ${recipe.id}.` };
+  const read = (path: string) => privileged(env, path);
+  const [current] = await readRows<{ current_version: number }>(read, `/recipes?select=current_version&id=eq.${recipe.id}`);
+  const [newest] = await readRows<{ body: Version }>(read, `/recipe_versions?select=body&recipe_id=eq.${recipe.id}&version=eq.${current?.current_version ?? 0}`);
+  if (current === undefined || newest === undefined) return { status: 404, message: `The recipe ${recipe.id} has no published version.` };
+  const body = swapOnto(newest.body, line.id, swap);
+  if (body === "no-line") return { status: 422, message: `The recipe changed and no longer has ${line.name ?? line.id}.` };
+  if (body === "taken") return { status: 422, message: `${line.name ?? line.id} has a swap '${swap.id}' already. Reject the suggestion.` };
+  const target = newest.body.ingredients.find((one) => one.id === line.id)!;
+  if (hottestFor(target.tags, target.name) !== null && hottestFor(swap.tags ?? [], swap.name) === null) {
+    return { status: 422, message: `sudo.food has no safe temperature for ${swap.name}, so a cook could undercook it. Reject the suggestion; the cook can save the cook as a recipe of their own.` };
+  }
+  const invalid = problems(versionSchema, body);
+  if (invalid.length > 0) return { status: 422, message: `The swap is not valid: ${invalid.slice(0, 5).map(clip).join("; ")}.` };
+  const unsafe = await draftTargetProblems(read, body);
+  if (unsafe.length > 0) return { status: 422, message: `The swap is not safe: ${unsafe.join(" ")}` };
+  // A cook may file a suggestion past the Worker, straight to the database: its grade and links too.
+  const wrong = [...swapGradeProblems(body, await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale")), ...(await unknownLinks(read, body))];
+  if (wrong.length > 0) return { status: 422, message: `The swap is not valid: ${wrong.slice(0, 5).map(clip).join("; ")}.` };
+  const res = await privileged(env, "/rpc/admin_publish_swap", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ id: draft.id, expected_sha256: draft.sha256, body, on_version: current.current_version }),
+  });
+  if (res.ok) return undefined;
+  const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
+  const status = ({ PT404: 404, PT409: 409, PT422: 422 } as const)[code ?? ""];
+  if (status === undefined || !message) {
+    console.error("admin: the database answered a swap publish", res.status, code, message);
+    throw unavailable();
+  }
+  return { status, message };
+}
+
+const tables = { recipe: "recipe_versions", technique: "techniques", equipment: "equipment", swap: "swap_suggestions" };
 
 // A rejected draft leaves /admin. A recipe that never had a published version is rejected with it,
 // so it takes no new version; a published recipe keeps its published versions.

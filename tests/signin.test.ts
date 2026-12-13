@@ -29,7 +29,7 @@ const dummyToken = "XXXX.DUMMY.TOKEN.XXXX";
 type Options = { cookie?: string; from?: string; overrides?: Partial<Env> };
 
 async function call(path: string, init: RequestInit = {}, overrides: Partial<Env> = {}): Promise<Response> {
-  return worker.fetch(new Request(`${origin}${path}`, init), { ...env, ...overrides });
+  return worker.fetch(new Request(new URL(path, origin), init), { ...env, ...overrides });
 }
 
 const page = (path: string, cookie?: string) => call(path, cookie ? { headers: { cookie } } : {});
@@ -469,7 +469,7 @@ describe("the consent page", () => {
     expect(res.headers.get("location")).toBe(`/auth/sign-in?next=${encodeURIComponent(`/auth/consent?authorization_id=${id}`)}`);
   });
 
-  it("names the assistant, and its approval gives a token for the MCP resource that /v1/me takes", async () => {
+  it("names the assistant, and its approval gives a token for the MCP resource that /me takes", async () => {
     const { cookie, handle, email } = await signInWithHandle();
     const client = await assistant("Kitchen Helper");
     const id = await client.authorize();
@@ -505,7 +505,7 @@ describe("the consent page", () => {
     const own = /__Host-sf_access=([^;]+)/.exec(cookie)![1]!;
     expect(JSON.parse(atob(own.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).email).toBe(email);
 
-    const me = await call("/v1/me", { headers: { authorization: `Bearer ${access_token}` } });
+    const me = await call("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${access_token}` } });
     expect(me.status).toBe(200);
     expect(await me.json()).toEqual({ handle });
   });
@@ -601,7 +601,7 @@ describe("the account page", () => {
     expect(await write()).toEqual({ refused: "invalid" });
 
     // Reads stop too, through the Worker and straight at the database.
-    const me = await call("/v1/me", { headers: { authorization: `Bearer ${access_token}` } });
+    const me = await call("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${access_token}` } });
     expect(me.status).toBe(401);
     expect(await (await fetch(`${restUrl}/profiles?select=handle`, { headers: direct })).json()).toEqual([]);
     await fetch(`${restUrl}/profiles`, { method: "PATCH", headers: direct, body: JSON.stringify({ handle: `x${crypto.randomUUID().slice(0, 8)}` }) });

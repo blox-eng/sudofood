@@ -71,6 +71,10 @@
         {
           "id": "pork-back",
           "name": "Pork back with skin",
+          "tags": [
+            "pork",
+            "back"
+          ],
           "grams": 1750,
           "note": "The recipe allows pork back in place of the belly."
         }

@@ -10,6 +10,7 @@ insert into private.settings (key, value) values
   ('limit_observations_per_day', '1000000'),
   ('limit_attachments_per_day', '1000000'),
   ('limit_drafts_per_day', '1000000'),
+  ('limit_links_per_day', '1000000'),
   ('limit_signed_in_reports_per_day', '1000000'),
   ('limit_download_bytes_per_day', '1000000000'),
   ('limit_account_download_bytes_per_day', '1000000000')

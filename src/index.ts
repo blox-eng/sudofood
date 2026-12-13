@@ -1,7 +1,7 @@
 import { type Context, Hono } from "hono";
 import { cors } from "hono/cors";
 import { api } from "./api/app.ts";
-import { apiNotFound } from "./api/errors.ts";
+import { apiNotFound, onError } from "./api/errors.ts";
 import { linkPages } from "./auth/link.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
@@ -16,7 +16,6 @@ import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
-const apiPath = /^\/v1(\/|$)/;
 // A page: a path whose last part has no extension, or an .html file.
 const sitePage = /(^|\/)[^./]*$|\.html$/;
 
@@ -35,11 +34,9 @@ app.use(async (c, next) => {
   c.header("strict-transport-security", "max-age=31536000; includeSubDomains");
 });
 
-// One Worker answers on up to three hosts (src/config.ts readHosts). With hosts of their own, REST
-// answers only on its host, MCP only on its own, and the site sends /v1 and /mcp on with a 308, which
-// keeps the method and is never handled here. Only the site serves the site's files. A host the Worker
-// does not know is the site. Paths are matched as the router sees them, percent-decoded, so an encoded
-// /v1 cannot slip past.
+// One Worker answers on up to three hosts (src/config.ts readHosts). REST answers only on its own host,
+// at its root, and MCP only on its own when it has one; the site sends /mcp on with a 308 then, which
+// keeps the method. Only the site serves the site's files. A host the Worker does not know is the site.
 app.use(async (c, next) => {
   const hosts = readHosts(c.env);
   const api = new URL(hosts.api).origin;
@@ -47,11 +44,10 @@ app.use(async (c, next) => {
   const url = new URL(c.req.url);
   // mcp.sudo.food. is the same host as mcp.sudo.food.
   if (url.hostname.endsWith(".")) url.hostname = url.hostname.slice(0, -1);
-  const { origin, pathname, search } = url;
+  const { origin } = url;
   const path = c.req.path;
-  const ownApiHost = api !== hosts.site;
   const ownMcpHost = mcp.origin !== hosts.site;
-  const toApi = apiPath.test(path) && (!ownApiHost || origin === api);
+  const toApi = origin === api;
   const toMcp = ownMcpHost ? origin === mcp.origin && path === "/" : path === "/mcp";
   if ((c.req.method === "GET" || c.req.method === "HEAD") && !toApi && !toMcp) {
     const limited = await getLimit(c, path);
@@ -67,8 +63,7 @@ app.use(async (c, next) => {
     if (path === metadataPaths[0] && c.req.method === "GET") return protectedResource(c);
     return c.text(`Not found. Assistants connect to ${mcp.href}`, 404);
   }
-  if (ownApiHost && origin === api) return apiPath.test(path) ? next() : apiNotFound(c);
-  if (ownApiHost && apiPath.test(path)) return c.redirect(`${api}${pathname}${search}`, 308);
+  if (toApi) return restApp.fetch(c.req.raw, c.env, executionContext(c));
   if (ownMcpHost && path === "/mcp") return c.redirect(mcp.href, 308);
   // The metadata names the MCP host's resource, so only that host serves it.
   if (ownMcpHost && metadataPaths.includes(path)) return notFoundPage(c);
@@ -79,8 +74,21 @@ app.use(async (c, next) => {
   }
   return next();
 });
-// Pages on the site may read the API host: GET only, never with credentials.
-app.use("/v1/*", (c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
+// The request's execution context, when it has one: a test may call the Worker without.
+function executionContext(c: Context<{ Bindings: Env }>): Parameters<typeof restApp.fetch>[2] {
+  try {
+    return c.executionCtx;
+  } catch {
+    return undefined;
+  }
+}
+
+// REST on its own host. Pages on the site may read it: GET only, never with credentials.
+const restApp = new Hono<{ Bindings: Env }>();
+restApp.use((c, next) => cors({ origin: readHosts(c.env).site, allowMethods: ["GET"], allowHeaders: ["Accept"], maxAge: 600 })(c, next));
+restApp.route("/", api);
+restApp.notFound(apiNotFound);
+restApp.onError(onError);
 app.get("/health", (c) => c.json({ ok: true }));
 // Every web form, signed in or not: sign-in, consent, the photo link and the report form.
 for (const forms of ["/auth/*", "/photos/*", "/report/*"]) {
@@ -90,12 +98,11 @@ for (const path of metadataPaths) app.get(path, protectedResource);
 app.route("/", authPages);
 app.route("/", linkPages);
 app.route("/", photoPages);
-app.route("/", api);
 app.route("/", webPages);
 // /mcp on the site, or the root of a host of its own (above).
 app.all("/mcp", (c) => mcpFetch(c.req.raw, c.env, c.executionCtx));
 app.onError(pageError);
-app.notFound((c) => (apiPath.test(c.req.path) ? apiNotFound(c) : notFoundPage(c)));
+app.notFound(notFoundPage);
 
 // The hourly cron. Its query keeps the free Supabase project from pausing, prunes the wrong-code
 // counter and the attachments still pending after an hour, and names the stored files no attachment

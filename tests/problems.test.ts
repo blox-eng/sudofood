@@ -2,13 +2,13 @@ import { exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
 
 async function problem(path: string, init?: RequestInit) {
-  const res = await exports.default.fetch(`http://localhost${path}`, init);
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), init);
   return { status: res.status, type: res.headers.get("content-type"), body: (await res.json()) as unknown };
 }
 
 describe("an API error", () => {
   it("is an RFC 9457 Problem for an unknown recipe", async () => {
-    expect(await problem("/v1/recipes/porchetto")).toEqual({
+    expect(await problem("http://api.localhost:8787/recipes/porchetto")).toEqual({
       status: 404,
       type: "application/problem+json",
       body: {
@@ -21,7 +21,7 @@ describe("an API error", () => {
   });
 
   it("is an RFC 9457 Problem for a bad limit", async () => {
-    expect(await problem("/v1/recipes?limit=101")).toEqual({
+    expect(await problem("http://api.localhost:8787/recipes?limit=101")).toEqual({
       status: 400,
       type: "application/problem+json",
       body: {
@@ -34,7 +34,7 @@ describe("an API error", () => {
   });
 
   it("is an RFC 9457 Problem for a cook's own route without a sign-in", async () => {
-    expect(await problem("/v1/me")).toEqual({
+    expect(await problem("http://api.localhost:8787/me")).toEqual({
       status: 401,
       type: "application/problem+json",
       body: {

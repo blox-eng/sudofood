@@ -84,6 +84,10 @@ export type AuthFixture = {
   cookV: string;
   // A cook with a handle that only tests/mcp-read.test.ts starts cooks as.
   cookW: string;
+  // A cook with a handle that only tests/api-cooks.test.ts replaces ingredients as: its kitchen holds a pantry.
+  cookX: string;
+  // A cook with a handle that only tests/owner.test.ts suggests swaps and writes recipe copies as.
+  cookY: string;
   // The owner: an account whose email is access.ownerEmail, the Worker's OWNER_EMAIL, and its token
   // for the MCP resource (tests/owner.test.ts).
   owner: string;
@@ -225,6 +229,9 @@ export default async function setup(project: TestProject) {
     where bucket_id = 'attachments' and name = :'name';`;
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
+  // A cook at today's cap of new links (0029): as many link rows in the ledger as the cap.
+  const fillLinks = `insert into private.write_ledger (user_id, kind, at)
+    select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
     where kind = 'download' and at >= private.since_midnight() and (:'user' = '' or user_id = nullif(:'user', '')::uuid);`;
   // The activity record is private and only the Worker writes it; the upkeep test backdates one account's rows.
@@ -264,6 +271,15 @@ export default async function setup(project: TestProject) {
         });
         if (before.trim() === "") return res.writeHead(404).end();
         return res.writeHead(200, { "content-type": "text/plain" }).end(before.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const links = /^\/ledger\/link\/([0-9a-f-]{36})$/.exec(req.url ?? "");
+    if (links && req.method === "POST") {
+      try {
+        execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${links[1]}`], { input: fillLinks, stdio: ["pipe", "ignore", "inherit"] });
+        return res.writeHead(204).end();
       } catch {
         return res.writeHead(500).end();
       }
@@ -360,6 +376,8 @@ export default async function setup(project: TestProject) {
     const cookU = await withHandle(`cook-u-${randomBytes(2).toString("hex")}`);
     const cookV = await withHandle(`cook-v-${randomBytes(2).toString("hex")}`);
     const cookW = await withHandle(`cook-w-${randomBytes(2).toString("hex")}`);
+    const cookX = await withHandle(`cook-x-${randomBytes(2).toString("hex")}`);
+    const cookY = await withHandle(`cook-y-${randomBytes(2).toString("hex")}`);
     // Each project's setup makes its own owner, so the address differs per setup.
     const ownerEmail = `owner-${randomBytes(4).toString("hex")}@example.test`;
     const owner = await forResource(await signIn(await newCook(ownerEmail)));
@@ -403,6 +421,8 @@ export default async function setup(project: TestProject) {
       cookU,
       cookV,
       cookW,
+      cookX,
+      cookY,
       owner,
       limitCooks,
       limits,

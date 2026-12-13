@@ -77,7 +77,7 @@ test("/docs/filters shows the spec's filter examples, and each one answers from 
 });
 
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {
-  const spec = await call(`${origin}/v1/openapi.json`);
+  const spec = await call(`http://api.localhost:8787/openapi.json`);
   await open(page, "/docs/");
   const text = (await page.locator("main").innerText()).replace(/\s+/g, " ");
   for (const [path, operations] of Object.entries<Record<string, { summary: string }>>(spec.paths)) {

@@ -71,7 +71,7 @@ const oneResponses = {
 export const prepareAttachmentUpload = createRoute({
   ...cookWrite,
   method: "post",
-  path: "/v1/attachments",
+  path: "/attachments",
   operationId: "prepare_attachment_upload",
   summary: "Prepare a file upload",
   description:
@@ -92,7 +92,7 @@ export const prepareAttachmentUpload = createRoute({
 export const confirmAttachmentUpload = createRoute({
   ...cookWrite,
   method: "patch",
-  path: "/v1/attachments/{id}",
+  path: "/attachments/{id}",
   operationId: "confirm_attachment_upload",
   summary: "Confirm a file upload",
   description:
@@ -120,7 +120,7 @@ export const confirmAttachmentUpload = createRoute({
 
 export const getAttachment = createRoute({
   ...publicRead,
-  path: "/v1/attachments/{id}",
+  path: "/attachments/{id}",
   operationId: "get_attachment",
   summary: "Get a file",
   description:
@@ -131,7 +131,7 @@ export const getAttachment = createRoute({
 
 export const listAttachments = createRoute({
   ...publicRead,
-  path: "/v1/attachments",
+  path: "/attachments",
   operationId: "list_attachments",
   summary: "List files",
   description: "Lists the files you can read, each with its download_url. Filter with Lucene, for example status:uploaded.",
@@ -143,7 +143,7 @@ export const deleteAttachment = createRoute({
   ...cookWrite,
   method: "delete",
   "x-effect": "destroy",
-  path: "/v1/attachments/{id}",
+  path: "/attachments/{id}",
   operationId: "delete_attachment",
   summary: "Delete a file",
   description: "Deletes one of your files. Its download addresses stop working at once. Needs a sudo.food sign-in.",
@@ -158,7 +158,7 @@ export const deleteAttachment = createRoute({
 
 export const getAttachmentContent = createRoute({
   ...publicRead,
-  path: "/v1/attachments/{id}/content",
+  path: "/attachments/{id}/content",
   operationId: "get_attachment_content",
   summary: "Download a file",
   description:
@@ -195,7 +195,7 @@ async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
 
 // files/<id> is written once, so a file anyone may read is kept at the edge for a year under its id
 // alone: a new query string fetches nothing from Storage. A private file is read from Storage each time.
-const contentKey = (url: string, id: string) => new Request(new URL(`/v1/attachments/${id}/content`, url));
+const contentKey = (url: string, id: string) => new Request(new URL(`/attachments/${id}/content`, url));
 
 const resting = "Photos are resting until tomorrow; everything else works.";
 
@@ -405,7 +405,7 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       if (((await res.json()) as unknown[]).length === 0) throw noAttachment(id);
       // A file left behind here has no row, so the hourly cron removes it.
       await Promise.all([fileKey(id), uploadKey(id)].map(async (key) => (await storageFetch(c.env, "DELETE", key)).body?.cancel()));
-      await Promise.all([caches.default.delete(new Request(new URL(`/v1/attachments/${id}`, c.req.url))), caches.default.delete(contentKey(c.req.url, id))]);
+      await Promise.all([caches.default.delete(new Request(new URL(`/attachments/${id}`, c.req.url))), caches.default.delete(contentKey(c.req.url, id))]);
       return c.body(null, 204);
     })
     .openapi(getAttachmentContent, (c) => content(c, c.req.valid("param").id));

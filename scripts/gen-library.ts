@@ -10,6 +10,7 @@ import {
   type Ingredient,
   ingredientSchema,
   problems,
+  swapGradeProblems,
   type Technique,
   techniqueSchema,
   type Version,
@@ -64,6 +65,7 @@ function libraryProblems(library: Catalog): string[] {
     if (found.length > 0) continue;
     const own = ids(body.ingredients);
     missing(`recipes ${id} main`, [body.main], own);
+    found.push(...swapGradeProblems(body, library.ingredients).map((problem) => `recipes ${id} ${problem}`));
     body.steps.forEach((step, n) => {
       const where = `recipes ${id} step ${n + 1}`;
       missing(where, [step.technique], techniques);

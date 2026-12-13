@@ -29,7 +29,7 @@ const linkForm = '<form method="post" action="/auth/link"';
 type Options = { cookie?: string; from?: string; address?: string };
 
 async function call(path: string, init: RequestInit = {}): Promise<Response> {
-  return worker.fetch(new Request(`${origin}${path}`, init), env);
+  return worker.fetch(new Request(new URL(path, origin), init), env);
 }
 
 const page = (path: string, cookie?: string) => call(path, cookie ? { headers: { cookie } } : {});

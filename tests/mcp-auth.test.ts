@@ -272,8 +272,8 @@ describe("cross-origin requests to MCP", () => {
   });
 
   it("sends HSTS on the site", async () => {
-    for (const path of ["/", "/v1/recipes"]) {
-      const res = await withEnv({})(new Request(`http://localhost${path}`));
+    for (const path of ["/", "http://api.localhost:8787/recipes"]) {
+      const res = await withEnv({})(new Request(new URL(path, "http://localhost")));
       expect(res.headers.get("strict-transport-security"), path).toBe(hsts);
       await res.body?.cancel();
     }

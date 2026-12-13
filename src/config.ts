@@ -20,27 +20,30 @@ export function readConfig(env: { PUBLIC_ORIGIN?: string }): Config {
 export type Hosts = {
   // The site and sign-in.
   site: string;
-  // Where the REST API's paths start: <origin>/v1.
+  // The REST API's host: its paths start at the root.
   api: string;
-  // The MCP endpoint: also the resource every MCP and /v1 bearer token must name in `aud`.
+  // The MCP endpoint: also the resource every MCP and REST bearer token must name in `aud`.
   mcp: string;
 };
 
 type HostEnv = { PUBLIC_ORIGIN?: string; API_URL?: string; MCP_URL?: string };
 
-// API_URL and MCP_URL give REST and MCP hosts of their own (REST under <API_URL>/v1, MCP at the root
-// of MCP_URL). Unset, both stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
+// REST always has a host of its own, at its root: API_URL, or else api. before the site's host
+// (http://api.localhost:8787 beside http://localhost:8787). MCP_URL gives MCP a host of its own, at its
+// root; unset, MCP stays on the site at PUBLIC_ORIGIN/mcp.
 export function readHosts(env: HostEnv): Hosts {
   const site = readConfig(env).publicOrigin;
   const api = env.API_URL ? readOrigin("API_URL", env.API_URL, "https://api.sudo.food") : undefined;
   const mcp = env.MCP_URL ? readOrigin("MCP_URL", env.MCP_URL, "https://mcp.sudo.food") : undefined;
   const hosts = [site, api, mcp].filter((origin) => origin !== undefined);
   if (new Set(hosts).size !== hosts.length) throw new Error("PUBLIC_ORIGIN, API_URL and MCP_URL must be three different hosts.");
-  return { site, api: `${api ?? site}/v1`, mcp: mcp ?? `${site}/mcp` };
+  const own = new URL(site);
+  own.hostname = `api.${own.hostname}`;
+  return { site, api: api ?? own.origin, mcp: mcp ?? `${site}/mcp` };
 }
 
 export type AuthConfig = {
-  // The resource every MCP and /v1 bearer token must name in `aud`: the MCP endpoint.
+  // The resource every MCP and REST bearer token must name in `aud`: the MCP endpoint.
   resource: string;
   // Supabase Auth: it issues the tokens (`iss`) and answers who a live session belongs to.
   issuer: string;

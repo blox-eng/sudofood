@@ -73,6 +73,11 @@
         {
           "id": "beef-mince",
           "name": "Coarse beef mince, not too lean",
+          "tags": [
+            "beef",
+            "mince",
+            "meat"
+          ],
           "grams": 500,
           "note": "The recipe says large mince also works."
         }

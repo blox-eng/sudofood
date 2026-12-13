@@ -2,6 +2,7 @@ import type { Schema } from "@cfworker/json-schema";
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
+import { codeKind, offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
 import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
@@ -10,10 +11,21 @@ import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
+import type { Node } from "../lucene.ts";
 import { type ListQuery, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 
 export const slug = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const uuidShape = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+export const uuidField = z.uuid().openapi({ description: "Never changes, also when a draft's id becomes its slug." });
+
+// The slug of the row a path names by its slug or by its uuid. No slug looks like a UUID (0028), so
+// an unknown uuid comes back as it was and fails the caller's own lookup.
+export async function idOf(read: Read, table: string, idOrUuid: string): Promise<string> {
+  if (!uuidShape.test(idOrUuid)) return idOrUuid;
+  const [row] = await readRows<{ id: string }>(read, `/${table}?select=id&uuid=eq.${idOrUuid}`);
+  return row?.id ?? idOrUuid;
+}
 
 // PostgREST as the caller: as the signed-in cook, or as anyone.
 export async function reader(c: Context<ApiEnv>) {
@@ -38,9 +50,48 @@ export async function readList<Row extends Record<string, unknown>>(
   query: ListQuery,
   list: FieldList,
   extra: Record<string, string>,
+  filter?: Node | null,
+  more?: string[],
 ) {
-  const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra)}`));
+  const rows = await listRows<Row>(await read(`/${table}?${listParams(query, list, extra, filter, more)}`));
   return listPage(rows, query, list);
+}
+
+// An Open Food Facts code as a cook or an author sends it.
+export const offCode = z
+  .string()
+  .max(100, "A code is at most 100 characters.")
+  .refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
+
+// The link ids of codes, in order, made by the Worker: no cook may write the links table (0029). Each new
+// row counts against the cook, who makes few a day.
+export async function linkIdsFor(env: Env, codes: string[], cook: string): Promise<string[]> {
+  if (codes.length === 0) return [];
+  const res = await privileged(env, "/rpc/link_ids_for", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ codes, code_kind: "category", cook }),
+  });
+  const refused = await writeRefusal(res);
+  if (refused) throw refused;
+  if (!res.ok) {
+    console.error("links: link_ids_for answered", res.status, await res.text());
+    throw unavailable();
+  }
+  return (await res.json()) as string[];
+}
+
+// The code of each link id, read in one query.
+export async function codesOf(read: Read, ids: string[]): Promise<(id: string) => string> {
+  const unique = [...new Set(ids)];
+  const rows = unique.length === 0 ? [] : await readRows<{ id: string; code: string }>(read, `/links?select=id,code&id=in.(${unique.join(",")})`);
+  const byId = new Map(rows.map((row) => [row.id, row.code]));
+  // No role deletes a link, so a missing one is a broken database, never an empty code.
+  return (id) => {
+    const code = byId.get(id);
+    if (code === undefined) throw unavailable();
+    return code;
+  };
 }
 
 // A 404 that names the published ids closest to the one asked for, or where to see them all.
@@ -58,14 +109,15 @@ export function missingDetail(noun: string, id: string, near: string[], otherwis
 
 // A draft is visible to anyone who has its id, but row-level security shows it to its author alone,
 // so the service key reads one row by its exact id, and never a list.
-const byLink = (env: Env): Read => (path) => privileged(env, path);
+export const byLink = (env: Env): Read => (path) => privileged(env, path);
 
 // A published or draft row by its id.
-async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, id: string): Promise<Row> {
+async function readOne<Row>(env: Env, read: Read, table: string, select: string, noun: string, idOrUuid: string): Promise<Row> {
+  const id = await idOf(byLink(env), table, idOrUuid);
   const rows = slug.test(id)
     ? await readRows<Row>(byLink(env), `/${table}?select=${select}&id=eq.${id}&status=in.(published,draft)`)
     : [];
-  if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /v1/${table}.`);
+  if (rows[0] === undefined) throw await notFound(read, table, noun, id, `See them all at /${table}.`);
   return rows[0];
 }
 
@@ -144,6 +196,7 @@ const failureMode = z.object({ id: z.string(), symptoms: z.array(z.string()), ca
 const techniqueSchema = z
   .object({
     id: z.string(),
+    uuid: uuidField,
     name: z.string(),
     status: z.enum(["published", "draft"]),
     principle: z.string().openapi({ description: "Why the technique works." }),
@@ -162,6 +215,7 @@ const techniqueSchema = z
 const equipmentSchema = z
   .object({
     id: z.string(),
+    uuid: uuidField,
     name: z.string(),
     status: z.enum(["published", "draft"]),
     capability_ids: z.array(z.string()),
@@ -188,6 +242,11 @@ const ingredientSchema = z
     name: z.string(),
     tags: z.array(z.string()),
     grade_scale: z.array(z.string()).openapi({ description: "Quality grades, lowest first." }),
+    codes: z.array(z.string()).openapi({ description: "Open Food Facts category codes of this kind, such as en:eggs." }),
+    grade_codes: z
+      .record(z.string(), z.array(z.string()))
+      .openapi({ description: "Per grade, the Open Food Facts label codes that show it, such as free-range: [en:free-range]." }),
+    credit: z.string().optional().openapi({ description: `With any code, "${offCredit}": show it wherever you show a code.` }),
   })
   .openapi("Ingredient");
 
@@ -241,8 +300,8 @@ const ingredients: FieldList = {
   },
 };
 
-const techniqueColumns = "id,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,attachment_ids,verify,created_at,updated_at";
-const equipmentColumns = "id,name,status,capability_ids,basic,attachment_ids,verify,created_at,updated_at";
+const techniqueColumns = "id,uuid,name,status,principle,parameters,needs,heats,failure_modes,grade_hints,attachment_ids,verify,created_at,updated_at";
+const equipmentColumns = "id,uuid,name,status,capability_ids,basic,attachment_ids,verify,created_at,updated_at";
 
 export const publicRead = { method: "get", "x-access": "public", "x-effect": "read" } as const;
 
@@ -250,7 +309,7 @@ const expanded = <Schema extends z.ZodObject>(schema: Schema) => schema.extend({
 
 export const listTechniques = createRoute({
   ...publicRead,
-  path: "/v1/techniques",
+  path: "/techniques",
   operationId: "list_techniques",
   summary: "List techniques",
   description:
@@ -262,7 +321,7 @@ export const listTechniques = createRoute({
 
 export const getTechnique = createRoute({
   ...publicRead,
-  path: "/v1/techniques/{id}",
+  path: "/techniques/{id}",
   operationId: "get_technique",
   summary: "Get a technique",
   description: "Returns one technique by id, published or draft. expand=attachments adds its photos with their download addresses.",
@@ -272,7 +331,7 @@ export const getTechnique = createRoute({
 
 export const listEquipment = createRoute({
   ...publicRead,
-  path: "/v1/equipment",
+  path: "/equipment",
   operationId: "list_equipment",
   summary: "List equipment",
   description: "Lists the published equipment with its capabilities. Filter with Lucene, for example capability_ids:core-reading.",
@@ -282,7 +341,7 @@ export const listEquipment = createRoute({
 
 export const getEquipment = createRoute({
   ...publicRead,
-  path: "/v1/equipment/{id}",
+  path: "/equipment/{id}",
   operationId: "get_equipment",
   summary: "Get a piece of equipment",
   description:
@@ -293,7 +352,7 @@ export const getEquipment = createRoute({
 
 export const listCapabilities = createRoute({
   ...publicRead,
-  path: "/v1/capabilities",
+  path: "/capabilities",
   operationId: "list_capabilities",
   summary: "List capabilities",
   description: "Lists what equipment can do, and what a cook says when their kitchen lacks it.",
@@ -303,7 +362,7 @@ export const listCapabilities = createRoute({
 
 export const listIngredients = createRoute({
   ...publicRead,
-  path: "/v1/ingredients",
+  path: "/ingredients",
   operationId: "list_ingredients",
   summary: "List ingredients",
   description: "Lists the ingredient kinds with their tags and quality grades. Filter with Lucene, for example tags:pork.",
@@ -376,7 +435,7 @@ const techniqueResponse = (description: string) => ({
 export const createTechnique = createRoute({
   ...draftWrite,
   method: "post",
-  path: "/v1/techniques",
+  path: "/techniques",
   operationId: "create_technique",
   summary: "Send a technique",
   description:
@@ -394,7 +453,7 @@ export const createTechnique = createRoute({
 export const updateTechnique = createRoute({
   ...draftWrite,
   method: "patch",
-  path: "/v1/techniques/{id}",
+  path: "/techniques/{id}",
   operationId: "update_technique",
   summary: "Change a technique draft",
   description:
@@ -452,10 +511,10 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(row!, 201);
     })
     .openapi(updateTechnique, async (c) => {
-      const { id } = c.req.valid("param");
       const patch = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
+      const id = await idOf(write, "techniques", c.req.valid("param").id);
       const notYours = new ApiError(404, "not-found", `No technique of yours '${clip(id)}'.`);
       if (!slug.test(id)) throw notYours;
       const [before] = await readRows<z.infer<typeof techniqueSchema> & { author_id: string | null }>(
@@ -501,9 +560,18 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json(page, 200);
     })
     .openapi(listIngredients, async (c) => {
-      const page = await readList<z.infer<typeof ingredientSchema>>(await reader(c), "ingredients", c.req.valid("query"), ingredients, {
-        select: "id,name,tags,grade_scale",
+      const read = await reader(c);
+      type Row = Omit<z.infer<typeof ingredientSchema>, "codes" | "grade_codes" | "credit"> & { link_ids: string[]; grade_link_ids: Record<string, string[]> };
+      const page = await readList<Row>(read, "ingredients", c.req.valid("query"), ingredients, {
+        select: "id,name,tags,grade_scale,link_ids,grade_link_ids",
       });
-      return c.json(page, 200);
+      const code = await codesOf(read, page.items.flatMap((row) => [...row.link_ids, ...Object.values(row.grade_link_ids).flat()]));
+      const items = page.items.map(({ link_ids, grade_link_ids, ...row }) => {
+        const codes = link_ids.map(code);
+        const grade_codes = Object.fromEntries(Object.entries(grade_link_ids).map(([grade, ids]) => [grade, ids.map(code)]));
+        const any = codes.length > 0 || Object.values(grade_codes).some((list) => list.length > 0);
+        return { ...row, codes, grade_codes, ...(any && { credit: offCredit }) };
+      });
+      return c.json({ items, next: page.next }, 200);
     });
 }

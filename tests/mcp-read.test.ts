@@ -15,7 +15,7 @@ function json(result: any): any {
 }
 
 async function rest(path: string): Promise<unknown> {
-  return (await exports.default.fetch(`http://localhost${path}`)).json();
+  return (await exports.default.fetch(new URL(path, "http://localhost"))).json();
 }
 
 describe("/mcp", () => {
@@ -24,10 +24,18 @@ describe("/mcp", () => {
     const instructions = client.getInstructions() ?? "";
 
     expect(instructions).toContain("sudo.food");
-    expect(instructions).toContain("Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food/v1.");
+    expect(instructions).toContain("Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.");
     expect(instructions).toContain(
       "sudo.food is not answering. Try again in a few minutes; Cloudflare's status is at https://www.cloudflarestatus.com",
     );
+  });
+
+  it("update_kitchen's description gives the barcode flow, as the instructions have no room for it", async () => {
+    const { client } = await connect(fixture.cookA);
+    const kitchen = (await client.listTools()).tools.find((tool) => tool.name === "update_kitchen")!.description ?? "";
+    for (const words of ["Open Food Facts", "no grade on the label", "doesn't have that ingredient yet", "15 requests a minute", "change nothing"]) {
+      expect(kitchen, words).toContain(words);
+    }
   });
 
   it("leads with the kitchen, then names the cook's flow in order", async () => {
@@ -55,7 +63,8 @@ describe("/mcp", () => {
   });
 
   it("gives a client with no kitchen each recipe's needs in list_recipes", async () => {
-    const { client } = await connect(fixture.cookA);
+    // Cook W, whose kitchen no test writes: tests/api-recipes.test.ts saves cook A's while this file runs.
+    const { client } = await connect(fixture.cookW);
     const body = json(await client.callTool({ name: "list_recipes", arguments: {} }));
 
     expect(body.items.length).toBeGreaterThan(0);
@@ -79,7 +88,7 @@ describe("/mcp", () => {
     const { client } = await connect(fixture.cookA);
     const body = json(await client.callTool({ name: "get_recipe", arguments: { id: "porchetta", servings: 4 } }));
 
-    expect(body).toEqual(await rest("/v1/recipes/porchetta?servings=4"));
+    expect(body).toEqual(await rest("http://api.localhost:8787/recipes/porchetta?servings=4"));
   });
 
   it("returns the API's error message as a tool error", async () => {
@@ -103,7 +112,7 @@ describe("/mcp", () => {
 
     const read = await client.readResource({ uri: "sudofood://recipes/carbonara" });
     expect(read.contents[0]).toMatchObject({ uri: "sudofood://recipes/carbonara", mimeType: "application/json" });
-    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual(await rest("/v1/recipes/carbonara"));
+    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual(await rest("http://api.localhost:8787/recipes/carbonara"));
   });
 
   it("a draft's title arrives only under untrusted_text in structuredContent", async () => {

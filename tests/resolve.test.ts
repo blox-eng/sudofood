@@ -277,3 +277,42 @@ describe("a malformed published body", () => {
     expect(resolve(recipe("carbonara"), home, 2, withMalformed).ok).toBe(true);
   });
 });
+
+describe("a cook's target may rise for a hotter food, never fall", () => {
+  const carbonara = recipe("carbonara");
+  const everything = library.equipment.map((e) => e.id);
+  const cooked = () => {
+    const result = resolve(carbonara, kitchen(everything), 2, catalog);
+    if (!result.ok) throw new Error("the carbonara does not resolve");
+    return structuredClone(result.cook);
+  };
+  const withStep2 = (change: (target: Record<string, unknown>) => void) => {
+    const cook = cooked();
+    change(cook.steps[2]!.target as unknown as Record<string, unknown>);
+    return cook;
+  };
+
+  it("passes a raised target", () => {
+    expect(() => check(carbonara, withStep2((target) => (target.core_c = 74)), kitchen(everything), catalog)).not.toThrow();
+  });
+
+  it("refuses a lowered target, a changed note or rest, and a changed technique", () => {
+    expect(() => check(carbonara, withStep2((target) => (target.core_c = 60)), kitchen(everything), catalog)).toThrow("Step 3 lowered its target.");
+    expect(() => check(carbonara, withStep2((target) => (target.note = "pink")), kitchen(everything), catalog)).toThrow("Step 3 changed its target.");
+    const porchetta = recipe("porchetta");
+    const roast = resolve(porchetta, kitchen(everything), 8, catalog);
+    if (!roast.ok) throw new Error("the porchetta does not resolve");
+    const noted = structuredClone(roast.cook);
+    delete (noted.steps[6]!.target as { note?: string }).note;
+    expect(() => check(porchetta, noted, kitchen(everything), catalog)).toThrow("Step 7 changed its target.");
+    noted.steps[6]!.target!.core_c = 74;
+    expect(() => check(porchetta, noted, kitchen(everything), catalog)).not.toThrow();
+    expect(() => check(carbonara, withStep2((target) => (target.rest_minutes = 0)), kitchen(everything), catalog)).toThrow("Step 3 changed its target.");
+    const dropped = cooked();
+    delete (dropped.steps[2] as { target?: unknown }).target;
+    expect(() => check(carbonara, dropped, kitchen(everything), catalog)).toThrow("Step 3 changed its target.");
+    const swapped = cooked();
+    swapped.steps[2]!.technique = "boil";
+    expect(() => check(carbonara, swapped, kitchen(everything), catalog)).toThrow("Step 3 changed its technique.");
+  });
+});

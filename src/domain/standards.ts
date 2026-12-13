@@ -30,6 +30,12 @@ function foodsIn(words: string): { standard: Standard; name: string }[] {
   }));
 }
 
+// The hottest standard a food's tags or name match, matched as targetProblems matches; null for none.
+export function hottestFor(tags: string[], name: string): Standard | null {
+  const found = [...tags, name].flatMap(foodsIn).map((food) => food.standard);
+  return found.reduce<Standard | null>((hottest, standard) => (hottest === null || standard.core_c > hottest.core_c ? standard : hottest), null);
+}
+
 // The note a cook sees when a step's target is under the hottest standard of the food it heats
 // (named by the food's tags), such as "eggs set at about 65 °C, below the USDA 72 °C"; else null.
 export function belowStandard(target: Target, tags: string[]): string | null {

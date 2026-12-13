@@ -4,7 +4,7 @@
 
 Do the steps in this order. Each step waits for the owner's yes. Do the check of each step before you start the next step. If a check fails, stop. Do not go to the next step.
 
-One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST on `api.sudo.food/v1`, and MCP at the root of `mcp.sudo.food`.
+One Worker answers on three hosts: the site and sign-in on `sudo.food`, REST at the root of `api.sudo.food`, and MCP at the root of `mcp.sudo.food`.
 The zone `sudo.food` is active on Cloudflare. There is no `workers.dev` stage: `env.production` sets `workers_dev: false`, and the first deploy goes straight to the three custom domains.
 
 Some commands use these shell variables. Set them first, in your own shell only. Do not write their values into the repository.
@@ -218,16 +218,16 @@ Check: `gh secret list --env production --repo "$ORG/sudofood"` shows six names:
 ### 11. Cloudflare: the zone's rate-limiting rule
 
 The free plan has one rate-limiting rule, with one period (10 seconds) and one block time (10 seconds). It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
-Running `scripts/edge-rate-rule.sh` REPLACES the zone's existing rule, because the plan holds one (today: all three hosts, 40 requests per 10 seconds per address). Under the script's current expression, these lose edge coverage: `sudo.food` pages, files and sign-in, and `mcp.sudo.food`. Only the Worker's own limits guard them then, and each request they refuse still counts against the day's 100,000. `sudo.food/v1/*` is a 308 to the API host, so that half of the expression guards little.
+Running `scripts/edge-rate-rule.sh` REPLACES the zone's existing rule, because the plan holds one (today: all three hosts, 40 requests per 10 seconds per address). Under the script's current expression, these lose edge coverage: `sudo.food` pages, files and sign-in, and `mcp.sudo.food`. Only the Worker's own limits guard them then, and each request they refuse still counts against the day's 100,000.
 Rule shape (2026-12-11, chosen at the MCP deploy; the owner may change it): keep today's rule, all three hosts at 40 requests per 10 seconds per address. It is the only guard for requests to `mcp.sudo.food` that carry no token. Do not run `scripts/edge-rate-rule.sh` while this holds: it replaces that rule with its narrower one.
-`scripts/edge-rate-rule.sh` puts the rule on the zone. It covers `api.sudo.food` and the `/v1/` paths on `sudo.food` (the site's search), counts each address in each Cloudflare data centre, and blocks at 10 requests in 10 seconds, for 10 seconds. The Worker's own limits (`ANON_READ_LIMIT`, `READ_LIMIT`) guard what gets past the rule. The script replaces its own earlier rule, found by its description `sudo.food anonymous reads`, so run it again after any change to it.
+`scripts/edge-rate-rule.sh` puts the rule on the zone. It covers `api.sudo.food`, the only host REST answers on, counts each address in each Cloudflare data centre, and blocks at 10 requests in 10 seconds, for 10 seconds. The Worker's own limits (`ANON_READ_LIMIT`, `READ_LIMIT`) guard what gets past the rule. The script replaces its own earlier rule, found by its description `sudo.food anonymous reads`, so run it again after any change to it.
 1. Make an API token with **Zone WAF: Edit** for the zone `sudo.food`, and find the zone id (the zone's **Overview** page, right column). Set both in your own shell only: `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN`.
 2. Read what it would do: `scripts/edge-rate-rule.sh --dry-run`.
    Check: it prints the request address and the rule, and sends nothing.
 3. Delete the dashboard rule of an earlier go-live, if one exists: the free plan holds one rule, and Cloudflare refuses the second.
 4. Run it once, after step 12 has created the hosts: `scripts/edge-rate-rule.sh`.
    Check: it prints `Rule 'sudo.food anonymous reads' is in place: 1 rule(s) in the phase.`
-5. Check that the rule blocks: `for i in $(seq 40); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes; done` shows `200` at first and `429` at the end.
+5. Check that the rule blocks: `for i in $(seq 40); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/recipes; done` shows `200` at first and `429` at the end.
 
 ### 12. The first deploy
 
@@ -242,8 +242,8 @@ Rule shape (2026-12-11, chosen at the MCP deploy; the owner may change it): keep
    Check: `gh run watch --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')` ends with success.
 3. Check the hosts:
    - `curl -s https://mcp.sudo.food/.well-known/oauth-protected-resource | jq -r .resource` shows `https://mcp.sudo.food`.
-   - `curl -s -o /dev/null -w '%{http_code} %{redirect_url}\n' https://sudo.food/v1/recipes` shows `308 https://api.sudo.food/v1/recipes`.
-   - `curl -s -o /dev/null -w '%{http_code}\n' https://api.sudo.food/v1/recipes` shows `200`.
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/recipes` shows `404`: REST answers only on its own host.
+   - `curl -s -o /dev/null -w '%{http_code}\n' https://api.sudo.food/recipes` shows `200`.
    - `https://api.sudo.food/` and `https://mcp.sudo.food/` show no site page.
    - `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/` shows `200`, over HTTPS.
 
@@ -268,7 +268,7 @@ Until this is done, every photo operation (prepare, confirm, delete and download
    ```
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names.
 5. Merge the pull request of step 2. The deploy runs again, uploads the library's photos and deploys the Worker with the region. To re-run a deploy without a change: `gh run rerun --repo "$ORG/sudofood" $(gh run list --repo "$ORG/sudofood" --workflow deploy --limit 1 --json databaseId -q '.[0].databaseId')`.
-   Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/v1/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
+   Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
 
 ### 13. The done-when checks
 
@@ -276,10 +276,10 @@ Until this is done, every photo operation (prepare, confirm, delete and download
 2. A token from the forms widget is refused at sign-in. After step 3, ask the assistant for the cook's photo link (`get_photo_link`), open it (the link works for 24 hours or one photo, whichever comes first, even after the cook signs out), and get a token from its form without sending it (the browser's developer tools show it as `cf-turnstile-response`), then send it to Supabase:
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false,"gotrue_meta_security":{"captcha_token":"<the token>"}}' | jq -r .error_code` shows `captcha_failed`.
 3. Add `https://mcp.sudo.food` to Claude (custom connector) and to ChatGPT. In each, say "cook the salmon for 2". Sign in once when it asks (an email link or code), approve on the consent page, and finish the cook with one checkpoint answer. Check that the cook shows the answer as one observation.
-4. In Claude Code, run `claude mcp add --transport http sudofood https://mcp.sudo.food`, open `/mcp` and sign in, then ask "what can I make in 40 minutes?". Only recipes of 40 minutes or less come back. Without a sign-in, the same question over REST works: `curl -s "https://api.sudo.food/v1/recipes?filter=total_minutes:%5B*%20TO%2040%5D"`.
+4. In Claude Code, run `claude mcp add --transport http sudofood https://mcp.sudo.food`, open `/mcp` and sign in, then ask "what can I make in 40 minutes?". Only recipes of 40 minutes or less come back. Without a sign-in, the same question over REST works: `curl -s "https://api.sudo.food/recipes?filter=total_minutes:%5B*%20TO%2040%5D"`.
 5. Use each route, then read its CPU time as step 14.17 does: in the dashboard, **Workers & Pages**, **sudofood**, **Observability**, open the route's invocation and read its **CPU time**. Each is under 10 ms. `wrangler tail` shows no CPU time, so do not read one from it.
 6. Cloudflare's and Supabase's dashboards show the Free plan.
-7. Send 31 anonymous reads in one minute from one address: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/v1/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. These 429s can come from the edge rule (step 11) before the Worker sees the reads, so this step does not prove the rate-limit bindings; step 14.16 tells the Worker's refusals from the edge's.
+7. Send 31 anonymous reads in one minute from one address: `for i in $(seq 31); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/recipes/carbonara; sleep 0.3; done`. The last ones show `429`. These 429s can come from the edge rule (step 11) before the Worker sees the reads, so this step does not prove the rate-limit bindings; step 14.16 tells the Worker's refusals from the edge's.
 
 ### 14. The MCP live checks
 
@@ -309,7 +309,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
     - Fetch the link with `curl -s -o /dev/null -w '%{http_code}\n' "<the link>"`, then press the button in the browser: it still signs in.
 14. The owner's tools: with the owner's account, `tools/list` holds the seven owner tools (`list_drafts`, `publish_draft`, `reject_draft`, `list_reports`, `hide_cook`, `remove_cook`, `list_activity`). With a second test account made for this check, with another email, `tools/list` holds none of them, and calling `publish_draft` by name answers "Only sudo.food's owner can do this."
 15. `list_activity`: after the second account ran the salmon cook to its first checkpoint (step 12), the owner's `list_activity` shows its handle, each call's time and outcome, and no email and no arguments.
-16. 200 anonymous searches in 30 seconds from one address: `for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "https://api.sudo.food/v1/recipes?filter=title:salmon"; sleep 0.15; done | sort | uniq -c`.
+16. 200 anonymous searches in 30 seconds from one address: `for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code} %{content_type}\n' "https://api.sudo.food/recipes?filter=title:salmon"; sleep 0.15; done | sort | uniq -c`.
     Check: the Worker's answers are `application/json` (the 200s) and `application/problem+json` (its own 429s and 503s); together they are at most 40 of the 200. Cloudflare's edge refusals are the rest, and they carry neither type. At least 100 of the 200 must be edge refusals: if fewer are, the edge rule is not working, even when the Worker's count is low.
 17. The CPU time of production, under the Free plan's 10 ms. Make one owner `tools/list` and one `tools/call` (for example `list_recipes`) on `https://mcp.sudo.food`. In the dashboard, **Workers & Pages**, **sudofood**, **Observability**, find each of the two invocations (filter on the host `mcp.sudo.food`), open it and read its **CPU time**. Turn Workers Observability on first if the page asks for it (`wrangler.jsonc` does not set it).
     Check: the **CPU time** of the `tools/list` invocation and of the `tools/call` invocation are both shown, and both are under 10 ms. A missing or null value means the check was not made, not that it passed. `wrangler tail` is no substitute: do not read a CPU time from it.
@@ -358,7 +358,7 @@ The restriction stops at the start of the next billing cycle. A second time over
   An upload waits at `uploads/<id>` until its confirm copies it, stripped, to `files/<id>`. The hourly cron deletes every upload older than an hour, every attachment still pending after an hour, and every file that no attachment names, up to 40 files a run. The storage ceiling (`limit_storage_bytes`, 800 MiB) counts the stored files, and every upload on its way as 5 MiB whatever size it declared. An upload address takes a body of the declared size alone (its signature holds `content-length`), and the confirm refuses another size (`422 size-mismatch`).
   Watch: the organisation's **Usage** page, **Storage size**. Look at the **attachments** bucket in **Storage** too.
 - **Egress:** 5 GB uncached in each billing cycle (and 5 GB cached). Downloads from Storage count.
-  Every `download_url` is the Worker's own address, `https://api.sudo.food/v1/attachments/<id>/content`; Storage's signed addresses never leave the Worker. The Worker checks who may read the file, then reads it from Storage with a signed address of its own. A file anyone may read (a done public cook's, a published recipe's, technique's or equipment's, the library's) is kept in the Cloudflare cache of each data center for a year under its id alone (`files/<id>` never changes), so Storage serves it once per data center, whatever query string a download adds. A private file (a cook in progress, a draft's) is read from Storage on every download, by its own cook alone. Every download, from the cache too, counts against `READ_LIMIT`.
+  Every `download_url` is the Worker's own address, `https://api.sudo.food/attachments/<id>/content`; Storage's signed addresses never leave the Worker. The Worker checks who may read the file, then reads it from Storage with a signed address of its own. A file anyone may read (a done public cook's, a published recipe's, technique's or equipment's, the library's) is kept in the Cloudflare cache of each data center for a year under its id alone (`files/<id>` never changes), so Storage serves it once per data center, whatever query string a download adds. A private file (a cook in progress, a draft's) is read from Storage on every download, by its own cook alone. Every download, from the cache too, counts against `READ_LIMIT`.
   Each data center reads a public file from Storage once, and a private file is read each time, so every read is counted in bytes (`private.write_ledger`, kind `download`). A signed-in reader has a share of 25 MB a day (`limit_account_download_bytes_per_day`); a reader without a sign-in counts toward the budget alone, as no address is kept. Past the reader's share or the day's budget (`limit_download_bytes_per_day`, 150 MB, so a month stays under 5 GB) the download answers `503 daily-limit`, "Photos are resting until tomorrow; everything else works.", and reads nothing from Storage; a file in the data center's cache is still served.
   Over the quota, the Fair Use restriction above applies.
   The owner's 2026-12-09 ruling on egress was made when the Worker cached each photo; it does so again (review round 1 of the build). Photos keep their size.

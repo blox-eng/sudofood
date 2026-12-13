@@ -2,7 +2,7 @@ import type { Capability, Equipment, Ingredient, Technique, Version } from "./ve
 
 export type Kitchen = {
   equipment_ids: string[];
-  pantry: { ingredient_id: string; grade?: string; grams?: number }[];
+  pantry: { ingredient_id: string; grade?: string; grams?: number; link_ids?: string[] }[];
   avoided_technique_ids: string[];
 };
 

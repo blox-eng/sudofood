@@ -10,7 +10,7 @@ const owner = fixture.cookO;
 const ownerId = decodeJwt(owner).sub!;
 const service = { apikey: fixture.secretKey };
 
-const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${origin}${path}`, init), env);
+const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(new URL(path, origin), init), env);
 const as = (token: string, init: RequestInit = {}): RequestInit => ({
   ...init,
   headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers as Record<string, string>) },
@@ -25,9 +25,9 @@ const kitchen = {
 
 async function started(done = false): Promise<string> {
   const id = crypto.randomUUID();
-  const res = await send(owner, "PUT", `/v1/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+  const res = await send(owner, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
   expect(res.status, await res.clone().text()).toBe(201);
-  if (done) expect((await send(owner, "PATCH", `/v1/cooks/${id}`, { status: "done" })).status).toBe(200);
+  if (done) expect((await send(owner, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done" })).status).toBe(200);
   return id;
 }
 
@@ -36,7 +36,7 @@ afterAll(async () => {
 });
 
 type Spec = { paths: Record<string, Record<string, any>>; components: { schemas: Record<string, any> } };
-const openapi = async () => (await (await call("/v1/openapi.json")).json()) as Spec;
+const openapi = async () => (await (await call("http://api.localhost:8787/openapi.json")).json()) as Spec;
 // A schema with its $refs read from the components, and the properties of an allOf merged.
 function deref(spec: Spec, schema: any): any {
   if (Array.isArray(schema)) return schema.map((item) => deref(spec, item));
@@ -48,7 +48,7 @@ function deref(spec: Spec, schema: any): any {
 
 describe("the shopping list never keeps where the cook is", () => {
   it("sends the location to no log line and no database request", async () => {
-    expect((await send(owner, "PUT", "/v1/kitchens/me", kitchen)).status).toBe(200);
+    expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
     const id = await started();
     const logged: unknown[] = [];
     for (const level of ["log", "info", "warn", "error", "debug"] as const) {
@@ -62,7 +62,7 @@ describe("the shopping list never keeps where the cook is", () => {
       return realFetch(request);
     });
     try {
-      const res = await call(`/v1/cooks/${id}/shopping-list?near=42.69,23.32`, as(owner));
+      const res = await call(`http://api.localhost:8787/cooks/${id}/shopping-list?near=42.69,23.32`, as(owner));
       expect(res.status).toBe(501);
       expect(await res.text()).not.toContain("42.69");
     } finally {
@@ -76,7 +76,7 @@ describe("the shopping list never keeps where the cook is", () => {
   it("refuses a location that is not a latitude and a longitude, without repeating it", async () => {
     const id = await started();
     for (const near of ["91,0", "0,181", "42.69", "42.69,23.32,1", "here", "42.69;DROP"]) {
-      const res = await call(`/v1/cooks/${id}/shopping-list?near=${encodeURIComponent(near)}`, as(owner));
+      const res = await call(`http://api.localhost:8787/cooks/${id}/shopping-list?near=${encodeURIComponent(near)}`, as(owner));
       expect(res.status, near).toBe(400);
       expect(await res.text(), near).not.toContain(near);
     }
@@ -84,20 +84,20 @@ describe("the shopping list never keeps where the cook is", () => {
 
   it("never repeats a location typed as a query key", async () => {
     const id = await started();
-    const res = await call(`/v1/cooks/${id}/shopping-list?42.69,23.32=1`, as(owner));
+    const res = await call(`http://api.localhost:8787/cooks/${id}/shopping-list?42.69,23.32=1`, as(owner));
     expect(res.status).toBe(400);
     const { detail } = (await res.json()) as { detail: string };
     expect(detail).toBe("Unknown query parameter. This operation takes: near.");
-    const typo = (await (await call("/v1/recipes?serves=4")).json()) as { detail: string };
+    const typo = (await (await call("http://api.localhost:8787/recipes?serves=4")).json()) as { detail: string };
     expect(typo.detail).toMatch(/^Unknown query parameter\. This operation takes: /);
-    const named = (await (await call("/v1/recipes?x42.69=1")).json()) as { detail: string };
+    const named = (await (await call("http://api.localhost:8787/recipes?x42.69=1")).json()) as { detail: string };
     expect(named.detail).not.toContain("42.69");
   });
 
   it("is never kept at the edge, even once it answers 200", async () => {
     const id = await started(true);
-    const path = `/v1/cooks/${id}/shopping-list?near=42.69,23.32`;
-    const key = new Request(`${origin}${path}`);
+    const path = `http://api.localhost:8787/cooks/${id}/shopping-list?near=42.69,23.32`;
+    const key = new Request(new URL(path, origin));
     await caches.default.put(key, new Response("{}", { headers: { "cache-control": "public, max-age=60" } }));
     try {
       const res = await call(path);
@@ -112,8 +112,8 @@ describe("the shopping list never keeps where the cook is", () => {
 
 describe("the shopping list", () => {
   it("answers 501 not-implemented with what the caller's pantry lacks, in grams", async () => {
-    expect((await send(owner, "PUT", "/v1/kitchens/me", kitchen)).status).toBe(200);
-    const res = await call(`/v1/cooks/${await started()}/shopping-list`, as(owner));
+    expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
+    const res = await call(`http://api.localhost:8787/cooks/${await started()}/shopping-list`, as(owner));
     expect(res.status).toBe(501);
     expect(res.headers.get("content-type")).toBe("application/problem+json");
     const problem = (await res.json()) as { type: string; detail: string; missing: { ingredient_id: string; name: string; grams?: number }[] };
@@ -133,18 +133,18 @@ describe("the shopping list", () => {
 
   it("lists every ingredient without a sign-in, and shows a cook still cooking to its owner alone", async () => {
     const done = await started(true);
-    const anyone = await call(`/v1/cooks/${done}/shopping-list`);
+    const anyone = await call(`http://api.localhost:8787/cooks/${done}/shopping-list`);
     expect(anyone.status).toBe(501);
     expect(((await anyone.json()) as { missing: unknown[] }).missing).toHaveLength(11);
 
     const cooking = await started();
-    expect((await call(`/v1/cooks/${cooking}/shopping-list`)).status).toBe(404);
-    expect((await call(`/v1/cooks/${cooking}/shopping-list`, as(fixture.cookB))).status).toBe(404);
-    expect((await call(`/v1/cooks/${cooking}/shopping-list`, as(owner))).status).toBe(501);
+    expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`)).status).toBe(404);
+    expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`, as(fixture.cookB))).status).toBe(404);
+    expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`, as(owner))).status).toBe(501);
   });
 
   it("over MCP, says what is not built yet and carries the missing ingredients as data", async () => {
-    expect((await send(owner, "PUT", "/v1/kitchens/me", kitchen)).status).toBe(200);
+    expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
     const { client } = await connect(owner);
     const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
     expect(result.isError).toBe(true);
@@ -171,7 +171,7 @@ describe("the shopping list", () => {
 
   it("documents the 200 it will answer: shops in route order, and per item the price, currency and grade", async () => {
     const spec = await openapi();
-    const op = spec.paths["/v1/cooks/{id}/shopping-list"]!.get;
+    const op = spec.paths["/cooks/{id}/shopping-list"]!.get;
     expect(op.operationId).toBe("get_shopping_list");
     expect(op.parameters.map((p: { name: string }) => p.name).sort()).toEqual(["id", "near"]);
     const list = deref(spec, op.responses["200"].content["application/json"].schema);
@@ -185,12 +185,12 @@ describe("the shopping list", () => {
 
 describe("the data export", () => {
   it("answers 501 not-implemented, and documents its 200 as a list of dump files", async () => {
-    const res = await call("/v1/exports");
+    const res = await call("http://api.localhost:8787/exports");
     expect(res.status).toBe(501);
     expect(((await res.json()) as { type: string }).type).toBe("https://sudo.food/problems/not-implemented");
 
     const spec = await openapi();
-    const op = spec.paths["/v1/exports"]!.get;
+    const op = spec.paths["/exports"]!.get;
     expect(op.operationId).toBe("list_exports");
     const list = deref(spec, op.responses["200"].content["application/json"].schema);
     expect(Object.keys(list.properties).sort()).toEqual(["items", "next"]);

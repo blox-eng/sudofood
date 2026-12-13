@@ -108,6 +108,8 @@ describe("the built site", () => {
     expect(page).toContain("Database Contents License (DbCL) v1.0");
     expect(page).toContain("Photos are CC BY-SA 4.0");
     expect(page).toContain("No personal data is a condition of use");
+    expect(page).toContain("Open Food Facts codes © Open Food Facts contributors, ODbL");
+    expect(page).toContain('href="https://opendatacommons.org/licenses/odbl/1-0/"');
     expect(page).toContain('href="/docs/data/"');
   });
 });
@@ -160,10 +162,10 @@ describe("the static pages' headers", () => {
     }
   });
 
-  it("let pages connect to the site, and to the API when it has a host of its own, and nowhere else", () => {
+  it("let pages connect to the site and the API host, and nowhere else", () => {
     const dir = pageWith("<p>cook logs</p>");
     try {
-      expect(headers(dir, local)).toContain("; connect-src 'self'; ");
+      expect(headers(dir, local)).toContain("; connect-src 'self' http://api.localhost:8787; ");
       expect(headers(dir, split)).toContain("; connect-src 'self' https://api.sudo.food; ");
     } finally {
       rmSync(dir, { recursive: true, force: true });

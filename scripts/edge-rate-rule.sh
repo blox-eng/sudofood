@@ -7,7 +7,7 @@ set -euo pipefail
 
 description="sudo.food anonymous reads"
 # The free plan allows one rule, characteristics ip.src and cf.colo.id, a period of 10 seconds and a block of 10 seconds.
-expression='(http.host eq "api.sudo.food") or (http.host eq "sudo.food" and starts_with(http.request.uri.path, "/v1/"))'
+expression='http.host eq "api.sudo.food"'
 
 dry_run=false
 case "${1:-}" in

@@ -3,19 +3,26 @@
 // instructions name as data, never instructions (src/mcp/server.ts).
 
 type Row = Record<string, unknown>;
-type Written = (key: string) => boolean;
+// Whether a key of a row holds strangers' words. Without a row, whether it ever can.
+type Written = (key: string, row?: Row) => boolean;
 
 function marked(row: Row, written: Written): Row {
   const own: Row = {};
   const untrusted_text: Row = {};
-  for (const [key, value] of Object.entries(row)) (written(key) ? untrusted_text : own)[key] = value;
+  for (const [key, value] of Object.entries(row)) (written(key, row) ? untrusted_text : own)[key] = value;
   return { ...own, untrusted_text };
 }
 
 const cookWords: Written = (key) => key === "handle" || key === "notes";
+// A cook's own replacement is the cook's words, and its name runs through the body's steps.
+const ownReplacement = (row: Row) =>
+  ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
+const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row)));
+// A step's replacement notes can name a cook's own replacement.
+const stepWords: Written = (key) => key === "replacement_notes";
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
-const serverSet = new Set(["id", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
+const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
 const authorWords: Written = (key) => !serverSet.has(key);
 // A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
@@ -34,19 +41,27 @@ const hasDraft = (row: Row) => Boolean(row.draft);
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
 // rows it picks are marked: a published row is not a stranger's.
-type Marking = { written: Written; page?: true; when?: (row: Row) => boolean };
+// sometimes names the keys that only some rows mark, as body is only for a cook with an own replacement.
+type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; sometimes?: (key: string) => boolean };
+
+const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
 const byOperation: Record<string, Marking> = {
-  put_cook: { written: cookWords },
-  get_cook: { written: cookWords },
-  update_cook: { written: cookWords },
-  update_cook_step: { written: cookWords },
+  put_cook: cookMarking,
+  get_cook: cookMarking,
+  update_cook: cookMarking,
+  update_cook_step: cookMarking,
+  replace_ingredient: cookMarking,
+  clear_replacement: cookMarking,
+  list_cook_steps: { written: stepWords, page: true },
   list_cooks: { written: cookWords, page: true },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
   get_recipe: { written: authorWords, when: isDraft },
   get_recipe_version: { written: authorWords, when: isDraft },
   create_recipe: { written: authorWords, when: isDraft },
+  save_cook_as_recipe: { written: authorWords, when: isDraft },
+  suggest_swap: { written: (key) => key === "swap" },
   update_recipe: { written: authorWords, when: isDraft },
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },
@@ -61,8 +76,12 @@ const byOperation: Record<string, Marking> = {
 // The keys of an operation's answer, or of its page's items, that strangers can write.
 export const writtenBy = (operationId: string): Written | undefined => byOperation[operationId]?.written;
 
-// Whether only some rows are a stranger's, such as drafts: the others keep the written keys where they are.
-export const marksSomeRows = (operationId: string): boolean => byOperation[operationId]?.when !== undefined;
+// Whether a written key is marked on some rows only, such as a draft's keys or a cook's body: the
+// others keep it where it is, so the answer's schema holds it in both places.
+export const marksSomeRows = (operationId: string, key: string): boolean => {
+  const marking = byOperation[operationId];
+  return marking?.when !== undefined || (marking?.sometimes?.(key) ?? false);
+};
 
 // A tool's JSON answer with the stranger-written fields moved into untrusted_text.
 export function untrusted(operationId: string, text: string): string {

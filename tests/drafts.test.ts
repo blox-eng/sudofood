@@ -10,7 +10,7 @@ const author = fixture.cookK;
 const authorId = decodeJwt(fixture.cookK).sub!;
 const service = { apikey: fixture.secretKey, "content-type": "application/json" };
 
-const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(`${origin}${path}`, init), env);
+const call = (path: string, init: RequestInit = {}) => worker.fetch(new Request(new URL(path, origin), init), env);
 const as = (token: string, init: RequestInit = {}): RequestInit => ({
   ...init,
   headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers as Record<string, string>) },
@@ -22,7 +22,7 @@ let written: Record<string, unknown> | undefined;
 // The carbonara's version 1, as an author would send a recipe of their own.
 async function recipeBody(title: string): Promise<Record<string, unknown>> {
   if (written === undefined) {
-    const res = await call("/v1/recipes/carbonara/versions/1", as(author));
+    const res = await call("http://api.localhost:8787/recipes/carbonara/versions/1", as(author));
     expect(res.status).toBe(200);
     written = ((await res.json()) as { body: Record<string, unknown> }).body;
   }
@@ -37,7 +37,7 @@ const technique = (name: string) => ({
 });
 
 async function createRecipe(title: string): Promise<{ recipe_id: string; version: number; status: string; body: { title: string } }> {
-  const res = await send(author, "POST", "/v1/recipes", await recipeBody(title));
+  const res = await send(author, "POST", "http://api.localhost:8787/recipes", await recipeBody(title));
   expect(res.status, await res.clone().text()).toBe(201);
   return res.json() as never;
 }
@@ -54,22 +54,53 @@ describe("drafts refuse what is not theirs", () => {
   it("never takes a status: a recipe or a technique sent with status published is refused, and nothing is written", async () => {
     const title = `Status smuggle ${crypto.randomUUID()}`;
     for (const status of ["published", "draft"]) {
-      const res = await send(author, "POST", "/v1/recipes", { ...(await recipeBody(title)), status });
+      const res = await send(author, "POST", "http://api.localhost:8787/recipes", { ...(await recipeBody(title)), status });
       expect(res.status).toBe(400);
       expect(((await res.json()) as { detail: string }).detail).toContain("status");
     }
-    expect((await send(author, "POST", "/v1/techniques", { ...technique(title), status: "published" })).status).toBe(400);
+    expect((await send(author, "POST", "http://api.localhost:8787/techniques", { ...technique(title), status: "published" })).status).toBe(400);
     expect(await (await rest(`/recipes?select=id&title=eq.${encodeURIComponent(title)}`)).json()).toEqual([]);
     expect(await (await rest(`/techniques?select=id&name=eq.${encodeURIComponent(title)}`)).json()).toEqual([]);
 
     const draft = await sharedDraft();
-    const res = await send(author, "PATCH", `/v1/recipes/${draft.recipe_id}`, { status: "published" });
+    const res = await send(author, "PATCH", `http://api.localhost:8787/recipes/${draft.recipe_id}`, { status: "published" });
     expect(res.status).toBe(400);
     expect(await (await rest(`/recipes?select=status&id=eq.${draft.recipe_id}`)).json()).toEqual([{ status: "draft" }]);
   });
 
+  it("never takes link_ids from an author, on a line or a swap", async () => {
+    const body = await recipeBody(`Link smuggle ${crypto.randomUUID()}`);
+    const ingredients = body.ingredients as Record<string, unknown>[];
+    const linked = [
+      { ...body, ingredients: [{ ...ingredients[0], link_ids: [crypto.randomUUID()] }, ...ingredients.slice(1)] },
+      { ...body, ingredients: [{ ...ingredients[0], swaps: [{ id: "smuggled", name: "Smuggled", link_ids: [crypto.randomUUID()] }] }, ...ingredients.slice(1)] },
+    ];
+    for (const sent of linked) {
+      const res = await send(author, "POST", "http://api.localhost:8787/recipes", sent);
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { detail: string }).detail).toBe("link_ids are set by sudo.food; send codes.");
+    }
+  });
+
+  it("makes no link for a refused recipe, and holds at most 50 codes", async () => {
+    const probe = `en:probe-${crypto.randomUUID().slice(0, 8)}`;
+    const linksOf = async () => ((await (await rest(`/links?select=id&code=like.${probe}*`)).json()) as unknown[]).length;
+    const body = await recipeBody(`Link flood ${crypto.randomUUID()}`);
+    const ingredients = body.ingredients as Record<string, unknown>[];
+    const coded = (count: number) => ingredients.map((line, n) => (n === 0 ? { ...line, codes: Array.from({ length: count }, (_, k) => `${probe}-${k}`) } : line));
+    const refused = await send(author, "POST", "http://api.localhost:8787/recipes", { ...body, level: "impossible", ingredients: coded(10) });
+    expect(refused.status).toBe(400);
+    const many = { ...body, ingredients: ingredients.map((line, n) => (n < 6 ? { ...line, codes: Array.from({ length: 9 }, (_, k) => `${probe}-${n}-${k}`) } : line)) };
+    const tooMany = await send(author, "POST", "http://api.localhost:8787/recipes", many);
+    expect(tooMany.status).toBe(400);
+    expect(((await tooMany.json()) as { detail: string }).detail).toBe("A recipe holds at most 50 codes.");
+    const stranger = await send(fixture.cookM, "PATCH", "http://api.localhost:8787/recipes/carbonara", { ingredients: coded(10) });
+    expect(stranger.status).toBe(404);
+    expect(await linksOf()).toBe(0);
+  });
+
   it("gives the draft an id of the server's, never one the author sends", async () => {
-    const res = await send(author, "POST", "/v1/recipes", { ...(await recipeBody("Squatter")), id: "carbonara-2" });
+    const res = await send(author, "POST", "http://api.localhost:8787/recipes", { ...(await recipeBody("Squatter")), id: "carbonara-2" });
     expect(res.status).toBe(400);
     const draft = await sharedDraft();
     expect(draft.recipe_id).toMatch(/^draft-[0-9a-f-]{36}$/);
@@ -77,18 +108,18 @@ describe("drafts refuse what is not theirs", () => {
 
   it("cannot start a cook from a draft (404)", async () => {
     const draft = await sharedDraft();
-    const res = await send(author, "PUT", `/v1/cooks/${crypto.randomUUID()}`, { recipe_id: draft.recipe_id, servings: 2 });
+    const res = await send(author, "PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: draft.recipe_id, servings: 2 });
     expect(res.status).toBe(404);
   });
 
   it("lets nobody but the author change a draft (404), and leaves it as it was", async () => {
     const draft = await sharedDraft();
-    const res = await send(fixture.cookB, "PATCH", `/v1/recipes/${draft.recipe_id}`, { title: "Taken over" });
+    const res = await send(fixture.cookB, "PATCH", `http://api.localhost:8787/recipes/${draft.recipe_id}`, { title: "Taken over" });
     expect(res.status).toBe(404);
-    const tech = (await (await send(author, "POST", "/v1/techniques", technique(`Not yours ${crypto.randomUUID()}`))).json()) as { id: string };
-    expect((await send(fixture.cookB, "PATCH", `/v1/techniques/${tech.id}`, { name: "Taken over" })).status).toBe(404);
-    expect((await send(fixture.cookB, "PATCH", "/v1/techniques/sear", { name: "Taken over" })).status).toBe(404);
-    expect((await send(fixture.cookB, "PATCH", "/v1/recipes/carbonara", { title: "Taken over" })).status).toBe(404);
+    const tech = (await (await send(author, "POST", "http://api.localhost:8787/techniques", technique(`Not yours ${crypto.randomUUID()}`))).json()) as { id: string };
+    expect((await send(fixture.cookB, "PATCH", `http://api.localhost:8787/techniques/${tech.id}`, { name: "Taken over" })).status).toBe(404);
+    expect((await send(fixture.cookB, "PATCH", "http://api.localhost:8787/techniques/sear", { name: "Taken over" })).status).toBe(404);
+    expect((await send(fixture.cookB, "PATCH", "http://api.localhost:8787/recipes/carbonara", { title: "Taken over" })).status).toBe(404);
 
     const versions = await (await rest(`/recipe_versions?select=version,title:body->>title&recipe_id=eq.${draft.recipe_id}`)).json();
     expect(versions).toEqual([{ version: 1, title: draft.body.title }]);
@@ -96,22 +127,22 @@ describe("drafts refuse what is not theirs", () => {
   });
 
   it("needs a sign-in to send a draft or a report", async () => {
-    expect((await call("/v1/recipes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(await recipeBody("Anon")) })).status).toBe(401);
-    expect((await call("/v1/techniques", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(technique("Anon")) })).status).toBe(401);
-    const report = await call(`/v1/cooks/${crypto.randomUUID()}/reports`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "spam" }) });
+    expect((await call("http://api.localhost:8787/recipes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(await recipeBody("Anon")) })).status).toBe(401);
+    expect((await call("http://api.localhost:8787/techniques", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(technique("Anon")) })).status).toBe(401);
+    const report = await call(`http://api.localhost:8787/cooks/${crypto.randomUUID()}/reports`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ reason: "spam" }) });
     expect(report.status).toBe(401);
   });
 
   it("refuses a draft holding a NUL or a broken character, or a body the recipe schema refuses", async () => {
     for (const title of ["Nul \u0000 title", "Broken \ud800 title"]) {
-      const res = await send(author, "POST", "/v1/recipes", await recipeBody(title));
+      const res = await send(author, "POST", "http://api.localhost:8787/recipes", await recipeBody(title));
       expect(res.status).toBe(400);
       expect(((await res.json()) as { detail: string }).detail).toContain("/title");
     }
-    const noSteps = await send(author, "POST", "/v1/recipes", { ...(await recipeBody("No steps")), steps: [] });
+    const noSteps = await send(author, "POST", "http://api.localhost:8787/recipes", { ...(await recipeBody("No steps")), steps: [] });
     expect(noSteps.status).toBe(400);
     expect(((await noSteps.json()) as { detail: string }).detail).toContain("/steps");
-    const badSymptom = await send(author, "POST", "/v1/techniques", {
+    const badSymptom = await send(author, "POST", "http://api.localhost:8787/techniques", {
       ...technique("Bad symptom"),
       failure_modes: [{ id: "x", symptoms: ["<b>Loud</b>"], cause: "c", fix: "f" }],
     });
@@ -152,18 +183,18 @@ describe("a draft is held to the target rule", () => {
   };
 
   it("refuses a heating step on a food with a safe core temperature that states no target (400, naming the step)", async () => {
-    const res = await send(author, "POST", "/v1/recipes", await withSear(undefined));
+    const res = await send(author, "POST", "http://api.localhost:8787/recipes", await withSear(undefined));
     expect(res.status).toBe(400);
     expect(((await res.json()) as { detail: string }).detail).toContain("Step 5 (sear) heats beef and states no target");
   });
 
   it("refuses a target under the standard without a note, as a new draft and as a change", async () => {
-    const res = await send(author, "POST", "/v1/recipes", await withSear({ core_c: 50, rest_minutes: 0 }));
+    const res = await send(author, "POST", "http://api.localhost:8787/recipes", await withSear({ core_c: 50, rest_minutes: 0 }));
     expect(res.status).toBe(400);
     expect(((await res.json()) as { detail: string }).detail).toContain("Step 5 (sear) aims at 50 °C, under the USDA 63 °C for beef: say why in target.note.");
 
     const draft = await sharedDraft();
-    const changed = await send(author, "PATCH", `/v1/recipes/${draft.recipe_id}`, { steps: (await withSear(undefined)).steps });
+    const changed = await send(author, "PATCH", `http://api.localhost:8787/recipes/${draft.recipe_id}`, { steps: (await withSear(undefined)).steps });
     expect(changed.status).toBe(400);
     expect(((await changed.json()) as { detail: string }).detail).toContain("Step 5 (sear)");
   });
@@ -180,7 +211,7 @@ describe("a draft is held to the target rule", () => {
       const ingredients = (body.ingredients as Record<string, unknown>[]).map((ingredient) =>
         ingredient.id === "beef-sirloin" ? { ...ingredient, name, tags } : ingredient,
       );
-      const res = await send(author, "POST", "/v1/recipes", { ...body, ingredients });
+      const res = await send(author, "POST", "http://api.localhost:8787/recipes", { ...body, ingredients });
       expect(res.status, JSON.stringify(tags)).toBe(400);
       expect(((await res.json()) as { detail: string }).detail).toContain(`Step 5 (sear) ${heats} and states no target`);
     }
@@ -219,18 +250,18 @@ describe("a draft reads by its id alone", () => {
 
   it("reads a recipe or technique draft by its id for anyone, marked draft, and lists it nowhere", async () => {
     const draft = await sharedDraft();
-    const tech = (await (await send(author, "POST", "/v1/techniques", technique(`By link ${crypto.randomUUID()}`))).json()) as { id: string };
+    const tech = (await (await send(author, "POST", "http://api.localhost:8787/techniques", technique(`By link ${crypto.randomUUID()}`))).json()) as { id: string };
     for (const init of [{}, as(fixture.cookB)]) {
-      for (const path of [`/v1/recipes/${draft.recipe_id}`, `/v1/recipes/${draft.recipe_id}/versions/1`, `/v1/techniques/${tech.id}`]) {
+      for (const path of [`http://api.localhost:8787/recipes/${draft.recipe_id}`, `http://api.localhost:8787/recipes/${draft.recipe_id}/versions/1`, `http://api.localhost:8787/techniques/${tech.id}`]) {
         const res = await call(path, init);
         expect(res.status, path).toBe(200);
         expect(((await res.json()) as { status: string }).status, path).toBe("draft");
       }
-      expect(await listed("/v1/recipes?filter=status:draft", init)).toEqual([]);
-      expect(await listed("/v1/techniques?filter=status:draft", init)).toEqual([]);
-      expect((await listed("/v1/techniques", init)).map((t) => t.id)).not.toContain(tech.id);
+      expect(await listed("http://api.localhost:8787/recipes?filter=status:draft", init)).toEqual([]);
+      expect(await listed("http://api.localhost:8787/techniques?filter=status:draft", init)).toEqual([]);
+      expect((await listed("http://api.localhost:8787/techniques", init)).map((t) => t.id)).not.toContain(tech.id);
     }
-    expect((await anyone(`/v1/recipes/${draft.recipe_id}/versions`)).status).toBe(200);
+    expect((await anyone(`http://api.localhost:8787/recipes/${draft.recipe_id}/versions`)).status).toBe(200);
   });
 
   it("is not listed straight from PostgREST with the public key", async () => {
@@ -248,8 +279,8 @@ describe("a draft reads by its id alone", () => {
 describe("the daily draft limit", () => {
   it("refuses the eleventh draft write of a day (429), and writes nothing", async () => {
     const name = `Limit ${crypto.randomUUID()}`;
-    for (let n = 1; n <= 10; n++) expect((await send(fixture.cookM, "POST", "/v1/techniques", technique(`${name} ${n}`))).status).toBe(201);
-    const res = await send(fixture.cookM, "POST", "/v1/techniques", technique(`${name} 11`));
+    for (let n = 1; n <= 10; n++) expect((await send(fixture.cookM, "POST", "http://api.localhost:8787/techniques", technique(`${name} ${n}`))).status).toBe(201);
+    const res = await send(fixture.cookM, "POST", "http://api.localhost:8787/techniques", technique(`${name} 11`));
     expect(res.status).toBe(429);
     expect(await res.json()).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
     expect(await (await rest(`/techniques?select=id&name=eq.${encodeURIComponent(`${name} 11`)}`)).json()).toEqual([]);
@@ -259,8 +290,8 @@ describe("the daily draft limit", () => {
 describe("reports through MCP", () => {
   it("reports a done cook once; the second report answers that it is reported already", async () => {
     const cook = crypto.randomUUID();
-    expect((await send(author, "PUT", `/v1/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
-    expect((await send(author, "PATCH", `/v1/cooks/${cook}`, { status: "done" })).status).toBe(200);
+    expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${cook}`, { status: "done" })).status).toBe(200);
     const { client } = await connect(fixture.cookM);
     const first: any = await client.callTool({ name: "report_cook", arguments: { id: cook, reason: "Spam in the notes." } });
     expect(first.isError, first.content[0].text).toBeFalsy();

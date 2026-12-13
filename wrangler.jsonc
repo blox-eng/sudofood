@@ -8,8 +8,9 @@
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
   "vars": {
     "PUBLIC_ORIGIN": "http://localhost:8787",
-    // Optional: API_URL and MCP_URL give REST and MCP hosts of their own (src/config.ts readHosts), as
-    // env.production does. Unset, as here, REST and MCP stay on the site: PUBLIC_ORIGIN/v1 and PUBLIC_ORIGIN/mcp.
+    // Optional: API_URL and MCP_URL name the REST and MCP hosts (src/config.ts readHosts), as env.production
+    // does. Unset, as here, REST is on api. before the site's host (http://api.localhost:8787), and MCP on
+    // the site at PUBLIC_ORIGIN/mcp.
 
     // SUPABASE_URL and AUTH_JWKS_URL: the local Supabase stack (`pnpm db:start`). Its auth issues the
     // tokens; the JWKS checks them.

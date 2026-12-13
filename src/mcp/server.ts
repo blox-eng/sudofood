@@ -19,7 +19,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
-import { photosReady, readConfig } from "../config.ts";
+import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
@@ -44,7 +44,7 @@ export const instructions = [
   "to its upload_url, confirm_attachment_upload, then the id in update_cook's or put_observation's attachment_ids.",
   "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
   "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
-  "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food/v1.",
+  "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.",
   `When sudo.food does not answer, or a tool fails with a server error, tell the cook: "${downMessage}".`,
   "Never answer with an empty list instead.",
   "A failed tool answers {code, message, retryable}: retry only when retryable is true.",
@@ -88,7 +88,7 @@ function annotationsFor(route: Route): ToolAnnotations {
 
 // The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
 // them. When only some rows are a stranger's, the others keep those keys at the top, so they stay there too.
-function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: boolean): z.ZodObject {
+function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: (key: string) => boolean): z.ZodObject {
   const own: Shape = {};
   const words: Shape = {};
   for (const [key, field] of Object.entries(schema.shape)) {
@@ -96,8 +96,8 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
       own[key] = field;
       continue;
     }
-    words[key] = field;
-    if (someRows) own[key] = field.optional();
+    words[key] = someRows(key) ? field.optional() : field;
+    if (someRows(key)) own[key] = field.optional();
   }
   return z.looseObject({ ...own, untrusted_text: z.looseObject(words).optional() });
 }
@@ -110,7 +110,7 @@ export function outputSchemaFor(route: Route): z.ZodObject | undefined {
   if (!(schema instanceof z.ZodObject)) return undefined;
   const written = writtenBy(route.operationId);
   if (written === undefined) return schema.loose();
-  const someRows = marksSomeRows(route.operationId);
+  const someRows = (key: string) => marksSomeRows(route.operationId, key);
   const { items } = schema.shape;
   if (items instanceof z.ZodArray && items.element instanceof z.ZodObject) {
     return schema.extend({ items: z.array(marked(items.element, written, someRows)) }).loose();
@@ -227,7 +227,8 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
   let path = route.path;
   for (const [key, value] of pick(params)) path = path.replace(`{${key}}`, encodeURIComponent(String(value)));
   const search = new URLSearchParams(pick(query).map(([key, value]) => [key, String(value)]));
-  const url = `${readConfig(env).publicOrigin}${path}${search.size > 0 ? `?${search}` : ""}`;
+  // The API host's own address, as a REST client calls it: the edge cache keys and purges on it.
+  const url = `${readHosts(env).api}${path}${search.size > 0 ? `?${search}` : ""}`;
 
   const headers = new Headers(caller.authorization ? { authorization: caller.authorization } : {});
   const init: RequestInit = { method: route.method.toUpperCase(), headers };

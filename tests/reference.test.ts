@@ -9,7 +9,7 @@ const fixture = inject("auth");
 const cookH = decodeJwt(fixture.cookH).sub!;
 
 async function call(method: string, path: string, token?: string, body?: unknown) {
-  const res = await exports.default.fetch(`http://localhost${path}`, {
+  const res = await exports.default.fetch(new URL(path, "http://localhost"), {
     method,
     headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }) },
     ...(body !== undefined && { body: JSON.stringify(body) }),
@@ -26,7 +26,7 @@ async function call(method: string, path: string, token?: string, body?: unknown
 
 const get = (path: string, token?: string) => call("GET", path, token);
 const conversion = (from: string, ingredient?: string) =>
-  get(`/v1/conversions?from=${encodeURIComponent(from)}${ingredient === undefined ? "" : `&ingredient=${encodeURIComponent(ingredient)}`}`);
+  get(`http://api.localhost:8787/conversions?from=${encodeURIComponent(from)}${ingredient === undefined ? "" : `&ingredient=${encodeURIComponent(ingredient)}`}`);
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -35,7 +35,7 @@ afterAll(async () => {
 });
 
 describe("list_failure_modes", () => {
-  const modes = (id: string, query = "", token?: string) => get(`/v1/recipes/${id}/failure-modes${query}`, token);
+  const modes = (id: string, query = "", token?: string) => get(`http://api.localhost:8787/recipes/${id}/failure-modes${query}`, token);
 
   it("lists the mode of the porchetta's technique that names the symptom, with its fix", async () => {
     const { status, body } = await modes("porchetta", "?filter=symptom:chewy");
@@ -84,11 +84,11 @@ describe("list_failure_modes", () => {
     };
     const before = await observed();
     const cookWith = async (status?: "done" | "abandoned") => {
-      const cook = await call("PUT", `/v1/cooks/${crypto.randomUUID()}`, fixture.cookH, { recipe_id: "porchetta", servings: 4 });
+      const cook = await call("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, fixture.cookH, { recipe_id: "porchetta", servings: 4 });
       expect(cook.status).toBe(201);
-      const seen = await call("PUT", `/v1/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 3, failure_mode_id: "wet-skin" });
+      const seen = await call("PUT", `http://api.localhost:8787/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 3, failure_mode_id: "wet-skin" });
       expect(seen.status).toBe(201);
-      if (status) expect((await call("PATCH", `/v1/cooks/${cook.body.id}`, fixture.cookH, { status, rating: 3 })).status).toBe(200);
+      if (status) expect((await call("PATCH", `http://api.localhost:8787/cooks/${cook.body.id}`, fixture.cookH, { status, rating: 3 })).status).toBe(200);
       return cook.body.id as string;
     };
 
@@ -140,7 +140,7 @@ describe("list_failure_modes", () => {
 
 describe("list_standards", () => {
   it("lists the pork standard in °C with its source", async () => {
-    const { status, body } = await get("/v1/standards?filter=kind:pork");
+    const { status, body } = await get("http://api.localhost:8787/standards?filter=kind:pork");
     expect(status).toBe(200);
     expect(body.items).toEqual([
       expect.objectContaining({
@@ -157,15 +157,15 @@ describe("list_standards", () => {
   });
 
   it("tells whole pork from ground meat, and sorts the hottest first when asked", async () => {
-    expect((await get("/v1/standards?filter=kind:%22ground%20beef%22")).body.items).toEqual([expect.objectContaining({ id: "ground-meat", core_c: 72 })]);
-    expect((await get("/v1/standards?filter=kind:chicken")).body.items).toEqual([expect.objectContaining({ id: "poultry", core_c: 74 })]);
-    const ids = async (query: string) => (await get(`/v1/standards?${query}`)).body.items.map((s: any) => s.id);
+    expect((await get("http://api.localhost:8787/standards?filter=kind:%22ground%20beef%22")).body.items).toEqual([expect.objectContaining({ id: "ground-meat", core_c: 72 })]);
+    expect((await get("http://api.localhost:8787/standards?filter=kind:chicken")).body.items).toEqual([expect.objectContaining({ id: "poultry", core_c: 74 })]);
+    const ids = async (query: string) => (await get(`http://api.localhost:8787/standards?${query}`)).body.items.map((s: any) => s.id);
     expect(await ids("filter=kind:ham&sort=-core_c")).toEqual(["ham-fresh", "ham-precooked"]);
     expect(await ids("filter=core_c:>=72&sort=-core_c")).toEqual(["leftovers", "poultry", "eggs", "ground-meat"]);
   });
 
   it("lists every standard with the verify flag the data holds", async () => {
-    const items = (await get("/v1/standards?limit=100")).body.items;
+    const items = (await get("http://api.localhost:8787/standards?limit=100")).body.items;
     expect(items).toHaveLength(standards.standards.length);
     const verified = Object.fromEntries(items.map((s: any) => [s.id, s.verify]));
     expect(verified).toEqual(Object.fromEntries(standards.standards.map((s) => [s.id, s.verify])));
@@ -175,7 +175,7 @@ describe("list_standards", () => {
   });
 
   it("answers a food it does not know with an empty list", async () => {
-    expect((await get("/v1/standards?filter=kind:tofu")).body).toEqual({ items: [], next: "" });
+    expect((await get("http://api.localhost:8787/standards?filter=kind:tofu")).body).toEqual({ items: [], next: "" });
   });
 });
 
@@ -226,16 +226,16 @@ describe("get_conversion", () => {
   });
 
   it("asks for from, and refuses one that is too long or broken", async () => {
-    expect(await get("/v1/conversions")).toMatchObject({ status: 400, body: { type: "https://sudo.food/problems/bad-request" } });
+    expect(await get("http://api.localhost:8787/conversions")).toMatchObject({ status: 400, body: { type: "https://sudo.food/problems/bad-request" } });
     expect((await conversion("x".repeat(201))).status).toBe(400);
     expect((await conversion("2 cups", "y".repeat(101))).status).toBe(400);
   });
 });
 
 describe("the verbs leave", () => {
-  it("answers /v1/convert and /v1/recipes/porchetta/debug with 404", async () => {
-    expect((await call("POST", "/v1/convert", undefined, { text: "2 cups flour" })).status).toBe(404);
-    expect((await call("POST", "/v1/recipes/porchetta/debug", undefined, { symptom: "skin went chewy" })).status).toBe(404);
+  it("answers /convert and /recipes/porchetta/debug with 404", async () => {
+    expect((await call("POST", "http://api.localhost:8787/convert", undefined, { text: "2 cups flour" })).status).toBe(404);
+    expect((await call("POST", "http://api.localhost:8787/recipes/porchetta/debug", undefined, { symptom: "skin went chewy" })).status).toBe(404);
   });
 });
 

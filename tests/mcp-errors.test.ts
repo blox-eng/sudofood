@@ -87,7 +87,7 @@ describe("MCP errors", () => {
     const { client } = await connect(fixture.cookA);
     const filter = "total_minutes:[* TO 40] AND ingredients.tags:egg";
     const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
-    const rest = await (await exports.default.fetch(`http://localhost/v1/recipes?filter=${encodeURIComponent(filter)}`)).json();
+    const rest = await (await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`)).json();
 
     expect(JSON.parse(result.content[0].text)).toEqual(rest);
   });

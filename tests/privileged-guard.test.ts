@@ -15,7 +15,8 @@ const allowed = [
   "src/limits.ts", // the pool of anonymous reads for the day, counted in the database
   "src/mcp/activity.ts", // one activity row for each tool call, written after the answer
   // A draft by its exact id, which row-level security shows to its author alone: one row, never a
-  // list; and the techniques a readable recipe names, by their exact ids, for its failure modes.
+  // list; the techniques a readable recipe names, by their exact ids, for its failure modes; and the
+  // link ids of codes a cook sends, since only the Worker makes a link (0029).
   "src/api/routes/catalog.ts",
   "src/api/routes/recipes.ts",
   "src/api/routes/reference.ts",
