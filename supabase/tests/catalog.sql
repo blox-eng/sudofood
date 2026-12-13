@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(87);
+select plan(92);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-author-a@example.test'),
@@ -569,6 +569,33 @@ select throws_ok(
   $$ select private.check_slug('public.recipes', '0b9d6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80') $$,
   'PT422', 'A slug cannot look like a UUID.', 'a UUID-shaped slug is refused'
 );
+
+-- The live library's swaps have no tags (production applied 0014 before swaps had them). The backfill
+-- makes one draft version above the newest, with the tags and grade, for the owner to publish.
+select is_empty($$ select 1 from public.recipe_versions where status = 'draft' and recipe_id in ('calamari', 'doner', 'porchetta') $$,
+  'the regenerated library is tagged already, so the migration made no draft');
+set local session_replication_role = replica;
+update public.recipe_versions set body = jsonb_set(body, '{ingredients,0,swaps,0}', (body #> '{ingredients,0,swaps,0}') - 'tags' - 'grade')
+  where recipe_id = 'calamari' and version = 1;
+set local session_replication_role = origin;
+select private.backfill_swap_tags();
+select is((select count(*)::int from public.recipe_versions where recipe_id = 'calamari' and status = 'draft'), 1,
+  'a swap with no tags gets one draft version');
+select is((select body #> '{ingredients,0,swaps,0}' from public.recipe_versions where recipe_id = 'calamari' and status = 'draft'),
+  (select body #> '{ingredients,0,swaps,0}' from public.recipe_versions where recipe_id = 'calamari' and version = 1)
+    || '{"tags": ["calamari", "squid", "seafood"], "grade": "frozen"}',
+  'the draft swap holds the tags and the grade');
+select private.backfill_swap_tags();
+select is((select max(version) from public.recipe_versions where recipe_id = 'calamari'), 2,
+  'a second run makes no second draft while one waits');
+set local session_replication_role = replica;
+update public.recipe_versions set body = jsonb_set(body, '{ingredients,1,swaps,0}', (body #> '{ingredients,1,swaps,0}') - 'tags')
+  where recipe_id = 'doner' and version = 1;
+set local session_replication_role = origin;
+select private.backfill_swap_tags();
+select is((select body #> '{ingredients,1,swaps,0}' from public.recipe_versions where recipe_id = 'doner' and status = 'draft'),
+  (select body #> '{ingredients,1,swaps,0}' from public.recipe_versions where recipe_id = 'doner' and version = 1) || '{"tags": ["beef", "mince", "meat"]}',
+  'a swap with no grade gets the tags alone');
 
 select * from finish();
 rollback;
