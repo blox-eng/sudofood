@@ -444,6 +444,9 @@ Architecture:
 - Task 8: the code schema and the `link_ids_for` call live once, in `src/api/routes/catalog.ts` (`offCode`, `linkIdsFor`); `kitchens.ts` no longer imports the service client.
 - Task 9: a draft counts twice against an author's day (its recipe row and its version row, 0013), so the owner tests' five drafts already spend the limit of ten. The new owner test raises `limit_draft_per_day` through the test setup server and puts it back; `owner.test.ts` runs alone, so no other file sees it.
 - Task 9: `save_cook_as_recipe` has more answer codes than any operation before it, and the docs page's row of answer tabs scrolled out of a keyboard's reach (axe: scrollable-region-focusable). The tabs now wrap (`site/overrides/assets/stylesheets/tui.css`).
+- Task 10: the suggestion tests live in `tests/owner.test.ts` (with a new fixture cook Y), not `tests/drafts.test.ts`, which has no owner to list drafts. The admin page test in `tests/admin.test.ts` files its suggestion with the service key: cook L's drafts already spend its day, and the draft limit is one setting for everyone, which two files running at once cannot both change.
+- Task 10: the insert policy asks `private.own_done_cook(cook_id)`, a definer function, because cooks have no select grant on `public.cooks` (0013).
+- Task 10: the publish refusal for a recipe that moved on between the Worker's read and the lock is PT409 "The recipe changed while publishing; list the drafts again." (no test: two owners publishing the same second is not reachable from one test).
 - Task 1: `tests/api-observations.test.ts` lists a draft's exact top-level keys; `uuid` joins the list, as a server-set field.
 
 ## Cold read

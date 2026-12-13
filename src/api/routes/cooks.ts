@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { type ApiEnv, readerCook } from "../../auth/verify.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { offCredit } from "../../domain/links.ts";
-import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, withReplacements } from "../../domain/replace.ts";
+import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, swapFrom, withReplacements } from "../../domain/replace.ts";
 import { type Cook, type Refusal, resolve } from "../../domain/resolve.ts";
 import { check } from "../../domain/safety.ts";
 import { closest } from "../../domain/text.ts";
@@ -586,6 +586,51 @@ export const saveCookAsRecipe = createRoute({
   },
 });
 
+const suggestionSchema = z
+  .object({
+    id: z.uuid().openapi({ description: "The suggestion's id: list_drafts shows it to the owner under kind swap." }),
+    recipe_id: z.string(),
+    line_id: z.string(),
+    swap: z.looseObject({ id: z.string(), name: z.string() }).openapi({ description: "The swap as the owner would publish it, at the recipe's base servings." }),
+    base_version: z.int(),
+    status: z.enum(["draft", "published", "rejected"]),
+    created_at: z.string(),
+  })
+  .openapi("SwapSuggestion");
+
+export const suggestSwap = createRoute({
+  ...draftWrite,
+  method: "post",
+  path: "/v1/cooks/{id}/suggestions",
+  operationId: "suggest_swap",
+  summary: "Suggest a swap",
+  description:
+    "Suggests one replacement of your done cook as a swap on the recipe's line, for every cook after you. The recipe stays as it is: " +
+    "the owner publishes the swap as its next version, or rejects it. The same suggestion twice answers the first. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: cookId }),
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.strictObject({
+            line_id: z.string().regex(slug, "line_id is an ingredient id of the cook, such as pancetta."),
+            note: z.string().min(1).max(4000).optional().openapi({ description: "Why it works, in the cook's words; else 'Suggested from a cook.'" }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: { description: "The suggestion this cook already sent.", content: { "application/json": { schema: suggestionSchema } } },
+    201: { description: "The suggestion, waiting for the owner.", content: { "application/json": { schema: suggestionSchema } } },
+    400: errorResponse("The body names no line."),
+    404: errorResponse("No cook of yours has that id, or it has no such ingredient."),
+    409: errorResponse("The cook is not done, the line has no replacement, or the replacement is already a swap of the recipe."),
+    ...draftResponses,
+  },
+});
+
 export const cookRoutes = [
   putCook,
   listCooks,
@@ -598,6 +643,7 @@ export const cookRoutes = [
   replaceIngredient,
   clearReplacement,
   saveCookAsRecipe,
+  suggestSwap,
   getPhotoLink,
   reportCook,
   getShoppingList,
@@ -1069,6 +1115,49 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (row === undefined) throw unavailable();
       c.header("etag", await etagOf(row));
       return c.json(row, 201);
+    })
+    .openapi(suggestSwap, async (c) => {
+      const { id } = c.req.valid("param");
+      const { line_id, note } = c.req.valid("json");
+      const { userId, token } = c.get("cook");
+      const cook = await ownCook(c.env, id, userId);
+      if (cook === undefined) throw noCook(id);
+      const lines = cook.body.ingredients as CookLine[];
+      if (cook.status !== "done" || !lines.some((line) => line.replacement)) {
+        throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
+      }
+      const line = lines.find((one) => one.id === line_id);
+      if (line === undefined) throw new ApiError(404, "not-found", `The cook has no line '${line_id}'. Its lines: ${lines.map((one) => one.id).join(", ")}.`);
+      if (line.replacement === undefined) throw new ApiError(409, "no-replacement", "This line has no replacement in the cook.");
+      if (line.replacement.from === "swap") throw new ApiError(409, "already-a-swap", "That replacement is already a swap of the recipe.");
+      const service = byLink(c.env);
+      const [[version], [parent]] = await Promise.all([
+        readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`),
+        readRows<{ uuid: string }>(service, `/recipes?select=uuid&id=eq.${cook.recipe_id}`),
+      ]);
+      if (version === undefined || parent === undefined) throw unavailable();
+      const swap = { ...swapFrom(line.replacement, version.body, cook.servings), ...(note !== undefined && { note }) };
+      const answer = (row: Omit<z.infer<typeof suggestionSchema>, "recipe_id">) => ({ ...row, recipe_id: cook.recipe_id });
+      const columns = "id,line_id,swap,base_version,status,created_at";
+      // The cook's own token files it, so row-level security and the draft limit hold (0030).
+      const write = db(c.env, token);
+      const res = await write(`/swap_suggestions?select=${columns}`, {
+        method: "POST",
+        headers: { prefer: "return=representation" },
+        body: JSON.stringify({ recipe_uuid: parent.uuid, line_id, swap, cook_id: id, base_version: cook.version }),
+      });
+      if (!res.ok) {
+        if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code !== "23505") throw await draftError(res, "a suggestion");
+        const [first] = await readRows<Omit<z.infer<typeof suggestionSchema>, "recipe_id">>(
+          write,
+          `/swap_suggestions?select=${columns}&recipe_uuid=eq.${parent.uuid}&line_id=eq.${line_id}&swap->>id=eq.${encodeURIComponent(swap.id)}&status=eq.draft`,
+        );
+        if (first === undefined) throw unavailable();
+        return c.json(answer(first), 200);
+      }
+      const [row] = (await res.json()) as Omit<z.infer<typeof suggestionSchema>, "recipe_id">[];
+      if (row === undefined) throw unavailable();
+      return c.json(answer(row), 201);
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");

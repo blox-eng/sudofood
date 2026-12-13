@@ -61,6 +61,7 @@ const byOperation: Record<string, Marking> = {
   get_recipe_version: { written: authorWords, when: isDraft },
   create_recipe: { written: authorWords, when: isDraft },
   save_cook_as_recipe: { written: authorWords, when: isDraft },
+  suggest_swap: { written: (key) => key === "swap" },
   update_recipe: { written: authorWords, when: isDraft },
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },

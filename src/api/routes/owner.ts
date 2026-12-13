@@ -68,7 +68,7 @@ const ownerResponses = {
 const ownerRead = { method: "get", "x-access": "owner", "x-effect": "read" } as const;
 const ownerWrite = { method: "post", "x-access": "owner", "x-effect": "write" } as const;
 
-const kind = z.enum(["recipe", "technique", "equipment"], { error: "kind is recipe, technique or equipment." });
+const kind = z.enum(["recipe", "technique", "equipment", "swap"], { error: "kind is recipe, technique, equipment or swap." });
 const draftId = z.string().regex(slug, { error: "id is the draft's id, as list_drafts gives it." });
 const draftVersion = z
   .int({ error: "version is the draft's version, as list_drafts gives it." })
@@ -292,8 +292,8 @@ export const removeCook = createRoute({
 
 export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook];
 
-// A technique or equipment draft has no version; publish and reject read it as 0.
-function draftNamed(body: { kind: "recipe" | "technique" | "equipment"; id: string; version: number | null }) {
+// A technique, equipment or suggested swap draft has no version; publish and reject read it as 0.
+function draftNamed(body: { kind: "recipe" | "technique" | "equipment" | "swap"; id: string; version: number | null }) {
   if (body.kind === "recipe" && body.version === null) throw new ApiError(400, "bad-request", "version is required for a recipe draft, as list_drafts gives it.");
   return { kind: body.kind, id: body.id, version: body.version ?? 0 };
 }
@@ -318,7 +318,7 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
       const draft = draftNamed(body);
       const refused = await publish(c.env, { ...draft, sha256: body.sha256, slug: body.slug });
       if (refused) throw new ApiError(refused.status, refused.status === 404 ? "not-found" : refused.status === 409 ? "conflict" : "unprocessable", refused.message);
-      return c.json({ kind: draft.kind, id: body.slug, status: "published" as const }, 200);
+      return c.json({ kind: draft.kind, id: draft.kind === "swap" ? draft.id : body.slug, status: "published" as const }, 200);
     })
     .openapi(rejectDraft, async (c) => {
       const draft = draftNamed(c.req.valid("json"));

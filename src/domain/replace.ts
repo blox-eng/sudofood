@@ -1,7 +1,7 @@
 import type { Catalog, Kitchen } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
 import { hottestFor } from "./standards.ts";
-import type { Ingredient, Version } from "./version.ts";
+import type { Ingredient, RecipeSwap, Version } from "./version.ts";
 
 const maxTitle = 200;
 
@@ -149,4 +149,28 @@ function defaultTitle(title: string): string {
   if (title.length <= maxTitle) return title;
   const cut = title.slice(0, maxTitle + 1);
   return cut.slice(0, cut.lastIndexOf(" ")).trimEnd();
+}
+
+// A cook's replacement as a swap of the recipe (spec §5.2): at the recipe's base servings, its kind's
+// tags and grade, and no codes, which may be the cook's own.
+export function swapFrom(replacement: Replacement, version: Pick<Version, "base_servings">, cookServings: number): RecipeSwap {
+  return {
+    id: replacement.id,
+    name: replacement.name,
+    tags: replacement.tags,
+    ...(replacement.grade !== undefined && { grade: replacement.grade }),
+    grams: Math.round((replacement.grams * version.base_servings * 10) / cookServings) / 10,
+    note: "Suggested from a cook.",
+  };
+}
+
+// The version with the swap on its line, or "no-line" when the version no longer has the line.
+export function swapOnto(version: Version, lineId: string, swap: RecipeSwap): Version | "no-line" {
+  if (!version.ingredients.some((line) => line.id === lineId)) return "no-line";
+  return {
+    ...version,
+    ingredients: version.ingredients.map((line) =>
+      line.id === lineId ? { ...line, swaps: [...(line.swaps ?? []).filter((one) => one.id !== swap.id), swap] } : line,
+    ),
+  };
 }

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import type { Kitchen } from "../src/domain/fit.ts";
-import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, withReplacements } from "../src/domain/replace.ts";
+import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, swapFrom, swapOnto, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
 import { problems, versionSchema } from "../src/domain/version.ts";
@@ -200,5 +200,22 @@ describe("recipeFromCook", () => {
 
   it("takes the title the cook gives", () => {
     expect(recipeFromCook(carbonara, chicken(), "Chicken carbonara").title).toBe("Chicken carbonara");
+  });
+});
+
+describe("a suggested swap", () => {
+  const carbonara = body("carbonara");
+  const pork: Replacement = { from: "pantry", id: "pork", name: "Pork", tags: ["pork", "meat"], grams: 140, grade: "free-range", link_ids: ["33333333-3333-4333-8333-333333333333"] };
+
+  it("is the replacement at the recipe's servings, with its grade and no codes", () => {
+    expect(swapFrom(pork, carbonara, 4)).toEqual({ id: "pork", name: "Pork", tags: ["pork", "meat"], grade: "free-range", grams: 70, note: "Suggested from a cook." });
+  });
+
+  it("goes onto its line, and finds no line that is gone", () => {
+    const swap = swapFrom(pork, carbonara, 4);
+    const next = swapOnto(carbonara, "pancetta", swap);
+    expect(next === "no-line" ? [] : next.ingredients.find((line) => line.id === "pancetta")!.swaps).toEqual([swap]);
+    expect(swapOnto(carbonara, "bacon", swap)).toBe("no-line");
+    expect(carbonara.ingredients.find((line) => line.id === "pancetta")!.swaps).toBeUndefined();
   });
 });
