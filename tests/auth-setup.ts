@@ -229,6 +229,9 @@ export default async function setup(project: TestProject) {
     where bucket_id = 'attachments' and name = :'name';`;
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
+  // A cook at today's cap of new links (0029): as many link rows in the ledger as the cap.
+  const fillLinks = `insert into private.write_ledger (user_id, kind, at)
+    select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
     where kind = 'download' and at >= private.since_midnight() and (:'user' = '' or user_id = nullif(:'user', '')::uuid);`;
   // The activity record is private and only the Worker writes it; the upkeep test backdates one account's rows.
@@ -268,6 +271,15 @@ export default async function setup(project: TestProject) {
         });
         if (before.trim() === "") return res.writeHead(404).end();
         return res.writeHead(200, { "content-type": "text/plain" }).end(before.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const links = /^\/ledger\/link\/([0-9a-f-]{36})$/.exec(req.url ?? "");
+    if (links && req.method === "POST") {
+      try {
+        execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${links[1]}`], { input: fillLinks, stdio: ["pipe", "ignore", "inherit"] });
+        return res.writeHead(204).end();
       } catch {
         return res.writeHead(500).end();
       }

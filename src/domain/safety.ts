@@ -19,8 +19,11 @@ export function check(original: Version, cook: Cook, kitchen: Kitchen | null, ca
     // nothing lowers or drops one.
     const [mine, theirs] = [step.target, own.target];
     if (theirs !== undefined) {
-      if (mine === undefined || mine.note !== theirs.note || mine.rest_minutes !== theirs.rest_minutes) throw new Error(`Step ${n + 1} changed its target.`);
+      if (mine === undefined || mine.rest_minutes !== theirs.rest_minutes) throw new Error(`Step ${n + 1} changed its target.`);
       if (mine.core_c < theirs.core_c) throw new Error(`Step ${n + 1} lowered its target.`);
+      // A raised target drops the recipe's note, which speaks of the old temperature; else the note stays.
+      const raised = mine.core_c > theirs.core_c && mine.note === undefined;
+      if (mine.note !== theirs.note && !raised) throw new Error(`Step ${n + 1} changed its target.`);
     }
     if (own.ingredient_ids.some((id) => !step.ingredient_ids.includes(id))) {
       throw new Error(`Step ${n + 1} lost one of its ingredients.`);

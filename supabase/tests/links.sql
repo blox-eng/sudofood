@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(13);
+select plan(18);
 
 -- The table holds codes only: no product name, picture or nutrition.
 select columns_are('public', 'links', array['id', 'source', 'code_kind', 'code', 'created_at'], 'links holds a code and no product data');
@@ -26,6 +26,23 @@ do $$ begin perform public.link_ids_for(array['5449000000996'], 'category'); end
 select is((select code_kind from public.links where code = '5449000000996'), 'product',
   'a code of digits is stored as a product, whatever kind was asked');
 select is(array_length(public.link_ids_for(array['en:pork', 'en:beef'], 'category'), 1), 2, 'the ids come one per code');
+
+-- A cook makes at most limit_link_per_day new rows a day, and everyone together limit_links_per_day.
+-- A code already held costs nothing, and a refused call makes no row.
+insert into auth.users (id, instance_id, aud, role, email) values
+  ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test');
+update private.settings set value = '2' where key = 'limit_link_per_day';
+select lives_ok($$ select public.link_ids_for(array['en:cap-one', 'en:cap-two'], 'category', 'a0000000-0000-4000-8000-00000000000a') $$,
+  'a cook makes new links up to the cap');
+select lives_ok($$ select public.link_ids_for(array['en:cap-one', 'en:eggs'], 'category', 'a0000000-0000-4000-8000-00000000000a') $$,
+  'codes already held cost nothing');
+select throws_ok($$ select public.link_ids_for(array['en:cap-three'], 'category', 'a0000000-0000-4000-8000-00000000000a') $$,
+  'PT429', 'You''ve added 2 new Open Food Facts codes today. Try again tomorrow.', 'one new link past the cap is refused');
+select is_empty($$ select 1 from public.links where code = 'en:cap-three' $$, 'and the refused call made no row');
+update private.settings set value = '200' where key = 'limit_link_per_day';
+update private.settings set value = '2' where key = 'limit_links_per_day';
+select throws_ok($$ select public.link_ids_for(array['en:cap-four'], 'category', 'a0000000-0000-4000-8000-00000000000a') $$,
+  'PT503', 'sudo.food is taking a breather. Try again tomorrow.', 'past everyone''s cap for the day, no cook makes a link');
 
 -- Only the Worker makes rows; anyone reads them.
 set local role authenticated;

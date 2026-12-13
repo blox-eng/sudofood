@@ -1056,7 +1056,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         replacement = { from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(grade !== undefined && { grade }), grams };
       } else {
         const name = sent.name!;
-        const link_ids = sent.codes && sent.codes.length > 0 ? await linkIdsFor(c.env, sent.codes) : undefined;
+        const link_ids = sent.codes && sent.codes.length > 0 ? await linkIdsFor(c.env, sent.codes, c.get("cook").userId) : undefined;
         const ownId = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "own";
         replacement = { from: "own", id: ownId, name, tags: sent.tags ?? [], grams, ...(link_ids !== undefined && { link_ids }) };
       }

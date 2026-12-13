@@ -470,9 +470,9 @@ const withoutCodes = (body: Record<string, unknown>) => mapHolders(body, ({ code
 
 // Links are rows no role deletes, so the Worker makes them only for a draft version already written,
 // past its checks, its author's ownership and the draft limit; then it writes their ids into that version.
-async function linkDraft(env: Env, sent: Record<string, unknown>, codes: string[], row: VersionRow, base: Record<string, unknown> = {}): Promise<VersionRow> {
+async function linkDraft(env: Env, cook: string, sent: Record<string, unknown>, codes: string[], row: VersionRow, base: Record<string, unknown> = {}): Promise<VersionRow> {
   if (codes.length === 0) return row;
-  const ids = await linkIdsFor(env, codes);
+  const ids = await linkIdsFor(env, codes, cook);
   const linked = mapHolders(sent, ({ codes: given, ...holder }) => (given === undefined ? holder : { ...holder, link_ids: ids.splice(0, (given as string[]).length) }));
   const body = merged(base, linked);
   const res = await privileged(env, `/recipe_versions?recipe_id=eq.${row.recipe_id}&version=eq.${row.version}&status=eq.draft&select=${versionColumns}`, {
@@ -563,7 +563,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const id = (await res.json()) as string;
       const [row] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&version=eq.1`);
       if (row === undefined) throw unavailable();
-      return withVersionEtag(c, write, await linkDraft(c.env, sent, codes, row), 201);
+      return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row), 201);
     })
     .openapi(updateRecipe, async (c) => {
       const { attachment_ids, ...sent } = c.req.valid("json");
@@ -617,7 +617,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");
       }
-      return withVersionEtag(c, write, await linkDraft(c.env, sent, codes, row, newest.body as Record<string, unknown>), 200);
+      return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row, newest.body as Record<string, unknown>), 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);

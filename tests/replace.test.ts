@@ -131,6 +131,8 @@ describe("withReplacements", () => {
     const porchetta = body("porchetta");
     const cook = withReplacements(porchetta, replaced(cookOf("porchetta"), "pork-belly", own("chicken", ["chicken"], 1750)), heats);
     expect(cook.steps[6]!.target!.core_c).toBe(74);
+    expect(cook.steps[6]!.target).not.toHaveProperty("note");
+    expect(recipeFromCook(porchetta, cook).steps[6]!.target).toEqual({ core_c: 74, rest_minutes: 20 });
     expect(cook.steps[5]!.replacement_notes).toEqual(["Use chicken in place of Pork belly with skin, 1750 g."]);
     expect(cook.steps[5]).not.toHaveProperty("target");
     expect(() => check(porchetta, cook, everything, catalog)).not.toThrow();

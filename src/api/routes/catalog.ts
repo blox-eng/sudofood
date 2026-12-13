@@ -63,14 +63,17 @@ export const offCode = z
   .max(100, "A code is at most 100 characters.")
   .refine((value) => codeKind(value) !== null, "A code is an Open Food Facts code, such as en:eggs or a barcode of 8 to 14 digits.");
 
-// The link ids of codes, in order, made by the Worker: no cook may write the links table (0029).
-export async function linkIdsFor(env: Env, codes: string[]): Promise<string[]> {
+// The link ids of codes, in order, made by the Worker: no cook may write the links table (0029). Each new
+// row counts against the cook, who makes few a day.
+export async function linkIdsFor(env: Env, codes: string[], cook: string): Promise<string[]> {
   if (codes.length === 0) return [];
   const res = await privileged(env, "/rpc/link_ids_for", {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ codes, code_kind: "category" }),
+    body: JSON.stringify({ codes, code_kind: "category", cook }),
   });
+  const refused = await writeRefusal(res);
+  if (refused) throw refused;
   if (!res.ok) {
     console.error("links: link_ids_for answered", res.status, await res.text());
     throw unavailable();

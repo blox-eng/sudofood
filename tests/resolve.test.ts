@@ -299,6 +299,14 @@ describe("a cook's target may rise for a hotter food, never fall", () => {
   it("refuses a lowered target, a changed note or rest, and a changed technique", () => {
     expect(() => check(carbonara, withStep2((target) => (target.core_c = 60)), kitchen(everything), catalog)).toThrow("Step 3 lowered its target.");
     expect(() => check(carbonara, withStep2((target) => (target.note = "pink")), kitchen(everything), catalog)).toThrow("Step 3 changed its target.");
+    const porchetta = recipe("porchetta");
+    const roast = resolve(porchetta, kitchen(everything), 8, catalog);
+    if (!roast.ok) throw new Error("the porchetta does not resolve");
+    const noted = structuredClone(roast.cook);
+    delete (noted.steps[6]!.target as { note?: string }).note;
+    expect(() => check(porchetta, noted, kitchen(everything), catalog)).toThrow("Step 7 changed its target.");
+    noted.steps[6]!.target!.core_c = 74;
+    expect(() => check(porchetta, noted, kitchen(everything), catalog)).not.toThrow();
     expect(() => check(carbonara, withStep2((target) => (target.rest_minutes = 0)), kitchen(everything), catalog)).toThrow("Step 3 changed its target.");
     const dropped = cooked();
     delete (dropped.steps[2] as { target?: unknown }).target;

@@ -178,3 +178,16 @@ describe("pantry codes are bounded", () => {
     expect(many.body.detail).toBe("A pantry holds at most 50 codes.");
   });
 });
+
+describe("a cook makes few new links a day", () => {
+  it("answers 429 past the cap, makes no link, and still takes codes sudo.food holds", async () => {
+    expect((await fetch(`${fixture.setupUrl}/ledger/link/${cookB}`, { method: "POST" })).status).toBe(204);
+    const probe = `en:probe-${crypto.randomUUID().slice(0, 8)}`;
+    const refused = await asB("PUT", { pantry: [{ ingredient_id: "egg", codes: [probe] }] });
+    expect(refused.status).toBe(429);
+    expect(refused.body.detail).toBe("You've added 200 new Open Food Facts codes today. Try again tomorrow.");
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/links?select=id&code=eq.${probe}`, { headers: { apikey: fixture.secretKey } });
+    expect(await res.json()).toEqual([]);
+    expect((await asB("PUT", { pantry: [{ ingredient_id: "egg", codes: ["en:eggs"] }] })).status).toBe(200);
+  });
+});

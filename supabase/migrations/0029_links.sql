@@ -19,9 +19,19 @@ revoke all on public.links from anon, authenticated;
 grant select on public.links to anon, authenticated;
 revoke truncate on public.links from service_role;
 
+-- A new link is a row no role deletes, so each cook makes few: limit_link_per_day new rows a day, and
+-- everyone together limit_links_per_day, counted in the write ledger as drafts and cooks are.
+insert into private.settings (key, value) values ('limit_link_per_day', '200'), ('limit_links_per_day', '5000')
+on conflict (key) do nothing;
+-- 0022's kinds, and links.
+alter table private.write_ledger drop constraint write_ledger_kind_check;
+alter table private.write_ledger add constraint write_ledger_kind_check
+  check (kind in ('report', 'handle', 'draft', 'cook', 'observation', 'attachment', 'download', 'link'));
+
 -- The ids of codes, in the order given, made the first time a code is seen. A code of digits is a
--- product whatever kind was asked, so a barcode never becomes a category.
-create function public.link_ids_for(codes text[], code_kind text)
+-- product whatever kind was asked, so a barcode never becomes a category. cook is whom a new row
+-- counts against; the Worker always names one, and only a migration's seed names none.
+create function public.link_ids_for(codes text[], code_kind text, cook uuid default null)
 returns uuid[]
 language plpgsql
 security definer
@@ -33,19 +43,44 @@ declare
   wanted text;
   kind text;
   found uuid;
+  made boolean;
+  per_cook integer := private.setting('limit_link_per_day');
+  everyone integer := private.setting('limit_links_per_day');
 begin
+  if cook is not null then
+    perform pg_advisory_xact_lock(hashtext('write_limit:' || cook::text));
+  end if;
   foreach wanted in array codes loop
     kind := case when wanted ~ '^[0-9]+$' then 'product' else link_ids_for.code_kind end;
-    insert into public.links (source, code_kind, code) values ('openfoodfacts', kind, wanted)
-      on conflict (source, code_kind, code) do nothing;
     select l.id into found from public.links l
       where l.source = 'openfoodfacts' and l.code_kind = kind and l.code = wanted;
+    if found is null then
+      if cook is not null then
+        if (select count(*) from private.write_ledger w where w.kind = 'link' and w.at >= private.since_midnight()) >= everyone then
+          raise exception 'sudo.food is taking a breather. Try again tomorrow.' using errcode = 'PT503';
+        end if;
+        if (select count(*) from private.write_ledger w
+            where w.user_id = cook and w.kind = 'link' and w.at >= private.since_midnight()) >= per_cook then
+          raise exception 'You''ve added % new Open Food Facts codes today. Try again tomorrow.', per_cook using errcode = 'PT429';
+        end if;
+      end if;
+      insert into public.links (source, code_kind, code) values ('openfoodfacts', kind, wanted)
+        on conflict (source, code_kind, code) do nothing
+        returning id into found;
+      made := found is not null;
+      if not made then
+        select l.id into found from public.links l
+          where l.source = 'openfoodfacts' and l.code_kind = kind and l.code = wanted;
+      elsif cook is not null then
+        insert into private.write_ledger (user_id, kind, at) values (cook, 'link', now());
+      end if;
+    end if;
     ids := ids || found;
   end loop;
   return ids;
 end $$;
-revoke all on function public.link_ids_for(text[], text) from public, anon, authenticated;
-grant execute on function public.link_ids_for(text[], text) to service_role;
+revoke all on function public.link_ids_for(text[], text, uuid) from public, anon, authenticated;
+grant execute on function public.link_ids_for(text[], text, uuid) to service_role;
 
 -- A kind's own links, and per grade the links of the label that shows it.
 alter table public.ingredients

@@ -96,7 +96,8 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
       const step = steps[n]!;
       if (step.target === undefined || step.target.core_c >= standard.core_c) continue;
       notes[n]!.push(`raised from ${version.steps[n]!.target!.core_c} °C for ${replacement.name}`);
-      step.target = { ...step.target, core_c: standard.core_c };
+      // The recipe's note speaks of the old temperature, so a raised target drops it.
+      step.target = { core_c: standard.core_c, rest_minutes: step.target.rest_minutes };
     }
     if (last !== undefined && steps[last]!.target === undefined) {
       notes[last]!.push(`a target of ${standard.core_c} °C for ${replacement.name}`);
@@ -140,7 +141,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
     return {
       ...step,
       ingredient_ids: step.ingredient_ids.map((id) => renamed.get(id) ?? id),
-      ...(raised && { target: step.target === undefined ? target : { ...step.target, core_c: target.core_c } }),
+      ...(raised && { target }),
     };
   });
   return {

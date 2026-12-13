@@ -209,8 +209,8 @@ async function written(res: Response): Promise<StoredRow[]> {
 }
 
 // Each item's codes become link ids, made by the Worker: no cook may write the links table.
-async function stored(env: Env, pantry: PantryItem[]): Promise<StoredItem[]> {
-  const ids = await linkIdsFor(env, pantry.flatMap((item) => item.codes ?? []));
+async function stored(env: Env, pantry: PantryItem[], cook: string): Promise<StoredItem[]> {
+  const ids = await linkIdsFor(env, pantry.flatMap((item) => item.codes ?? []), cook);
   return pantry.map(({ codes: given, ...item }) => (given === undefined ? item : { ...item, link_ids: ids.splice(0, given.length) }));
 }
 
@@ -248,7 +248,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
         await read(`/kitchens?on_conflict=user_id&select=${kitchenColumns}`, {
           method: "POST",
           headers: { prefer: "resolution=merge-duplicates,return=representation" },
-          body: JSON.stringify({ ...kitchen, pantry: await stored(c.env, kitchen.pantry) }),
+          body: JSON.stringify({ ...kitchen, pantry: await stored(c.env, kitchen.pantry, c.get("cook").userId) }),
         }),
       );
       if (row === undefined) throw unavailable();
@@ -269,7 +269,7 @@ export function addKitchensRoutes(app: OpenAPIHono<ApiEnv>) {
         await read(`/kitchens?user_id=eq.${userId}${unchanged}&select=${kitchenColumns}`, {
           method: "PATCH",
           headers: { prefer: "return=representation" },
-          body: JSON.stringify(patch.pantry === undefined ? patch : { ...patch, pantry: await stored(c.env, patch.pantry) }),
+          body: JSON.stringify(patch.pantry === undefined ? patch : { ...patch, pantry: await stored(c.env, patch.pantry, userId) }),
         }),
       );
       if (row === undefined) throw changed();
