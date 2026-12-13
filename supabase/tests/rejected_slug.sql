@@ -7,7 +7,7 @@ create extension if not exists pgtap with schema extensions;
 select plan(5);
 
 create function pg_temp.sha(recipe text) returns text language sql as $$
-  select encode(sha256(convert_to(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', rv.body)::text, 'UTF8')), 'hex')
+  select private.content_sha256(private.version_content(r, rv))
   from public.recipes r join public.recipe_versions rv on rv.recipe_id = r.id
   where r.id = recipe and rv.version = 1
 $$;
