@@ -28,6 +28,22 @@ describe("the repo's front door", () => {
     expect(readme().trimStart()).toMatch(/^<img [^>]*src="site\/overrides\/favicon\.svg"/);
   });
 
+  it("README puts the headline in bold under the logo, before anything else", () => {
+    const [logo, title, tagline] = readme().trimStart().split("\n").filter((line) => line.trim() !== "");
+    expect(logo).toMatch(/^<img /);
+    expect(title).toBe("# sudo.food");
+    expect(tagline).toBe("**Give your agents root access to the kitchen.**");
+  });
+
+  it("README's pitch carries the intent line, and keeps the owner's lines", () => {
+    const text = readme();
+    expect(text).toContain(
+      "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.",
+    );
+    expect(text).toContain("I love to cook. I hate maintaining recipes and their 1000 variations.");
+    expect(text).toContain("No app. No subscription. No ads. No bullshit.");
+  });
+
   it("README holds the joke", () => {
     const text = readme();
     expect(text).toContain(

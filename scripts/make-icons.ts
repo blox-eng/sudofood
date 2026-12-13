@@ -68,8 +68,8 @@ const card = `
   <svg width="320" height="192" viewBox="2 6 20 12" style="flex:none"><path d="${MARK}" fill="${green}"/></svg>
   <div>
     <div style="font-size:28px;font-weight:700;letter-spacing:0.22em;color:${green}">SUDO.FOOD</div>
-    <div style="margin:28px 0;font-size:58px;line-height:1.1;font-weight:700">Tell your agents to sudo food.</div>
-    <div style="font-size:30px;line-height:1.35;color:${amber}">Every recipe is a guess.<br>Every cook debugs it.</div>
+    <div style="margin:28px 0;font-size:58px;line-height:1.1;font-weight:700">Give your agents <span style="color:${green}">root access</span> to the kitchen.</div>
+    <div style="font-size:30px;line-height:1.35;color:${amber}">You cook by feel.</div>
   </div>
 </div>`;
 

@@ -2,9 +2,11 @@
 
 # sudo.food
 
+**Give your agents root access to the kitchen.**
+
 I love to cook. I hate maintaining recipes and their 1000 variations.
 
-sudo.food is an open cookbook your assistant cooks from. Claude, ChatGPT, Cursor, whatever. Recipes in grams, fitted to your kitchen, versioned when they get better.
+sudo.food is an open cookbook your assistant cooks from. Claude, ChatGPT, Cursor, whatever. You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version. Recipes in grams, fitted to your kitchen, versioned when they get better.
 
 No app. No subscription. No ads. No bullshit.
 

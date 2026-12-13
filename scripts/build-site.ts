@@ -48,15 +48,17 @@ function mkdocs(): string {
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
+const HEADLINE = "Give your agents root access to the kitchen.";
+
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
-// its hero line without script is the first approved line.
+// its hero line without script is the first approved line. Its headline titles the page.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
 
 // What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
 export const llmsTxt = (hosts: Hosts): string => `# sudo.food
 
-> An open cookbook your assistant cooks from: recipes in grams, fitted to your kitchen.
+> You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.
 
 ## Connect
 

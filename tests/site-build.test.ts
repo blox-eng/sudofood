@@ -17,6 +17,11 @@ function pngSize(file: string): [number, number] {
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
 
+const HEADLINE = "Give your agents root access to the kitchen.";
+const LEDE = "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.";
+const DESCRIPTION =
+  "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.";
+
 const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
     code.startsWith("#") ? String.fromCharCode(Number(code.slice(1))) : { lt: "<", gt: ">", quot: '"', amp: "&" }[code]!,
@@ -108,6 +113,22 @@ describe("the built site", () => {
     expect(header).toMatch(/<svg class="tui-mark" aria-hidden="true"[^>]*>[\s\S]*<\/svg>\s*<b>sudo\.food<\/b>/);
   });
 
+  it("titles the landing page with the headline, and every other page with its own name first", () => {
+    expect(readFileSync(join(out, "index.html"), "utf8")).toContain(`<title>sudo.food · ${HEADLINE}</title>`);
+    expect(readFileSync(join(out, "docs", "filters", "index.html"), "utf8")).toMatch(/<title>[^<]+ · sudo\.food<\/title>/);
+  });
+
+  it("gives search and link previews the description and the headline, not the old card's line", () => {
+    const page = decode(readFileSync(join(out, "index.html"), "utf8"));
+    expect(page).toContain(`<meta name="description" content="${DESCRIPTION}">`);
+    expect(page).toContain(`<meta property="og:description" content="${DESCRIPTION}">`);
+    expect(page).toContain(`<meta property="og:title" content="sudo.food · ${HEADLINE}">`);
+    const alt = page.match(/<meta property="og:image:alt" content="([^"]*)">/)![1];
+    expect(alt).toContain(HEADLINE);
+    expect(alt).toContain("You cook by feel.");
+    expect(alt).not.toContain("Every recipe is a guess");
+  });
+
   it("shows the spec's filter examples at /docs/filters, each a link to the API", () => {
     const page = decode(readFileSync(join(out, "docs", "filters", "index.html"), "utf8"));
     for (const [path, filter] of [
@@ -145,6 +166,11 @@ describe("llms.txt", () => {
     expect(text).toContain("https://a.test");
     expect(text).toContain("https://a.test/openapi.json");
     expect(text).not.toContain("<");
+  });
+
+  it("sums sudo.food up with the intent line", () => {
+    const text = llmsTxt({ site: "https://s.test", api: "https://a.test", mcp: "https://m.test" });
+    expect(text).toContain(`\n> ${LEDE}\n`);
   });
 });
 

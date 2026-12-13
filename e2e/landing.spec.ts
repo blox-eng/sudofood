@@ -152,7 +152,15 @@ const mantraStates = (page: Page): Promise<{ at: number; spoken: string; typed: 
 
 test("the hero gives the address, the three steps and a Quick start button, and names no vendor", async ({ page }) => {
   await open(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tell your agents to sudo food.");
+  await expect(page).toHaveTitle("sudo.food · Give your agents root access to the kitchen.");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
+  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your agents root access to the kitchen.");
+  await expect(page.locator(".hero-text .lede")).toHaveText(
+    "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.",
+  );
   await expect(spoken(page)).toHaveText(mantras[0]!);
   await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
   const hero = page.locator(".hero-text");
