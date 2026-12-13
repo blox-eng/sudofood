@@ -65,7 +65,7 @@
     { "tag": "v1", "new_sqlite_classes": ["McpSession"] },
     { "tag": "v2", "deleted_classes": ["McpSession"] }
   ],
-  // The deploy: `wrangler deploy` and `pnpm build:site` with CLOUDFLARE_ENV=production (deploy.yml).
+  // The deploy: `wrangler deploy` and `pnpm build:site` with CLOUDFLARE_ENV=production (release.yml).
   // Everything above is local. An environment inherits the name, assets, cron and migrations, but not
   // vars, rate limits or required secrets, so those are repeated here. The name is kept, so the
   // migrations apply to the one Worker. A "GO-LIVE: ..." value is filled in at go-live

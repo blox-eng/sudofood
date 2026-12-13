@@ -8,7 +8,7 @@ The change adds migrations 0028 to 0032. It changes no secret and no Supabase se
 
 ## 1. Deploy
 
-1. Merge the pull request. The deploy (`.github/workflows/deploy.yml`) runs `pnpm check`, applies the migrations and deploys the Worker, as in `docs/runbooks/go-live.md`.
+1. Merge the pull request. Once CI passes on `main`, the release (`.github/workflows/release.yml`) tags a version, applies the migrations and deploys the Worker, as in `docs/runbooks/go-live.md`.
 2. Check: `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0028`, `0029`, `0030`, `0031` and `0032` in both the local and the remote column.
 3. Check: `curl -s https://api.sudo.food/ingredients?filter=id:egg` answers `codes` holding `en:eggs` and a `credit`.
 4. Check: `curl -s 'https://api.sudo.food/recipes?filter=ingredients.code:%22en:pork%22'` answers carbonara and porchetta, and no other recipe.

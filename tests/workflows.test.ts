@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -8,8 +8,8 @@ import { unstable_readConfig } from "wrangler";
 import { isPlaceholder } from "../src/config.ts";
 
 type Env = { env?: Record<string, unknown> };
-type Step = Env & { name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
-type Job = Env & { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; "continue-on-error"?: unknown };
+type Step = Env & { id?: string; name?: string; run?: string; uses?: string; with?: Record<string, unknown>; if?: unknown; "continue-on-error"?: unknown };
+type Job = Env & { permissions?: unknown; steps?: Step[]; uses?: string; environment?: unknown; if?: unknown; needs?: unknown; outputs?: unknown; concurrency?: unknown; "continue-on-error"?: unknown };
 type Workflow = Env & { on?: unknown; permissions?: unknown; concurrency?: unknown; jobs?: Record<string, Job> };
 
 const deploySecrets = [
@@ -36,8 +36,8 @@ function steps(workflow: Workflow): Step[] {
   return Object.values(workflow.jobs ?? {}).flatMap((job) => job.steps ?? []);
 }
 
-// CodeQL's analyze job may write security-events (it uploads the alerts), and nothing else may.
-function permissionProblems(workflow: Workflow, mayWriteSecurityEvents: string[] = []): string[] {
+// CodeQL's analyze job may write security-events (it uploads the alerts), the release job may write contents (it tags and publishes), and nothing else may.
+function permissionProblems(workflow: Workflow, mayWriteSecurityEvents: string[] = [], mayWriteContents: string[] = []): string[] {
   const problems: string[] = [];
   if (JSON.stringify(workflow.permissions) !== JSON.stringify({ contents: "read" })) {
     problems.push("the workflow must set permissions to { contents: read }");
@@ -47,14 +47,15 @@ function permissionProblems(workflow: Workflow, mayWriteSecurityEvents: string[]
     const granted = typeof job.permissions === "string" ? { all: job.permissions } : (job.permissions as Record<string, string>);
     const askedMore = Object.entries(granted).some(([scope, value]) => {
       if (value === "read" || value === "none") return false;
-      return !(scope === "security-events" && value === "write" && mayWriteSecurityEvents.includes(name));
+      if (value !== "write") return true;
+      return !((scope === "security-events" && mayWriteSecurityEvents.includes(name)) || (scope === "contents" && mayWriteContents.includes(name)));
     });
     if (askedMore) problems.push(`job ${name} asks for more than read permissions`);
   }
   return problems;
 }
 
-function commonProblems(text: string, mayWriteSecurityEvents: string[] = []): string[] {
+function commonProblems(text: string, mayWriteSecurityEvents: string[] = [], mayWriteContents: string[] = []): string[] {
   const problems: string[] = [];
   const workflow = parse(text) as Workflow;
   if (text.includes("pull_request_target")) problems.push("pull_request_target runs a stranger's pull request with secrets");
@@ -67,7 +68,7 @@ function commonProblems(text: string, mayWriteSecurityEvents: string[] = []): st
     if (step.run && untrusted.test(step.run)) problems.push(`untrusted input in a run script: ${step.name ?? step.run}`);
     if (step.run && /\$\{\{\s*secrets\./.test(step.run)) problems.push(`a secret written into a run script: ${step.name ?? step.run}`);
   }
-  problems.push(...permissionProblems(workflow, mayWriteSecurityEvents));
+  problems.push(...permissionProblems(workflow, mayWriteSecurityEvents, mayWriteContents));
   return problems;
 }
 
@@ -92,49 +93,84 @@ function secretPaths(value: unknown, path = ""): string[] {
   return Object.entries(value).flatMap(([key, inner]) => secretPaths(inner, path ? `${path}.${key}` : key));
 }
 
-function deployProblems(text: string): string[] {
-  const problems = commonProblems(text);
+const semrelVersion = "v2.31.0";
+const semrelSha256 = "b8f518b1aeb1d1742f4e6e91a179b707cea4309a64fe3854f465bf724f04f6d3";
+const headSha = "${{ github.event.workflow_run.head_sha }}";
+
+function releaseProblems(text: string): string[] {
+  const problems = commonProblems(text, [], ["release"]);
   const workflow = parse(text) as Workflow;
-  if (JSON.stringify(workflow.on) !== JSON.stringify({ push: { branches: ["main"] } })) {
-    problems.push("deploy.yml must run only on push to main");
+  const wanted = { workflow_run: { workflows: ["ci"], branches: ["main"], types: ["completed"] } };
+  if (JSON.stringify(workflow.on) !== JSON.stringify(wanted)) problems.push("release.yml must run only when ci completes on main");
+  if (JSON.stringify(Object.keys(workflow.jobs ?? {}).sort()) !== JSON.stringify(["deploy", "release"])) problems.push("release.yml must have the jobs release and deploy, and no other");
+  const release = workflow.jobs?.release;
+  const deploy = workflow.jobs?.deploy;
+
+  const gate = String(release?.if ?? "");
+  const gates = ["workflow_run.conclusion == 'success'", "workflow_run.event == 'push'", "workflow_run.head_repository.full_name == github.repository"];
+  if (gates.some((part) => !gate.includes(part))) problems.push("the release job must run only for a passing push of this repo's main");
+  if (JSON.stringify(release?.permissions) !== JSON.stringify({ contents: "write" })) problems.push("the release job needs permissions { contents: write }");
+  if (JSON.stringify(release?.outputs) !== JSON.stringify({ version: "${{ steps.semrel.outputs.version }}" })) problems.push("the release job must output the version of the semantic-release step");
+
+  const needs = ([] as string[]).concat((deploy?.needs as string | string[] | undefined) ?? []);
+  if (!needs.includes("release") || !String(deploy?.if ?? "").includes("needs.release.outputs.version != ''")) {
+    problems.push("the deploy job must need the release job and run only when it cut a version");
   }
-  const concurrency = workflow.concurrency as { group?: string; "cancel-in-progress"?: boolean } | undefined;
-  if (!concurrency?.group || concurrency["cancel-in-progress"] !== false) {
-    problems.push("deploy.yml needs a concurrency group that never cancels a deploy in progress");
+  for (const [name, job] of [["release", release], ["deploy", deploy]] as const) {
+    const checkout = job?.steps?.find((step) => step.uses?.startsWith("actions/checkout@"));
+    if (checkout?.with?.ref !== headSha) problems.push(`the ${name} job must check out the commit CI passed`);
   }
-  const names = [...new Set([...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]))].sort();
-  if (JSON.stringify(names) !== JSON.stringify(deploySecrets)) problems.push(`deploy.yml must use the secrets ${deploySecrets.join(", ")}, found ${names.join(", ")}`);
+  if (release?.steps?.find((step) => step.uses?.startsWith("actions/checkout@"))?.with?.["fetch-depth"] !== 0) problems.push("the release job must fetch the full history");
+  if (deploy?.steps?.some((step) => /pnpm check|playwright/.test(step.run ?? ""))) problems.push("the deploy job must not run the suite again");
+  if (JSON.stringify(deploy?.concurrency) !== JSON.stringify({ group: "deploy", "cancel-in-progress": false })) {
+    problems.push("the deploy job needs a concurrency group that never cancels a deploy in progress");
+  }
+
+  const action = release?.steps?.find((step) => step.uses?.startsWith("go-semantic-release/action@"));
+  const actionAt = release?.steps?.indexOf(action!) ?? -1;
+  const checksum = release?.steps?.findIndex((step) => step.run?.includes("sha256sum -c")) ?? -1;
+  const checksummed = release?.steps?.[checksum];
+  if (!action || checksum < 0 || checksum > actionAt || checksummed?.env?.SEMREL_VERSION !== semrelVersion || checksummed?.env?.SEMREL_SHA256 !== semrelSha256 || !action.with?.bin) {
+    problems.push(`the release job must fetch semantic-release ${semrelVersion}, check its sha256 with sha256sum -c, and only then run the action with bin`);
+  }
+  if (action?.id !== "semrel") problems.push("the semantic-release step must have the id semrel");
+  if (action?.with?.["allow-initial-development-versions"] !== true) problems.push("the release must allow initial development versions, so the first tag is v0.1.0");
+  if (action?.with?.["changelog-file"] !== ".release-notes.md" || Object.keys(action?.with ?? {}).some((key) => /hook/.test(key))) problems.push("the release writes its notes to .release-notes.md and runs no hooks");
+
+  const names = [...new Set([...text.matchAll(/secrets\.([A-Za-z0-9_]+)/g)].map((match) => match[1]))].filter((name) => name !== "GITHUB_TOKEN").sort();
+  if (JSON.stringify(names) !== JSON.stringify(deploySecrets)) problems.push(`release.yml must use the secrets ${deploySecrets.join(", ")}, found ${names.join(", ")}`);
+  const tokenOnce = [...text.matchAll(/secrets\.GITHUB_TOKEN\b/g)].length === 1 && action?.env?.GITHUB_TOKEN === "${{ secrets.GITHUB_TOKEN }}";
+  if (!tokenOnce) problems.push("GITHUB_TOKEN belongs in the semantic-release step's env alone");
 
   if (/toJSON\(\s*secrets\s*\)|\bsecrets\s*\[/.test(text)) problems.push("toJSON(secrets) or secrets[...] hands over more than one named secret");
 
   const jobs = Object.values(workflow.jobs ?? {});
-  const order = ["pnpm check", "pnpm build:site", "scripts/check-captcha.ts", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
-  const job = jobs.find((candidate) => candidate.steps?.some((step) => step.run?.includes("wrangler deploy")));
-  const at = order.map((command) => job?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
+  const order = ["pnpm build:site", "scripts/check-captcha.ts", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
+  const at = order.map((command) => deploy?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
   if (at.some((index) => index < 0) || at.some((index, i) => i > 0 && index <= at[i - 1]!)) {
-    problems.push(`deploy.yml must run ${order.join(", then ")} in one job, in that order`);
+    problems.push(`release.yml must run ${order.join(", then ")} in the deploy job, in that order`);
   }
-  const environment = job?.environment;
+  const environment = deploy?.environment;
   if (environment !== "production" && (environment as { name?: unknown } | undefined)?.name !== "production") {
     problems.push("the deploy job must run in the production environment");
   }
 
-  // The site build, the photo seed and the Worker deploy take wrangler.jsonc's env.production; pnpm check keeps the local values.
-  const build = job?.steps?.find((step) => step.run?.includes("pnpm build:site"));
-  const seed = job?.steps?.find((step) => step.run?.includes("pnpm seed:photos"));
-  const deploy = job?.steps?.find((step) => step.run?.includes("wrangler deploy"));
+  // The site build, the photo seed and the Worker deploy take wrangler.jsonc's env.production.
+  const build = deploy?.steps?.find((step) => step.run?.includes("pnpm build:site"));
+  const seed = deploy?.steps?.find((step) => step.run?.includes("pnpm seed:photos"));
+  const wrangler = deploy?.steps?.find((step) => step.run?.includes("wrangler deploy"));
   if (build?.env?.CLOUDFLARE_ENV !== "production") problems.push("the site build must select production with CLOUDFLARE_ENV: production");
   if (seed?.env?.CLOUDFLARE_ENV !== "production") problems.push("the photo seed must select production with CLOUDFLARE_ENV: production");
-  if (deploy?.env?.CLOUDFLARE_ENV !== "production" && !/(?:--env[ =]|-e )production(?:\s|$)/.test(deploy?.run ?? "")) {
+  if (wrangler?.env?.CLOUDFLARE_ENV !== "production" && !/(?:--env[ =]|-e )production(?:\s|$)/.test(wrangler?.run ?? "")) {
     problems.push("the Worker deploy must select production with CLOUDFLARE_ENV: production or --env production");
   }
-  const check = job?.steps?.find((step) => step.run?.includes("pnpm check"));
-  if ([workflow, job, check].some((item) => item?.env?.CLOUDFLARE_ENV !== undefined)) {
-    problems.push("CLOUDFLARE_ENV belongs on the site build, the photo seed and the Worker deploy only, so pnpm check runs with the local values");
+  const others = (deploy?.steps ?? []).filter((step) => ![build, seed, wrangler].includes(step));
+  if ([workflow, release, deploy, ...others].some((item) => item?.env?.CLOUDFLARE_ENV !== undefined)) {
+    problems.push("CLOUDFLARE_ENV belongs on the site build, the photo seed and the Worker deploy only");
   }
 
   // The steps that reach a hosted service, and the only ones a secret may reach.
-  const targets = (job?.steps ?? []).filter((step) => order.slice(2).some((command) => step.run?.includes(command)));
+  const targets = (deploy?.steps ?? []).filter((step) => order.slice(1).some((command) => step.run?.includes(command)));
   const push = targets.find((step) => step.run?.includes("supabase db push"));
   // The session pooler URL names one database, and needs no access token: GitHub's runners have no IPv6 for the direct host.
   const targetFlags = push?.run?.match(/--(?:remote|linked|local|db-url)\b/g) ?? [];
@@ -151,12 +187,12 @@ function deployProblems(text: string): string[] {
   if (targets.some((step) => step.if !== undefined)) problems.push("the captcha check, the db push, the photo seed and the Worker deploy take no if:");
   for (const item of [...jobs, ...steps(workflow)]) {
     if (item["continue-on-error"] !== undefined && item["continue-on-error"] !== false) problems.push("continue-on-error lets a failed deploy step pass");
-    if (/always\(\)/.test(String(item.if ?? ""))) problems.push("always() runs a step after pnpm check failed");
+    if (/always\(\)/.test(String(item.if ?? ""))) problems.push("always() runs a step after a failed one");
   }
   for (const path of secretPaths(workflow)) {
     const [, jobName, index, key] = /^jobs\.([^.]+)\.steps\.(\d+)\.(env)\.[^.]+$/.exec(path) ?? [];
     const step = key && workflow.jobs?.[jobName!]?.steps?.[Number(index)];
-    if (!step || !targets.includes(step)) problems.push(`a secret outside the step env of the captcha check, the db push, the photo seed or the Worker deploy: ${path}`);
+    if (!step || (!targets.includes(step) && step !== action)) problems.push(`a secret outside the step env of the semantic-release step, the captcha check, the db push, the photo seed or the Worker deploy: ${path}`);
   }
   return problems;
 }
@@ -164,24 +200,60 @@ function deployProblems(text: string): string[] {
 const read = (name: string) => readFileSync(`.github/workflows/${name}`, "utf8");
 
 const checkout = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
-const goodDeploy = `
+const goodRelease = `
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
     branches: [main]
+    types: [completed]
 permissions:
   contents: read
-concurrency:
-  group: deploy
-  cancel-in-progress: false
 jobs:
-  deploy:
+  release:
     runs-on: ubuntu-24.04
-    environment: production
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository
+    permissions:
+      contents: write
+    outputs:
+      version: \${{ steps.semrel.outputs.version }}
     steps:
       - uses: ${checkout}
         with:
+          ref: \${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
           persist-credentials: false
-      - run: pnpm check
+      - id: fetch
+        run: |
+          dest="$RUNNER_TEMP/semantic-release"
+          curl -fsSL -o "$dest" "https://github.com/go-semantic-release/semantic-release/releases/download/\${SEMREL_VERSION}/semantic-release_\${SEMREL_VERSION}_linux_amd64"
+          echo "\${SEMREL_SHA256}  \${dest}" | sha256sum -c -
+          chmod +x "$dest"
+          echo "bin=$dest" >> "$GITHUB_OUTPUT"
+        env:
+          SEMREL_VERSION: ${semrelVersion}
+          SEMREL_SHA256: ${semrelSha256}
+      - id: semrel
+        uses: go-semantic-release/action@2e9dc4247a6004f8377781bef4cb9dad273a741f # v1.24.1
+        with:
+          bin: \${{ steps.fetch.outputs.bin }}
+          allow-initial-development-versions: true
+          changelog-file: .release-notes.md
+        env:
+          GITHUB_TOKEN: \${{ secrets.GITHUB_TOKEN }}
+  deploy:
+    runs-on: ubuntu-24.04
+    needs: release
+    if: needs.release.outputs.version != ''
+    environment: production
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    steps:
+      - uses: ${checkout}
+        with:
+          ref: \${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - run: pnpm install --frozen-lockfile
       - run: pnpm build:site
         env:
           CLOUDFLARE_ENV: production
@@ -222,12 +294,12 @@ jobs:
 describe("the workflow guard refuses", () => {
   it("accepts the good examples", () => {
     expect(ciProblems(goodCi)).toEqual([]);
-    expect(deployProblems(goodDeploy)).toEqual([]);
+    expect(releaseProblems(goodRelease)).toEqual([]);
   });
 
   it("pull_request_target anywhere", () => {
     expect(ciProblems(goodCi.replace("pull_request:", "pull_request_target:"))).toContain("pull_request_target runs a stranger's pull request with secrets");
-    expect(deployProblems(`${goodDeploy}# pull_request_target\n`)).toContain("pull_request_target runs a stranger's pull request with secrets");
+    expect(releaseProblems(`${goodRelease}# pull_request_target\n`)).toContain("pull_request_target runs a stranger's pull request with secrets");
   });
 
   it("a secret in ci.yml", () => {
@@ -242,76 +314,155 @@ describe("the workflow guard refuses", () => {
     }
   });
 
-  it("deploy.yml on anything but a push to main", () => {
+  it("a release that does not wait for a passing push of this repo's main", () => {
+    const trigger = "on:\n  workflow_run:\n    workflows: [ci]\n    branches: [main]\n    types: [completed]";
     const triggers = [
-      "on:\n  push:\n    branches: [main, develop]",
-      "on:\n  push:\n    branches: ['*']",
-      "on:\n  push:\n    tags: [v1]",
-      "on:\n  push:\n    branches: [main]\n  workflow_dispatch:",
-      "on:\n  pull_request:\n    branches: [main]",
-      "on: push",
+      "on:\n  push:\n    branches: [main]",
+      "on:\n  workflow_run:\n    workflows: [ci, other]\n    branches: [main]\n    types: [completed]",
+      "on:\n  workflow_run:\n    workflows: [ci]\n    branches: [main, develop]\n    types: [completed]",
+      "on:\n  workflow_run:\n    workflows: [ci]\n    types: [completed]",
+      "on:\n  workflow_run:\n    workflows: [ci]\n    branches: [main]\n    types: [requested, completed]",
+      "on:\n  workflow_run:\n    workflows: [ci]\n    branches: [main]",
+      `${trigger}\n  workflow_dispatch:`,
     ];
-    for (const trigger of triggers) {
-      expect(deployProblems(goodDeploy.replace("on:\n  push:\n    branches: [main]", trigger))).toContain("deploy.yml must run only on push to main");
+    for (const other of triggers) {
+      expect(releaseProblems(goodRelease.replace(trigger, other))).toContain("release.yml must run only when ci completes on main");
     }
+    const gate = "the release job must run only for a passing push of this repo's main";
+    const condition = /    if: github\.event\.workflow_run\.conclusion.*\n/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(condition, ""))).toContain(gate);
+    expect(releaseProblems(goodRelease.replace("workflow_run.conclusion == 'success'", "workflow_run.conclusion != 'failure'"))).toContain(gate);
   });
 
-  it("deploy.yml that deploys before pnpm check, or without it", () => {
-    const message = "deploy.yml must run pnpm check, then pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in one job, in that order";
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", ""))).toContain(message);
-    const late = goodDeploy.replace("      - run: pnpm check\n", "").replace("    steps:\n", "    steps:\n      - run: pnpm exec wrangler deploy --dry-run\n").concat("      - run: pnpm check\n");
-    expect(deployProblems(late)).toContain(message);
+  it("a release of a failed CI run", () => {
+    const gate = "the release job must run only for a passing push of this repo's main";
+    expect(releaseProblems(goodRelease.replace("github.event.workflow_run.conclusion == 'success' && ", ""))).toContain(gate);
   });
 
-  it("deploy.yml that deploys without checking that Supabase's sign-in captcha is on, or checks it after the db push", () => {
-    const message = "deploy.yml must run pnpm check, then pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in one job, in that order";
+  it("a release from a fork's main", () => {
+    const gate = "the release job must run only for a passing push of this repo's main";
+    expect(releaseProblems(goodRelease.replace(" && github.event.workflow_run.head_repository.full_name == github.repository", ""))).toContain(gate);
+    expect(releaseProblems(goodRelease.replace("github.event.workflow_run.event == 'push' && ", ""))).toContain(gate);
+  });
+
+  it("a deploy that runs without a new version", () => {
+    const message = "the deploy job must need the release job and run only when it cut a version";
+    expect(releaseProblems(goodRelease.replace("    needs: release\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("    if: needs.release.outputs.version != ''\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("needs.release.outputs.version != ''", "needs.release.result == 'success'"))).toContain(message);
+  });
+
+  it("a deploy of anything but the commit CI passed", () => {
+    const head = "          ref: ${{ github.event.workflow_run.head_sha }}\n";
+    const at = goodRelease.lastIndexOf(head);
+    const without = goodRelease.slice(0, at) + goodRelease.slice(at + head.length);
+    expect(releaseProblems(without)).toContain("the deploy job must check out the commit CI passed");
+    const other = goodRelease.slice(0, at) + "          ref: ${{ github.sha }}\n" + goodRelease.slice(at + head.length);
+    expect(releaseProblems(other)).toContain("the deploy job must check out the commit CI passed");
+    expect(releaseProblems(goodRelease.replace(head, ""))).toContain("the release job must check out the commit CI passed");
+  });
+
+  it("the head commit inside a run script", () => {
+    const injected = goodRelease.replace("chmod +x", 'echo "${{ github.event.workflow_run.head_sha }}"\n          chmod +x');
+    expect(releaseProblems(injected).join()).toContain("untrusted input in a run script");
+  });
+
+  it("a deploy that runs the suite again", () => {
+    const message = "the deploy job must not run the suite again";
+    const install = "      - run: pnpm install --frozen-lockfile\n";
+    expect(releaseProblems(goodRelease.replace(install, `${install}      - run: pnpm check\n`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(install, `${install}      - run: pnpm exec playwright install --with-deps chromium\n`))).toContain(message);
+  });
+
+  it("write permissions anywhere but the release job", () => {
+    expect(releaseProblems(goodRelease.replace("permissions:\n  contents: read\n", "permissions:\n  contents: write\n"))).toContain("the workflow must set permissions to { contents: read }");
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", "    environment: production\n    permissions:\n      contents: write\n"))).toContain("job deploy asks for more than read permissions");
+    expect(releaseProblems(goodRelease.replace("    permissions:\n      contents: write\n", "    permissions:\n      contents: write\n      id-token: write\n"))).toContain("job release asks for more than read permissions");
+    expect(releaseProblems(goodRelease.replace("    permissions:\n      contents: write\n", "    permissions:\n      contents: write\n      id-token: write\n"))).toContain("the release job needs permissions { contents: write }");
+    expect(releaseProblems(goodRelease.replace("    permissions:\n      contents: write\n", ""))).toContain("the release job needs permissions { contents: write }");
+    expect(commonProblems(goodRelease)).toContain("job release asks for more than read permissions");
+  });
+
+  it("a semantic-release binary that is not checksummed", () => {
+    const message = `the release job must fetch semantic-release ${semrelVersion}, check its sha256 with sha256sum -c, and only then run the action with bin`;
+    expect(releaseProblems(goodRelease.replace(/          echo "\$\{SEMREL_SHA256\}.*\n/, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(semrelSha256, semrelSha256.replace("b8f5", "b8f6")))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(`SEMREL_VERSION: ${semrelVersion}`, "SEMREL_VERSION: v2.30.0"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          bin: ${{ steps.fetch.outputs.bin }}\n", ""))).toContain(message);
+    const fetch = /      - id: fetch\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(fetch, "").replace("  deploy:\n", `${fetch}  deploy:\n`))).toContain(message);
+  });
+
+  it("a release that changes the semantic-release settings, or the token anywhere else", () => {
+    expect(releaseProblems(goodRelease.replace("allow-initial-development-versions: true", "allow-initial-development-versions: false"))).toContain("the release must allow initial development versions, so the first tag is v0.1.0");
+    expect(releaseProblems(goodRelease.replace("          changelog-file: .release-notes.md\n", "          changelog-file: .release-notes.md\n          hooks: goreleaser\n"))).toContain("the release writes its notes to .release-notes.md and runs no hooks");
+    const token = "          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n";
+    expect(releaseProblems(goodRelease.replace(token, ""))).toContain("GITHUB_TOKEN belongs in the semantic-release step's env alone");
+    expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_ACCOUNT_ID:", `${token}          CLOUDFLARE_ACCOUNT_ID:`))).toContain("GITHUB_TOKEN belongs in the semantic-release step's env alone");
+    expect(releaseProblems(goodRelease.replace("      version: ${{ steps.semrel.outputs.version }}\n", ""))).toContain("the release job must output the version of the semantic-release step");
+  });
+
+  it("deploy.yml still exists", () => {
+    expect(existsSync(".github/workflows/deploy.yml")).toBe(false);
+  });
+
+  it("a release that deploys before it builds the site, or without it", () => {
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const build = "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n";
+    expect(releaseProblems(goodRelease.replace(build, ""))).toContain(message);
+    const late = goodRelease.replace(build, "").replace("      - run: pnpm install --frozen-lockfile\n", "      - run: pnpm install --frozen-lockfile\n      - run: pnpm exec wrangler deploy --dry-run\n").concat(build);
+    expect(releaseProblems(late)).toContain(message);
+  });
+
+  it("a release that deploys without checking that Supabase's sign-in captcha is on, or checks it after the db push", () => {
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const check = /      - run: node scripts\/check-captcha\.ts\n(        .*\n)+?(?=      - )/;
-    const step = check.exec(goodDeploy)![0];
-    expect(deployProblems(goodDeploy.replace(step, ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(step, "").concat(step))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("      - run: node scripts/check-captcha.ts\n", "      - if: success()\n        run: node scripts/check-captcha.ts\n"))).toContain(
+    const step = check.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(step, "").concat(step))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: node scripts/check-captcha.ts\n", "      - if: success()\n        run: node scripts/check-captcha.ts\n"))).toContain(
       "the captcha check, the db push, the photo seed and the Worker deploy take no if:",
     );
   });
 
-  it("deploy.yml that deploys the Worker without the library's photos, or uploads them before the migrations", () => {
-    const message = "deploy.yml must run pnpm check, then pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in one job, in that order";
-    const step = /      - run: pnpm seed:photos\n(        .*\n)+?(?=      - )/.exec(goodDeploy)![0];
-    expect(deployProblems(goodDeploy.replace(step, ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(step, "").replace("      - run: pnpm exec supabase db push", `${step}      - run: pnpm exec supabase db push`))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(step, "").concat(step))).toContain(message);
+  it("a release that deploys the Worker without the library's photos, or uploads them before the migrations", () => {
+    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const step = /      - run: pnpm seed:photos\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
+    expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(step, "").replace("      - run: pnpm exec supabase db push", `${step}      - run: pnpm exec supabase db push`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(step, "").concat(step))).toContain(message);
   });
 
   it("a photo seed that does not select production, or a seed key anywhere else", () => {
     const seedEnv = "        env:\n          CLOUDFLARE_ENV: production\n          SUPABASE_SECRET_KEY:";
-    expect(deployProblems(goodDeploy.replace(seedEnv, "        env:\n          SUPABASE_SECRET_KEY:"))).toContain(
+    expect(releaseProblems(goodRelease.replace(seedEnv, "        env:\n          SUPABASE_SECRET_KEY:"))).toContain(
       "the photo seed must select production with CLOUDFLARE_ENV: production",
     );
     const key = "          SUPABASE_S3_SECRET_ACCESS_KEY: \${{ secrets.SUPABASE_S3_SECRET_ACCESS_KEY }}\n";
-    expect(deployProblems(goodDeploy.replace("          CLOUDFLARE_ACCOUNT_ID:", `${key}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(
+    expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_ACCOUNT_ID:", `${key}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(
       "SUPABASE_S3_SECRET_ACCESS_KEY belongs in the photo seed step's env alone",
     );
-    expect(deployProblems(goodDeploy.replace(key, ""))).toContain("SUPABASE_S3_SECRET_ACCESS_KEY belongs in the photo seed step's env alone");
+    expect(releaseProblems(goodRelease.replace(key, ""))).toContain("SUPABASE_S3_SECRET_ACCESS_KEY belongs in the photo seed step's env alone");
   });
 
-  it("deploy.yml whose deploys can overlap or cancel each other", () => {
-    const message = "deploy.yml needs a concurrency group that never cancels a deploy in progress";
-    expect(deployProblems(goodDeploy.replace("concurrency:\n  group: deploy\n  cancel-in-progress: false\n", ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("cancel-in-progress: false", "cancel-in-progress: true"))).toContain(message);
+  it("a deploy whose runs can overlap or cancel each other", () => {
+    const message = "the deploy job needs a concurrency group that never cancels a deploy in progress";
+    expect(releaseProblems(goodRelease.replace("    concurrency:\n      group: deploy\n      cancel-in-progress: false\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("cancel-in-progress: false", "cancel-in-progress: true"))).toContain(message);
   });
 
   it("a secret written into a run script, or one the plan does not name", () => {
-    const inline = goodDeploy.replace("run: pnpm exec wrangler deploy", "run: CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }} pnpm exec wrangler deploy");
-    expect(deployProblems(inline).join()).toContain("a secret written into a run script");
-    expect(deployProblems(`${goodDeploy}          EXTRA: \${{ secrets.EXTRA }}\n`).join()).toContain("deploy.yml must use the secrets");
+    const inline = goodRelease.replace("run: pnpm exec wrangler deploy", "run: CLOUDFLARE_API_TOKEN=${{ secrets.CLOUDFLARE_API_TOKEN }} pnpm exec wrangler deploy");
+    expect(releaseProblems(inline).join()).toContain("a secret written into a run script");
+    expect(releaseProblems(`${goodRelease}          EXTRA: \${{ secrets.EXTRA }}\n`).join()).toContain("release.yml must use the secrets");
   });
 
   it("write permissions or no permissions", () => {
     expect(ciProblems(goodCi.replace("permissions:\n  contents: read\n", ""))).toContain("the workflow must set permissions to { contents: read }");
     expect(ciProblems(goodCi.replace("contents: read", "contents: write"))).toContain("the workflow must set permissions to { contents: read }");
     expect(ciProblems(goodCi.replace("permissions:\n  contents: read\n", "permissions: write-all\n"))).toContain("the workflow must set permissions to { contents: read }");
-    expect(deployProblems(goodDeploy.replace("    runs-on:", "    permissions:\n      id-token: write\n    runs-on:"))).toContain("job deploy asks for more than read permissions");
-    expect(deployProblems(goodDeploy.replace("    runs-on:", "    permissions: write-all\n    runs-on:"))).toContain("job deploy asks for more than read permissions");
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", "    environment: production\n    permissions:\n      id-token: write\n"))).toContain("job deploy asks for more than read permissions");
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", "    environment: production\n    permissions: write-all\n"))).toContain("job deploy asks for more than read permissions");
   });
 
   it("${{ github.event.* }} and other untrusted input inside a run script", () => {
@@ -324,80 +475,80 @@ describe("the workflow guard refuses", () => {
   it("a db push that can reach another database or writes the seed", () => {
     const message = 'the db push must name its database with --remote="$SUPABASE_DB_URL" alone, and never --include-seed';
     const remote = '--remote="$SUPABASE_DB_URL"';
-    expect(deployProblems(goodDeploy.replace(`${remote} `, ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(remote, "--remote"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(remote, '--remote="$SUPABASE_PROJECT_REF"'))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(remote, "--remote=abcdefghijklmnopqrst"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(remote, `${remote} --linked`))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(remote, `${remote} --remote=other`))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("--yes", "--yes --include-seed"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(`${remote} `, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(remote, "--remote"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(remote, '--remote="$SUPABASE_PROJECT_REF"'))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(remote, "--remote=abcdefghijklmnopqrst"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(remote, `${remote} --linked`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(remote, `${remote} --remote=other`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("--yes", "--yes --include-seed"))).toContain(message);
   });
   it("the database URL anywhere but the db push, or the db push with another secret", () => {
     const message = "SUPABASE_DB_URL belongs in the db push step's env alone";
     const url = "          SUPABASE_DB_URL: \${{ secrets.SUPABASE_DB_URL }}\n";
-    expect(deployProblems(goodDeploy.replace(url, ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("          CLOUDFLARE_ACCOUNT_ID:", `${url}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("          SUPABASE_PROJECT_REF:", `${url}          SUPABASE_PROJECT_REF:`))).toContain(message);
-    expect(deployProblems(goodDeploy.replace(url, `${url}          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}\n`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(url, ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_ACCOUNT_ID:", `${url}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          SUPABASE_PROJECT_REF:", `${url}          SUPABASE_PROJECT_REF:`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(url, `${url}          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}\n`))).toContain(message);
   });
 
   it("a site build or a Worker deploy that does not select production", () => {
     const build = "the site build must select production with CLOUDFLARE_ENV: production";
     const deploy = "the Worker deploy must select production with CLOUDFLARE_ENV: production or --env production";
-    const noBuildEnv = goodDeploy.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n");
-    const noDeployEnv = goodDeploy.replace("          CLOUDFLARE_ENV: production\n          CLOUDFLARE_API_TOKEN", "          CLOUDFLARE_API_TOKEN");
-    expect(deployProblems(noBuildEnv)).toContain(build);
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: staging\n"))).toContain(build);
-    expect(deployProblems(noDeployEnv)).toContain(deploy);
-    expect(deployProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env productionx"))).toContain(deploy);
-    expect(deployProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env production"))).toEqual([]);
+    const noBuildEnv = goodRelease.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n");
+    const noDeployEnv = goodRelease.replace("          CLOUDFLARE_ENV: production\n          CLOUDFLARE_API_TOKEN", "          CLOUDFLARE_API_TOKEN");
+    expect(releaseProblems(noBuildEnv)).toContain(build);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n", "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: staging\n"))).toContain(build);
+    expect(releaseProblems(noDeployEnv)).toContain(deploy);
+    expect(releaseProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env productionx"))).toContain(deploy);
+    expect(releaseProblems(noDeployEnv.replace("run: pnpm exec wrangler deploy", "run: pnpm exec wrangler deploy --env production"))).toEqual([]);
   });
 
-  it("CLOUDFLARE_ENV where pnpm check would see it", () => {
-    const message = "CLOUDFLARE_ENV belongs on the site build, the photo seed and the Worker deploy only, so pnpm check runs with the local values";
-    expect(deployProblems(goodDeploy.replace("jobs:\n", "env:\n  CLOUDFLARE_ENV: production\njobs:\n"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    env:\n      CLOUDFLARE_ENV: production\n"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", "      - run: pnpm check\n        env:\n          CLOUDFLARE_ENV: production\n"))).toContain(message);
+  it("CLOUDFLARE_ENV where the install step would see it", () => {
+    const message = "CLOUDFLARE_ENV belongs on the site build, the photo seed and the Worker deploy only";
+    expect(releaseProblems(goodRelease.replace("jobs:\n", "env:\n  CLOUDFLARE_ENV: production\njobs:\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", "    environment: production\n    env:\n      CLOUDFLARE_ENV: production\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm install --frozen-lockfile\n", "      - run: pnpm install --frozen-lockfile\n        env:\n          CLOUDFLARE_ENV: production\n"))).toContain(message);
   });
 
   it("a secret anywhere but the step env of the db push or the Worker deploy", () => {
     const secret = "${{ secrets.CLOUDFLARE_API_TOKEN }}";
-    const message = "a secret outside the step env of the captcha check, the db push, the photo seed or the Worker deploy";
+    const message = "a secret outside the step env of the semantic-release step, the captcha check, the db push, the photo seed or the Worker deploy";
     const outside = [
-      goodDeploy.replace("jobs:\n", `env:\n  TOKEN: ${secret}\njobs:\n`),
-      goodDeploy.replace("    environment: production\n", `    environment: production\n    env:\n      TOKEN: ${secret}\n`),
-      goodDeploy.replace("      - run: pnpm check\n", `      - run: pnpm check\n        env:\n          TOKEN: ${secret}\n`),
-      goodDeploy.replace("          persist-credentials: false\n", `          persist-credentials: false\n          token: ${secret}\n`),
+      goodRelease.replace("jobs:\n", `env:\n  TOKEN: ${secret}\njobs:\n`),
+      goodRelease.replace("    environment: production\n", `    environment: production\n    env:\n      TOKEN: ${secret}\n`),
+      goodRelease.replace("      - run: pnpm install --frozen-lockfile\n", `      - run: pnpm install --frozen-lockfile\n        env:\n          TOKEN: ${secret}\n`),
+      goodRelease.replace("          persist-credentials: false\n", `          persist-credentials: false\n          token: ${secret}\n`),
     ];
-    for (const workflow of outside) expect(deployProblems(workflow).join()).toContain(message);
+    for (const workflow of outside) expect(releaseProblems(workflow).join()).toContain(message);
   });
 
   it("all the secrets at once, or a secret picked by index", () => {
     const message = "toJSON(secrets) or secrets[...] hands over more than one named secret";
-    expect(deployProblems(`${goodDeploy}          ALL: \${{ toJSON(secrets) }}\n`)).toContain(message);
-    expect(deployProblems(`${goodDeploy}          ONE: \${{ secrets['CLOUDFLARE_API_TOKEN'] }}\n`)).toContain(message);
+    expect(releaseProblems(`${goodRelease}          ALL: \${{ toJSON(secrets) }}\n`)).toContain(message);
+    expect(releaseProblems(`${goodRelease}          ONE: \${{ secrets['CLOUDFLARE_API_TOKEN'] }}\n`)).toContain(message);
   });
 
   it("a deploy step that may fail and let the run go on", () => {
     const message = "continue-on-error lets a failed deploy step pass";
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm check\n", "      - run: pnpm check\n        continue-on-error: true\n"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        continue-on-error: true\n"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    continue-on-error: true\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm install --frozen-lockfile\n", "      - run: pnpm install --frozen-lockfile\n        continue-on-error: true\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        continue-on-error: true\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", "    environment: production\n    continue-on-error: true\n"))).toContain(message);
   });
 
   it("always(), or any condition on the db push or the Worker deploy", () => {
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm build:site\n", "      - run: pnpm build:site\n        if: always()\n")).join()).toContain("always() runs a step after pnpm check failed");
-    expect(deployProblems(goodDeploy.replace("    environment: production\n", "    environment: production\n    if: ${{ always() }}\n")).join()).toContain("always() runs a step after pnpm check failed");
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm build:site\n", "      - run: pnpm build:site\n        if: always()\n")).join()).toContain("always() runs a step after a failed one");
+    expect(releaseProblems(goodRelease.replace("    if: needs.release.outputs.version != ''\n", "    if: ${{ always() }}\n")).join()).toContain("always() runs a step after a failed one");
     const message = "the captcha check, the db push, the photo seed and the Worker deploy take no if:";
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        if: github.ref == 'refs/heads/main'\n"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("      - run: pnpm exec supabase db push", "      - if: success()\n        run: pnpm exec supabase db push"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        if: github.ref == 'refs/heads/main'\n"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("      - run: pnpm exec supabase db push", "      - if: success()\n        run: pnpm exec supabase db push"))).toContain(message);
   });
 
   it("a checkout that leaves its token in the working copy", () => {
     const message = "actions/checkout must set persist-credentials: false";
     expect(ciProblems(goodCi.replace("        with:\n          persist-credentials: false\n", ""))).toContain(message);
     expect(ciProblems(goodCi.replace("persist-credentials: false", "persist-credentials: true"))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("persist-credentials: false", "persist-credentials: 'false'"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("persist-credentials: false", "persist-credentials: 'false'"))).toContain(message);
   });
 
   it("an unpinned action written in flow style", () => {
@@ -409,8 +560,8 @@ describe("the workflow guard refuses", () => {
 
   it("a deploy job outside the production environment", () => {
     const message = "the deploy job must run in the production environment";
-    expect(deployProblems(goodDeploy.replace("    environment: production\n", ""))).toContain(message);
-    expect(deployProblems(goodDeploy.replace("environment: production", "environment: staging"))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("    environment: production\n", ""))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("environment: production", "environment: staging"))).toContain(message);
   });
 });
 
@@ -447,15 +598,15 @@ describe("the workflows", () => {
     expect(Object.keys((parse(read("ci.yml")) as Workflow).jobs ?? {})).toEqual(["check"]);
   });
 
-  it("deploy.yml deploys only from main, after pnpm check", () => {
-    expect(deployProblems(read("deploy.yml"))).toEqual([]);
+  it("release.yml releases and deploys only a passing push of this repo's main", () => {
+    expect(releaseProblems(read("release.yml"))).toEqual([]);
   });
 });
 
 // Photos may be switched on after go-live: the seed runs once both S3 secrets are set, and until then the
 // step warns and the deploy goes on. A stand-in pnpm on PATH says what the step ran.
-describe("deploy.yml's photo seed step", () => {
-  const seed = steps(parse(read("deploy.yml")) as Workflow).find((step) => step.run?.includes("pnpm seed:photos"))!;
+describe("release.yml's photo seed step", () => {
+  const seed = steps(parse(read("release.yml")) as Workflow).find((step) => step.run?.includes("pnpm seed:photos"))!;
 
   function run(keys: { SUPABASE_S3_ACCESS_KEY_ID?: string; SUPABASE_S3_SECRET_ACCESS_KEY?: string }): string {
     const bin = mkdtempSync(join(tmpdir(), "sudofood-seed-"));
