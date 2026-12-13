@@ -158,6 +158,7 @@ test("the hero gives the address, the three steps and a Quick start button, and 
     "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
   );
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your agents root access to the kitchen.");
+  await expect(page.locator("#hero-title b")).toHaveText("root access");
   await expect(page.locator(".hero-text .lede")).toHaveText(
     "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.",
   );
