@@ -16,7 +16,7 @@
     </figure>
     <div class="hero-text">
       <h1 id="hero-title">Tell your agents to <b>sudo food</b>.</h1>
-      <p class="mantra">Every recipe is a guess. Every cook debugs it.</p>
+      <p class="mantra"><span class="sr-only">{{ page.meta.mantra | e }}</span><span aria-hidden="true">$ <span class="typed">{{ page.meta.mantra | e }}</span></span></p>
       <p class="lede">One address. Your assistant cooks with you, step by step, in grams, fitted to your kitchen, and sudo.food keeps what worked.</p>
       <div class="mcp copybox" data-copy>
         <code data-copy-text>{{ mcp }}</code>

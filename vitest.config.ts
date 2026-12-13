@@ -21,6 +21,7 @@ const nodeTests = [
   "tests/licence.test.ts",
   "tests/storage-sign.test.ts",
   "tests/front-door.test.ts",
+  "tests/mantras.test.ts",
 ];
 
 // The files that publish drafts. Others read the published catalog as the starter library, so these

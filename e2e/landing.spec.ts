@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
+import { mantras } from "../site/mantras.ts";
 import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { local, test } from "./hosts.ts";
 
@@ -130,10 +131,30 @@ async function expectPromptBlocked(page: Page) {
   await expect(page.locator(".prompt-status")).toHaveText("Press Ctrl+C or ⌘C to copy");
 }
 
+// The hero line: its whole current line for a screen reader, and the typed half on screen.
+const spoken = (page: Page) => page.locator(".mantra .sr-only");
+const shown = (page: Page) => page.locator(".mantra [aria-hidden=true]");
+
+// Every state of the hero line from here on: the spoken line and the typed text after "$ ".
+async function recordMantra(page: Page) {
+  await page.evaluate(() => {
+    const mantra = document.querySelector(".mantra");
+    const read = () => ({
+      at: Date.now(),
+      spoken: mantra.querySelector(".sr-only").textContent,
+      typed: mantra.querySelector("[aria-hidden=true]").textContent.replace(/^\$ /, ""),
+    });
+    window.mantraStates_ = [read()];
+    new window.MutationObserver(() => window.mantraStates_.push(read())).observe(mantra, { childList: true, characterData: true, subtree: true });
+  });
+}
+const mantraStates = (page: Page): Promise<{ at: number; spoken: string; typed: string }[]> => page.evaluate(() => window.mantraStates_);
+
 test("the hero gives the address, the three steps and a Quick start button, and names no vendor", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tell your agents to sudo food.");
-  await expect(page.locator(".mantra")).toHaveText("Every recipe is a guess. Every cook debugs it.");
+  await expect(spoken(page)).toHaveText(mantras[0]!);
+  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
   const hero = page.locator(".hero-text");
   await expect(hero.locator(".copybox code")).toHaveText(mcp);
   await expect(quickStart(page)).toBeVisible();
@@ -326,6 +347,58 @@ test("an assistant without MCP is told so", async ({ page }) => {
   await expect(page.locator(".connect .other .steps li")).toHaveText(steps);
 });
 
+test("the hero line types the first line, holds it, erases it and types another approved line", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  const mantra = page.locator(".mantra");
+  for (const node of [mantra, mantra.locator("*")]) {
+    await expect(node.and(page.locator("[aria-live]"))).toHaveCount(0);
+    await expect(node.and(page.locator("[role=status]"))).toHaveCount(0);
+  }
+  await expect(spoken(page)).toHaveText(mantras[0]!);
+  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+  await recordMantra(page);
+
+  await page.clock.runFor(2000);
+  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+
+  // The first line goes by 5 s, erases in under 1 s, and the longest line types in under 6 s.
+  await page.clock.runFor(10_000);
+  const states = await mantraStates(page);
+  for (const { spoken, typed } of states) {
+    expect(mantras).toContain(spoken);
+    expect(spoken.startsWith(typed), `"${typed}" is typed while "${spoken}" is spoken`).toBe(true);
+  }
+  const erased = states.findIndex(({ typed }) => typed === "");
+  expect(erased, "the first line is erased").toBeGreaterThan(0);
+  expect(states.slice(0, erased).every(({ spoken }) => spoken === mantras[0])).toBe(true);
+  const typed = states.findIndex(({ spoken, typed }, i) => i > erased && typed === spoken);
+  expect(typed, "another line is typed in full").toBeGreaterThan(erased);
+  expect(states[typed]!.spoken).not.toBe(mantras[0]);
+  const held = states[typed + 1];
+  if (held) expect(held.at - states[typed]!.at, "the typed line holds 5 s").toBeGreaterThanOrEqual(5000);
+});
+
+test("either pause button stops the hero line", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  for (const button of [".assistants-pause", ".hero-pause"]) {
+    const pause = page.locator(button);
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "true");
+    const before = await shown(page).textContent();
+    await page.clock.runFor(20_000);
+    await expect(shown(page)).toHaveText(before!);
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "false");
+  }
+  // Long enough to type the next line, too short for a third that could be the first again.
+  await page.clock.runFor(8000);
+  await expect(spoken(page)).not.toHaveText(mantras[0]!);
+});
+
 test.describe("without script", () => {
   test.use({ javaScriptEnabled: false });
 
@@ -341,6 +414,8 @@ test.describe("without script", () => {
     await expect(page.locator("[role=tab]:visible")).toHaveCount(0);
     await expect(page.locator(".copybox code")).toHaveText(mcp);
     await expect(page.locator(".quick-start")).toBeHidden();
+    await expect(spoken(page)).toHaveText(mantras[0]!);
+    await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
   });
 });
 
@@ -510,6 +585,16 @@ test.describe("under prefers-reduced-motion", () => {
     await pauseClock(page);
     await quickStart(page).click();
     await expect(toastLines(page)).toHaveText(typed);
+  });
+
+  test("the hero line stays the first line, and its cursor does not blink", async ({ page }) => {
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await page.clock.runFor(20_000);
+    await expect(spoken(page)).toHaveText(mantras[0]!);
+    await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+    expect(await page.locator(".mantra .typed").evaluate((typed) => window.getComputedStyle(typed, "::after").animationName)).toBe("none");
   });
 
   test("the assistant line stands still", async ({ page }) => {

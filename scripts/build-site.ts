@@ -13,6 +13,7 @@ import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
 import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
+import { mantras } from "../site/mantras.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
 const site = join(root, "site");
@@ -47,9 +48,10 @@ function mkdocs(): string {
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
 const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
 
-// The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts).
+// The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
+// its hero line without script is the first approved line.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\n---\n`;
+  `---\ntemplate: home.html\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
 
 // What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
 export const llmsTxt = (hosts: Hosts): string => `# sudo.food

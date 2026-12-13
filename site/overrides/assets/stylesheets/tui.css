@@ -254,9 +254,15 @@ body {
 .md-typeset .hero h1 b {
   color: var(--green);
 }
+/* Two lines held for the typed line, so a long one wrapping does not move the buttons under it. */
 .md-typeset .mantra {
   color: var(--amber);
   margin: 0 0 0.6rem;
+  min-height: 2lh;
+}
+.md-typeset .mantra .typed::after {
+  content: "▌";
+  animation: cursor 1s steps(1) infinite;
 }
 .md-typeset .lede {
   color: var(--muted);
@@ -557,7 +563,8 @@ body {
     width: auto;
     flex-wrap: wrap;
   }
-  .toast-line:last-child::after {
+  .toast-line:last-child::after,
+  .md-typeset .mantra .typed::after {
     animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],

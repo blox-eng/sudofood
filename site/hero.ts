@@ -1,6 +1,8 @@
-// The landing page: the brick hero of docs/design/hero-reference.html, the address and Quick start
-// copy buttons, the assistant tabs and the assistant line's pause button. Bundled by
+// The landing page: the brick hero of docs/design/hero-reference.html, the typed hero line, the address
+// and Quick start copy buttons, the assistant tabs and the assistant line's pause button. Bundled by
 // scripts/build-site.ts into assets/hero.js.
+
+import { mantras } from "./mantras.ts";
 
 type Mask = (x: number, y: number) => boolean;
 // A layer is a name, a colour, a height in cells, the cells it covers on a 7x7 grid, and a brick size
@@ -255,6 +257,50 @@ function startHero(figure: HTMLElement) {
   build(dish);
 }
 
+// Milliseconds: a typed line's stay, an erased key, the range of a typed key, and the wait while
+// hidden or paused. Timers, not animation frames, so the hero asks for no frame while a dish holds.
+const LINE_HOLD = 5000;
+const ERASE_KEY = 18;
+const [KEY_MIN, KEY_MAX] = [55, 115];
+const IDLE = 250;
+
+// The markup shows the first line in full. After the hold it is erased and a random other line is
+// typed, one key at a time. A screen reader reads the whole line from the hidden span; the typed
+// half is aria-hidden, so the line is never read a letter at a time.
+function startMantra(mantra: HTMLElement, isPaused: () => boolean) {
+  const spoken = mantra.querySelector<HTMLElement>(".sr-only")!;
+  const typed = mantra.querySelector<HTMLElement>(".typed")!;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  if (reduce.matches) return;
+  let line = spoken.textContent!;
+  let length = line.length;
+  let erasing = true;
+
+  const later = (ms: number) => window.setTimeout(tick, ms);
+  const key = () => KEY_MIN + Math.random() * (KEY_MAX - KEY_MIN);
+
+  function tick() {
+    if (document.hidden || isPaused() || reduce.matches) return later(IDLE);
+    if (erasing && length > 0) {
+      typed.textContent = line.slice(0, --length);
+      return later(ERASE_KEY);
+    }
+    if (erasing) {
+      const others = mantras.filter((other) => other !== line);
+      line = others[Math.floor(Math.random() * others.length)]!;
+      spoken.textContent = line;
+      erasing = false;
+      return later(key());
+    }
+    typed.textContent = line.slice(0, ++length);
+    if (length < line.length) return later(key());
+    erasing = true;
+    return later(LINE_HOLD);
+  }
+
+  later(LINE_HOLD);
+}
+
 // True when the clipboard took the text; false when it is blocked or missing.
 async function copyText(text: string): Promise<boolean> {
   try {
@@ -417,6 +463,9 @@ function startAssistantLine(line: HTMLElement) {
 
 const figure = document.querySelector<HTMLElement>(".hero-figure");
 if (figure) startHero(figure);
+const mantra = document.querySelector<HTMLElement>(".mantra");
+const pauses = [...document.querySelectorAll(".hero-pause, .assistants-pause")];
+if (mantra) startMantra(mantra, () => pauses.some((pause) => pause.getAttribute("aria-pressed") === "true"));
 const copy = document.querySelector<HTMLElement>("[data-copy]");
 if (copy) startAddressCopy(copy);
 const quickStart = document.querySelector<HTMLButtonElement>(".quick-start");
