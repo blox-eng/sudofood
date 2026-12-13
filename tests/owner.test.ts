@@ -513,6 +513,31 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     }
   });
 
+  it("refuses a swap whose link ids name no link, as one filed past the Worker may", async () => {
+    const cook = await doneWith("carbonara", "pancetta", { name: "pork cheek", tags: ["pork"] });
+    const [carbonara] = (await (await rest("/recipes?select=uuid&id=eq.carbonara")).json()) as { uuid: string }[];
+    const filed = await rest("/swap_suggestions?select=id", {
+      method: "POST",
+      headers: { prefer: "return=representation" },
+      body: JSON.stringify({
+        recipe_uuid: carbonara!.uuid,
+        line_id: "pancetta",
+        swap: { id: "pork-cheek", name: "Pork cheek", tags: ["pork"], link_ids: [crypto.randomUUID()] },
+        cook_id: cook,
+        author_id: suggesterId,
+        base_version: 1,
+      }),
+    });
+    expect(filed.ok, await filed.clone().text()).toBe(true);
+    const id = ((await filed.json()) as { id: string }[])[0]!.id;
+    const client = await open(fixture.owner);
+    const [draft] = await swapDraft(client, id);
+    const refused = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: "carbonara" });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("The swap is not valid: /ingredients/2/swaps/0/link_ids names a link sudo.food");
+    await toolText(client, "reject_draft", { kind: "swap", id, version: null });
+  });
+
   it("refuses a swap with no safe temperature on a line that has one", async () => {
     const cook = await doneWith("carbonara", "pancetta", { name: "tofu", tags: ["tofu"] });
     const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };

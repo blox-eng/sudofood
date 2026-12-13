@@ -176,11 +176,11 @@ async function publishSwap(env: Env, draft: Named & { slug: string }): Promise<{
   }
   const invalid = problems(versionSchema, body);
   if (invalid.length > 0) return { status: 422, message: `The swap is not valid: ${invalid.slice(0, 5).map(clip).join("; ")}.` };
-  const unsafe = [
-    ...(await draftTargetProblems(read, body)),
-    ...swapGradeProblems(body, await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale")),
-  ];
+  const unsafe = await draftTargetProblems(read, body);
   if (unsafe.length > 0) return { status: 422, message: `The swap is not safe: ${unsafe.join(" ")}` };
+  // A cook may file a suggestion past the Worker, straight to the database: its grade and links too.
+  const wrong = [...swapGradeProblems(body, await readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale")), ...(await unknownLinks(read, body))];
+  if (wrong.length > 0) return { status: 422, message: `The swap is not valid: ${wrong.slice(0, 5).map(clip).join("; ")}.` };
   const res = await privileged(env, "/rpc/admin_publish_swap", {
     method: "POST",
     headers: { "content-type": "application/json" },

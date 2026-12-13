@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(9);
+select plan(12);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
@@ -20,7 +20,8 @@ insert into public.recipe_versions (recipe_id, version, body) values
   ('pgtap-from-cook', 1, '{"title": "Pgtap from a cook", "base_servings": 2, "main": "salmon", "level": "easy",
     "total_minutes": 20, "ingredients": [], "steps": []}');
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
-  ('c1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-mine', 1, 2, '{"steps": []}', 'done'),
+  ('c1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-mine', 1, 2,
+    '{"steps": [], "ingredients": [{"id": "salmon", "replacement": {"from": "own", "id": "cod", "name": "Cod"}}, {"id": "dill"}]}', 'done'),
   ('c1000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-mine', 1, 2, '{"steps": []}', 'cooking'),
   ('c1000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-mine', 1, 2, '{"steps": []}', 'done');
 insert into public.swap_suggestions (recipe_uuid, line_id, swap, cook_id, author_id, base_version)
@@ -49,6 +50,16 @@ select throws_ok($$ insert into public.swap_suggestions (recipe_uuid, line_id, s
   select uuid, 'salmon', '{"id": "cod", "name": "Cod"}', 'c1000000-0000-4000-8000-000000000004', 1 from public.recipes where id = 'pgtap-mine' $$,
   '42501', null, 'a cook suggests nothing from another cook''s cook');
 select is((select array_agg(swap ->> 'id') from public.swap_suggestions), array['cod'], 'a cook sees their own suggestions alone');
+-- The suggestion is the cook's: its recipe, the version it cooked, and a line it replaced.
+select throws_ok($$ insert into public.swap_suggestions (recipe_uuid, line_id, swap, cook_id, base_version)
+  select uuid, 'salmon', '{"id": "hake", "name": "Hake"}', 'c1000000-0000-4000-8000-000000000002', 1 from public.recipes where id = 'pgtap-from-cook' $$,
+  '42501', null, 'a cook suggests nothing for a recipe their cook did not cook');
+select throws_ok($$ insert into public.swap_suggestions (recipe_uuid, line_id, swap, cook_id, base_version)
+  select uuid, 'salmon', '{"id": "hake", "name": "Hake"}', 'c1000000-0000-4000-8000-000000000002', 2 from public.recipes where id = 'pgtap-mine' $$,
+  '42501', null, 'a cook suggests nothing for a version their cook did not cook');
+select throws_ok($$ insert into public.swap_suggestions (recipe_uuid, line_id, swap, cook_id, base_version)
+  select uuid, 'dill', '{"id": "hake", "name": "Hake"}', 'c1000000-0000-4000-8000-000000000002', 1 from public.recipes where id = 'pgtap-mine' $$,
+  '42501', null, 'a cook suggests nothing for a line their cook did not replace');
 reset role;
 
 -- When the owner publishes the draft, its id becomes its slug, and the cook still names it.

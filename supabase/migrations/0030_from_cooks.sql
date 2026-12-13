@@ -27,21 +27,28 @@ create table public.swap_suggestions (
 create unique index swap_suggestions_once on public.swap_suggestions (author_id, recipe_uuid, line_id, (swap ->> 'id'))
   where status = 'draft';
 
--- Whether the cook is the caller's own and done. Cooks read no table of cooks themselves (0013).
-create function private.own_done_cook(cook uuid)
+-- Whether a suggestion is the caller's own done cook's: the recipe and version it cooked, and a line it
+-- replaced. Cooks read no table of cooks themselves (0013), so this looks for them.
+create function private.from_own_cook(cook uuid, recipe uuid, version integer, line text)
 returns boolean
 language sql
 stable
 security definer
 set search_path = ''
-as $$ select exists (select 1 from public.cooks c where c.id = cook and c.user_id = auth.uid() and c.status = 'done') $$;
-revoke all on function private.own_done_cook(uuid) from public, anon;
-grant execute on function private.own_done_cook(uuid) to authenticated;
+as $$
+  select exists (
+    select 1 from public.cooks c join public.recipes r on r.id = c.recipe_id
+    where c.id = cook and c.user_id = auth.uid() and c.status = 'done' and r.uuid = recipe and c.version = from_own_cook.version
+      and exists (select 1 from jsonb_array_elements(c.body -> 'ingredients') i where i ->> 'id' = line and i ? 'replacement')
+  )
+$$;
+revoke all on function private.from_own_cook(uuid, uuid, integer, text) from public, anon;
+grant execute on function private.from_own_cook(uuid, uuid, integer, text) to authenticated;
 
 alter table public.swap_suggestions enable row level security;
 create policy "own suggestions" on public.swap_suggestions for select to authenticated using (author_id = auth.uid());
 create policy "from own done cook" on public.swap_suggestions for insert to authenticated
-  with check (author_id = auth.uid() and status = 'draft' and private.own_done_cook(cook_id));
+  with check (author_id = auth.uid() and status = 'draft' and private.from_own_cook(cook_id, recipe_uuid, base_version, line_id));
 revoke all on public.swap_suggestions from anon, authenticated;
 grant select, insert (recipe_uuid, line_id, swap, cook_id, base_version) on public.swap_suggestions to authenticated;
 revoke truncate on public.swap_suggestions from service_role;
