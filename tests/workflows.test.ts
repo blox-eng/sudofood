@@ -850,6 +850,13 @@ describe("dependabot", () => {
     }
   });
 
+  // The Worker and CI run Node 24: types for a newer Node let code compile against APIs the runtime
+  // lacks (Dependabot offered @types/node 26, declined 2026-12-13).
+  it("never offers a major @types/node bump", () => {
+    const npm = updates.find((u) => u["package-ecosystem"] === "npm") as Update & { ignore?: { "dependency-name": string; "update-types"?: string[] }[] };
+    expect(npm.ignore).toContainEqual({ "dependency-name": "@types/node", "update-types": ["version-update:semver-major"] });
+  });
+
   it("releases npm and pip bumps as fixes", () => {
     for (const ecosystem of ["npm", "pip"]) {
       expect(updates.find((u) => u["package-ecosystem"] === ecosystem)?.["commit-message"]?.prefix).toBe("fix");
