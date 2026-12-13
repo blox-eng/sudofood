@@ -22,7 +22,7 @@ Next: builder:build
 - The joke block and its line, verbatim from spec section 3, as text in a `<pre>`, never inside a copy button.
 - Clipboard blocked: select the text and say "Press Ctrl+C or ⌘C to copy". Never "Copied" when nothing was copied.
 - The prompt is not shown on the page. The **Quick start** button carries it (from meta `prompt`). A click copies it, the button turns green with "✓ copied", and a terminal toast (bottom right, titled `chef@sudo.food: ~` and `quick start`) types three lines: `$ sudo food quick-start`, `[sudo] password for chef: ********`, `✓ copied. paste it into your assistant.` It closes after 5 s, and the button goes back to "Quick start". With the clipboard blocked, the toast's last lines read `clipboard: permission denied` and `✗ press Ctrl+C or ⌘C, then paste it into your assistant.`, and a read-only box with the prompt opens under the button, focused and selected. Under reduced motion the toast shows its lines at once. The toast is `aria-hidden`; a visually hidden `role=status` says "Copied. Paste it into your assistant." or "Press Ctrl+C or ⌘C to copy". The address button turns green with "✓ copied" for 2.5 s.
-- The headline (h1, `<title>`, social card, README tagline): "Give your agents **root access** to the kitchen." with "root access" in green. `<title>`: `sudo.food · Give your agents root access to the kitchen.` Meta description: "An open cookbook any AI assistant cooks from. Recipes in grams, scaled and fitted to your kitchen, step by step. One MCP address. No app, no subscription, no ads." (the owner approved the mockup with this headline, 2026-12-13)
+- The headline (h1, `<title>`, social card, README tagline): "Give your agents **root access** to the kitchen." with "root access" in green. `<title>`: `sudo.food · Give your agents root access to the kitchen.` Meta description: "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads." (the owner approved the mockup with this headline, 2026-12-13)
 - No implicit copy: no hint text that says what a button or a field obviously does (the owner, 2026-12-13: "all such implicit stuff leave them out").
 - Every vendor tab carries its source link and the date read. A vendor whose page the builder cannot read gets no tab.
 - No inline script, no outside request (`headers()` in `scripts/build-site.ts` refuses both).
@@ -142,7 +142,35 @@ Next: builder:build
 - [ ] **Done when:** the unit test and the three e2e tests pass.
 - [ ] **Commit:** `feat(site): the hero line types out the cook jokes like a terminal`
 
-### Task 5: search and the social card say "Give your agents root access to the kitchen."
+### Task 5: under Quick start, the landing page shows sudo.food right now, like `top`
+
+The owner, 2026-12-13: show how many cooks, recipes and chefs there are, like `top`, right below Quick start (picked from the mockup). This adds to the spec's "no new analytics": these are totals of rows that already exist, with no tracking and no new fields.
+
+**Files:** `supabase/migrations/0035_site_stats.sql` (create), `supabase/tests/site_stats.sql` (create), `src/web/stats.ts` (create), `src/index.ts`, `site/overrides/home.html`, `site/hero.ts`, `tui.css`, the data page text in `scripts/build-site.ts` (`dataDoc`), `tests/site-stats.test.ts` (create), `e2e/landing.spec.ts`.
+
+**Interfaces:**
+- Produces: `public.site_stats() returns jsonb`, SECURITY DEFINER, `search_path = ''`, EXECUTE granted to `anon` and `authenticated` only: `{"since": date, "chefs": int, "recipes": int, "cooking": int, "done": int, "kitchens": int, "per_hour": [n1h, n24h, n7d]}`.
+  - `since` is the first account's day.
+  - `recipes` counts recipes with a published version.
+  - `cooking` and `done` count cooks by status.
+  - `per_hour` holds cooks started per hour, averaged over the last hour, 24 hours and 7 days, with 2 decimals.
+- Produces: `GET /stats.json` on the site host only. It answers that object with `Cache-Control: public, max-age=60`, and caches it at the edge for 60 s. A database error answers 503 with no body numbers.
+
+- [ ] **Test first:**
+  - pgTAP `site_stats.sql`: with 2 accounts, 1 published recipe and 1 draft, 1 cook done and 1 cooking (one started 2 hours ago, one 3 days ago), `site_stats()` answers `chefs` 2, `recipes` 1, `cooking` 1, `done` 1, and `per_hour` `[0, 0.04, 0.01]`. Its keys are exactly the seven above, so no handle, email, id or recipe name can leak. `anon` can execute it.
+  - Vitest `site-stats.test.ts`: `/stats.json` on the site host answers 200 with the object and `Cache-Control: public, max-age=60`. On the API host and the MCP host it does not answer the object. With the database adapter's fake failing, it answers 503.
+  - e2e: the block under the Quick start button reads `top - HH:MM:SS up N days, C chefs, load average: a, b, c` and `Recipes: R published · Cooks: K cooking, D done · Kitchens: N`, with the numbers from `/stats.json`. With `/stats.json` routed to fail (`page.route`), the block is not shown and the page shows no 0. The block is not a live region, and the clock updates at most once a second.
+- [ ] **Run:** `pnpm test:db` and `pnpm vitest run tests/site-stats.test.ts`, then the e2e. Before: fails. After: passes.
+- [ ] **Do:**
+  - The migration: safe to run twice (`create or replace`).
+  - `src/web/stats.ts`: the route, through the existing Supabase adapter. Add it to `src/index.ts`'s site-host branch, before the assets fall-through.
+  - `home.html`: the block, `hidden` in markup, under the Quick start button.
+  - `hero.ts`, `startStats(el)`: fetch `/stats.json` once, fill the block and show it. The clock ticks once a second, and not under reduced motion (it then shows the load time).
+  - The data page gets one sentence: "The numbers under Quick start are totals: accounts, recipes with a published version, cooks by status, saved kitchens, and cooks started per hour over the last hour, day and week. They name nobody."
+- [ ] **Done when:** the three test files pass.
+- [ ] **Commit:** `feat(site): the landing page shows how many chefs, recipes and cooks there are, like top`
+
+### Task 6: search and the social card say "Give your agents root access to the kitchen."
 
 **Files:** `site/overrides/home.html`, `site/overrides/main.html`, `site/mkdocs.yml`, `scripts/make-icons.ts`, `site/overrides/og.png`, `README.md`, `tests/front-door.test.ts`, `tests/site-build.test.ts`, `e2e/landing.spec.ts`.
 
@@ -151,11 +179,12 @@ Next: builder:build
   - `tests/site-build.test.ts`: `og:image:alt` contains the headline and not "Every recipe is a guess".
   - `tests/front-door.test.ts`: the README's first heading block holds the headline in bold, under the logo.
 - [ ] **Run:** `pnpm vitest run tests/front-door.test.ts tests/site-build.test.ts`. Before: fails. After: passes.
+- [ ] **The intent line** (from feedback on 2026-12-13: a reader thought they would have to teach an AI to cook so it could teach them back; the owner's answer: you cook by inspiration, the assistant saves the writing, the formatting and the swap when an ingredient is missing, and new recipes come from that). In the site's own tone, no "you don't teach it". The lede under the headline, the README's pitch, the meta description and the llms.txt summary carry it. The lede, verbatim: "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version." Tests: the e2e asserts the lede; `tests/front-door.test.ts` asserts the README holds it; the site-build test asserts the meta description and `llmsTxt`'s summary hold "You cook by feel."
 - [ ] **Do:** set the h1, the home page's title (front matter `title`, so `main.html` writes `sudo.food · …`; other pages keep `<page> · sudo.food`), `site_description` in `mkdocs.yml`, the README tagline. Redraw the card in `scripts/make-icons.ts` with the headline, and rebuild `og.png`.
 - [ ] **Done when:** the tests pass, and `og.png` shows the headline.
 - [ ] **Commit:** `feat(site): the headline gives your agents root access to the kitchen`
 
-### Task 6: review
+### Task 7: review
 
 - [ ] Run `pnpm check`. Quote the summary lines (vitest, pgTAP, e2e).
 - [ ] Load `builder:review` on `main..HEAD`, with this plan, the spec and `pnpm check`. Save the review at `~/.config/builder/reviews/sudofood/build-open-door-2.md`.
@@ -176,7 +205,8 @@ Next: builder:build
 | The joke on the landing page; it does not read as a command to run (anti-goal) | Task 3 |
 | Done when: Quick start puts the prompt on the clipboard | Task 2 |
 | Done when: `/llms.txt` answers the prompt and the API addresses | Task 1 |
-| Headline for search and the card (the owner, 2026-12-13) | Task 5 |
+| Live totals under Quick start (the owner, 2026-12-13) | Task 5 |
+| Headline for search and the card (the owner, 2026-12-13) | Task 6 |
 | No private names (anti-goal) | Global constraints, and the grep before each commit |
 
 ## Calls
