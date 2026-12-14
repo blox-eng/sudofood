@@ -1,7 +1,6 @@
 import { z } from "@hono/zod-openapi";
 import {
   type CallToolResult,
-  type ClientCapabilities,
   createRequestStateCodec,
   fromJsonSchema,
   type InputRequiredResult,
@@ -24,6 +23,7 @@ import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { toolErrorFor, type Problem } from "./errors.ts";
+import { type ConfirmState, offersForms } from "./confirm.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
@@ -283,7 +283,9 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
   return done([{ type: "text", text: JSON.stringify({ download_url }) }]);
 }
 
-type CheckpointState = { cookId: string; step: number };
+type CheckpointState = { kind: "checkpoint"; cookId: string; step: number };
+// A signed state is a checkpoint's question or a tool's confirm form (src/mcp/confirm.ts).
+type State = CheckpointState | ConfirmState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
@@ -301,16 +303,7 @@ let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
 async function stateCodec(env: Env) {
   if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
   const key = await stateKey.key;
-  return createRequestStateCodec<CheckpointState>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
-}
-
-// A 2026-07-28 request names its client's capabilities in its _meta. An elicitation capability that
-// names neither mode means forms.
-function offersForms(ctx: ServerContext): boolean {
-  const envelope = ctx.mcpReq.envelope as Record<string, ClientCapabilities | undefined> | undefined;
-  const capabilities = envelope?.["io.modelcontextprotocol/clientCapabilities"];
-  const elicitation = capabilities?.elicitation;
-  return elicitation !== undefined && (elicitation.form !== undefined || elicitation.url === undefined);
+  return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
 }
 
 const questionText = (step: number, checkpoint: Checkpoint) => ({
@@ -336,7 +329,7 @@ async function askAtCheckpoint(
   if (recorded.ok && ((await recorded.json()) as { items: unknown[] }).items.length > 0) return done(cook);
   if (era !== "modern" || !offersForms(ctx)) return done([...cook, questionText(step, checkpoint)]);
 
-  const requestState = await (await stateCodec(env)).mint({ cookId, step }, ctx);
+  const requestState = await (await stateCodec(env)).mint({ kind: "checkpoint", cookId, step }, ctx);
   const answer = inputRequired.elicit({
     message: checkpoint.question,
     requestedSchema: {
@@ -395,8 +388,9 @@ async function answerTool(
   if (broken !== undefined) return refused(`${broken} is not valid.`);
   // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
-  const state = route.operationId === "update_cook_step" ? ctx.mcpReq.requestState<CheckpointState>() : undefined;
-  if (state !== undefined) return answerCheckpoint(env, ctx, caller, parsed.data, state);
+  const state = ctx.mcpReq.requestState<State>();
+  if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
+  if (state !== undefined && state.kind !== "confirm") return refused("This answer is for another call. Call the tool again.");
   const res = await callRoute(route, parsed.data, env, caller);
   if (!res.ok) return errorResult(res);
   const text = await res.text();
