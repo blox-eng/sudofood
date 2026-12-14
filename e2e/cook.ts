@@ -6,7 +6,7 @@ import { decodeJwt, decodeProtectedHeader, importJWK, type JWK, SignJWT } from "
 
 export const stack = JSON.parse(
   execFileSync("node_modules/.bin/supabase", ["status", "-o", "json"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }),
-) as { API_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string };
+) as { API_URL: string; DB_URL: string; SERVICE_ROLE_KEY: string; SECRET_KEY: string; PUBLISHABLE_KEY: string };
 const authUrl = `${stack.API_URL}/auth/v1`;
 const admin = { apikey: stack.SECRET_KEY, authorization: `Bearer ${stack.SERVICE_ROLE_KEY}`, "content-type": "application/json" };
 const cookIds: string[] = [];

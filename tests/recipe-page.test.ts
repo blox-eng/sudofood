@@ -53,6 +53,41 @@ async function withCookPhotos<T>(run: (fixtureCook: { slug: string; cookId: stri
   }
 }
 
+// A published recipe (carbonara's body under another title), optionally a variation of another recipe.
+async function publishVariation(slug: string, title: string, basedOn?: string) {
+  const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+  const parent = basedOn && ((await (await service(`/recipes?id=eq.${basedOn}&select=uuid`, { method: "GET" })).json()) as { uuid: string }[])[0]!.uuid;
+  await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title, ...(parent && { based_on_uuid: parent }) }) });
+  await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...v1, title } }) });
+  expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+}
+
+// fam-mother > fam-one > fam-two; fam-mother > fam-gone (rejected) > fam-orphan. fam-one has one done cook, rated 4.
+async function withFamily<T>(run: () => Promise<T>): Promise<T> {
+  const slugs = ["fam-mother", "fam-one", "fam-two", "fam-gone", "fam-orphan"];
+  const cookId = crypto.randomUUID();
+  try {
+    await publishVariation("fam-mother", "Family mother");
+    await publishVariation("fam-one", "Family one", "fam-mother");
+    await publishVariation("fam-two", "Family two", "fam-one");
+    await publishVariation("fam-gone", "Family gone", "fam-mother");
+    await publishVariation("fam-orphan", "Family orphan", "fam-gone");
+    await service("/recipes?id=eq.fam-gone", { method: "PATCH", body: JSON.stringify({ status: "rejected" }) });
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.fam-one&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+    await service("/cooks", {
+      method: "POST",
+      body: JSON.stringify({ id: cookId, user_id: decodeJwt(fixture.cookO).sub, handle: cookHandle, recipe_id: "fam-one", version: 1, servings: 2, body: v1, status: "done", rating: 4 }),
+    });
+    return await run();
+  } finally {
+    await service(`/cooks?id=eq.${cookId}`, { method: "DELETE" });
+    for (const slug of [...slugs].reverse()) {
+      await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+      await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+    }
+  }
+}
+
 describe("readRecipePage", () => {
   it("gives a published recipe as the page shows it", async () => {
     const page = (await readRecipePage(env, "carbonara"))!;
@@ -118,6 +153,47 @@ describe("readRecipePage", () => {
     });
   });
 
+  it("reads a mother's variations at any depth, with their rating lines, in a fixed number of calls and none of a rejected recipe", async () => {
+    await withFamily(async () => {
+      const spy = vi.spyOn(globalThis, "fetch");
+      const page = (await readRecipePage(env, "fam-mother"))!;
+
+      expect(databaseCalls(spy)).toBe(5);
+      expect(page.variations).toEqual([
+        { slug: "fam-one", title: "Family one", rating: { count: 1, average: 4 } },
+        { slug: "fam-orphan", title: "Family orphan", basedOn: "removed", rating: { count: 0, average: null } },
+        { slug: "fam-two", title: "Family two", basedOn: { slug: "fam-one", title: "Family one" }, rating: { count: 0, average: null } },
+      ]);
+      expect(page).not.toHaveProperty("basedOn");
+      expect(page).not.toHaveProperty("family");
+      expect(JSON.stringify(page)).not.toMatch(/fam-gone|Family gone/);
+    });
+  });
+
+  it("reads what a variation is based on and its mother, and a removed parent as removed with no name", async () => {
+    await withFamily(async () => {
+      const two = (await readRecipePage(env, "fam-two"))!;
+      expect(two).toMatchObject({ basedOn: { slug: "fam-one", title: "Family one" }, family: { slug: "fam-mother", title: "Family mother" }, variations: [] });
+
+      const one = (await readRecipePage(env, "fam-one"))!;
+      expect(one.basedOn).toEqual({ slug: "fam-mother", title: "Family mother" });
+      expect(one).not.toHaveProperty("family");
+      expect(one.variations.map((variation) => variation.slug)).toEqual(["fam-two"]);
+
+      const orphan = (await readRecipePage(env, "fam-orphan"))!;
+      expect(orphan).toMatchObject({ basedOn: "removed", family: { slug: "fam-mother", title: "Family mother" } });
+      expect(JSON.stringify(orphan)).not.toMatch(/fam-gone|Family gone/);
+    });
+  });
+
+  it("has no family for a recipe with none", async () => {
+    const page = (await readRecipePage(env, "carbonara"))!;
+
+    expect(page.variations).toEqual([]);
+    expect(page).not.toHaveProperty("basedOn");
+    expect(page).not.toHaveProperty("family");
+  });
+
   it("marks a figure estimated when verify_fields holds its pointer", async () => {
     const salmon = (await readRecipePage(env, "salmon"))!;
 
@@ -177,6 +253,7 @@ const carbonara: RecipePage = {
   ],
   rating: { count: 0, average: null },
   cookPhotos: [],
+  variations: [],
   updatedAt: "2026-12-14T00:00:00+00:00",
   estimatedTotalMinutes: false,
   estimatedServings: false,
@@ -268,6 +345,58 @@ describe("recipeDocument", () => {
     expect(shown.ld.image).toBe(photo);
     expect(shown.markup).toContain(`<img src="${photo}" alt="Tagliatelle Carbonara">`);
     expect(shown.markup).toContain(`<meta property="og:image" content="${photo}">`);
+  });
+
+  describe("the family", () => {
+    const rated = { count: 2, average: 4.5 };
+    const mother = { ...carbonara, variations: [
+      { slug: "one", title: "Carbonara one", rating: rated },
+      { slug: "two", title: "Carbonara two", basedOn: { slug: "one", title: "Carbonara one" }, rating: { count: 0, average: null } },
+      { slug: "three", title: "Carbonara three", basedOn: "removed" as const, rating: { count: 0, average: null } },
+    ] };
+
+    it("lists the variations with links and rating lines, and what a deeper one is based on", async () => {
+      const { markup, visible } = await draw(mother);
+      const panel = /<section><span class="label">\[\d\] variations<\/span>([^]*?)<\/section>/.exec(markup)![1]!;
+
+      expect(panel).toContain('<a href="/recipes/one">Carbonara one</a>');
+      expect(panel).toContain('<a href="/recipes/two">Carbonara two</a>');
+      expect(visible).toContain("4.5/5 from 2 done cooks");
+      expect(visible).toContain("based on Carbonara one");
+      expect(visible).toContain("based on a removed recipe");
+      expect(panel).not.toContain("/recipes/removed");
+      expect(visible.match(/done cook/g)).toHaveLength(1);
+    });
+
+    it("draws no panel and no line with no family", async () => {
+      const { visible } = await draw(carbonara);
+
+      expect(visible).not.toContain("variations");
+      expect(visible).not.toContain("based on");
+      expect(visible).not.toContain("family:");
+    });
+
+    it("says what a variation is based on, linked, and its mother when that differs", async () => {
+      const { markup, visible } = await draw({ ...carbonara, basedOn: { slug: "one", title: "Carbonara one" }, family: { slug: "mother", title: "Carbonara mother" } });
+
+      expect(markup).toContain('based on <a href="/recipes/one">Carbonara one</a>');
+      expect(markup).toContain('family: <a href="/recipes/mother">Carbonara mother</a>');
+      expect(visible).not.toContain("variations");
+    });
+
+    it("says a removed parent is removed, with no name and no link", async () => {
+      const { markup, visible } = await draw({ ...carbonara, basedOn: "removed" });
+
+      expect(visible).toContain("based on a removed recipe");
+      expect(markup).not.toMatch(/based on <a/);
+    });
+
+    it("keeps a stranger's title as text", async () => {
+      const hostile = '<img src=x onerror=alert(1)>';
+      const { markup } = await draw({ ...mother, basedOn: { slug: "one", title: hostile }, family: { slug: "m", title: hostile }, variations: [{ slug: "one", title: hostile, rating: rated }] });
+
+      expect(markup).not.toContain("<img src=x");
+    });
   });
 
   describe("the cooks' photos", () => {

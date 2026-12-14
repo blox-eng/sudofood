@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(21);
+select plan(32);
 
 set local client_min_messages = warning;
 truncate auth.users, public.recipes, public.cooks, public.attachments cascade;
@@ -46,6 +46,11 @@ insert into public.cooks (id, user_id, handle, recipe_id, version, servings, bod
     '{"steps": [{"label": "Boil"}, {"label": "Toss"}]}', 'abandoned', false, array['a1000000-0000-4000-8000-000000000005']::uuid[], now()),
   ('c1000000-0000-4000-8000-000000000006', 'a0000000-0000-4000-8000-00000000000a', 'pgtap_reads_a', 'other', 1, 2,
     '{"steps": [{"label": "Boil"}, {"label": "Toss"}]}', 'done', false, array['a1000000-0000-4000-8000-000000000006']::uuid[], now());
+-- Ratings of alpha: 4 counts; 2 is hidden and 5 is still cooking, so neither does.
+insert into public.cooks (id, user_id, handle, recipe_id, version, servings, body, status, hidden, rating) values
+  ('c1000000-0000-4000-8000-000000000021', 'a0000000-0000-4000-8000-00000000000a', 'pgtap_reads_a', 'alpha', 1, 2, '{"steps": []}', 'done', false, 4),
+  ('c1000000-0000-4000-8000-000000000022', 'a0000000-0000-4000-8000-00000000000a', 'pgtap_reads_a', 'alpha', 1, 2, '{"steps": []}', 'done', true, 2),
+  ('c1000000-0000-4000-8000-000000000023', 'a0000000-0000-4000-8000-00000000000a', 'pgtap_reads_a', 'alpha', 1, 2, '{"steps": []}', 'cooking', false, 5);
 insert into public.observations (cook_id, id, step, note, attachment_ids) values
   ('c1000000-0000-4000-8000-000000000002', 'o1', 2, 'a private note', array['a1000000-0000-4000-8000-000000000007']::uuid[]),
   ('c1000000-0000-4000-8000-000000000003', 'o1', 1, null, array['a1000000-0000-4000-8000-000000000008']::uuid[]),
@@ -82,19 +87,41 @@ select is(
   (select jsonb_agg(jsonb_build_array(e ->> 'id', e ->> 'parent_id', e ->> 'parent_title', e ->> 'parent_published')) from jsonb_array_elements(public.recipe_family('porchetta')) e),
   jsonb_build_array(
     jsonb_build_array('alpha', 'porchetta', 'Porchetta', 'true'),
-    jsonb_build_array('charlie', 'bravo', null, 'false'),
+    jsonb_build_array('charlie', null, null, 'false'),
     jsonb_build_array('delta', 'alpha', 'Alpha', 'true'),
     jsonb_build_array('echo', 'delta', 'Delta', 'true')),
   'family of the mother: every published descendant ordered by depth then title; the child of a rejected variation lists with no parent title and parent_published false');
 select is((select jsonb_agg(e ->> 'title') from jsonb_array_elements(public.recipe_family('porchetta')) e),
   '["Alpha", "Charlie", "Delta", "Echo"]'::jsonb, 'titles are the current published version''s');
 select ok(public.recipe_family('porchetta')::text not like '%Secret rejected title%', 'the rejected variation''s title is nowhere in the output');
+select ok(public.recipe_family('porchetta')::text !~* 'bravo|Secret rejected title', 'the rejected recipe''s id and title appear nowhere in the output');
+select is((select jsonb_agg(jsonb_build_array(e ->> 'id', e ->> 'rating_count', e ->> 'rating_average') order by e ->> 'id') from jsonb_array_elements(public.recipe_family('porchetta')) e),
+  jsonb_build_array(jsonb_build_array('alpha', '1', '4.0'), jsonb_build_array('charlie', '0', null), jsonb_build_array('delta', '0', null), jsonb_build_array('echo', '0', null)),
+  'each row carries its rating count and average, counting done, non-hidden cooks only');
 select ok(not exists (select 1 from jsonb_array_elements(public.recipe_family('porchetta')) e where e ->> 'id' = 'bravo'), 'the rejected variation is absent');
 select is((select jsonb_agg(e ->> 'id') from jsonb_array_elements(public.recipe_family('alpha')) e), '["delta", "echo"]'::jsonb,
   'a variation''s family is its own descendants only');
 select is(public.recipe_family('echo'), '[]'::jsonb, 'a recipe with nothing below it has an empty family');
 select is(public.recipe_family('pgtap-nothing'), '[]'::jsonb, 'an unknown recipe has an empty family');
+select is(public.recipe_mother('echo'),
+  '{"id": "porchetta", "title": "Porchetta", "parent_id": "delta", "parent_title": "Delta", "parent_published": true}'::jsonb,
+  'the mother of a deep variation is the top of the chain, with the recipe''s own parent');
+select is(public.recipe_mother('charlie'),
+  '{"id": "porchetta", "title": "Porchetta", "parent_id": null, "parent_title": null, "parent_published": false}'::jsonb,
+  'the walk passes a rejected parent, which is named by neither id nor title');
+select is(public.recipe_mother('porchetta'),
+  '{"id": "porchetta", "title": "Porchetta", "parent_id": null, "parent_title": null, "parent_published": null}'::jsonb,
+  'a mother is its own mother and has no parent');
+select ok(public.recipe_mother('charlie')::text !~* 'bravo|Secret rejected title', 'the rejected recipe''s id and title appear nowhere in the mother');
+select is(public.recipe_mother('bravo'), null, 'a rejected recipe has no mother to show');
+select is(public.recipe_mother('pgtap-nothing'), null, 'an unknown recipe has none');
 reset role;
+
+select is((select prosecdef from pg_proc where oid = 'public.recipe_mother(text)'::regprocedure), true, 'the mother runs as its owner (security definer)');
+select is((select proconfig from pg_proc where oid = 'public.recipe_mother(text)'::regprocedure), array['search_path=""'], 'mother: empty search_path');
+select ok(has_function_privilege('anon', 'public.recipe_mother(text)', 'execute') and has_function_privilege('authenticated', 'public.recipe_mother(text)', 'execute')
+  and not has_function_privilege('public', 'public.recipe_mother(text)', 'execute') and not has_function_privilege('service_role', 'public.recipe_mother(text)', 'execute'),
+  'anon and authenticated can run it, public and service_role cannot');
 
 select is((select prosecdef from pg_proc where oid = 'public.recipe_cook_photos(text, integer)'::regprocedure), false, 'cook photos run as the caller (security invoker)');
 select is((select prosecdef from pg_proc where oid = 'public.recipe_family(text)'::regprocedure), true, 'the family runs as its owner (security definer): it returns published rows only');

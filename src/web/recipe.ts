@@ -10,6 +10,9 @@ import { connectSteps } from "./agent-prompt.ts";
 import { html, type Markup, panel, renderPage } from "./layout.ts";
 import { notFoundPage } from "./pages.ts";
 
+// A recipe's parent: its address, or "removed" when it is not published, which names nothing.
+type Parent = { slug: string; title: string } | "removed";
+
 export type RecipePage = {
   slug: string;
   title: string;
@@ -20,6 +23,9 @@ export type RecipePage = {
   steps: { label: string; text: string; images: string[] }[];
   rating: { count: number; average: number | null };
   cookPhotos: { image: string; stepLabel?: string }[];
+  basedOn?: Parent;
+  family?: { slug: string; title: string };
+  variations: { slug: string; title: string; basedOn?: Parent; rating: RecipePage["rating"] }[];
   image?: string;
   updatedAt: string;
   estimatedTotalMinutes: boolean;
@@ -36,16 +42,21 @@ type Row = {
   updated_at: string;
 };
 
+type Mother = { id: string; title: string; parent_id: string | null; parent_title: string | null; parent_published: boolean | null } | null;
+type FamilyRow = Omit<NonNullable<Mother>, "parent_published"> & { parent_published: boolean; rating_count: number; rating_average: number | null };
+
 const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at";
 
 // Only the published current version, read as anyone: row-level security draws the same line.
 export async function readRecipePage(env: Env, slug: string): Promise<RecipePage | undefined> {
   const read = db(env);
   const photos = photosReady(env);
-  const [rows, rating, cookPhotos] = await Promise.all([
+  const [rows, rating, cookPhotos, mother, family] = await Promise.all([
     readRows<Row>(read, `/recipes_current?select=${columns}&id=eq.${encodeURIComponent(slug)}&status=eq.published`),
     rpc<RecipePage["rating"]>(read, "recipe_rating", { recipe: slug }),
     photos ? rpc<{ attachment_id: string; step_label: string | null }[]>(read, "recipe_cook_photos", { recipe: slug, max: 12 }) : [],
+    rpc<Mother>(read, "recipe_mother", { recipe: slug }),
+    rpc<FamilyRow[]>(read, "recipe_family", { recipe: slug }),
   ]).catch((err) => {
     if (err instanceof ApiError) throw err;
     console.error("recipe page: the database cannot be reached", err);
@@ -64,12 +75,22 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     steps: row.body.steps.map(({ label, text, attachment_ids = [] }) => ({ label, text, images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [] })),
     rating,
     cookPhotos: cookPhotos.map(({ attachment_id, step_label }) => ({ image: contentUrl(env, attachment_id), ...(step_label && { stepLabel: step_label }) })),
+    ...(mother?.parent_published != null && { basedOn: parentOf(mother.parent_published, mother.parent_id, mother.parent_title) }),
+    ...(mother && mother.id !== slug && mother.id !== mother.parent_id && { family: { slug: mother.id, title: mother.title } }),
+    variations: family.map((variation) => ({
+      slug: variation.id,
+      title: variation.title,
+      ...(variation.parent_id !== slug && { basedOn: parentOf(variation.parent_published, variation.parent_id, variation.parent_title) }),
+      rating: { count: variation.rating_count, average: variation.rating_average },
+    })),
     ...(photos && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
     updatedAt: row.updated_at,
     estimatedTotalMinutes: unchecked.has("/total_minutes"),
     estimatedServings: unchecked.has("/base_servings"),
   };
 }
+
+const parentOf = (published: boolean, slug: string | null, title: string | null): Parent => (published && slug && title ? { slug, title } : "removed");
 
 async function rpc<T>(read: ReturnType<typeof db>, name: string, args: object): Promise<T> {
   const res = await read(`/rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
@@ -81,6 +102,7 @@ async function rpc<T>(read: ReturnType<typeof db>, name: string, args: object): 
 }
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const ratingLine = ({ count, average }: RecipePage["rating"]) => `${average}/5 from ${plural(count, "done cook")}`;
 const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
 const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
 const pageSeconds = 300;
@@ -91,6 +113,8 @@ function describe({ title, servings, totalMinutes, level }: RecipePage): string 
   const room = 160 - facts.length - 2;
   return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
 }
+
+const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a removed recipe" : html`based on <a href="/recipes/${parent.slug}">${parent.title}</a>`);
 
 export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage): Response {
   const { site, api, mcp } = readHosts(c.env);
@@ -118,7 +142,8 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
       html`<h1>${title}</h1>
 ${image && html`<img src="${image}" alt="${title}">`}
 <p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}</p>
-${rating.count > 0 && html`<p>${rating.average}/5 from ${plural(rating.count, "done cook")}</p>`}
+${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
+${(page.basedOn || page.family) && html`<p>${page.basedOn && basedOnLine(page.basedOn)}${page.basedOn && page.family && " · "}${page.family && html`family: <a href="/recipes/${page.family.slug}">${page.family.title}</a>`}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
     ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`],
@@ -137,6 +162,17 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
               ({ image: src, stepLabel }) =>
                 html`<figure><img src="${src}" alt="${stepLabel ? `${title}, ${stepLabel}` : title}" loading="lazy">${stepLabel && html`<figcaption>${stepLabel}</figcaption>`}</figure>`,
             )}`,
+          ] as [string, Markup],
+        ]
+      : []),
+    ...(page.variations.length > 0
+      ? [
+          [
+            "variations",
+            html`<ul class="plain">${page.variations.map(
+              ({ slug, title: name, basedOn, rating: lines }) =>
+                html`<li><a href="/recipes/${slug}">${name}</a>${lines.count > 0 && html` · ${ratingLine(lines)}`}${basedOn && html` · ${basedOnLine(basedOn)}`}</li>`,
+            )}</ul>`,
           ] as [string, Markup],
         ]
       : []),

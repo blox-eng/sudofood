@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
 import { agentPrompt } from "../src/web/agent-prompt.ts";
-import { call } from "./cook.ts";
+import { call, stack } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
@@ -62,6 +63,37 @@ test("a recipe page shows the recipe from the database", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(carbonara.title);
   await expect(page.getByRole("link", { name: "Quick start" })).toHaveAttribute("href", "/");
   await clean(page);
+});
+
+const sql = (input: string) => execFileSync("psql", [stack.DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input, stdio: ["pipe", "ignore", "inherit"] });
+
+test("a mother's page lists its variation and the variation's page links back (family)", async ({ page }) => {
+  const rest = `${stack.API_URL}/rest/v1`;
+  const headers = { apikey: stack.SECRET_KEY, "content-type": "application/json" };
+  const [{ uuid }] = await call(`${rest}/recipes?id=eq.porchetta&select=uuid`, { headers });
+  const [{ body }] = await call(`${rest}/recipe_versions?recipe_id=eq.porchetta&status=eq.published&select=body&order=version.desc&limit=1`, { headers });
+  const title = `${body.title} with rosemary`;
+  await call(`${rest}/recipes`, { method: "POST", headers, body: JSON.stringify({ id: "porchetta-rosemary", title, based_on_uuid: uuid }) });
+  try {
+    await call(`${rest}/recipe_versions`, { method: "POST", headers, body: JSON.stringify({ recipe_id: "porchetta-rosemary", version: 1, body: { ...body, title } }) });
+    // Publishing runs only inside private.publish_version, which the stack's database user reaches.
+    sql(`select private.publish_version('porchetta-rosemary', 1,
+      private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), 'porchetta-rosemary')
+      from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = 'porchetta-rosemary' and v.version = 1;`);
+    await open(page, "/recipes/porchetta");
+    await expect(page.getByRole("link", { name: title })).toHaveAttribute("href", "/recipes/porchetta-rosemary");
+    await clean(page);
+
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expect(page.getByRole("link", { name: body.title, exact: true })).toHaveAttribute("href", "/recipes/porchetta");
+    await expect(page.getByText(`based on ${body.title}`)).toBeVisible();
+    await clean(page);
+  } finally {
+    // A published version is removed only with its triggers off.
+    sql(`begin; set local session_replication_role = replica;
+      delete from public.recipe_versions where recipe_id = 'porchetta-rosemary'; delete from public.recipes where id = 'porchetta-rosemary'; commit;`);
+  }
 });
 
 test("static pages carry the site's CSP and load fonts from sudo.food itself", async ({ page }) => {
