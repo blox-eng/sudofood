@@ -106,7 +106,7 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
    ```
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `5242880`.
 6. Photos can wait: sudo.food goes live without this step, and photos answer `503 photos-not-ready` ("Photos aren't switched on yet. Everything else works.") until "Switch photos on" below is done. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
-   Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses every other placeholder; this one only warns, and photos stay off while it is there.
+   The region is done: `eu-central-1`, in part 3 of the open door.
    Check: the page lists the key, and its endpoint is `https://$REF.supabase.co/storage/v1/s3` (or `https://$REF.storage.supabase.co/storage/v1/s3`). The Worker signs addresses for `<SUPABASE_URL>/storage/v1/s3`.
 
 ### 7. Supabase: Auth
@@ -251,7 +251,7 @@ Rule shape (2026-12-11, chosen at the MCP deploy; kept 2026-12-13): one rule for
 Until this is done, every photo operation (prepare, confirm, delete and download a file, the photo link and its page, MCP's upload and download tools) answers `503 photos-not-ready`, `expand=attachments` gives each file's id with no download address, and everything else works.
 
 1. Do step 6 of "Supabase" above: the S3 connection, the access key and the region.
-2. Put the region in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder, in a pull request. Do not merge it yet.
+2. Done: `SUPABASE_S3_REGION` is `eu-central-1`, in part 3 of the open door.
 3. Add the two keys as Worker secrets:
    ```sh
    for name in SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
@@ -266,7 +266,7 @@ Until this is done, every photo operation (prepare, confirm, delete and download
    done
    ```
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names.
-5. Merge the pull request of step 2, titled `fix:` (a `chore:` title makes no release and no deploy). The deploy runs again, uploads the library's photos and deploys the Worker with the region. To redeploy without a change, re-run the deploy job alone, not the whole run (a whole re-run re-runs `release`, finds no new version and skips the deploy): `gh run rerun <run-id> --job <deploy-job-id> --repo "$ORG/sudofood"`, with the job id from `gh run view <run-id> --repo "$ORG/sudofood" --json jobs`. Re-running the deploy of an older release after a newer one shipped rolls production back.
+5. The next release deploys with the secrets: a merged `feat:` or `fix:` pull request (a `chore:` title makes no release and no deploy). The deploy uploads the library's photos and deploys the Worker with the region. To redeploy without a change, re-run the deploy job alone, not the whole run (a whole re-run re-runs `release`, finds no new version and skips the deploy): `gh run rerun <run-id> --job <deploy-job-id> --repo "$ORG/sudofood"`, with the job id from `gh run view <run-id> --repo "$ORG/sudofood" --json jobs`. Re-running the deploy of an older release after a newer one shipped rolls production back.
    Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
 
 ### 13. The done-when checks
