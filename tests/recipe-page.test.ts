@@ -102,6 +102,16 @@ describe("readRecipePage", () => {
     expect(page.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
+  it("gives the moment the current version was published", async () => {
+    await publishVariation("published-at-fixture", "Published at fixture");
+    try {
+      expect((await readRecipePage(env, "published-at-fixture"))!.publishedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/published-at-fixture/1`, { method: "DELETE" })).status).toBe(204);
+      await service("/recipes?id=eq.published-at-fixture", { method: "DELETE" });
+    }
+  });
+
   it("has no image for a recipe with no photo", async () => {
     expect((await readRecipePage(env, "carbonara"))!.image).toBeUndefined();
   });
@@ -316,6 +326,24 @@ describe("recipeDocument", () => {
       author: { "@type": "Organization", name: "sudo.food" },
     });
     expect(ld).not.toHaveProperty("datePublished");
+    expect(ld.description).toBe("Tagliatelle Carbonara. 2 servings, 35 min, easy.");
+  });
+
+  it("gives the JSON-LD the same description as the meta tag", async () => {
+    for (const page of [carbonara, { ...carbonara, title: "Long ".repeat(60) }, { ...carbonara, servings: 1, estimatedServings: true }]) {
+      const { markup, ld } = await draw(page);
+      expect(ld.description).toBe(/<meta name="description" content="([^"]*)">/.exec(markup)?.[1]);
+    }
+  });
+
+  it("states the publish date in the JSON-LD and on the page only when there is one", async () => {
+    const dated = await draw({ ...carbonara, publishedAt: "2026-12-01T09:30:00+00:00" });
+    expect(dated.ld.datePublished).toBe("2026-12-01");
+    expect(dated.visible).toContain("published 2026-12-01");
+
+    const undated = await draw(carbonara);
+    expect(undated.ld).not.toHaveProperty("datePublished");
+    expect(undated.visible).not.toContain("published ");
   });
 
   it("shows on the page everything the JSON-LD states", async () => {
