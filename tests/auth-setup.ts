@@ -241,6 +241,12 @@ insert into public.cooks (id, user_id, handle, recipe_id, version, servings, bod
   select gen_random_uuid(), :'voter', 'voter', current_setting('setup.id'), 1, 2, '{"steps": []}', 'done' from generate_series(1, :n);
 update public.cooks set vote = 'up' where recipe_id = current_setting('setup.id');
 select current_setting('setup.id');`;
+  const dropVoted = `begin;
+    set local session_replication_role = replica;
+    delete from public.cooks where recipe_id like 'voted-%';
+    delete from public.recipe_versions where recipe_id like 'voted-%';
+    delete from public.recipes where id like 'voted-%';
+    commit;`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
     select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
@@ -361,6 +367,8 @@ select current_setting('setup.id');`;
 
   const cleanUp = async () => {
     for (const id of userIds) await call(`${auth}/admin/users/${id}`, { method: "DELETE", headers: admin });
+    // The recipes /votes made outlive their authors; the database tests count the published ones.
+    execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input: dropVoted, stdio: ["pipe", "ignore", "inherit"] });
   };
 
   // Vitest skips the teardown when setup throws, so a failed setup removes its own cooks.
