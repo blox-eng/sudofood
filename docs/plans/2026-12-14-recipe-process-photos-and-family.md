@@ -20,6 +20,8 @@ Next: builder:build
 
 - **The seed cannot write step photos into the current version in place:** `keep_published` forbids it, and that guard is what makes "an old version keeps the photos it had" true. Proposed: when a library recipe's current version lacks its step photos, the seed adds a new version (the current body plus the step photos) and publishes it through `private.publish_version`, so porchetta becomes v3. Approved by the owner with the plan, 2026-12-14.
 
+- **A rejected parent's title would leak, and a caller cannot see it anyway.** RLS hides a rejected recipe from everyone but its author, so a `security invoker` family walk stops at it, and the spec's "based on <the rejected recipe's title>" would put a rejected title on a public page, against the spec's own surface rule. Ruling (2026-12-14, the builder, reported to the owner): `recipe_family` is `security definer` with `search_path ''`, walks every row, and returns published rows only, with `parent_title` null and `parent_published` false when the parent is not published. The page says "based on a removed recipe", with no title and no link.
+
 ## File map
 
 - `src/domain/version.ts` (change): a step may carry `attachment_ids` (at most 10 UUIDs).
@@ -103,9 +105,9 @@ Surface: public content
 - `recipe_cook_photos('carbonara', 12)` returns, newest finished cook first, each done cook's own photos (`step_label` null) and its observations' photos with `step_label` = the label of that step in the cook's `body`.
 - hostile: photos of a hidden cook, a cooking cook, an abandoned cook and another recipe's cook are absent. The result has no handle, note or user id column.
 - `max` caps the rows.
-- `recipe_family('porchetta')` returns every published recipe below it, any depth, each with `id`, `title`, `parent_id`, `parent_title`, `parent_published`, ordered by depth then title. A rejected variation is absent, and its published child lists with `parent_published` false.
+- `recipe_family('porchetta')` returns every published recipe below it, any depth, each with `id`, `title`, `parent_id`, `parent_title`, `parent_published`, ordered by depth then title. A rejected variation is absent, and its published child lists with `parent_title` null and `parent_published` false; no column anywhere holds the rejected recipe's title.
 - `recipe_family('<a variation>')` returns its own descendants only.
-- both are `security invoker`, `search_path ''`, executable by anon and authenticated only.
+- `recipe_cook_photos` is `security invoker`; `recipe_family` is `security definer` (it returns published rows only); both `search_path ''`, executable by anon and authenticated only.
 
 **Run:** `pnpm test:db`. Before: fails. After: passes.
 
@@ -164,7 +166,7 @@ Surface: public content
 
 **Test first:**
 - a mother with two variations, one of them a variation of the other, draws a panel `variations` listing both with links and their rating lines; the deeper one says `based on <its parent title>`.
-- a variation's page says `based on <parent title>` linking the parent, and `family: <mother title>` linking the mother when they differ; a variation whose parent is rejected says `based on <title>` with no link.
+- a variation's page says `based on <parent title>` linking the parent, and `family: <mother title>` linking the mother when they differ; a variation whose parent is rejected says `based on a removed recipe`, with no title and no link.
 - a recipe with no family draws no panel.
 - e2e: publish `porchetta-rosemary` based on porchetta in the local stack; `/recipes/porchetta` lists it and its page links back.
 
