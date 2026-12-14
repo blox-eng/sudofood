@@ -90,6 +90,8 @@ export const versionSchema: Schema = {
           equipment_ids: slugs,
           // The ingredients this step heats.
           ingredient_ids: slugs,
+          // The photos of how this step should look: files the author uploaded, or the recipe's own.
+          attachment_ids: { type: "array", items: { type: "string", format: "uuid" }, maxItems: 10 },
           // The core temperature and rest this step's food must reach.
           target: {
             type: "object",

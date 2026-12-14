@@ -1,0 +1,65 @@
+-- A step carries its photos (0037): the version's author names only files they uploaded and the
+-- Worker confirmed, or files the recipe already holds.
+begin;
+create extension if not exists pgtap with schema extensions;
+
+select plan(8);
+
+insert into auth.users (id, instance_id, aud, role, email) values
+  ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-steps-a@example.test'),
+  ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-steps-b@example.test');
+insert into auth.sessions (id, user_id) values
+  ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a'),
+  ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b');
+insert into public.profiles (user_id, handle) values ('a0000000-0000-4000-8000-00000000000a', 'pgtap_steps_a'), ('b0000000-0000-4000-8000-00000000000b', 'pgtap_steps_b');
+-- a1: A's confirmed photo. b1: B's confirmed photo. b2: B's photo, upload not confirmed. 11: a library photo.
+insert into public.attachments (id, user_id, status) values
+  ('a1000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-00000000000a', 'uploaded'),
+  ('b1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
+  ('b1000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'pending'),
+  ('11000000-0000-4000-8000-000000000001', null, 'uploaded');
+insert into public.recipes (id, title, author_id, attachment_ids) values
+  ('pgtap-steps', 'Pgtap steps', 'b0000000-0000-4000-8000-00000000000b', array['11000000-0000-4000-8000-000000000001']::uuid[]);
+insert into public.recipe_versions (recipe_id, version, body) values
+  ('pgtap-steps', 1, '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}, {"technique": "sear", "equipment_ids": []}]}');
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+
+select throws_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-steps', 2,
+  '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}, {"technique": "sear", "equipment_ids": [], "attachment_ids": ["a1000000-0000-4000-8000-000000000001"]}]}') $$,
+  'PT403', 'Step 2 names a photo that is not yours, or not yet confirmed.',
+  'a step cannot name another cook''s confirmed photo');
+select throws_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-steps', 2,
+  '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["b1000000-0000-4000-8000-000000000002"]}, {"technique": "sear", "equipment_ids": []}]}') $$,
+  'PT403', 'Step 1 names a photo that is not yours, or not yet confirmed.',
+  'a step cannot name the author''s own photo before its upload is confirmed');
+select throws_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-steps', 2,
+  '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}, {"technique": "sear", "equipment_ids": [], "attachment_ids": ["not-a-uuid"]}]}') $$,
+  'PT403', 'Step 2 names a photo that is not yours, or not yet confirmed.',
+  'a step cannot name an id that is no file');
+select throws_ok($$ update public.recipe_versions set body = jsonb_set(body, '{steps,1,attachment_ids}', '["a1000000-0000-4000-8000-000000000001"]')
+  where recipe_id = 'pgtap-steps' and version = 1 $$,
+  'PT403', 'Step 2 names a photo that is not yours, or not yet confirmed.',
+  'a change to a draft cannot add another cook''s photo either');
+
+select lives_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-steps', 2,
+  '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}, {"technique": "sear", "equipment_ids": [], "attachment_ids": ["b1000000-0000-4000-8000-000000000001"]}]}') $$,
+  'a step names the author''s own confirmed photo');
+select lives_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-steps', 3,
+  '{"title": "Pgtap steps", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["11000000-0000-4000-8000-000000000001"]}, {"technique": "sear", "equipment_ids": []}]}') $$,
+  'a step names a photo the recipe already holds, a library photo');
+
+reset role;
+select is((select body -> 'steps' -> 1 -> 'attachment_ids' from public.recipe_versions where recipe_id = 'pgtap-steps' and version = 2),
+  '["b1000000-0000-4000-8000-000000000001"]'::jsonb, 'the photo is kept on its step');
+select ok(not has_function_privilege('authenticated', 'private.check_step_photos()', 'execute'), 'a cook cannot run the check');
+
+select * from finish();
+rollback;
