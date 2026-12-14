@@ -6,3 +6,5 @@ export const connectSteps = ["Add a remote MCP server.", "Paste the address.", "
 export const repoUrl = "https://github.com/blox-eng/sudofood";
 
 export const assistants = ["Claude", "ChatGPT", "Gemini", "Copilot", "Perplexity", "Le Chat", "Grok", "Meta AI", "DeepSeek", "Kimi", "Qwen"];
+// The ones whose makers' own help pages give the clicks: each gets a tab on the landing page.
+export const withClicks = ["Claude", "ChatGPT", "Gemini", "Perplexity", "Le Chat", "Grok"];
