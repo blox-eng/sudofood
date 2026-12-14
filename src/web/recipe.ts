@@ -28,6 +28,7 @@ export type RecipePage = {
   variations: { slug: string; title: string; basedOn?: Parent; rating: RecipePage["rating"] }[];
   image?: string;
   updatedAt: string;
+  publishedAt?: string;
   estimatedTotalMinutes: boolean;
   estimatedServings: boolean;
 };
@@ -40,12 +41,13 @@ type Row = {
   body: Version;
   attachment_ids: string[];
   updated_at: string;
+  published_at: string | null;
 };
 
 type Mother = { id: string; title: string; parent_id: string | null; parent_title: string | null; parent_published: boolean | null } | null;
 type FamilyRow = Omit<NonNullable<Mother>, "parent_published"> & { parent_published: boolean; rating_count: number; rating_average: number | null };
 
-const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at";
+const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at,published_at";
 
 // Only the published current version, read as anyone: row-level security draws the same line.
 export async function readRecipePage(env: Env, slug: string): Promise<RecipePage | undefined> {
@@ -85,6 +87,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     })),
     ...(photos && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
     updatedAt: row.updated_at,
+    ...(row.published_at && { publishedAt: row.published_at }),
     estimatedTotalMinutes: unchecked.has("/total_minutes"),
     estimatedServings: unchecked.has("/base_servings"),
   };
@@ -106,6 +109,7 @@ const ratingLine = ({ count, average }: RecipePage["rating"]) => `${average}/5 f
 const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
 const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
 const pageSeconds = 300;
+const day = (timestamp: string) => timestamp.slice(0, 10);
 
 // 160 characters is what a search result shows; the facts stay and the title gives way.
 function describe({ title, servings, totalMinutes, level }: RecipePage): string {
@@ -126,6 +130,8 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
     "@context": "https://schema.org",
     "@type": "Recipe",
     name: title,
+    description: describe(page),
+    ...(page.publishedAt && { datePublished: day(page.publishedAt) }),
     ...(images.length > 0 && { image: images.length === 1 ? images[0] : images }),
     author: { "@type": "Organization", name: "sudo.food" },
     recipeYield: plural(page.servings, "serving"),
@@ -141,7 +147,7 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
       "recipe",
       html`<h1>${title}</h1>
 ${image && html`<img src="${image}" alt="${title}">`}
-<p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}</p>
+<p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
 ${(page.basedOn || page.family) && html`<p>${page.basedOn && basedOnLine(page.basedOn)}${page.basedOn && page.family && " · "}${page.family && html`family: <a href="/recipes/${page.family.slug}">${page.family.title}</a>`}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
