@@ -4,15 +4,16 @@ import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { beforeAll, describe, expect, it } from "vitest";
-import { seedEnv, seedLibraryPhotos } from "./auth-setup.ts";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { seedEnv, seedLibraryPhotos, stack } from "./auth-setup.ts";
 import { jpeg, progressiveJpeg } from "./fixtures/images.ts";
 
 const photos = join("library", "photos");
 const library = readdirSync(join("library", "recipes")).map((file) => file.replace(/\.json$/, ""));
 const photoCount = (recipe: string) => readdirSync(join(photos, recipe)).length;
 
-const env = seedEnv();
+const local = stack();
+const env = seedEnv(local);
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
 
 async function rows<T>(path: string, init: RequestInit = {}): Promise<T[]> {
@@ -88,6 +89,37 @@ describe("a seed run after a photo changed or a seed was killed", () => {
 });
 
 describe("a library recipe's numbered photos", () => {
+  // A recipe of the test's own, so the library's recipes keep the versions they have, and a second run starts as clean as the first.
+  const slug = `photo-fixture-${Date.now()}`;
+  const sql = (input: string) => execFileSync("psql", [local.DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input, stdio: ["pipe", "ignore", "inherit"] });
+  const send = async (table: string, row: unknown) => {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}`, {
+      method: "POST",
+      headers: { ...service, "content-type": "application/json" },
+      body: JSON.stringify(row),
+    });
+    expect(res.status, await res.clone().text()).toBe(201);
+  };
+
+  beforeAll(async () => {
+    const [{ body }] = (await rows<{ body: { title: string } }>(`/recipe_versions?select=body&recipe_id=eq.porchetta&status=eq.published&order=version.desc&limit=1`)) as [{ body: { title: string } }];
+    const title = `${body.title} ${slug}`;
+    await send("recipes", { id: slug, title });
+    await send("recipe_versions", { recipe_id: slug, version: 1, body: { ...body, title } });
+    // Publishing runs only inside private.publish_version, which the stack's database user reaches.
+    sql(`select private.publish_version('${slug}', 1,
+      private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), '${slug}')
+      from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = '${slug}' and v.version = 1;`);
+  });
+
+  afterAll(() => {
+    // A published version is removed only with its triggers off. Its library files go with it, as the library's own count of files holds.
+    sql(`begin; set local session_replication_role = replica;
+      delete from public.attachments where user_id is null and id in (select unnest(attachment_ids) from public.recipes where id = '${slug}');
+      delete from public.recipe_versions where recipe_id = '${slug}';
+      delete from public.recipes where id = '${slug}'; commit;`);
+  });
+
   type Step = { attachment_ids?: string[] };
   const current = async (recipe: string) => {
     const [{ current_version }] = (await rows<{ current_version: number }>(`/recipes?select=current_version&id=eq.${recipe}`)) as [{ current_version: number }];
@@ -96,9 +128,9 @@ describe("a library recipe's numbered photos", () => {
   };
   const folderOf = (image: Uint8Array, ...numbered: string[]) => {
     const root = mkdtempSync(join(tmpdir(), "sudofood-steps-"));
-    mkdirSync(join(root, "doner"));
-    copyFileSync(join(photos, "doner", "cover.jpg"), join(root, "doner", "cover.jpg"));
-    for (const file of numbered) writeFileSync(join(root, "doner", file), image);
+    mkdirSync(join(root, slug));
+    copyFileSync(join(photos, "doner", "cover.jpg"), join(root, slug, "cover.jpg"));
+    for (const file of numbered) writeFileSync(join(root, slug, file), image);
     return root;
   };
   const folder = (...numbered: string[]) => folderOf(jpeg, ...numbered);
@@ -109,77 +141,63 @@ describe("a library recipe's numbered photos", () => {
   it("go on their steps through a new published version, once", async () => {
     // Step 1 first, so step 2 below is a change however many runs came before.
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
-    const before = await current("doner");
+    const before = await current(slug);
     const two = folder("2.jpg");
-    try {
-      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
-      const after = await current("doner");
-      expect(after.version).toBe(before.version + 1);
-      expect(after.steps[0]!.attachment_ids ?? []).toEqual([]);
-      expect(after.steps[1]!.attachment_ids).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)]);
-      expect(await linkedTo("doner")).toContain(after.steps[1]!.attachment_ids![0]);
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
+    const after = await current(slug);
+    expect(after.version).toBe(before.version + 1);
+    expect(after.steps[0]!.attachment_ids ?? []).toEqual([]);
+    expect(after.steps[1]!.attachment_ids).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+    expect(await linkedTo(slug)).toContain(after.steps[1]!.attachment_ids![0]);
 
-      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
-      expect((await current("doner")).version).toBe(after.version);
-    } finally {
-      seedLibraryPhotos(env);
-    }
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
+    expect((await current(slug)).version).toBe(after.version);
   }, 120_000);
 
   it("keep a replaced photo readable on the older version that shows it", async () => {
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
-    const older = await current("doner");
+    const older = await current(slug);
     const [first] = older.steps[0]!.attachment_ids!;
-    try {
-      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folderOf(progressiveJpeg, "1.jpg") });
-      const newer = await current("doner");
-      expect(newer.version).toBe(older.version + 1);
-      expect(newer.steps[0]!.attachment_ids![0]).not.toBe(first);
-      expect((await versionBody("doner", older.version)).steps[0]!.attachment_ids).toEqual([first]);
-      await readable(first!);
-      expect(await linkedTo("doner")).toContain(first);
-    } finally {
-      seedLibraryPhotos(env);
-    }
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folderOf(progressiveJpeg, "1.jpg") });
+    const newer = await current(slug);
+    expect(newer.version).toBe(older.version + 1);
+    expect(newer.steps[0]!.attachment_ids![0]).not.toBe(first);
+    expect((await versionBody(slug, older.version)).steps[0]!.attachment_ids).toEqual([first]);
+    await readable(first!);
+    expect(await linkedTo(slug)).toContain(first);
   }, 120_000);
 
   it("keep the current version's step photos when every numbered file is removed", async () => {
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
-    const before = await current("doner");
+    const before = await current(slug);
     const [shown] = before.steps[0]!.attachment_ids!;
-    seedLibraryPhotos(env);
-    const after = await current("doner");
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder() });
+    const after = await current(slug);
     expect(after.version).toBe(before.version);
     expect(after.steps[0]!.attachment_ids).toEqual([shown]);
     await readable(shown!);
-    expect(await linkedTo("doner")).toContain(shown);
+    expect(await linkedTo(slug)).toContain(shown);
   }, 120_000);
 
   it("leave step photos for the next run while a draft waits for the recipe", async () => {
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("2.jpg") });
-    const before = await current("doner");
-    const [{ body }] = (await rows<{ body: unknown }>(`/recipe_versions?select=body&recipe_id=eq.doner&version=eq.${before.version}`)) as [{ body: unknown }];
+    const before = await current(slug);
+    const [{ body }] = (await rows<{ body: unknown }>(`/recipe_versions?select=body&recipe_id=eq.${slug}&version=eq.${before.version}`)) as [{ body: unknown }];
     const draft = before.version + 1;
-    const written = await fetch(`${env.SUPABASE_URL}/rest/v1/recipe_versions`, {
-      method: "POST",
-      headers: { ...service, "content-type": "application/json" },
-      body: JSON.stringify({ recipe_id: "doner", version: draft, body }),
-    });
-    expect(written.status, await written.clone().text()).toBe(201);
+    await send("recipe_versions", { recipe_id: slug, version: draft, body });
     try {
       const out = execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env, LIBRARY_PHOTOS: folder("1.jpg") }, encoding: "utf8" });
-      expect(out).toContain("doner: a draft waits; step photos left for the next run");
-      expect((await current("doner")).version).toBe(before.version);
-      expect(await rows(`/recipe_versions?select=version,status&recipe_id=eq.doner&version=gt.${before.version}`)).toEqual([{ version: draft, status: "draft" }]);
+      expect(out).toContain(`${slug}: a draft waits; step photos left for the next run`);
+      expect((await current(slug)).version).toBe(before.version);
+      expect(await rows(`/recipe_versions?select=version,status&recipe_id=eq.${slug}&version=gt.${before.version}`)).toEqual([{ version: draft, status: "draft" }]);
     } finally {
-      await rows(`/recipe_versions?recipe_id=eq.doner&version=eq.${draft}&status=eq.draft&select=version`, { method: "DELETE" });
-      seedLibraryPhotos(env);
+      await rows(`/recipe_versions?recipe_id=eq.${slug}&version=eq.${draft}&status=eq.draft&select=version`, { method: "DELETE" });
     }
   }, 120_000);
 
   it("fail the run for a step the recipe does not have", () => {
     const outcome = () =>
       execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env, LIBRARY_PHOTOS: folder("99.jpg") }, stdio: "pipe" });
-    expect(outcome).toThrow(/doner[\\/]99\.jpg: the recipe has no step 99\./);
+    expect(outcome).toThrow(new RegExp(`${slug}[\\\\/]99\\.jpg: the recipe has no step 99\\.`));
   }, 120_000);
 });

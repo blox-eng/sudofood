@@ -123,7 +123,7 @@ declare module "vitest" {
   }
 }
 
-function stack(): Stack {
+export function stack(): Stack {
   execFileSync("sh", ["scripts/db-start.sh"], { stdio: "inherit" });
   const out = execFileSync("node_modules/.bin/supabase", ["status", "-o", "json"], {
     encoding: "utf8",
