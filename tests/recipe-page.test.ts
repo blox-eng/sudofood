@@ -122,12 +122,26 @@ async function draw(page: RecipePage) {
   const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page)).request("/", {}, split);
   const markup = await res.text();
   const block = /<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)?.[1] ?? "";
-  const visible = markup
-    .replace(/<(script|style)[^]*?<\/\1>/g, "")
-    .replace(/<[^>]*>/g, " ")
+  return { res, markup, block, visible: await visibleText(markup), ld: block ? JSON.parse(block) : undefined };
+}
+
+// The text a reader sees: the parser's text outside script and style, entities decoded.
+async function visibleText(markup: string): Promise<string> {
+  let text = "";
+  let hidden = 0;
+  const hide = { element: (element: Element) => {
+    hidden++;
+    element.onEndTag(() => void hidden--);
+  } };
+  await new HTMLRewriter()
+    .on("script", hide)
+    .on("style", hide)
+    .onDocument({ text: (chunk) => void (hidden === 0 && (text += ` ${chunk.text}`)) })
+    .transform(new Response(markup))
+    .text();
+  return text
     .replace(/&quot;|&#39;|&lt;|&gt;|&amp;/g, (entity) => ({ "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">", "&amp;": "&" })[entity]!)
     .replace(/\s+/g, " ");
-  return { res, markup, block, visible, ld: block ? JSON.parse(block) : undefined };
 }
 
 describe("recipeDocument", () => {

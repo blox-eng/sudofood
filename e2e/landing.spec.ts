@@ -449,6 +449,7 @@ test("each assistant tab shows its clicks, its limits and its source with the da
   await open(page);
   const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
   await expect(tabs).toHaveText(vendors);
+  expect(vendors.filter((vendor) => !guides[vendor])).toEqual(noHelp);
   for (const vendor of vendors) {
     const tab = page.getByRole("tab", { name: vendor, exact: true });
     await tab.click();
