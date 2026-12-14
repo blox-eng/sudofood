@@ -78,7 +78,7 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
 
 const prompt = agentPrompt(mcp);
 const steps = connectSteps;
-const typed = ["$ sudo food quick-start", "[sudo] password for chef: ********", "✓ copied. paste it into your assistant."];
+const typed = ["✓ copied. paste it into your assistant."];
 // The assistants whose makers' own help pages give the clicks: each tab shows those clicks and nothing else.
 type Guide = { clicks: string[] };
 const guides: Record<string, Guide> = {
@@ -156,7 +156,7 @@ async function removeClipboard(page: Page) {
 // Quick start with the clipboard blocked: the toast says so, and the prompt opens selected under the button.
 async function expectPromptBlocked(page: Page) {
   await expect(toastLines(page).last()).toHaveText("✗ press Ctrl+C or ⌘C, then paste it into your assistant.");
-  await expect(toastLines(page).nth(2)).toHaveText("clipboard: permission denied");
+  await expect(toastLines(page).nth(0)).toHaveText("clipboard: permission denied");
   const box = page.getByRole("textbox", { name: "Agent prompt" });
   await expect(box).toBeVisible();
   await expect(box).toHaveAttribute("readonly", "");
@@ -214,22 +214,15 @@ test("the hero gives the address, the three steps and a Quick start button, and 
   await expect(page.locator("main")).not.toContainText("Sign in when needed");
 });
 
-test("the joke is text to read, with its line, outside any copy box", async ({ page }) => {
+test("the page keeps one pun: no joke block, no fake sudo lines", async ({ page }) => {
   await open(page);
-  const joke = page.locator("pre.joke");
-  await expect(joke).toHaveCount(1);
-  await expect(joke).toHaveText(
-    "$ sudo food carbonara --for 2\n[sudo] password for chef: ********\nchef is in the sudoers file. This incident will be reported to your stomach.",
-  );
-  await expect(joke.locator("xpath=following-sibling::*[1]")).toHaveText("It's not a shell command. Say it to your assistant.");
-  await expect(page.locator(".copybox pre.joke, .hero-text pre.joke")).toHaveCount(0);
-  await expect(joke.locator("button")).toHaveCount(0);
+  await expect(page.locator("pre.joke, .joke-line")).toHaveCount(0);
+  const text = await page.locator("body").innerText();
+  for (const gone of ["sudo food carbonara", "password for chef", "load average", "sudoers", "not a shell command"]) expect(text).not.toContain(gone);
 });
 
 type Stats = { since: string | null; chefs: number; recipes: number; cooking: number; done: number; kitchens: number; per_hour: number[] };
 const stats = (page: Page) => page.locator(".hero-text section.stats");
-const two = (n: number) => String(n).padStart(2, "0");
-
 // The page's own answer from /stats.json, read as the page loads it.
 async function openWithStats(page: Page): Promise<Stats> {
   const answer = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
@@ -237,72 +230,45 @@ async function openWithStats(page: Page): Promise<Stats> {
   return (await (await answer).json()) as Stats;
 }
 
-// The block's two lines for these totals, with the clock at `now` in the visitor's own time zone.
-function topLines(s: Stats, now: Date): string[] {
-  const days = s.since === null ? 0 : Math.max(0, Math.floor((now.getTime() - Date.parse(`${s.since}T00:00:00Z`)) / 86_400_000));
-  const clock = `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
-  const load = s.per_hour.map((n) => n.toFixed(2)).join(", ");
-  return [
-    `top - ${clock} up ${days} ${days === 1 ? "day" : "days"}, ${s.chefs} chefs, load average: ${load}`,
-    `Recipes: ${s.recipes} published · Cooks: ${s.cooking} cooking, ${s.done} done · Kitchens: ${s.kitchens}`,
-  ];
-}
+const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+const statsLine = (s: Stats) => `${plural(s.chefs, "chef")} · ${plural(s.recipes, "recipe")} · ${s.cooking} cooking now · ${s.done} cooked`;
 
-const pageNow = async (page: Page) => new Date(await page.evaluate(() => Date.now()));
-
-test("under Quick start, the site's totals read like top, with the numbers from /stats.json", async ({ page }) => {
-  await page.clock.install();
+test("under Quick start, the site's totals read as one plain line with the numbers from /stats.json", async ({ page }) => {
   const s = await openWithStats(page);
   const block = stats(page);
   await expect(block).toBeVisible();
   await expect(block).toHaveAttribute("aria-label", "sudo.food right now");
-  await pauseClock(page);
-  await page.clock.runFor(1000);
-  await expect(block.locator(".stats-line")).toHaveText(topLines(s, await pageNow(page)));
-  const days = (await block.locator(".stats-line").first().innerText()).match(/ up (\d+) days?,/)![1];
-  await expect(block.locator("b")).toHaveText(
-    [days!, s.chefs, ...s.per_hour.map((n) => n.toFixed(2)), s.recipes, s.cooking, s.done, s.kitchens].map(String),
-  );
+  await expect(block).toHaveText(statsLine(s));
+  const text = await block.innerText();
+  for (const gone of ["top - ", "load average", "Kitchens", " up "]) expect(text).not.toContain(gone);
+  expect(await block.evaluate((node) => node.children.length)).toBe(0);
   // Directly under the button, above the steps.
   const button = (await quickStart(page).boundingBox())!;
   const box = (await block.boundingBox())!;
   const steps = (await page.locator(".hero-text .steps").boundingBox())!;
   expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
   expect(box.y + box.height).toBeLessThanOrEqual(steps.y);
-  // Not a live region: a screen reader is not read the clock every second.
-  for (const node of [block, block.locator("*")]) {
-    for (const element of await node.all()) {
-      expect(await element.getAttribute("aria-live")).toBeNull();
-      expect(["status", "log", "timer", "alert", "marquee"]).not.toContain(await element.getAttribute("role"));
-    }
-  }
+  expect(await block.getAttribute("aria-live")).toBeNull();
 });
 
-test("the totals' clock ticks at most once a second", async ({ page }) => {
-  await page.clock.install();
-  await openWithStats(page);
-  await expect(stats(page)).toBeVisible();
-  await pauseClock(page);
-  await page.evaluate(() => {
-    window.clockTexts_ = [];
-    const line = document.querySelector("section.stats .stats-line");
-    new window.MutationObserver(() => window.clockTexts_.push(line.textContent)).observe(line, { childList: true, characterData: true, subtree: true });
-  });
-  await page.clock.runFor(5000);
-  const texts: string[] = await page.evaluate(() => window.clockTexts_);
-  expect(new Set(texts).size).toBeGreaterThanOrEqual(4);
-  expect(new Set(texts).size).toBeLessThanOrEqual(5);
-});
-
-const fakeStats: Stats = { since: null, chefs: 3, recipes: 7, cooking: 2, done: 5, kitchens: 4, per_hour: [0, 0.5, 0.25] };
+const fakeStats: Stats = { since: null, chefs: 3, recipes: 6, cooking: 1, done: 0, kitchens: 4, per_hour: [0, 0.5, 0.25] };
 const serveStats = (page: Page, body: object) =>
   page.route("**/stats.json", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
 
-test("a site one day old is up 1 day, as top says", async ({ page }) => {
-  const since = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
-  await serveStats(page, { ...fakeStats, since });
+test("the totals line reads plural counts, and stays still", async ({ page }) => {
+  await page.clock.install();
+  await serveStats(page, fakeStats);
   await open(page);
-  await expect(stats(page).locator(".stats-line").first()).toContainText(" up 1 day, 3 chefs, load average: 0.00, 0.50, 0.25");
+  await expect(stats(page)).toHaveText("3 chefs · 6 recipes · 1 cooking now · 0 cooked");
+  await pauseClock(page);
+  await page.clock.runFor(5000);
+  await expect(stats(page)).toHaveText("3 chefs · 6 recipes · 1 cooking now · 0 cooked");
+});
+
+test("the totals line says 1 chef and 1 recipe in the singular", async ({ page }) => {
+  await serveStats(page, { ...fakeStats, chefs: 1, recipes: 1, cooking: 1, done: 1 });
+  await open(page);
+  await expect(stats(page)).toHaveText("1 chef · 1 recipe · 1 cooking now · 1 cooked");
 });
 
 test("an answer with a number missing leaves the totals hidden", async ({ page }) => {
@@ -731,18 +697,6 @@ test.describe("under prefers-reduced-motion", () => {
     await pauseClock(page);
     await quickStart(page).click();
     await expect(toastLines(page)).toHaveText(typed);
-  });
-
-  test("the totals' clock shows the load time and stands still", async ({ page }) => {
-    await page.clock.install();
-    const s = await openWithStats(page);
-    await expect(stats(page)).toBeVisible();
-    const first = await stats(page).locator(".stats-line").first().innerText();
-    expect(first).toMatch(/^top - \d{2}:\d{2}:\d{2} up /);
-    expect(first).toContain(`${s.chefs} chefs`);
-    await pauseClock(page);
-    await page.clock.runFor(5000);
-    await expect(stats(page).locator(".stats-line").first()).toHaveText(first);
   });
 
   test("the hero line stays the first line, and its cursor does not blink", async ({ page }) => {

@@ -27,7 +27,7 @@
       <button type="button" class="quick-start" data-prompt="{{ page.meta.prompt | e }}" hidden>Quick start</button>
       <textarea class="prompt-box" aria-label="Agent prompt" rows="6" readonly hidden></textarea>
       <span class="copy-status prompt-status sr-only" role="status"></span>
-      <section class="stats" aria-label="sudo.food right now" tabindex="0" hidden></section>
+      <section class="stats" aria-label="sudo.food right now" hidden></section>
       <ol class="steps">
         {% for step in steps %}<li>{{ step }}</li>{% endfor %}
       </ol>
@@ -41,11 +41,6 @@
     <li><b>your cooks</b>: step by step, with checkpoints, notes and photos, kept as you cooked them.</li>
     <li><b>open data</b>: every recipe, technique and public cook is free to read through the API.</li>
   </ul>
-
-  <pre class="joke" tabindex="0">$ sudo food carbonara --for 2
-[sudo] password for chef: ********
-chef is in the sudoers file. This incident will be reported to your stomach.</pre>
-  <p class="joke-line">It's not a shell command. Say it to your assistant.</p>
 
   <div class="connect">
     <section class="panel clicks" aria-labelledby="clicks-title">

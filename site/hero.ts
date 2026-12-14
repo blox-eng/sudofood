@@ -359,7 +359,6 @@ function startAddressCopy(box: HTMLElement) {
 const TYPE = 8;
 const LINE = 120;
 const TOAST = 5000;
-const quickStartLines = ["$ sudo food quick-start", "[sudo] password for chef: ********"];
 
 function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
   const prompt = button.dataset.prompt!;
@@ -403,10 +402,10 @@ function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
     if (await copyText(prompt)) {
       box.hidden = true;
       done();
-      show([...quickStartLines, "✓ copied. paste it into your assistant."]);
+      show(["✓ copied. paste it into your assistant."]);
       announce(status, "Copied. Paste it into your assistant.", false);
     } else {
-      show([...quickStartLines, "clipboard: permission denied", "✗ press Ctrl+C or ⌘C, then paste it into your assistant."]);
+      show(["clipboard: permission denied", "✗ press Ctrl+C or ⌘C, then paste it into your assistant."]);
       box.value = prompt;
       box.hidden = false;
       box.focus();
@@ -416,32 +415,17 @@ function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
   });
 }
 
-type Stats = { since: string | null; chefs: number; recipes: number; cooking: number; done: number; kitchens: number; per_hour: number[] };
+type Stats = { chefs: number; recipes: number; cooking: number; done: number };
 
-const DAY = 86_400_000;
-const two = (n: number) => String(n).padStart(2, "0");
-const clockText = (now: Date) => `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
-
-// Only an answer with every number in place shows: the block never makes one up.
+// Only an answer with all four numbers shows: the block never makes one up.
 function readStats(value: unknown): Stats | undefined {
   const s = value as Stats;
-  const counts = [s?.chefs, s?.recipes, s?.cooking, s?.done, s?.kitchens];
-  if (!counts.every(Number.isInteger) || !Array.isArray(s.per_hour) || s.per_hour.length !== 3) return undefined;
-  if (!s.per_hour.every(Number.isFinite) || (s.since !== null && Number.isNaN(Date.parse(`${s.since}T00:00:00Z`)))) return undefined;
-  return s;
+  return [s?.chefs, s?.recipes, s?.cooking, s?.done].every(Number.isInteger) ? s : undefined;
 }
 
-const bold = (value: string | number) => Object.assign(document.createElement("b"), { textContent: String(value) });
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
-function statsLine(...parts: (string | Node)[]) {
-  const line = document.createElement("div");
-  line.className = "stats-line";
-  line.append(...parts);
-  return line;
-}
-
-// The site's totals under Quick start, like the header of top. Asked for once; the clock ticks on the
-// second, and under reduced motion it shows the time the page loaded. A failed answer leaves it hidden.
+// The site's totals under Quick start, asked for once. A failed answer leaves the block hidden.
 async function startStats(block: HTMLElement) {
   let stats: Stats | undefined;
   try {
@@ -451,26 +435,8 @@ async function startStats(block: HTMLElement) {
     return;
   }
   if (!stats) return;
-
-  const now = new Date();
-  // With no account yet, since is null: up 0 days.
-  const days = stats.since === null ? 0 : Math.max(0, Math.floor((now.getTime() - Date.parse(`${stats.since}T00:00:00Z`)) / DAY));
-  const [hour, day, week] = stats.per_hour.map((n) => bold(n.toFixed(2)));
-  const clock = document.createElement("span");
-  clock.textContent = clockText(now);
-  block.replaceChildren(
-    statsLine("top - ", clock, " up ", bold(days), days === 1 ? " day, " : " days, ", bold(stats.chefs), " chefs, load average: ", hour!, ", ", day!, ", ", week!),
-    statsLine("Recipes: ", bold(stats.recipes), " published · Cooks: ", bold(stats.cooking), " cooking, ", bold(stats.done), " done · Kitchens: ", bold(stats.kitchens)),
-  );
+  block.textContent = `${count(stats.chefs, "chef")} · ${count(stats.recipes, "recipe")} · ${stats.cooking} cooking now · ${stats.done} cooked`;
   block.hidden = false;
-
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
-  const tick = () => {
-    if (reduce.matches) return;
-    clock.textContent = clockText(new Date());
-    window.setTimeout(tick, 1000 - (Date.now() % 1000));
-  };
-  if (!reduce.matches) window.setTimeout(tick, 1000 - (Date.now() % 1000));
 }
 
 // The WAI-ARIA tabs pattern with automatic activation. In markup the tablist is hidden and every panel
