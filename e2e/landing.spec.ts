@@ -475,6 +475,7 @@ test("each assistant tab shows its clicks, its limits and its source with the da
 test("the marquee and the tabs name the same assistants, then anything else, and no coding tool shows", async ({ page }) => {
   await open(page);
   await expect(page.locator(".assistants-track li:not([aria-hidden])")).toHaveText([...assistants, "anything else"]);
+  await expect(page.getByRole("region", { name: "Assistants people cook with" })).toBeVisible();
   expect(await page.locator("body").innerText()).not.toMatch(codingTools);
   expect(await page.content()).not.toMatch(codingTools);
 });

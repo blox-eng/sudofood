@@ -60,6 +60,8 @@ describe("the repo's front door", () => {
   it("README names the assistants of agent-prompt.ts and gives the three steps", () => {
     const text = readme();
     expect(text).toContain(`${assistants.join(", ")}, or anything else`);
+    // Only five makers document a way to add a server: the README promises no assistant that it works.
+    expect(text).not.toMatch(/works with/i);
     expect(text).toContain("Claude, ChatGPT, Gemini, whatever.");
     connectSteps.forEach((step, i) => expect(text).toContain(`${i + 1}. ${step}`));
   });

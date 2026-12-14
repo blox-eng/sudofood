@@ -33,7 +33,7 @@ The address is `https://mcp.sudo.food`. It works the same in any assistant:
 
 An assistant without remote MCP can't reach sudo.food yet.
 
-Works with Claude, ChatGPT, Gemini, Copilot, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, or anything else with remote MCP. The exact clicks, where the makers' own help gives them, are on https://sudo.food.
+People cook with Claude, ChatGPT, Gemini, Copilot, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, or anything else. Each needs remote MCP. Which makers say how to add a server, and the exact clicks, are on https://sudo.food.
 
 Or paste this into your assistant:
 
