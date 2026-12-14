@@ -590,11 +590,11 @@ select is((select max(version) from public.recipe_versions where recipe_id = 'ca
   'a second run makes no second draft while one waits');
 set local session_replication_role = replica;
 update public.recipe_versions set body = jsonb_set(body, '{ingredients,1,swaps,0}', (body #> '{ingredients,1,swaps,0}') - 'tags')
-  where recipe_id = 'doner' and version = 1;
+  where recipe_id = 'doner' and version = (select current_version from public.recipes where id = 'doner');
 set local session_replication_role = origin;
 select private.backfill_swap_tags();
 select is((select body #> '{ingredients,1,swaps,0}' from public.recipe_versions where recipe_id = 'doner' and status = 'draft'),
-  (select body #> '{ingredients,1,swaps,0}' from public.recipe_versions where recipe_id = 'doner' and version = 1) || '{"tags": ["beef", "mince", "meat"]}',
+  (select body #> '{ingredients,1,swaps,0}' from public.recipe_versions where recipe_id = 'doner' and version = (select current_version from public.recipes where id = 'doner')) || '{"tags": ["beef", "mince", "meat"]}',
   'a swap with no grade gets the tags alone');
 
 select * from finish();
