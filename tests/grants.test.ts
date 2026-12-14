@@ -157,3 +157,27 @@ async function grantsOf(account: string): Promise<string> {
   expect(res.status).toBe(200);
   return res.text();
 }
+
+describe("me", () => {
+  const me = async (token: string) => {
+    const res = await exports.default.fetch(new Request("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${token}` } }));
+    expect(res.status).toBe(200);
+    return res.json() as Promise<Record<string, unknown>>;
+  };
+
+  it("shows a new account at level 0, with the 👍 to level 1", async () => {
+    expect(await me(cookLimitless)).toMatchObject({ level: 0, score: 0, next_score: 3, limitless: false, next: "3 more 👍 to level 1" });
+  });
+
+  it("counts a real cook's 👍 on your recipe twice: the recipe and the 👍", async () => {
+    const res = await fetch(`${fixture.setupUrl}/votes/${idOf(cookOrdinary)}/${idOf(cookGranted)}/1`, { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(await me(cookOrdinary)).toMatchObject({ level: 0, score: 2, next_score: 3, next: "1 more 👍 to level 1" });
+  });
+
+  it("says when an account is limitless", async () => {
+    expect(await grant(cookLimitless, "limitless")).toBe("ok");
+    expect(await me(cookLimitless)).toMatchObject({ limitless: true });
+    expect(await grant(cookLimitless, "limitless", "DELETE")).toBe("ok");
+  });
+});

@@ -9,7 +9,10 @@ export const me = createRoute({
   operationId: "me",
   summary: "Who is signed in",
   description:
-    "Returns the signed-in cook's handle, the name others see on their cooks, or null when they have not chosen one yet. " +
+    "Returns the signed-in cook's handle, the name others see on their cooks, or null when they have not chosen one yet; " +
+    "their level, score and what the next level takes, and whether the owner made them limitless. " +
+    "The score counts each of their published recipes that other people's finished cooks gave a 👍 (and not more 👎 than 👍), plus each of those 👍. " +
+    "Levels start at scores 3, 10 and 30 and raise the daily caps on recipes, cooks, observations and files 2.5, 6 and 15 times. " +
     "Needs a sudo.food sign-in.",
   "x-access": "cook",
   "x-effect": "read",
@@ -18,8 +21,17 @@ export const me = createRoute({
       description: "The signed-in cook.",
       content: {
         "application/json": {
-          schema: z.object({ handle: z.string().nullable() }).openapi("Me"),
-          example: { handle: "pasta_cook" },
+          schema: z
+            .object({
+              handle: z.string().nullable(),
+              level: z.int().openapi({ description: "0 to 3." }),
+              score: z.int(),
+              next_score: z.int().nullable().openapi({ description: "The score the next level starts at; null at level 3." }),
+              next: z.string().nullable().openapi({ description: "What the next level takes, in words; null at level 3." }),
+              limitless: z.boolean().openapi({ description: "The owner made this account skip its own caps." }),
+            })
+            .openapi("Me"),
+          example: { handle: "pasta_cook", level: 0, score: 2, next_score: 3, next: "1 more 👍 to level 1", limitless: false },
         },
       },
     },
@@ -33,10 +45,17 @@ export const meRoutes = [me];
 
 export function addMeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app.openapi(me, async (c) => {
-    // Row-level security answers only the cook's own profile.
-    const res = await db(c.env, c.get("cook").token)("/profiles?select=handle");
-    if (!res.ok) throw new Error(`profiles answered ${res.status}`);
-    const rows = (await res.json()) as { handle: string }[];
-    return c.json({ handle: rows[0]?.handle ?? null }, 200);
+    // Row-level security answers only the cook's own profile; my_level only the caller's own level.
+    const read = db(c.env, c.get("cook").token);
+    const [profile, level] = await Promise.all([
+      read("/profiles?select=handle"),
+      read("/rpc/my_level", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }),
+    ]);
+    if (!profile.ok) throw new Error(`profiles answered ${profile.status}`);
+    if (!level.ok) throw new Error(`my_level answered ${level.status}`);
+    const rows = (await profile.json()) as { handle: string }[];
+    const mine = (await level.json()) as { level: number; score: number; next_score: number | null; limitless: boolean };
+    const next = mine.next_score === null ? null : `${mine.next_score - mine.score} more 👍 to level ${mine.level + 1}`;
+    return c.json({ handle: rows[0]?.handle ?? null, ...mine, next }, 200);
   });
 }

@@ -232,6 +232,15 @@ export default async function setup(project: TestProject) {
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
   // A cook at today's cap of new links (0029): as many link rows in the ledger as the cap.
+  const upVotes = `select set_config('setup.id', 'voted-' || substr(md5(random()::text), 1, 10), false);
+insert into public.recipes (id, title, status, author_id) values (current_setting('setup.id'), 'Voted', 'published', :'author');
+insert into public.recipe_versions (recipe_id, version, status, body) values (current_setting('setup.id'), 1, 'published',
+  '{"title": "Voted", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}');
+update public.recipes set current_version = 1 where id = current_setting('setup.id');
+insert into public.cooks (id, user_id, handle, recipe_id, version, servings, body, status)
+  select gen_random_uuid(), :'voter', 'voter', current_setting('setup.id'), 1, 2, '{"steps": []}', 'done' from generate_series(1, :n);
+update public.cooks set vote = 'up' where recipe_id = current_setting('setup.id');
+select current_setting('setup.id');`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
     select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
@@ -278,6 +287,19 @@ export default async function setup(project: TestProject) {
       }
     }
     // A grant, as the owner's tools make it: POST adds, DELETE removes.
+    // A published recipe by one account with n 👍 from another account's done cooks: the score's input.
+    const votes = /^\/votes\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
+    if (votes && req.method === "POST") {
+      try {
+        const recipe = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `author=${votes[1]}`, "-v", `voter=${votes[2]}`, "-v", `n=${votes[3]}`], {
+          input: upVotes,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(recipe.trim().split("\n").at(-1));
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     const held = /^\/grants\/([0-9a-f-]{36})$/.exec(req.url ?? "");
     if (held && req.method === "GET") {
       try {
