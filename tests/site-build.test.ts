@@ -158,6 +158,42 @@ describe("the built site", () => {
   });
 });
 
+describe("the built pages' own addresses", () => {
+  const origin = "https://sudo.food";
+  const paths = ["/", "/docs/", "/docs/filters/", "/docs/data/"];
+  let dir: string;
+  let out: string;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "sudofood-site-"));
+    out = join(dir, "out");
+    await buildSite({ hosts: split, docs: join(dir, "docs"), out, cache: join(dir, "cache") });
+  }, 300_000);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const pageAt = (path: string) => decode(readFileSync(join(out, path, "index.html"), "utf8"));
+
+  it("gives each page one canonical link, its own address", () => {
+    for (const path of paths) {
+      expect(pageAt(path).match(/<link rel="canonical"[^>]*>/g), path).toEqual([`<link rel="canonical" href="${origin}${path}">`]);
+    }
+  });
+
+  it("gives each page a title and a description of its own", () => {
+    const titles = paths.map((path) => /<title>([^<]*)<\/title>/.exec(pageAt(path))![1]);
+    const descriptions = paths.map((path) => /<meta name="description" content="([^"]*)">/.exec(pageAt(path))![1]);
+    expect(new Set(titles).size).toBe(paths.length);
+    expect(new Set(descriptions).size).toBe(paths.length);
+  });
+
+  it("keeps the built pages' sitemap as sitemap-pages.xml, and leaves sitemap.xml to the Worker", () => {
+    const pages = readFileSync(join(out, "sitemap-pages.xml"), "utf8");
+    expect([...pages.matchAll(/<loc>([^<]*)<\/loc>/g)].map((match) => match[1]).sort()).toEqual(paths.map((path) => `${origin}${path}`).sort());
+    expect(existsSync(join(out, "sitemap.xml"))).toBe(false);
+    expect(existsSync(join(out, "sitemap.xml.gz"))).toBe(false);
+  });
+});
+
 describe("llms.txt", () => {
   it("llmsTxt names the prompt, the REST base and the OpenAPI address", () => {
     const text = llmsTxt({ site: "https://s.test", api: "https://a.test", mcp: "https://m.test" });

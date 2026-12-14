@@ -1,7 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import { mantras } from "../site/mantras.ts";
-import { agentPrompt } from "../src/web/agent-prompt.ts";
+import { agentPrompt, assistants, connectSteps } from "../src/web/agent-prompt.ts";
 import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
@@ -77,16 +77,76 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
 });
 
 const prompt = agentPrompt(mcp);
-const steps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."];
+const steps = connectSteps;
 const typed = ["$ sudo food quick-start", "[sudo] password for chef: ********", "✓ copied. paste it into your assistant."];
-// Each vendor tab and the page its steps come from.
-const sources: [vendor: string, href: string][] = [
-  ["Claude", "https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp"],
-  ["ChatGPT", "https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta"],
-  ["Claude Code", "https://code.claude.com/docs/en/mcp"],
-  ["VS Code", "https://code.visualstudio.com/docs/copilot/customization/mcp-servers"],
-];
-const vendors = sources.map(([vendor]) => vendor);
+// Each assistant's tab. Six makers' own pages give clicks: the ordered list, any limit they state, and the page.
+// Nothing here that the maker's page does not say (read 2026-12-14).
+const READ = "2026-12-14";
+type Guide = { href: string; title: string; clicks: string[]; limits: string[] };
+const guides: Record<string, Guide> = {
+  Claude: {
+    href: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
+    title: "Anthropic's help page",
+    clicks: ["Open Customize, then Connectors.", 'Click "+ Add", then "Add custom connector".', `Paste ${mcp}.`],
+    limits: ["The Free plan holds one custom connector.", "On Team and Enterprise, an owner adds it first, in Organization settings, then Connectors. Members then click Connect."],
+  },
+  ChatGPT: {
+    href: "https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt",
+    title: "OpenAI's help page",
+    clicks: [
+      "Open Plugins.",
+      'Click "+", then "Add custom MCP server".',
+      `Name it, then paste the HTTPS address, ${mcp}.`,
+      "Choose the authentication.",
+      "Tick the acknowledgement.",
+      'Click "Create as a plugin".',
+    ],
+    limits: ["For ChatGPT Business and Enterprise/Edu customers, on ChatGPT web.", "On Business, admins and owners add it."],
+  },
+  Gemini: {
+    href: "https://support.google.com/gemini/answer/17209137?hl=en&co=GENIE.Platform%3DDesktop",
+    title: "Google's Gemini help page",
+    clicks: [
+      "On gemini.google.com, open Settings, then Connected Apps.",
+      "Open Custom apps and add one.",
+      `Paste ${mcp}, then click Next.`,
+      "Follow the steps Gemini shows.",
+    ],
+    limits: ["You need to be 18 or over, in the US, on a personal Google Account, with history on. English only.", "Add it on the web. It then works in the mobile app too."],
+  },
+  Perplexity: {
+    href: "https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors",
+    title: "Perplexity's help page",
+    clicks: [
+      "Open Plugins in the sidebar.",
+      'Click "Add custom", then "Add MCP connector".',
+      "Choose Remote.",
+      `Enter a name and ${mcp}.`,
+      'Tick the acknowledgement, then click "Add as plugin".',
+      "Click Connect.",
+    ],
+    limits: ["In an organization, an admin must allow members first."],
+  },
+  "Le Chat": {
+    href: "https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors",
+    title: "Mistral's Le Chat docs",
+    clicks: ["Open Connectors.", 'Click "+ Add Connector", then "Custom MCP Connector".', `Enter a name and ${mcp}.`, "Click Connect."],
+    limits: ["Admins only. On Free and Pro, the account owner is the admin."],
+  },
+  Grok: {
+    href: "https://docs.grok.com/grok/connectors",
+    title: "xAI's Grok docs",
+    clicks: ["Go to grok.com/connectors.", 'Click "New Connector", then "Custom".', `Paste ${mcp}, then sign in.`],
+    limits: ["For all Grok users."],
+  },
+};
+const noHelp = ["Copilot", "Meta AI", "DeepSeek", "Kimi", "Qwen"];
+const noHelpLine = (name: string) =>
+  `${name}'s own help says nothing about adding an MCP server (read ${READ}). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.`;
+const makerDomains = ["claude.com", "openai.com", "google.com", "mistral.ai", "perplexity.ai", "x.ai", "grok.com", "microsoft.com"];
+const planNames = /\b(Free|Plus|Pro|Business|Enterprise|Team)\b/;
+const codingTools = /\b(Claude Code|VS Code|Cursor|Windsurf|Zed|Goose|Cline|Continue|LibreChat|Raycast|GitHub Copilot)\b/;
+const vendors = [...assistants];
 const quickStart = (page: Page) => page.locator(".hero-text .quick-start");
 const toastLines = (page: Page) => page.locator(".toast .toast-line");
 
@@ -385,48 +445,52 @@ test("a blocked copy right after a success does not read copied", async ({ page,
   await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
 });
 
-test("each assistant tab shows its steps, the address and its source with the date read", async ({ page }) => {
+test("each assistant tab shows its clicks, its limits and its source with the date read", async ({ page }) => {
   await open(page);
   const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
   await expect(tabs).toHaveText(vendors);
-  for (const [vendor, href] of sources) {
-    // By its exact name, not a pattern: "Claude" must not match "Claude Code".
+  expect(vendors.filter((vendor) => !guides[vendor])).toEqual(noHelp);
+  for (const vendor of vendors) {
     const tab = page.getByRole("tab", { name: vendor, exact: true });
     await tab.click();
     await expect(tab).toHaveAttribute("aria-selected", "true");
     const panel = page.getByRole("tabpanel", { name: vendor, exact: true });
     await expect(panel).toBeVisible();
-    await expect(panel).toContainText(mcp);
-    await expect(panel.locator(".source a")).toHaveAttribute("href", href);
     await expect(panel.getByRole("heading")).toHaveCount(0);
-    await expect(panel.locator(".source")).toContainText("read on 20");
     await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
+    const guide = guides[vendor];
+    if (!guide) {
+      await expect(panel.locator("p")).toHaveText(noHelpLine(vendor));
+      await expect(panel.getByRole("link")).toHaveCount(0);
+      expect(await panel.innerText()).not.toMatch(planNames);
+      continue;
+    }
+    await expect(panel.locator("ol > li")).toHaveText(guide.clicks);
+    for (const limit of guide.limits) await expect(panel.locator(".fine")).toContainText(limit);
+    await expect(panel.locator(".source")).toHaveText(`Steps from ${guide.title}, read on ${READ}.`);
+    await expect(panel.locator(".source a")).toHaveAttribute("href", guide.href);
+    expect(makerDomains.some((domain) => new URL(guide.href).hostname.endsWith(domain))).toBe(true);
   }
+});
+
+test("the marquee and the tabs name the same assistants, then anything else, and no coding tool shows", async ({ page }) => {
+  await open(page);
+  await expect(page.locator(".assistants-track li:not([aria-hidden])")).toHaveText([...assistants, "anything else"]);
+  await expect(page.getByRole("region", { name: "Assistants people cook with" })).toBeVisible();
+  expect(await page.locator("body").innerText()).not.toMatch(codingTools);
+  expect(await page.content()).not.toMatch(codingTools);
 });
 
 test("every link that opens a new tab has rel=noopener noreferrer", async ({ page }) => {
   await open(page);
   const links = page.locator("a[target=_blank]");
-  expect(await links.count()).toBeGreaterThan(0);
   for (const link of await links.all()) await expect(link).toHaveAttribute("rel", "noopener noreferrer");
 });
 
-test("the Claude and ChatGPT tabs keep their launch links, last steps and plan lines", async ({ page }) => {
+test("the ChatGPT tab claims no plan its maker's page does not name", async ({ page }) => {
   await open(page);
-  const tabs = page.getByRole("tablist", { name: "Exact clicks" });
-  const claude = page.locator("#panel-claude");
-  await expect(claude.getByRole("link", { name: "Add to Claude" })).toHaveAttribute("href", "https://claude.ai/customize/connectors");
-  await expect(claude).toContainText('"Add custom connector"');
-  await expect(claude.locator("ol li").last()).toHaveText('In a chat, click "+", then "Connectors", and switch sudo.food on.');
-  await expect(claude.locator(".signin")).toHaveText("sudo.food asks for your email the first time Claude connects, and sends you a link and a code.");
-
-  await tabs.getByRole("tab", { name: "ChatGPT" }).click();
-  const chatgpt = page.locator("#panel-chatgpt");
-  await expect(chatgpt.getByRole("link", { name: "Add to ChatGPT" })).toHaveAttribute("href", "https://chatgpt.com/plugins");
-  await expect(chatgpt).toContainText('"Add custom MCP server"');
-  await expect(chatgpt).toContainText('"Create as a plugin"');
-  await expect(chatgpt).toContainText("Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web.");
-  await expect(chatgpt).not.toContainText(/\bonly\b|Plus|Pro\b/);
+  await page.getByRole("tab", { name: "ChatGPT" }).click();
+  await expect(page.locator("#panel-chatgpt")).not.toContainText(/\bonly\b|Plus|Pro\b|Go\b/);
 });
 
 test("the tabs move with the arrow keys, Home and End", async ({ page }) => {

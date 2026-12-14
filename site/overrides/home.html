@@ -1,13 +1,13 @@
 {% extends "main.html" %}
 
 {#- The landing page. scripts/build-site.ts puts the MCP address into the page's meta from the
-    Worker's own config, so the page and the token audience name the same address. -#}
+    Worker's own config, so the page and the token audience name the same address; the three steps
+    and the assistants come from src/web/agent-prompt.ts the same way. -#}
 {% block content %}
 {% set mcp = page.meta.mcp_url | e %}
 {% set dishes = ["burger", "steak", "pizza", "spaghetti"] %}
-{% set steps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."] %}
-{% set vendors = [("claude", "Claude"), ("chatgpt", "ChatGPT"), ("claude-code", "Claude Code"), ("vs-code", "VS Code")] %}
-{% set assistants = ["Claude", "ChatGPT", "Claude Code", "Cursor", "VS Code", "Windsurf", "Zed", "Goose", "Cline", "Continue", "LibreChat", "Raycast"] %}
+{% set steps = page.meta.steps %}
+{% set assistants = page.meta.assistants %}
 <div class="landing">
   <section class="hero" aria-labelledby="hero-title">
     <figure class="hero-figure">
@@ -50,66 +50,107 @@ chef is in the sudoers file. This incident will be reported to your stomach.</pr
     <section class="panel clicks" aria-labelledby="clicks-title">
       <h2 class="panel-title" id="clicks-title">[1] exact clicks</h2>
       <div class="tabs" role="tablist" aria-label="Exact clicks" hidden>
-        {% for id, name in vendors %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ name }}</button>{% endfor %}
+        {% for name in assistants %}{% set id = name | lower | replace(" ", "-") %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ name }}</button>{% endfor %}
       </div>
 
+      {#- One panel per assistant, in the order of agent-prompt.ts. Each says only what its maker's own page says (read 2026-12-14). -#}
       <div class="vendor" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" tabindex="0">
         <h3 class="vendor-title">Claude</h3>
-        <a class="launch" href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer">Add to Claude<span class="sr-only"> (opens claude.ai in a new tab)</span></a>
-        <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
-          <li>On claude.ai, open Customize, then Connectors.</li>
+          <li>Open Customize, then Connectors.</li>
           <li>Click "+ Add", then "Add custom connector".</li>
-          <li>Paste <code>{{ mcp }}</code> and click "Continue".</li>
-          <li>For the sign-in method, keep "OAuth" with "Automatic registration (DCR)".</li>
-          <li>Click "Add".</li>
-          <li>In a chat, click "+", then "Connectors", and switch sudo.food on.</li>
+          <li>Paste <code>{{ mcp }}</code>.</li>
         </ol>
-        <p class="signin">sudo.food asks for your email the first time Claude connects, and sends you a link and a code.</p>
-        <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first in Organization settings, then Connectors.</p>
-        <p class="source">Steps from the <a href="https://support.claude.com/en/articles/11175166-getting-started-with-custom-connectors-using-remote-mcp">Claude Help Center: custom connectors using remote MCP</a>, read on 2026-12-08.</p>
+        <p class="fine">The Free plan holds one custom connector. On Team and Enterprise, an owner adds it first, in Organization settings, then Connectors. Members then click Connect.</p>
+        <p class="source">Steps from <a href="https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp">Anthropic's help page</a>, read on 2026-12-14.</p>
       </div>
 
       <div class="vendor" role="tabpanel" id="panel-chatgpt" aria-labelledby="tab-chatgpt" tabindex="0">
         <h3 class="vendor-title">ChatGPT</h3>
-        <a class="launch" href="https://chatgpt.com/plugins" target="_blank" rel="noopener noreferrer">Add to ChatGPT<span class="sr-only"> (opens chatgpt.com in a new tab)</span></a>
-        <p class="address">address: <code>{{ mcp }}</code></p>
         <ol>
-          <li>On chatgpt.com, open Plugins.</li>
-          <li>Select "+", then "Add custom MCP server".</li>
-          <li>Name it sudo.food.</li>
-          <li>Under "Connection", paste <code>{{ mcp }}</code>.</li>
-          <li>Choose OAuth for authentication.</li>
-          <li>Tick "I understand and want to continue", then select "Create as a plugin".</li>
-          <li>In a chat, type @ and pick sudo.food.</li>
+          <li>Open Plugins.</li>
+          <li>Click "+", then "Add custom MCP server".</li>
+          <li>Name it, then paste the HTTPS address, <code>{{ mcp }}</code>.</li>
+          <li>Choose the authentication.</li>
+          <li>Tick the acknowledgement.</li>
+          <li>Click "Create as a plugin".</li>
         </ol>
-        <p class="fine">Custom MCP servers are available for ChatGPT Business and Enterprise/Edu customers on ChatGPT web. On Business, admins and owners create the plugin.</p>
-        <p class="source">Steps from the <a href="https://help.openai.com/en/articles/12584461-developer-mode-apps-and-full-mcp-connectors-in-chatgpt-beta">OpenAI Help Center: connecting custom MCP servers in ChatGPT</a>, read on 2026-12-08.</p>
+        <p class="fine">For ChatGPT Business and Enterprise/Edu customers, on ChatGPT web. On Business, admins and owners add it.</p>
+        <p class="source">Steps from <a href="https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt">OpenAI's help page</a>, read on 2026-12-14.</p>
       </div>
 
-      <div class="vendor" role="tabpanel" id="panel-claude-code" aria-labelledby="tab-claude-code" tabindex="0">
-        <h3 class="vendor-title">Claude Code</h3>
-        <p class="address">address: <code>{{ mcp }}</code></p>
+      <div class="vendor" role="tabpanel" id="panel-gemini" aria-labelledby="tab-gemini" tabindex="0">
+        <h3 class="vendor-title">Gemini</h3>
         <ol>
-          <li>In a terminal, run <code>claude mcp add --transport http sudofood {{ mcp }}</code>.</li>
-          <li>In Claude Code, run <code>/mcp</code> and pick sudofood.</li>
-          <li>Sign in in the browser that opens; sudo.food asks for your email.</li>
+          <li>On gemini.google.com, open Settings, then Connected Apps.</li>
+          <li>Open Custom apps and add one.</li>
+          <li>Paste <code>{{ mcp }}</code>, then click Next.</li>
+          <li>Follow the steps Gemini shows.</li>
         </ol>
-        <p class="source">Steps from the <a href="https://code.claude.com/docs/en/mcp">Claude Code docs: connect Claude Code to tools via MCP</a>, read on 2026-12-13.</p>
+        <p class="fine">You need to be 18 or over, in the US, on a personal Google Account, with history on. English only. Add it on the web. It then works in the mobile app too.</p>
+        <p class="source">Steps from <a href="https://support.google.com/gemini/answer/17209137?hl=en&amp;co=GENIE.Platform%3DDesktop">Google's Gemini help page</a>, read on 2026-12-14.</p>
       </div>
 
-      <div class="vendor" role="tabpanel" id="panel-vs-code" aria-labelledby="tab-vs-code" tabindex="0">
-        <h3 class="vendor-title">VS Code</h3>
-        <p class="address">address: <code>{{ mcp }}</code></p>
+      <div class="vendor" role="tabpanel" id="panel-copilot" aria-labelledby="tab-copilot" tabindex="0">
+        <h3 class="vendor-title">Copilot</h3>
+        <p>Copilot's own help says nothing about adding an MCP server (read 2026-12-14). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-perplexity" aria-labelledby="tab-perplexity" tabindex="0">
+        <h3 class="vendor-title">Perplexity</h3>
         <ol>
-          <li>With Copilot selected, run "Chat: Open Customizations" from the Command Palette, then choose "MCP Servers".</li>
-          <li>Select "Add Server" (+) in the "User" group.</li>
-          <li>Choose "HTTP (HTTP or Server-Sent Events)" and paste <code>{{ mcp }}</code>.</li>
-          <li>Give it the ID sudofood.</li>
-          <li>Select "Global", then "Copilot Global".</li>
-          <li>Accept the trust request, then sign in with your email when sudo.food asks.</li>
+          <li>Open Plugins in the sidebar.</li>
+          <li>Click "Add custom", then "Add MCP connector".</li>
+          <li>Choose Remote.</li>
+          <li>Enter a name and <code>{{ mcp }}</code>.</li>
+          <li>Tick the acknowledgement, then click "Add as plugin".</li>
+          <li>Click Connect.</li>
         </ol>
-        <p class="source">Steps from the <a href="https://code.visualstudio.com/docs/copilot/customization/mcp-servers">VS Code docs: add and manage MCP servers</a>, read on 2026-12-13.</p>
+        <p class="fine">In an organization, an admin must allow members first.</p>
+        <p class="source">Steps from <a href="https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors">Perplexity's help page</a>, read on 2026-12-14.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-le-chat" aria-labelledby="tab-le-chat" tabindex="0">
+        <h3 class="vendor-title">Le Chat</h3>
+        <ol>
+          <li>Open Connectors.</li>
+          <li>Click "+ Add Connector", then "Custom MCP Connector".</li>
+          <li>Enter a name and <code>{{ mcp }}</code>.</li>
+          <li>Click Connect.</li>
+        </ol>
+        <p class="fine">Admins only. On Free and Pro, the account owner is the admin.</p>
+        <p class="source">Steps from <a href="https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors">Mistral's Le Chat docs</a>, read on 2026-12-14.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-grok" aria-labelledby="tab-grok" tabindex="0">
+        <h3 class="vendor-title">Grok</h3>
+        <ol>
+          <li>Go to grok.com/connectors.</li>
+          <li>Click "New Connector", then "Custom".</li>
+          <li>Paste <code>{{ mcp }}</code>, then sign in.</li>
+        </ol>
+        <p class="fine">For all Grok users.</p>
+        <p class="source">Steps from <a href="https://docs.grok.com/grok/connectors">xAI's Grok docs</a>, read on 2026-12-14.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-meta-ai" aria-labelledby="tab-meta-ai" tabindex="0">
+        <h3 class="vendor-title">Meta AI</h3>
+        <p>Meta AI's own help says nothing about adding an MCP server (read 2026-12-14). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-deepseek" aria-labelledby="tab-deepseek" tabindex="0">
+        <h3 class="vendor-title">DeepSeek</h3>
+        <p>DeepSeek's own help says nothing about adding an MCP server (read 2026-12-14). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-kimi" aria-labelledby="tab-kimi" tabindex="0">
+        <h3 class="vendor-title">Kimi</h3>
+        <p>Kimi's own help says nothing about adding an MCP server (read 2026-12-14). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.</p>
+      </div>
+
+      <div class="vendor" role="tabpanel" id="panel-qwen" aria-labelledby="tab-qwen" tabindex="0">
+        <h3 class="vendor-title">Qwen</h3>
+        <p>Qwen's own help says nothing about adding an MCP server (read 2026-12-14). If your app has one, the three steps above work. If not, sudo.food can't reach it yet.</p>
       </div>
     </section>
 
@@ -124,12 +165,12 @@ chef is in the sudoers file. This incident will be reported to your stomach.</pr
     </section>
   </div>
 
-  <div class="assistants" role="region" aria-label="Assistants that speak MCP">
+  <div class="assistants" role="region" aria-label="Assistants people cook with">
     <button type="button" class="assistants-pause" aria-pressed="false">pause</button>
     <div class="assistants-window">
       <ul class="assistants-track">
-        {% for name in assistants %}<li>{{ name }}</li>{% endfor %}
-        {% for name in assistants %}<li aria-hidden="true">{{ name }}</li>{% endfor %}
+        {% for name in assistants + ["anything else"] %}<li>{{ name }}</li>{% endfor %}
+        {% for name in assistants + ["anything else"] %}<li aria-hidden="true">{{ name }}</li>{% endfor %}
       </ul>
     </div>
   </div>

@@ -90,7 +90,7 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
-        "SUPABASE_S3_REGION": "GO-LIVE: the Supabase project's region, such as eu-central-1"
+        "SUPABASE_S3_REGION": "eu-central-1"
       },
       "secrets": {
         "required": [

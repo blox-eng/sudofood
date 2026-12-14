@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { unstable_readConfig } from "wrangler";
 import { siteVars } from "../scripts/build-site.ts";
-import { isPlaceholder, readHosts } from "../src/config.ts";
+import { isPlaceholder, photosReady, readHosts } from "../src/config.ts";
 
 // wrangler.jsonc's env.production: what `wrangler deploy` and `pnpm build:site` read with CLOUDFLARE_ENV=production.
 const path = join(import.meta.dirname, "..", "wrangler.jsonc");
@@ -53,6 +53,11 @@ describe("env.production", () => {
       "ACCESS_AUD",
       "OWNER_EMAIL",
     ]);
+  });
+
+  it("the production config has its Storage region", () => {
+    expect(vars.SUPABASE_S3_REGION).toBe("eu-central-1");
+    expect(photosReady({ SUPABASE_S3_REGION: vars.SUPABASE_S3_REGION!, SUPABASE_S3_ACCESS_KEY_ID: "k", SUPABASE_S3_SECRET_ACCESS_KEY: "s" })).toBe(true);
   });
 
   it("holds no local address", () => {

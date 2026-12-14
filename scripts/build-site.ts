@@ -3,7 +3,7 @@
 // own, then adds the static pages' headers.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -11,7 +11,7 @@ import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
-import { agentPrompt } from "../src/web/agent-prompt.ts";
+import { agentPrompt, assistants, connectSteps, repoUrl } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
 import { mantras } from "../site/mantras.ts";
 
@@ -44,16 +44,17 @@ function mkdocs(): string {
 // Markdown plugins act on tags such as [OAD(...)] and on code fences anywhere in a page, so the
 // generated HTML carries brackets, braces, backticks and tildes as character references: the
 // browser shows the same text, and no plugin or template sees syntax. The title is plain YAML
-// data; main.html escapes it into <title>.
+// data; main.html escapes it into <title>. The description is each page's own for search results.
 const inert = (body: Markup) => body.value.replace(/[[\]{}`~]/g, (char) => `&#${char.charCodeAt(0)};`);
-const page = (title: string, body: Markup, tail = "") => `---\ntitle: ${JSON.stringify(title)}\n---\n\n${inert(body)}\n${tail}`;
+const page = (title: string, description: string, body: Markup, tail = "") =>
+  `---\ntitle: ${JSON.stringify(title)}\ndescription: ${JSON.stringify(description)}\n---\n\n${inert(body)}\n${tail}`;
 
 const HEADLINE = "Give your agents root access to the kitchen.";
 
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
 // its hero line without script is the first approved line. Its headline titles the page.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nsteps: ${JSON.stringify(connectSteps)}\nassistants: ${JSON.stringify(assistants)}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
 
 // What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
 export const llmsTxt = (hosts: Hosts): string => `# sudo.food
@@ -93,6 +94,7 @@ const filterSyntax = [
 function filtersDoc(hosts: Hosts): string {
   return page(
     "Filters",
+    "Find recipes, cooks and more with Lucene filters: the syntax, worked examples, and what a filter that fails answers.",
     html`<section class="panel" aria-labelledby="filters-title"><h1 class="panel-title" id="filters-title">[2] filters</h1>
 <p>Every list of the API takes a Lucene filter in <code>filter</code>, a <code>sort</code> (fields, comma-separated; a leading - sorts descending), a <code>limit</code> and <code>next</code>, the address of the page after. It answers <code>{"items": [...], "next": "..."}</code>; <code>next</code> is empty on the last page.</p>
 <ul class="examples">${filterExamples.map(
@@ -113,6 +115,7 @@ function filtersDoc(hosts: Hosts): string {
 function dataDoc(): string {
   return page(
     "Data licence",
+    "Using sudo.food is free. Recipes, cooks and photos are open data under ODbL, DbCL and CC BY-SA 4.0, and no personal data is a condition of use.",
     html`<section class="panel" aria-labelledby="data-title"><h1 class="panel-title" id="data-title">data licence</h1>
 <p>Using sudo.food is free. Anyone reads every published recipe, technique, piece of equipment and public cook through the API, with no account.</p>
 <p>Contributions are open data. Done public cooks and their observations are open data, as are the prices seen that people add, under the same licences as the rest of the data. A draft is visible by link only until the owner publishes it. A cook in progress is private.</p>
@@ -129,6 +132,7 @@ function dataDoc(): string {
 function apiDocs(instructions: string, specPath: string, hosts: Hosts): string {
   return page(
     "API docs",
+    "Connect an assistant to sudo.food over MCP, or read recipes with no account through the REST API. Every tool and endpoint, with its fields.",
     html`<section class="panel" aria-labelledby="docs-title"><h1 class="panel-title" id="docs-title">[1] api docs</h1><p>Assistants connect over MCP at <code>${hosts.mcp}</code>; every MCP tool needs a free sudo.food sign-in. Reading without an account, and everything else, is the REST API under <code>${hosts.api}</code>, described by <a href="${hosts.api}/openapi.json">${hosts.api}/openapi.json</a>. Each MCP tool is one operation below, with the same words. Every list takes a Lucene filter: see <a href="/docs/filters/">filters</a>.</p></section>
 <section class="panel instructions" aria-labelledby="instructions-title"><h2 class="panel-title" id="instructions-title">mcp instructions</h2><p>${instructions}</p></section>`,
     `\n[OAD(${specPath})]\n`,
@@ -294,11 +298,12 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   execFileSync(bin, ["build", "--quiet"], {
     cwd: site,
     stdio: "inherit",
-    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out, SITE_ORIGIN: hosts.site },
+    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out, SITE_ORIGIN: hosts.site, SITE_REPO: repoUrl },
   });
 
-  // The Worker answers unknown paths with its own 404 page; a sitemap needs a site_url, set at go-live.
-  for (const file of ["404.html", "sitemap.xml", "sitemap.xml.gz"]) rmSync(join(out, file), { force: true });
+  // The Worker answers unknown paths with its own 404 page, and /sitemap.xml with the pages below and every published recipe.
+  for (const file of ["404.html", "sitemap.xml.gz"]) rmSync(join(out, file), { force: true });
+  renameSync(join(out, "sitemap.xml"), join(out, "sitemap-pages.xml"));
   writeFileSync(join(out, "llms.txt"), llmsTxt(hosts));
   writeFileSync(join(out, "_headers"), headers(out, hosts));
 }
