@@ -223,7 +223,7 @@ describe("tokens on the MCP host", () => {
 
     const me = await at(`${apiHost}/me`, { headers: bearer(fixture.cookCMcpHost) });
     expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ handle: fixture.handleC });
+    expect(await me.json()).toEqual({ handle: fixture.handleC, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 });
 
