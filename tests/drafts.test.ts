@@ -282,7 +282,7 @@ describe("the daily draft limit", () => {
     for (let n = 1; n <= 10; n++) expect((await send(fixture.cookM, "POST", "http://api.localhost:8787/techniques", technique(`${name} ${n}`))).status).toBe(201);
     const res = await send(fixture.cookM, "POST", "http://api.localhost:8787/techniques", technique(`${name} 11`));
     expect(res.status).toBe(429);
-    expect(await res.json()).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
+    expect(await res.json()).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow. You're at level 0; 3 more 👍 on your recipes reach level 1." });
     expect(await (await rest(`/techniques?select=id&name=eq.${encodeURIComponent(`${name} 11`)}`)).json()).toEqual([]);
   });
 });

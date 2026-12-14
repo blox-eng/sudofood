@@ -122,7 +122,7 @@ export async function writeRefusal(res: Response): Promise<ApiError | undefined>
     .clone()
     .json()
     .catch(() => ({}))) as { code?: string; message?: string };
-  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message, message === accountDailyMessage ? { resets: "tomorrow" } : {});
+  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message, message.startsWith(accountDailyMessage) ? { resets: "tomorrow" } : {});
   if (code === "PT507" && message) {
     console.error("storage ceiling: an upload was refused; stored files are over limit_storage_bytes in private.settings");
     return new ApiError(507, "storage-full", message);

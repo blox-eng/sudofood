@@ -149,7 +149,7 @@ set local role authenticated;
 set local request.jwt.claims to '{"sub":"e0000000-0000-4000-8000-00000000000e","role":"authenticated","session_id":"e5000000-0000-4000-8000-00000000000e"}';
 select throws_ok(
   $$ insert into public.attachments (content_type) values ('image/jpeg') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'a file past the account''s daily cap is refused'
 );
 set local request.jwt.claims to '{"sub":"f0000000-0000-4000-8000-00000000000f","role":"authenticated","session_id":"f5000000-0000-4000-8000-00000000000f"}';

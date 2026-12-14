@@ -493,12 +493,12 @@ select lives_ok(
 );
 select throws_ok(
   $$ insert into public.equipment (name) values ('One more') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'the eleventh draft of the day is refused'
 );
 select throws_ok(
   $$ update public.techniques set name = 'Renamed' where name = 'Draft 1' $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'and so is an edit'
 );
 reset role;

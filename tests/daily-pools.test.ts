@@ -106,7 +106,7 @@ describe("an account's files for the day", () => {
     await lower("limit_attachment_per_day");
     const res = await call("POST", "http://api.localhost:8787/attachments", { content_type: "image/jpeg", bytes: 2000 });
     expect(res.status).toBe(429);
-    expect(res.body).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow." });
+    expect(res.body).toMatchObject({ type: "https://sudo.food/problems/rate-limited", detail: "You've reached today's limit for your account. Try again tomorrow. You're at level 0; 3 more 👍 on your recipes reach level 1." });
   });
 
   it("answer an MCP tool with RATE_LIMITED that a retry does not help", async () => {
@@ -116,7 +116,7 @@ describe("an account's files for the day", () => {
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({
       code: "RATE_LIMITED",
-      message: "You've reached today's limit for your account. Try again tomorrow.",
+      message: "You've reached today's limit for your account. Try again tomorrow. You're at level 0; 3 more 👍 on your recipes reach level 1.",
       retryable: false,
     });
   });
@@ -268,7 +268,7 @@ describe("the photo link page", () => {
   it.each([
     ["limit_attachments_per_day", 503, breather],
     ["limit_storage_bytes", 507, storageFull],
-    ["limit_attachment_per_day", 429, "You&#39;ve reached today&#39;s limit for your account. Try again tomorrow."],
+    ["limit_attachment_per_day", 429, "You&#39;ve reached today&#39;s limit for your account. Try again tomorrow. You&#39;re at level 0; 3 more 👍 on your recipes reach level 1."],
   ] as const)("shows the form again with the reason when %s is spent, keeping the status", async (key, status, reason) => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower(key);
