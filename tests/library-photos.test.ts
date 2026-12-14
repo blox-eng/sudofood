@@ -1,6 +1,7 @@
 // scripts/seed-library-photos.ts, as the deploy runs it after the migrations: twice, so a second
 // deploy adds no file and no link.
-import { cpSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -84,4 +85,46 @@ describe("a seed run after a photo changed or a seed was killed", () => {
     expect(await rows(`/attachments?select=status&id=eq.${cover}`)).toEqual([{ status: "uploaded" }]);
     expect(await linkedTo("calamari")).toEqual([cover]);
   });
+});
+
+describe("a library recipe's numbered photos", () => {
+  type Step = { attachment_ids?: string[] };
+  const current = async (recipe: string) => {
+    const [{ current_version }] = (await rows<{ current_version: number }>(`/recipes?select=current_version&id=eq.${recipe}`)) as [{ current_version: number }];
+    const [{ body }] = (await rows<{ body: { steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${current_version}`)) as [{ body: { steps: Step[] } }];
+    return { version: current_version, steps: body.steps };
+  };
+  const folder = (...numbered: string[]) => {
+    const root = mkdtempSync(join(tmpdir(), "sudofood-steps-"));
+    mkdirSync(join(root, "doner"));
+    copyFileSync(join(photos, "doner", "cover.jpg"), join(root, "doner", "cover.jpg"));
+    for (const file of numbered) writeFileSync(join(root, "doner", file), jpeg);
+    return root;
+  };
+
+  it("go on their steps through a new published version, once", async () => {
+    // Step 1 first, so step 2 below is a change however many runs came before.
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
+    const before = await current("doner");
+    const two = folder("2.jpg");
+    try {
+      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
+      const after = await current("doner");
+      expect(after.version).toBe(before.version + 1);
+      expect(after.steps[0]!.attachment_ids ?? []).toEqual([]);
+      expect(after.steps[1]!.attachment_ids).toEqual([expect.stringMatching(/^[0-9a-f-]{36}$/)]);
+      expect(await linkedTo("doner")).toContain(after.steps[1]!.attachment_ids![0]);
+
+      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: two });
+      expect((await current("doner")).version).toBe(after.version);
+    } finally {
+      seedLibraryPhotos(env);
+    }
+  }, 120_000);
+
+  it("fail the run for a step the recipe does not have", () => {
+    const outcome = () =>
+      execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env, LIBRARY_PHOTOS: folder("99.jpg") }, stdio: "pipe" });
+    expect(outcome).toThrow(/doner[\\/]99\.jpg: the recipe has no step 99\./);
+  }, 120_000);
 });

@@ -69,7 +69,7 @@ describe("list_recipes", () => {
 
   it("gives each recipe what it needs without a kitchen, each capability with its ask", async () => {
     const { body } = await get("http://api.localhost:8787/recipes?filter=id:porchetta");
-    expect(body.items[0]).toMatchObject({ id: "porchetta", version: 1, total_minutes: expect.any(Number) });
+    expect(body.items[0]).toMatchObject({ id: "porchetta", version: 2, total_minutes: expect.any(Number) });
     expect(body.items[0].needs).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
     expect(body.items[0]).not.toHaveProperty("fit");
   });
