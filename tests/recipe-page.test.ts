@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { Hono } from "hono";
-import { describe, expect, inject, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
 import { notFoundPage } from "../src/web/pages.ts";
 import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
 // After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
@@ -251,5 +253,116 @@ describe("renderPage without the recipe page's options", () => {
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("content-security-policy")).toContain("img-src 'self';");
     for (const absent of ['name="description"', 'rel="canonical"', "ld+json", "og:"]) expect(markup).not.toContain(absent);
+  });
+});
+
+const apiHost = "https://api.sudo.food";
+const cached = ["carbonara", "calamari", "page-fixture"];
+
+// Waits for the edge cache's write too, so the next test starts from an empty cache.
+async function at(url: string, init?: RequestInit): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request(url, { redirect: "manual", ...init }), split, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+const databaseCalls = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).startsWith(env.SUPABASE_URL)).length;
+
+beforeEach(() => Promise.all(cached.map((slug) => caches.default.delete(`${site}/recipes/${slug}`))));
+afterEach(() => vi.restoreAllMocks());
+
+describe("/recipes/<slug> on the site", () => {
+  it("answers a published recipe's page, cacheable for five minutes, with its JSON-LD", async () => {
+    const res = await at(`${site}/recipes/carbonara`);
+    const markup = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(res.headers.has("x-cache")).toBe(false);
+    expect(markup).toContain('type="application/ld+json"');
+    expect(markup).toContain("<h1>");
+  });
+
+  it("sends a trailing slash on to the page with a 308", async () => {
+    const res = await at(`${site}/recipes/carbonara/`);
+
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe("/recipes/carbonara");
+  });
+
+  it("answers the 404 page, never cached, for a slug that is not a slug, a draft or an unknown recipe", async () => {
+    for (const path of ["/recipes/Carbonara", "/recipes/..%2fadmin", "/recipes/carbonara.json", "/recipes/smash-burger", "/recipes/no-such-recipe", "/recipes/"]) {
+      const res = await at(`${site}${path}`);
+
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("cache-control"), path).toBe("no-store");
+      expect(await res.text(), path).toContain("404: dinner not found");
+    }
+  });
+
+  it("still answers the REST recipe on the API host", async () => {
+    const res = await at(`${apiHost}/recipes/carbonara`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: "carbonara", status: "published" });
+  });
+
+  it("answers the second request from the edge cache with no database call", async () => {
+    const first = await at(`${site}/recipes/carbonara`);
+    const body = await first.text();
+    const spy = vi.spyOn(globalThis, "fetch");
+
+    const second = await at(`${site}/recipes/carbonara`);
+
+    expect(second.status).toBe(200);
+    expect(second.headers.get("x-cache")).toBe("hit");
+    expect(second.headers.get("content-security-policy")).toBe(first.headers.get("content-security-policy"));
+    expect(await second.text()).toBe(body);
+    expect(databaseCalls(spy)).toBe(0);
+  });
+
+  it("answers a HEAD after a GET from the same cache entry, with no body", async () => {
+    await at(`${site}/recipes/carbonara`);
+    const spy = vi.spyOn(globalThis, "fetch");
+
+    const head = await at(`${site}/recipes/carbonara`, { method: "HEAD" });
+
+    expect(head.status).toBe(200);
+    expect(head.headers.get("x-cache")).toBe("hit");
+    expect(await head.text()).toBe("");
+    expect(databaseCalls(spy)).toBe(0);
+  });
+
+  it("answers the down page, not a cached one, when the database cannot be reached", async () => {
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(env.SUPABASE_URL) ? Promise.reject(new TypeError("fetch failed")) : real(input, init);
+    });
+    expect((await at(`${site}/recipes/calamari`)).status).toBe(503);
+
+    vi.restoreAllMocks();
+    expect((await at(`${site}/recipes/calamari`)).status).toBe(200);
+  });
+
+  it("goes live the moment a recipe is published: its 404 was never kept", async () => {
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: "page-fixture", title: "Page fixture" }) });
+    try {
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "page-fixture", version: 1, body: { ...v1, title: "Page fixture" } }) });
+      expect((await at(`${site}/recipes/page-fixture`)).status).toBe(404);
+
+      expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1/publish`, { method: "POST" })).status).toBe(204);
+      const live = await at(`${site}/recipes/page-fixture`);
+
+      expect(live.status).toBe(200);
+      expect(await live.text()).toContain("Page fixture");
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1`, { method: "DELETE" })).status).toBe(204);
+      await service("/recipes?id=eq.page-fixture", { method: "DELETE" });
+    }
   });
 });

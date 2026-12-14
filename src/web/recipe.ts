@@ -1,6 +1,6 @@
 // A published recipe as its page at /recipes/<slug>: read here, drawn below.
 import type { Context } from "hono";
-import { unavailable } from "../api/errors.ts";
+import { ApiError, unavailable } from "../api/errors.ts";
 import { readRows } from "../api/routes/catalog.ts";
 import { contentUrl } from "../api/attachment.ts";
 import { photosReady, readHosts } from "../config.ts";
@@ -8,6 +8,7 @@ import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { connectSteps } from "./agent-prompt.ts";
 import { html, panel, renderPage } from "./layout.ts";
+import { notFoundPage } from "./pages.ts";
 
 export type RecipePage = {
   slug: string;
@@ -42,7 +43,11 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   const [rows, rating] = await Promise.all([
     readRows<Row>(read, `/recipes_current?select=${columns}&id=eq.${encodeURIComponent(slug)}&status=eq.published`),
     readRating(read, slug),
-  ]);
+  ]).catch((err) => {
+    if (err instanceof ApiError) throw err;
+    console.error("recipe page: the database cannot be reached", err);
+    throw unavailable();
+  });
   const row = rows[0];
   if (!row) return undefined;
   const unchecked = new Set(row.body.verify_fields);
@@ -125,4 +130,32 @@ ${panel(
 <p><a href="/">Quick start</a></p>`,
   )}`;
   return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
+}
+
+// The page at /recipes/<slug>, kept at the edge for five minutes. Only a page is kept, never a 404, so a
+// recipe the owner publishes is live at once; a changed one shows within the five minutes. Tests may run
+// without the edge cache or a context.
+export async function recipeResponse(c: Context<{ Bindings: Env }>, slug: string): Promise<Response> {
+  const cache = typeof caches === "undefined" ? undefined : caches.default;
+  const key = `${readHosts(c.env).site}/recipes/${slug}`;
+  const head = c.req.method === "HEAD";
+  const hit = await cache?.match(key);
+  if (hit) {
+    // A copy: the cache's own answer has headers that later middleware cannot set.
+    const copy = new Response(head ? null : hit.body, hit);
+    copy.headers.set("x-cache", "hit");
+    return copy;
+  }
+  const page = await readRecipePage(c.env, slug);
+  if (!page) return notFoundPage(c);
+  const res = recipeDocument(c, page);
+  if (cache) {
+    const stored = cache.put(key, res.clone());
+    try {
+      c.executionCtx.waitUntil(stored);
+    } catch {
+      await stored;
+    }
+  }
+  return head ? new Response(null, res) : res;
 }
