@@ -3,7 +3,9 @@
 // links them to their recipe, the cover first. A photo's attachment id comes from its path and its
 // bytes, so a second run uploads and links nothing, and a changed photo uploads as a new file that
 // replaces the old one on its recipe. A file a killed run left confirming is confirmed again. The
-// library names no step for a photo. LIBRARY_PHOTOS names another folder of photos (tests).
+// library names no step for a photo, except a file named <n>.jpg: it goes on step n of the recipe's
+// current version through a new published version (the old one never changes), unless that version
+// already holds exactly those photos or a draft waits for the recipe (then the photos wait too). LIBRARY_PHOTOS names another folder of photos (tests).
 //
 // `pnpm seed:photos` runs it after the migrations: wrangler.jsonc's vars for CLOUDFLARE_ENV (none is
 // the local stack), and SUPABASE_SECRET_KEY, SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY
@@ -69,20 +71,72 @@ async function upload(recipe: string, file: string): Promise<string> {
   return id;
 }
 
+type Step = { attachment_ids?: string[] };
+type Body = { steps: Step[] };
+const stepNumber = (file: string) => (/^\d+\.jpg$/.test(file) ? parseInt(file, 10) : undefined);
+
+// Publishes the current body with each step's photos set from the map, as /admin publishes a draft;
+// returns the version the recipe is at.
+async function photographSteps(recipe: string, current: number, body: Body, photographs: Map<number, string>): Promise<number> {
+  const unchanged = body.steps.every((step, i) => (step.attachment_ids ?? []).join() === (photographs.get(i + 1) ?? ""));
+  if (unchanged) return current;
+  const [newest] = await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&order=version.desc&limit=1`);
+  const version = newest!.version + 1;
+  const steps = body.steps.map(({ attachment_ids: _, ...step }, i) => (photographs.has(i + 1) ? { ...step, attachment_ids: [photographs.get(i + 1)!] } : step));
+  await rows("/recipe_versions?select=version", { method: "POST", body: JSON.stringify({ recipe_id: recipe, version, body: { ...body, steps } }) });
+  const drafts = await rows<{ kind: string; id: string; version: number; sha256: string }>("/rpc/admin_drafts", { method: "POST", body: "{}" });
+  const draft = drafts.find((d) => d.kind === "recipe" && d.id === recipe && d.version === version);
+  if (draft === undefined) throw new Error(`${recipe}: the new version ${version} is not among the drafts.`);
+  const args = { recipe_id: recipe, version, expected_sha256: draft.sha256, slug: recipe };
+  await rows("/rpc/admin_publish_version", { method: "POST", body: JSON.stringify(args) });
+  return version;
+}
+
+// Every file a step of a published version names: those versions never change, so these files stay.
+async function stepPhotosOfPublished(recipe: string): Promise<Set<string>> {
+  const versions = await rows<{ body: Body }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&status=eq.published`);
+  return new Set(versions.flatMap(({ body }) => body.steps.flatMap((step) => step.attachment_ids ?? [])).map((id) => id.toLowerCase()));
+}
+
 const coverFirst = (a: string, b: string) => Number(b === "cover.jpg") - Number(a === "cover.jpg") || a.localeCompare(b, "en", { numeric: true });
 
 for (const recipe of readdirSync(photos).sort()) {
-  const ids: string[] = [];
-  for (const file of readdirSync(join(photos, recipe)).sort(coverFirst)) ids.push(await upload(recipe, file));
-
-  const [linked] = await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&id=eq.${recipe}`);
+  const files = readdirSync(join(photos, recipe)).sort(coverFirst);
+  const [linked] = await rows<{ attachment_ids: string[]; current_version: number }>(`/recipes?select=attachment_ids,current_version&id=eq.${recipe}`);
   if (linked === undefined) throw new Error(`${join(photos, recipe)}: the library has no recipe '${recipe}'.`);
-  // The library's files linked now that no photo of this run names: a changed photo's old file.
-  const others = linked.attachment_ids.filter((id) => !ids.includes(id));
-  const replaced = others.length === 0 ? [] : await rows<{ id: string }>(`/attachments?select=id&user_id=is.null&id=in.(${others.join(",")})`);
-  const kept = others.filter((id) => !replaced.some((file) => file.id === id));
-  const added = ids.filter((id) => !linked.attachment_ids.includes(id));
-  if (added.length > 0 || replaced.length > 0) {
+  const [{ body }] = (await rows<{ body: Body }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${linked.current_version}`)) as [{ body: Body }];
+  for (const file of files) {
+    const n = stepNumber(file);
+    if (n !== undefined && (n < 1 || n > body.steps.length)) throw new Error(`${join(photos, recipe, file)}: the recipe has no step ${n}.`);
+  }
+  const ids: string[] = [];
+  const photographs = new Map<number, string>();
+  for (const file of files) {
+    const id = await upload(recipe, file);
+    ids.push(id);
+    const n = stepNumber(file);
+    if (n !== undefined) photographs.set(n, id);
+  }
+
+  // Publishing writes a version, which links the current version's step photos to the recipe again: first, so the cleanup below has the last word.
+  // A recipe with no numbered file keeps the step photos its versions hold.
+  // A draft waiting for the recipe would never become current under a version published above it, so the photos wait.
+  const [draft] = photographs.size === 0 ? [] : await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&status=eq.draft&limit=1`);
+  if (draft !== undefined) console.log(`${recipe}: a draft waits; step photos left for the next run`);
+  else if (photographs.size > 0) {
+    const version = await photographSteps(recipe, linked.current_version, body, photographs);
+    if (version !== linked.current_version) console.log(`${recipe}: steps ${[...photographs.keys()].sort((a, b) => a - b).join(",")} photographed, version ${version}`);
+  }
+
+  // The library's files linked now that no photo of this run names: a changed photo's old file, unless a published version still shows it.
+  const [{ attachment_ids: held }] = (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&id=eq.${recipe}`)) as [{ attachment_ids: string[] }];
+  const others = held.filter((id) => !ids.includes(id));
+  const found = others.length === 0 ? [] : await rows<{ id: string; user_id: string | null }>(`/attachments?select=id,user_id&id=in.(${others.join(",")})`);
+  const shown = found.length === 0 ? new Set<string>() : await stepPhotosOfPublished(recipe);
+  const replaced = found.filter((file) => file.user_id === null && !shown.has(file.id));
+  const kept = found.filter((file) => !replaced.includes(file)).map((file) => file.id);
+  const added = ids.filter((id) => !held.includes(id));
+  if (added.length > 0 || others.length > kept.length) {
     await rows(`/recipes?id=eq.${recipe}&select=id`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [...ids, ...kept] }) });
   }
   // The hourly cron removes their stored files once no attachment names them.

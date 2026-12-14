@@ -69,7 +69,7 @@ describe("list_recipes", () => {
 
   it("gives each recipe what it needs without a kitchen, each capability with its ask", async () => {
     const { body } = await get("http://api.localhost:8787/recipes?filter=id:porchetta");
-    expect(body.items[0]).toMatchObject({ id: "porchetta", version: 1, total_minutes: expect.any(Number) });
+    expect(body.items[0]).toMatchObject({ id: "porchetta", version: 2, total_minutes: expect.any(Number) });
     expect(body.items[0].needs).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
     expect(body.items[0]).not.toHaveProperty("fit");
   });
@@ -248,5 +248,53 @@ describe("recipe versions", () => {
       body: problem(404, "not-found", "The recipe 'carbonara' has no version 9."),
     });
     expect((await get("http://api.localhost:8787/recipes/porchetto/versions")).status).toBe(404);
+  });
+});
+
+describe("step photos", () => {
+  const photo = crypto.randomUUID();
+  const strangerPhoto = crypto.randomUUID();
+  const send = (token: string, body: unknown) =>
+    exports.default.fetch(
+      new Request("http://api.localhost:8787/recipes/carbonara", {
+        method: "PATCH",
+        headers: { ...bearer(token), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const stepsWith = async (ids: string[]) => {
+    const { body } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
+    return body.body.steps.map((step: object, i: number) => (i === 0 ? { ...step, attachment_ids: ids } : step));
+  };
+
+  // The cook A owns the carbonara for these tests; the draft versions they write are removed after.
+  beforeAll(async () => {
+    await service("/recipes?id=eq.carbonara", { method: "PATCH", body: JSON.stringify({ author_id: cookA }) });
+    await service("/attachments", { method: "POST", body: JSON.stringify([{ id: photo, user_id: cookA, status: "uploaded" }]) });
+  });
+  afterAll(async () => {
+    await service("/recipe_versions?recipe_id=eq.carbonara&status=eq.draft", { method: "DELETE" });
+    await service("/recipes?id=eq.carbonara", { method: "PATCH", body: JSON.stringify({ author_id: null }) });
+    await service(`/attachments?id=in.(${photo},${strangerPhoto})`, { method: "DELETE" });
+  });
+
+  it("makes a draft version of a published recipe that holds the step's photos", async () => {
+    const res = await send(fixture.cookA, { steps: await stepsWith([photo]) });
+    const body = (await res.json()) as any;
+    expect(res.status, JSON.stringify(body)).toBe(200);
+    expect(body).toMatchObject({ version: 2, status: "draft" });
+    expect(body.body.steps[0].attachment_ids).toEqual([photo]);
+  });
+
+  it("answers 400 for a step with 11 photos", async () => {
+    const res = await send(fixture.cookA, { steps: await stepsWith(Array.from({ length: 11 }, () => crypto.randomUUID())) });
+    expect(res.status).toBe(400);
+  });
+
+  it("answers 422 for a photo that is not the cook's own", async () => {
+    await service("/attachments", { method: "POST", body: JSON.stringify([{ id: strangerPhoto, user_id: decodeJwt(fixture.cookB).sub, status: "uploaded" }]) });
+    const res = await send(fixture.cookA, { steps: await stepsWith([strangerPhoto]) });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ detail: "Step 1 names a photo that is not yours, or not yet confirmed." });
   });
 });

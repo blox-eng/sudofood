@@ -1,8 +1,9 @@
+import { execFileSync } from "node:child_process";
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
 import { agentPrompt } from "../src/web/agent-prompt.ts";
-import { call } from "./cook.ts";
+import { call, stack } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
@@ -62,6 +63,48 @@ test("a recipe page shows the recipe from the database", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(carbonara.title);
   await expect(page.getByRole("link", { name: "Quick start" })).toHaveAttribute("href", "/");
   await clean(page);
+});
+
+const sql = (input: string) => execFileSync("psql", [stack.DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input, stdio: ["pipe", "ignore", "inherit"] });
+
+test("a mother's page lists its variation and the variation's page links back (family)", async ({ page }) => {
+  // A mother and a variation of its own, under fresh slugs: no page an earlier test cached stands in.
+  const rest = `${stack.API_URL}/rest/v1`;
+  const headers = { apikey: stack.SECRET_KEY, "content-type": "application/json" };
+  const mother = `family-${Date.now()}`;
+  const variation = `${mother}-rosemary`;
+  const [{ body }] = await call(`${rest}/recipe_versions?recipe_id=eq.porchetta&status=eq.published&select=body&order=version.desc&limit=1`, { headers });
+  const motherTitle = `${body.title} ${mother}`;
+  const title = `${motherTitle} with rosemary`;
+  const publish = (id: string) =>
+    sql(`select private.publish_version('${id}', 1,
+      private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), '${id}')
+      from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = '${id}' and v.version = 1;`);
+  try {
+    await call(`${rest}/recipes`, { method: "POST", headers, body: JSON.stringify({ id: mother, title: motherTitle }) });
+    await call(`${rest}/recipe_versions`, { method: "POST", headers, body: JSON.stringify({ recipe_id: mother, version: 1, body: { ...body, title: motherTitle } }) });
+    // Publishing runs only inside private.publish_version, which the stack's database user reaches.
+    publish(mother);
+    const [{ uuid }] = await call(`${rest}/recipes?id=eq.${mother}&select=uuid`, { headers });
+    await call(`${rest}/recipes`, { method: "POST", headers, body: JSON.stringify({ id: variation, title, based_on_uuid: uuid }) });
+    await call(`${rest}/recipe_versions`, { method: "POST", headers, body: JSON.stringify({ recipe_id: variation, version: 1, body: { ...body, title } }) });
+    publish(variation);
+
+    await open(page, `/recipes/${mother}`);
+    await expect(page.getByRole("link", { name: title })).toHaveAttribute("href", `/recipes/${variation}`);
+    await clean(page);
+
+    await page.getByRole("link", { name: title }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(title);
+    await expect(page.getByRole("link", { name: motherTitle, exact: true })).toHaveAttribute("href", `/recipes/${mother}`);
+    await expect(page.getByText(`based on ${motherTitle}`)).toBeVisible();
+    await clean(page);
+  } finally {
+    // A published version is removed only with its triggers off.
+    sql(`begin; set local session_replication_role = replica;
+      delete from public.recipe_versions where recipe_id in ('${variation}', '${mother}');
+      delete from public.recipes where id in ('${variation}', '${mother}'); commit;`);
+  }
 });
 
 test("static pages carry the site's CSP and load fonts from sudo.food itself", async ({ page }) => {
