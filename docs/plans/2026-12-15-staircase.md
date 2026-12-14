@@ -218,6 +218,12 @@ These override the task text above where they differ.
 
 Nits left to the builder: the next free slug when `<slug>-2` is taken (try `-3`, … within 63 characters), the name of the `recipes.status` check (read it from `pg_constraint`), where `slugFromTitle` lives to avoid an import cycle, a null-author row in Task 1's tests, variations publish through the same `publish_recipe` (Task 8 adds one case), and the file map's order.
 
+## Changes during build
+
+- Task 4: `confirm.ts` holds the pure helpers (`offersForms`, `argsHash`, `confirmRequest`, `readConfirm`); the confirm flow itself (`answerConfirmable`) lives in `server.ts` beside the checkpoint flow, since both mint with one codec. Its unit test was written after the module, then run (built inline, this session).
+- Task 5: owner routes live under `/admin/…` like every other owner route (`/admin/grants/limitless`, `/admin/grants/limitless/removal`, `/admin/grants/pool-pass`, `/admin/grants/pool-pass/removal`), not `/owner/…`. A new `public.admin_account(account)` in 0041 looks the account up before any form. A confirmable tool's answer schema has every field optional plus `done: false`, since the MCP SDK checks a declined answer against it. A grant reaches other isolates within a minute.
+- Test setup gains `/grants/<id>/<kind>` (POST, DELETE) and `/grants/<id>` (GET), and `fixture.grantCooks`; `tests/mcp-client.ts` gains `modernTool`, `answerOf`, `showsForms`, `noForms` (Task 13's `connectModern` is this helper).
+
 ## Cold read
 
 Cold read: 2026-12-15, 1 fresh reader(s). Blocker 5, major 10, nit 5. Fixed 19, contested 0, for the person 0, declined 1. Second read: 16 left (1 blocker, 8 major, 7 nit), put to the owner with the approval request.

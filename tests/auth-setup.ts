@@ -278,6 +278,18 @@ export default async function setup(project: TestProject) {
       }
     }
     // A grant, as the owner's tools make it: POST adds, DELETE removes.
+    const held = /^\/grants\/([0-9a-f-]{36})$/.exec(req.url ?? "");
+    if (held && req.method === "GET") {
+      try {
+        const kinds = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${held[1]}`], {
+          input: "select coalesce(string_agg(kind, ',' order by kind), '') from private.grants where user_id = :'user'::uuid",
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(kinds.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     const grant = /^\/grants\/([0-9a-f-]{36})\/(limitless|pool_pass)$/.exec(req.url ?? "");
     if (grant && (req.method === "POST" || req.method === "DELETE")) {
       const fn = req.method === "POST" ? "admin_add_grant" : "admin_remove_grant";

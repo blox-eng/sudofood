@@ -60,10 +60,25 @@ security definer
 set search_path = ''
 as $$ select private.holds(account, 'limitless') $$;
 
+-- An account the owner names, before a form asks about it: null when there is none, else its handle
+-- (null when it has not chosen one) and its grants.
+create or replace function public.admin_account(account uuid)
+returns jsonb
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select jsonb_build_object('id', u.id, 'handle', p.handle,
+    'grants', coalesce((select jsonb_agg(g.kind order by g.kind) from private.grants g where g.user_id = u.id), '[]'::jsonb))
+  from auth.users u left join public.profiles p on p.user_id = u.id
+  where u.id = account
+$$;
+
 revoke all on function private.holds(uuid, text), public.admin_add_grant(uuid, text),
-  public.admin_remove_grant(uuid, text), public.rate_exempt(uuid) from public, anon, authenticated;
+  public.admin_remove_grant(uuid, text), public.rate_exempt(uuid), public.admin_account(uuid) from public, anon, authenticated;
 grant execute on function public.admin_add_grant(uuid, text), public.admin_remove_grant(uuid, text),
-  public.rate_exempt(uuid) to service_role;
+  public.rate_exempt(uuid), public.admin_account(uuid) to service_role;
 
 -- The caller's own level, score and grant.
 create or replace function public.my_level()

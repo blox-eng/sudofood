@@ -4,6 +4,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { MiddlewareHandler } from "hono";
 import { type ApiEnv, cookAccess, signInUnavailable } from "../../auth/verify.ts";
 import { asciiLower, readHosts } from "../../config.ts";
+import { resetExemptions } from "../../limits.ts";
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
@@ -290,7 +291,81 @@ export const removeCook = createRoute({
   responses: { 204: { description: "Removed." }, 400: errorResponse("The id is not a UUID."), 404: errorResponse("No cook has that id."), ...ownerResponses },
 });
 
-export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook];
+// The owner's grants (0041): limitless skips an account's own caps and the per-minute limits; the pool
+// pass, held with limitless, also skips the pools for everyone. Each acts only with confirm: true;
+// without it the answer is what would change, for the owner to confirm (an MCP client that shows
+// forms asks in one).
+type GrantKind = "limitless" | "pool_pass";
+const grantBody = z.object({
+  account_id: z.uuid({ error: "account_id is the account's id, a UUID: the person's me gives it." }),
+  confirm: z.boolean().optional().openapi({ description: "true to act. Without it nothing changes, and the answer says what would." }),
+});
+const grantAnswer = z
+  .object({
+    account_id: z.uuid().optional(),
+    handle: z.string().nullable().optional(),
+    grant: z.enum(["limitless", "pool_pass"]).optional(),
+    granted: z.boolean().optional().openapi({ description: "Whether the account holds the grant now." }),
+    confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing changed: confirm with the owner, then send confirm: true." }),
+    message: z.string().optional().openapi({ description: "What would change, to ask the owner; or, when done is false, why nothing changed." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the owner declined or closed the form: nothing changed." }),
+  })
+  .openapi("GrantAnswer");
+const noAccount = "No account has that id.";
+const grantRoute = (operationId: string, path: string, summary: string, description: string) =>
+  createRoute({
+    ...ownerWrite,
+    path,
+    operationId,
+    summary,
+    description: `${description} Send confirm: true to act; without it nothing changes. Only sudo.food's owner can do this.`,
+    request: { body: { required: true, content: { "application/json": { schema: grantBody } } } },
+    responses: {
+      200: { description: "Done, or what would change.", content: { "application/json": { schema: grantAnswer } } },
+      400: errorResponse("account_id is not a UUID."),
+      404: errorResponse("No account has that id, or it has no such grant."),
+      409: errorResponse("A pool pass needs limitless first."),
+      ...ownerResponses,
+    },
+  });
+export const addExemption = grantRoute("add_exemption", "/admin/grants/limitless", "Make an account limitless",
+  "The account skips its own daily and hourly caps and the per-minute limits; the pools for everyone and the storage ceiling still apply.");
+export const removeExemption = grantRoute("remove_exemption", "/admin/grants/limitless/removal", "Take limitless back",
+  "The account is held to its own caps again; its pool pass goes too.");
+export const addPoolPass = grantRoute("add_pool_pass", "/admin/grants/pool-pass", "Give a limitless account the pool pass",
+  "The account also skips the daily pools for everyone; only the storage ceiling still applies. It must be limitless first.");
+export const removePoolPass = grantRoute("remove_pool_pass", "/admin/grants/pool-pass/removal", "Take the pool pass back",
+  "The account counts against the daily pools for everyone again.");
+
+const grantWords: Record<GrantKind, { add: string; remove: string }> = {
+  limitless: { add: "Make %s limitless? They skip their own daily caps and the per-minute limits.", remove: "Take limitless back from %s? Their pool pass goes too." },
+  pool_pass: { add: "Give %s the pool pass? They skip the daily pools for everyone.", remove: "Take the pool pass back from %s?" },
+};
+
+async function rpc<T>(env: Env, fn: string, args: Record<string, unknown>): Promise<T> {
+  const res = await privileged(env, `/rpc/${fn}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args) });
+  if (!res.ok) throw new Error(`${fn} answered ${res.status}`);
+  return (await res.json()) as T;
+}
+
+async function changeGrant(env: Env, body: z.infer<typeof grantBody>, kind: GrantKind, add: boolean) {
+  const account = await rpc<{ id: string; handle: string | null; grants: GrantKind[] } | null>(env, "admin_account", { account: body.account_id });
+  if (account === null) throw new ApiError(404, "not-found", noAccount);
+  const named = account.handle ?? "this account";
+  if (body.confirm !== true) {
+    const words = grantWords[kind][add ? "add" : "remove"].replace("%s", named);
+    return { confirm_needed: true as const, message: words, account_id: account.id, handle: account.handle };
+  }
+  const answer = await rpc<string>(env, add ? "admin_add_grant" : "admin_remove_grant", { account: account.id, kind });
+  if (answer === "no-account") throw new ApiError(404, "not-found", noAccount);
+  if (answer === "needs-limitless") throw new ApiError(409, "conflict", "Make the account limitless first.");
+  if (answer === "not-granted") throw new ApiError(404, "not-found", "That account has no such grant.");
+  // Other isolates keep their answer up to a minute (src/limits.ts).
+  resetExemptions();
+  return { account_id: account.id, handle: account.handle, grant: kind, granted: add };
+}
+
+export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook, addExemption, removeExemption, addPoolPass, removePoolPass];
 
 // A technique, equipment or suggested swap draft has no version; publish and reject read it as 0.
 function draftNamed(body: { kind: "recipe" | "technique" | "equipment" | "swap"; id: string; version: number | null }) {
@@ -354,5 +429,9 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
       if (!(await deleteCook(c.env, id))) throw new ApiError(404, "not-found", noSuchCook);
       await forgetAtEdge(readHosts(c.env).api, id);
       return c.body(null, 204);
-    });
+    })
+    .openapi(addExemption, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "limitless", true), 200))
+    .openapi(removeExemption, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "limitless", false), 200))
+    .openapi(addPoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", true), 200))
+    .openapi(removePoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", false), 200));
 }

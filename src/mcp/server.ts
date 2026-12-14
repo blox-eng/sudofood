@@ -23,7 +23,7 @@ import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { toolErrorFor, type Problem } from "./errors.ts";
-import { type ConfirmState, offersForms } from "./confirm.ts";
+import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
@@ -371,6 +371,54 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
   return done([...cook, { type: "text", text: JSON.stringify({ checkpoint: answered }) }]);
 }
 
+// The tools that act only after a confirm (their routes take confirm: true). Without it a route
+// changes nothing and answers {confirm_needed, message}; a 2026-07-28 client that shows forms gets that
+// message as a form instead, and its accept sends confirm: true with the same arguments. A form's own
+// fields (formFields) are left out of the hash, since the cook may change them in the form.
+type Confirmable = { declined: string; formFields: string[]; form: (asked: Record<string, unknown>) => ConfirmForm };
+const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: String(asked.message),
+  properties: { confirm: { type: "boolean", title: "Confirm", default: true } },
+  required: ["confirm"],
+});
+const confirmable: Record<string, Confirmable> = {
+  add_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
+  remove_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
+  add_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
+  remove_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
+};
+const notDone = (message: string) => done([{ type: "text", text: JSON.stringify({ done: false, message }) }]);
+
+async function answerConfirmable(
+  env: Env,
+  ctx: ServerContext,
+  caller: Caller,
+  route: Route,
+  args: Record<string, unknown>,
+  state: ConfirmState | undefined,
+): Promise<Answer> {
+  const tool = route.operationId;
+  const rule = confirmable[tool]!;
+  const hash = await argsHash(args, rule.formFields);
+  if (state !== undefined) {
+    if (state.tool !== tool || state.argsHash !== hash) return refused("This answer is for another call. Call the tool again.");
+    const reply = readConfirm(ctx);
+    if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
+    if (reply.kind === "cancel") return notDone("Not done. Call the tool again to be asked again.");
+    const filled = Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    const res = await callRoute(route, { ...args, ...filled, confirm: true }, env, caller);
+    if (!res.ok) return errorResult(res);
+    return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
+  }
+  // The route checks the arguments first (a 404 before any form), and says what would change.
+  const res = await callRoute(route, { ...args, confirm: false }, env, caller);
+  if (!res.ok) return errorResult(res);
+  const asked = (await res.json()) as Record<string, unknown>;
+  if (asked.confirm_needed !== true) return done([{ type: "text", text: untrusted(tool, JSON.stringify(asked)) }]);
+  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool, argsHash: hash }, ctx);
+  return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked)) }, requestState }), outcome: "input_required" };
+}
+
 // One tool call: the input checked, the route called in-process, a checkpoint asked when one is due.
 async function answerTool(
   env: Env,
@@ -390,7 +438,12 @@ async function answerTool(
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
   const state = ctx.mcpReq.requestState<State>();
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
-  if (state !== undefined && state.kind !== "confirm") return refused("This answer is for another call. Call the tool again.");
+  if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
+    return refused("This answer is for another call. Call the tool again.");
+  }
+  if (confirmable[route.operationId] !== undefined && parsed.data.confirm !== true && era === "modern" && offersForms(ctx)) {
+    return answerConfirmable(env, ctx, caller, route, parsed.data, state);
+  }
   const res = await callRoute(route, parsed.data, env, caller);
   if (!res.ok) return errorResult(res);
   const text = await res.text();

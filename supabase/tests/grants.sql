@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(32);
+select plan(34);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a2000000-0000-4000-8000-0000000000a2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-a@example.test'),
@@ -42,6 +42,8 @@ select ok(not has_function_privilege('authenticated', 'public.admin_add_grant(uu
 select ok(not has_function_privilege('authenticated', 'public.admin_remove_grant(uuid, text)', 'execute'), 'a cook cannot remove a grant');
 select ok(not has_function_privilege('anon', 'public.rate_exempt(uuid)', 'execute'), 'anon cannot ask who is exempt');
 select ok(has_function_privilege('service_role', 'public.admin_add_grant(uuid, text)', 'execute'), 'the Worker''s owner tools can grant');
+select ok(not has_function_privilege('authenticated', 'public.admin_account(uuid)', 'execute'), 'a cook cannot look up accounts');
+select is(public.admin_account('c2000000-0000-4000-8000-0000000000c2') ->> 'handle', 'pgtap_grants_c', 'the owner sees the account''s handle before a grant');
 
 -- Level 0: the caps as today, and the daily answer says how to climb.
 select pg_temp.wrote('a2000000-0000-4000-8000-0000000000a2', 'draft', 10);

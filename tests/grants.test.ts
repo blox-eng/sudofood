@@ -2,9 +2,10 @@ import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterEach, describe, expect, inject, it } from "vitest";
 import { isExempt, resetExemptions } from "../src/limits.ts";
+import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
 const fixture = inject("auth");
-const [cookLimitless, cookOrdinary] = fixture.grantCooks as [string, string, string];
+const [cookLimitless, cookOrdinary, cookGranted] = fixture.grantCooks as [string, string, string];
 const cooksPerMinute = inject("cooksPerMinute");
 const idOf = (token: string) => decodeJwt(token).sub as string;
 
@@ -73,3 +74,86 @@ describe("limitless and the per-minute limits", () => {
     expect(await grant(cookLimitless, "limitless", "DELETE")).toBe("ok");
   });
 });
+
+describe("the owner's grant tools", () => {
+  const account_id = idOf(cookGranted);
+  const tools = ["add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass"];
+
+  it("are the owner's alone", async () => {
+    for (const name of tools) {
+      const reply = await modernTool(cookOrdinary, name, { account_id, confirm: true });
+      expect(JSON.stringify(reply)).toMatch(/Only sudo.food's owner can do this|not found|Unknown tool/i);
+    }
+    expect(await grantsOf(account_id)).toBe("");
+  });
+
+  it("ask the owner to confirm in a form that names the account, and grant on accept", async () => {
+    const asked = await modernTool(fixture.owner, "add_exemption", { account_id });
+    expect(asked.result.resultType).toBe("input_required");
+    const form = asked.result.inputRequests.confirm;
+    expect(JSON.stringify(form)).toMatch(/Make grants-[0-9a-f]+ limitless\?/);
+
+    const granted = await modernTool(fixture.owner, "add_exemption", { account_id }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    expect(answerOf(granted)).toMatchObject({ account_id, grant: "limitless", granted: true });
+    expect(await grantsOf(account_id)).toBe("limitless");
+  });
+
+  it("change nothing on decline or cancel", async () => {
+    const asked = await modernTool(fixture.owner, "add_pool_pass", { account_id });
+    const declined = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "decline" } },
+    });
+    expect(answerOf(declined)).toMatchObject({ done: false, message: "Not done. Nothing changed." });
+    const cancelled = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "cancel" } },
+    });
+    expect(answerOf(cancelled)).toMatchObject({ done: false });
+    expect(await grantsOf(account_id)).toBe("limitless");
+  });
+
+  it("refuse an answer meant for another call", async () => {
+    const asked = await modernTool(fixture.owner, "add_pool_pass", { account_id });
+    const other = await modernTool(fixture.owner, "add_pool_pass", { account_id: idOf(cookOrdinary) }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    expect(JSON.stringify(other)).toContain("This answer is for another call. Call the tool again.");
+    expect(await grantsOf(idOf(cookOrdinary))).toBe("");
+  });
+
+  it("take confirm: true from a client with no forms, and ask in words without it", async () => {
+    const words = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {}, noForms);
+    expect(answerOf(words)).toMatchObject({ confirm_needed: true, account_id });
+    expect(await grantsOf(account_id)).toBe("limitless");
+    const done = await modernTool(fixture.owner, "add_pool_pass", { account_id, confirm: true }, {}, noForms);
+    expect(answerOf(done)).toMatchObject({ grant: "pool_pass", granted: true });
+    expect(await grantsOf(account_id)).toBe("limitless,pool_pass");
+  });
+
+  it("say what to fix: no such account, limitless first, no such grant", async () => {
+    const nobody = await modernTool(fixture.owner, "add_exemption", { account_id: "00000000-0000-4000-8000-000000000000", confirm: true }, {}, noForms);
+    expect(JSON.stringify(nobody)).toContain("No account has that id.");
+    const first = await modernTool(fixture.owner, "add_pool_pass", { account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
+    expect(JSON.stringify(first)).toContain("Make the account limitless first.");
+    const none = await modernTool(fixture.owner, "remove_pool_pass", { account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
+    expect(JSON.stringify(none)).toContain("That account has no such grant.");
+  });
+
+  it("take limitless back with the pool pass", async () => {
+    const removed = await modernTool(fixture.owner, "remove_exemption", { account_id, confirm: true }, {}, noForms);
+    expect(answerOf(removed)).toMatchObject({ grant: "limitless", granted: false });
+    expect(await grantsOf(account_id)).toBe("");
+  });
+});
+
+// The account's grants, as the database holds them, comma-joined.
+async function grantsOf(account: string): Promise<string> {
+  const res = await fetch(`${fixture.setupUrl}/grants/${account}`);
+  expect(res.status).toBe(200);
+  return res.text();
+}
