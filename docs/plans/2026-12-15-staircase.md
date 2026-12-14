@@ -222,6 +222,8 @@ Nits left to the builder: the next free slug when `<slug>-2` is taken (try `-3`,
 
 - Task 4: `confirm.ts` holds the pure helpers (`offersForms`, `argsHash`, `confirmRequest`, `readConfirm`); the confirm flow itself (`answerConfirmable`) lives in `server.ts` beside the checkpoint flow, since both mint with one codec. Its unit test was written after the module, then run (built inline, this session).
 - Task 5: owner routes live under `/admin/…` like every other owner route (`/admin/grants/limitless`, `/admin/grants/limitless/removal`, `/admin/grants/pool-pass`, `/admin/grants/pool-pass/removal`), not `/owner/…`. A new `public.admin_account(account)` in 0041 looks the account up before any form. A confirmable tool's answer schema has every field optional plus `done: false`, since the MCP SDK checks a declined answer against it. A grant reaches other isolates within a minute.
+- A full run showed the MCP activity cap (0027) letting three rows past it when calls finish together; `0042_activity_cap_lock.sql` takes a lock per account while it counts and writes. The plan's later migrations move up one: self-publish is `0043_self_publish.sql`, the vote read `0044_recipe_votes.sql`.
+- Test setup gains `/votes/<author>/<voter>/<n>` (a published recipe with n 👍). Tests that count published recipes look for the library's five by id, since other test files publish their own.
 - Test setup gains `/grants/<id>/<kind>` (POST, DELETE) and `/grants/<id>` (GET), and `fixture.grantCooks`; `tests/mcp-client.ts` gains `modernTool`, `answerOf`, `showsForms`, `noForms` (Task 13's `connectModern` is this helper).
 
 ## Cold read
