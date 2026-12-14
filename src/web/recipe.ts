@@ -7,7 +7,7 @@ import { photosReady, readHosts } from "../config.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { connectSteps } from "./agent-prompt.ts";
-import { html, panel, renderPage } from "./layout.ts";
+import { html, type Markup, panel, renderPage } from "./layout.ts";
 import { notFoundPage } from "./pages.ts";
 
 export type RecipePage = {
@@ -19,6 +19,7 @@ export type RecipePage = {
   ingredients: { name: string; grams?: number; estimated: boolean }[];
   steps: { label: string; text: string; images: string[] }[];
   rating: { count: number; average: number | null };
+  cookPhotos: { image: string; stepLabel?: string }[];
   image?: string;
   updatedAt: string;
   estimatedTotalMinutes: boolean;
@@ -40,9 +41,11 @@ const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at";
 // Only the published current version, read as anyone: row-level security draws the same line.
 export async function readRecipePage(env: Env, slug: string): Promise<RecipePage | undefined> {
   const read = db(env);
-  const [rows, rating] = await Promise.all([
+  const photos = photosReady(env);
+  const [rows, rating, cookPhotos] = await Promise.all([
     readRows<Row>(read, `/recipes_current?select=${columns}&id=eq.${encodeURIComponent(slug)}&status=eq.published`),
-    readRating(read, slug),
+    rpc<RecipePage["rating"]>(read, "recipe_rating", { recipe: slug }),
+    photos ? rpc<{ attachment_id: string; step_label: string | null }[]>(read, "recipe_cook_photos", { recipe: slug, max: 12 }) : [],
   ]).catch((err) => {
     if (err instanceof ApiError) throw err;
     console.error("recipe page: the database cannot be reached", err);
@@ -51,7 +54,6 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   const row = rows[0];
   if (!row) return undefined;
   const unchecked = new Set(row.body.verify_fields);
-  const photos = photosReady(env);
   return {
     slug: row.id,
     title: row.title,
@@ -61,6 +63,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
     steps: row.body.steps.map(({ label, text, attachment_ids = [] }) => ({ label, text, images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [] })),
     rating,
+    cookPhotos: cookPhotos.map(({ attachment_id, step_label }) => ({ image: contentUrl(env, attachment_id), ...(step_label && { stepLabel: step_label }) })),
     ...(photos && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
     updatedAt: row.updated_at,
     estimatedTotalMinutes: unchecked.has("/total_minutes"),
@@ -68,13 +71,13 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   };
 }
 
-async function readRating(read: ReturnType<typeof db>, slug: string): Promise<RecipePage["rating"]> {
-  const res = await read("/rpc/recipe_rating", { method: "POST", body: JSON.stringify({ recipe: slug }) });
+async function rpc<T>(read: ReturnType<typeof db>, name: string, args: object): Promise<T> {
+  const res = await read(`/rpc/${name}`, { method: "POST", body: JSON.stringify(args) });
   if (!res.ok) {
     console.error("recipe page: the database answered", res.status, await res.text());
     throw unavailable();
   }
-  return (await res.json()) as RecipePage["rating"];
+  return (await res.json()) as T;
 }
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
@@ -109,31 +112,42 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
       aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, ratingCount: rating.count, bestRating: 5, worstRating: 1 },
     }),
   };
-  const body = html`${panel(
-    "[1] recipe",
-    html`<h1>${title}</h1>
+  const panels: [string, Markup][] = [
+    [
+      "recipe",
+      html`<h1>${title}</h1>
 ${image && html`<img src="${image}" alt="${title}">`}
 <p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}</p>
 ${rating.count > 0 && html`<p>${rating.average}/5 from ${plural(rating.count, "done cook")}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
-  )}
-${panel(
-    "[2] ingredients",
-    html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`,
-  )}
-${panel(
-    "[3] steps",
-    html`<ol>${page.steps.map(
-      ({ label, text, images }) =>
-        html`<li><strong>${label}</strong> ${text}${images.map((src) => html`<img src="${src}" alt="${`${title}, ${label}`}" loading="lazy">`)}</li>`,
-    )}</ol>`,
-  )}
-${panel(
-    "[4] cook it with your assistant",
-    html`<p>Address: <b>${mcp}</b></p>
+    ],
+    ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`],
+    [
+      "steps",
+      html`<ol>${page.steps.map(
+        ({ label, text, images }) =>
+          html`<li><strong>${label}</strong> ${text}${images.map((src) => html`<img src="${src}" alt="${`${title}, ${label}`}" loading="lazy">`)}</li>`,
+      )}</ol>`,
+    ],
+    ...(page.cookPhotos.length > 0
+      ? [
+          [
+            "from the cooks",
+            html`${page.cookPhotos.map(
+              ({ image: src, stepLabel }) =>
+                html`<figure><img src="${src}" alt="${stepLabel ? `${title}, ${stepLabel}` : title}" loading="lazy">${stepLabel && html`<figcaption>${stepLabel}</figcaption>`}</figure>`,
+            )}`,
+          ] as [string, Markup],
+        ]
+      : []),
+    [
+      "cook it with your assistant",
+      html`<p>Address: <b>${mcp}</b></p>
 <ol>${connectSteps.map((step) => html`<li>${step}</li>`)}</ol>
 <p><a href="/">Quick start</a></p>`,
-  )}`;
+    ],
+  ];
+  const body = html`${panels.map(([name, content], i) => panel(`[${i + 1}] ${name}`, content))}`;
   return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }
 

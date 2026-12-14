@@ -1,6 +1,7 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { Hono } from "hono";
+import { decodeJwt } from "jose";
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { notFoundPage } from "../src/web/pages.ts";
@@ -23,6 +24,33 @@ function keysOf(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(keysOf);
   if (value && typeof value === "object") return Object.entries(value).flatMap(([key, inner]) => [key, ...keysOf(inner)]);
   return [];
+}
+
+// A published recipe with a done cook who has a photo of their own and one at step 3 (nobody else uses this cook).
+const cookHandle = "pgtap_cook_handle";
+async function withCookPhotos<T>(run: (fixtureCook: { slug: string; cookId: string; photos: [string, string]; label: string }) => Promise<T>): Promise<T> {
+  const slug = "cook-photo-fixture";
+  const cookId = crypto.randomUUID();
+  const photos = [crypto.randomUUID(), crypto.randomUUID()] as [string, string];
+  const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: { steps: { label: string }[] } }[])[0]!.body;
+  const user = decodeJwt(fixture.cookO).sub;
+  await service("/attachments", { method: "POST", body: JSON.stringify(photos.map((id) => ({ id, user_id: user, status: "uploaded" }))) });
+  await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title: "Cook photo fixture" }) });
+  try {
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...v1, title: "Cook photo fixture" } }) });
+    expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+    await service("/cooks", {
+      method: "POST",
+      body: JSON.stringify({ id: cookId, user_id: user, handle: cookHandle, recipe_id: slug, version: 1, servings: 2, body: v1, status: "done", rating: 4, notes: "a private note", attachment_ids: [photos[0]] }),
+    });
+    await service("/observations", { method: "POST", body: JSON.stringify({ cook_id: cookId, id: "o1", step: 3, note: "an observation note", attachment_ids: [photos[1]] }) });
+    return await run({ slug, cookId, photos, label: v1.steps[2]!.label });
+  } finally {
+    await service(`/cooks?id=eq.${cookId}`, { method: "DELETE" });
+    expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" })).status).toBe(204);
+    await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+    await service(`/attachments?id=in.(${photos.join(",")})`, { method: "DELETE" });
+  }
 }
 
 describe("readRecipePage", () => {
@@ -74,6 +102,20 @@ describe("readRecipePage", () => {
       await service("/recipes?id=eq.step-photo-fixture", { method: "DELETE" });
       await service(`/attachments?id=in.(${photos.join(",")})`, { method: "DELETE" });
     }
+  });
+
+  it("reads the done cooks' photos, the newest 12, with the step an observation's photo belongs to, and no cook's words", async () => {
+    await withCookPhotos(async ({ slug, photos, label }) => {
+      const spy = vi.spyOn(globalThis, "fetch");
+      const page = (await readRecipePage(env, slug))!;
+      const call = spy.mock.calls.find(([input]) => String(input instanceof Request ? input.url : input).endsWith("/rpc/recipe_cook_photos"))!;
+
+      expect(JSON.parse(String(call[1]!.body))).toEqual({ recipe: slug, max: 12 });
+      expect(page.cookPhotos).toEqual([{ image: contentUrl(env, photos[0]) }, { image: contentUrl(env, photos[1]), stepLabel: label }]);
+      const off = (await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, slug))!;
+      expect(off.cookPhotos).toEqual([]);
+      expect(JSON.stringify(page)).not.toMatch(new RegExp(`${cookHandle}|private note|observation note`));
+    });
   });
 
   it("marks a figure estimated when verify_fields holds its pointer", async () => {
@@ -134,6 +176,7 @@ const carbonara: RecipePage = {
     { label: "Toss it", text: "Toss the pasta with the eggs off the heat.", images: [] },
   ],
   rating: { count: 0, average: null },
+  cookPhotos: [],
   updatedAt: "2026-12-14T00:00:00+00:00",
   estimatedTotalMinutes: false,
   estimatedServings: false,
@@ -225,6 +268,38 @@ describe("recipeDocument", () => {
     expect(shown.ld.image).toBe(photo);
     expect(shown.markup).toContain(`<img src="${photo}" alt="Tagliatelle Carbonara">`);
     expect(shown.markup).toContain(`<meta property="og:image" content="${photo}">`);
+  });
+
+  describe("the cooks' photos", () => {
+    const [a, b] = [4, 5].map((n) => `${split.API_URL}/attachments/6f1c0e6e-0c1c-4d4b-9d3e-0a6d2d1f7a0${n}/content`) as [string, string];
+    const cooked = { ...carbonara, cookPhotos: [{ image: a, stepLabel: "Toss it" }, { image: b }] };
+
+    it("draws a panel of them, each lazy, with its step label below it when it has one", async () => {
+      const { markup, visible } = await draw(cooked);
+      const panel = /<section><span class="label">\[\d\] from the cooks<\/span>([^]*?)<\/section>/.exec(markup)![1]!;
+
+      expect(panel).toContain(`<figure><img src="${a}" alt="Tagliatelle Carbonara, Toss it" loading="lazy"><figcaption>Toss it</figcaption></figure>`);
+      expect(panel).toContain(`<figure><img src="${b}" alt="Tagliatelle Carbonara" loading="lazy"></figure>`);
+      expect(visible).toContain("from the cooks");
+    });
+
+    it("draws no panel with none", async () => {
+      expect((await draw(carbonara)).markup).not.toContain("from the cooks");
+    });
+
+    it("keeps a stranger's step label as text", async () => {
+      const { markup } = await draw({ ...cooked, cookPhotos: [{ image: a, stepLabel: "<img src=x onerror=alert(1)>" }] });
+
+      expect(markup).not.toContain("<img src=x");
+      expect(markup).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    });
+
+    it("leaves them out of the JSON-LD", async () => {
+      const { block } = await draw(cooked);
+
+      expect(block).not.toContain(a);
+      expect(block).not.toContain(b);
+    });
   });
 
   describe("step photos", () => {
@@ -338,7 +413,7 @@ describe("renderPage without the recipe page's options", () => {
 });
 
 const apiHost = "https://api.sudo.food";
-const cached = ["carbonara", "calamari", "page-fixture"];
+const cached = ["carbonara", "calamari", "page-fixture", "cook-photo-fixture"];
 
 // Waits for the edge cache's write too, so the next test starts from an empty cache.
 async function at(url: string, init?: RequestInit): Promise<Response> {
@@ -403,6 +478,24 @@ describe("/recipes/<slug> on the site", () => {
     expect(second.headers.get("content-security-policy")).toBe(first.headers.get("content-security-policy"));
     expect(await second.text()).toBe(body);
     expect(databaseCalls(spy)).toBe(0);
+  });
+
+  it("shows a done cook's photos and no word of theirs, and drops them within the cache's time once the cook is hidden", async () => {
+    await withCookPhotos(async ({ slug, cookId, photos, label }) => {
+      const shown = await (await at(`${site}/recipes/${slug}`)).text();
+
+      expect(shown).toContain(`src="${apiHost}/attachments/${photos[0]}/content"`);
+      expect(shown).toContain(`<figure><img src="${apiHost}/attachments/${photos[1]}/content" alt="Cook photo fixture, ${label}" loading="lazy"><figcaption>${label}</figcaption></figure>`);
+      for (const word of [cookHandle, "private note", "observation note"]) expect(shown).not.toContain(word);
+
+      await service(`/cooks?id=eq.${cookId}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) });
+      await caches.default.delete(`${site}/recipes/${slug}`);
+      const gone = await (await at(`${site}/recipes/${slug}`)).text();
+
+      expect(gone).not.toContain(photos[0]);
+      expect(gone).not.toContain(photos[1]);
+      expect(gone).not.toContain("from the cooks");
+    });
   });
 
   it("answers a HEAD after a GET from the same cache entry, with no body", async () => {
