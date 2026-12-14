@@ -97,6 +97,8 @@ export type AuthFixture = {
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
+  // Accounts of their own for the staircase: grants and levels change their caps.
+  grantCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -275,6 +277,20 @@ export default async function setup(project: TestProject) {
         return res.writeHead(500).end();
       }
     }
+    // A grant, as the owner's tools make it: POST adds, DELETE removes.
+    const grant = /^\/grants\/([0-9a-f-]{36})\/(limitless|pool_pass)$/.exec(req.url ?? "");
+    if (grant && (req.method === "POST" || req.method === "DELETE")) {
+      const fn = req.method === "POST" ? "admin_add_grant" : "admin_remove_grant";
+      try {
+        const answer = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${grant[1]}`, "-v", `kind=${grant[2]}`], {
+          input: `select public.${fn}(:'user'::uuid, :'kind')`,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(answer.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     const links = /^\/ledger\/link\/([0-9a-f-]{36})$/.exec(req.url ?? "");
     if (links && req.method === "POST") {
       try {
@@ -344,6 +360,16 @@ export default async function setup(project: TestProject) {
         body: JSON.stringify({ handle: `limits-${randomBytes(3).toString("hex")}` }),
       });
       limitCooks.push(await forResource(firstParty));
+    }
+    const grantCooks: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `grants-${randomBytes(3).toString("hex")}` }),
+      });
+      grantCooks.push(await forResource(firstParty));
     }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
@@ -425,6 +451,7 @@ export default async function setup(project: TestProject) {
       cookY,
       owner,
       limitCooks,
+      grantCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
