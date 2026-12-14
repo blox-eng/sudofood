@@ -86,13 +86,13 @@ type Guide = { href: string; title: string; clicks: string[]; limits: string[] }
 const guides: Record<string, Guide> = {
   Claude: {
     href: "https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp",
-    title: "Get started with custom connectors using remote MCP",
+    title: "Anthropic's help page",
     clicks: ["Open Customize, then Connectors.", 'Click "+ Add", then "Add custom connector".', `Paste ${mcp}.`],
     limits: ["The Free plan holds one custom connector.", "On Team and Enterprise, an owner adds it first, in Organization settings, then Connectors. Members then click Connect."],
   },
   ChatGPT: {
     href: "https://help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt",
-    title: "Developer mode and MCP apps in ChatGPT",
+    title: "OpenAI's help page",
     clicks: [
       "Open Plugins.",
       'Click "+", then "Add custom MCP server".',
@@ -105,7 +105,7 @@ const guides: Record<string, Guide> = {
   },
   Gemini: {
     href: "https://support.google.com/gemini/answer/17209137?hl=en&co=GENIE.Platform%3DDesktop",
-    title: "Gemini Apps Help: custom apps",
+    title: "Google's Gemini help page",
     clicks: [
       "On gemini.google.com, open Settings, then Connected Apps.",
       "Open Custom apps and add one.",
@@ -116,7 +116,7 @@ const guides: Record<string, Guide> = {
   },
   Perplexity: {
     href: "https://www.perplexity.ai/help-center/en/articles/13915507-adding-custom-remote-connectors",
-    title: "Adding custom remote connectors",
+    title: "Perplexity's help page",
     clicks: [
       "Open Plugins in the sidebar.",
       'Click "Add custom", then "Add MCP connector".',
@@ -129,13 +129,13 @@ const guides: Record<string, Guide> = {
   },
   "Le Chat": {
     href: "https://docs.mistral.ai/le-chat/knowledge-integrations/connectors/mcp-connectors",
-    title: "MCP connectors",
+    title: "Mistral's Le Chat docs",
     clicks: ["Open Connectors.", 'Click "+ Add Connector", then "Custom MCP Connector".', `Enter a name and ${mcp}.`, "Click Connect."],
     limits: ["Admins only. On Free and Pro, the account owner is the admin."],
   },
   Grok: {
     href: "https://docs.grok.com/grok/connectors",
-    title: "Connectors",
+    title: "xAI's Grok docs",
     clicks: ["Go to grok.com/connectors.", 'Click "New Connector", then "Custom".', `Paste ${mcp}, then sign in.`],
     limits: ["For all Grok users."],
   },
