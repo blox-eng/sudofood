@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { seedEnv, seedLibraryPhotos } from "./auth-setup.ts";
-import { jpeg } from "./fixtures/images.ts";
+import { jpeg, progressiveJpeg } from "./fixtures/images.ts";
 
 const photos = join("library", "photos");
 const library = readdirSync(join("library", "recipes")).map((file) => file.replace(/\.json$/, ""));
@@ -94,13 +94,17 @@ describe("a library recipe's numbered photos", () => {
     const [{ body }] = (await rows<{ body: { steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${current_version}`)) as [{ body: { steps: Step[] } }];
     return { version: current_version, steps: body.steps };
   };
-  const folder = (...numbered: string[]) => {
+  const folderOf = (image: Uint8Array, ...numbered: string[]) => {
     const root = mkdtempSync(join(tmpdir(), "sudofood-steps-"));
     mkdirSync(join(root, "doner"));
     copyFileSync(join(photos, "doner", "cover.jpg"), join(root, "doner", "cover.jpg"));
-    for (const file of numbered) writeFileSync(join(root, "doner", file), jpeg);
+    for (const file of numbered) writeFileSync(join(root, "doner", file), image);
     return root;
   };
+  const folder = (...numbered: string[]) => folderOf(jpeg, ...numbered);
+  const versionBody = async (recipe: string, version: number) =>
+    (await rows<{ body: { steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${version}`))[0]!.body;
+  const readable = async (id: string) => expect(await rows(`/attachments?select=id,status&id=eq.${id}`)).toEqual([{ id, status: "uploaded" }]);
 
   it("go on their steps through a new published version, once", async () => {
     // Step 1 first, so step 2 below is a change however many runs came before.
@@ -120,6 +124,35 @@ describe("a library recipe's numbered photos", () => {
     } finally {
       seedLibraryPhotos(env);
     }
+  }, 120_000);
+
+  it("keep a replaced photo readable on the older version that shows it", async () => {
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
+    const older = await current("doner");
+    const [first] = older.steps[0]!.attachment_ids!;
+    try {
+      seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folderOf(progressiveJpeg, "1.jpg") });
+      const newer = await current("doner");
+      expect(newer.version).toBe(older.version + 1);
+      expect(newer.steps[0]!.attachment_ids![0]).not.toBe(first);
+      expect((await versionBody("doner", older.version)).steps[0]!.attachment_ids).toEqual([first]);
+      await readable(first!);
+      expect(await linkedTo("doner")).toContain(first);
+    } finally {
+      seedLibraryPhotos(env);
+    }
+  }, 120_000);
+
+  it("keep the current version's step photos when every numbered file is removed", async () => {
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
+    const before = await current("doner");
+    const [shown] = before.steps[0]!.attachment_ids!;
+    seedLibraryPhotos(env);
+    const after = await current("doner");
+    expect(after.version).toBe(before.version);
+    expect(after.steps[0]!.attachment_ids).toEqual([shown]);
+    await readable(shown!);
+    expect(await linkedTo("doner")).toContain(shown);
   }, 120_000);
 
   it("fail the run for a step the recipe does not have", () => {

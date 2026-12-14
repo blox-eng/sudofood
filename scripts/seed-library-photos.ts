@@ -92,6 +92,12 @@ async function photographSteps(recipe: string, current: number, body: Body, phot
   return version;
 }
 
+// Every file a step of a published version names: those versions never change, so these files stay.
+async function stepPhotosOfPublished(recipe: string): Promise<Set<string>> {
+  const versions = await rows<{ body: Body }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&status=eq.published`);
+  return new Set(versions.flatMap(({ body }) => body.steps.flatMap((step) => step.attachment_ids ?? [])).map((id) => id.toLowerCase()));
+}
+
 const coverFirst = (a: string, b: string) => Number(b === "cover.jpg") - Number(a === "cover.jpg") || a.localeCompare(b, "en", { numeric: true });
 
 for (const recipe of readdirSync(photos).sort()) {
@@ -119,12 +125,13 @@ for (const recipe of readdirSync(photos).sort()) {
     if (version !== linked.current_version) console.log(`${recipe}: steps ${[...photographs.keys()].sort((a, b) => a - b).join(",")} photographed, version ${version}`);
   }
 
-  // The library's files linked now that no photo of this run names: a changed photo's old file.
+  // The library's files linked now that no photo of this run names: a changed photo's old file, unless a published version still shows it.
   const [{ attachment_ids: held }] = (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&id=eq.${recipe}`)) as [{ attachment_ids: string[] }];
   const others = held.filter((id) => !ids.includes(id));
   const found = others.length === 0 ? [] : await rows<{ id: string; user_id: string | null }>(`/attachments?select=id,user_id&id=in.(${others.join(",")})`);
-  const replaced = found.filter((file) => file.user_id === null);
-  const kept = found.filter((file) => file.user_id !== null).map((file) => file.id);
+  const shown = found.length === 0 ? new Set<string>() : await stepPhotosOfPublished(recipe);
+  const replaced = found.filter((file) => file.user_id === null && !shown.has(file.id));
+  const kept = found.filter((file) => !replaced.includes(file)).map((file) => file.id);
   const added = ids.filter((id) => !held.includes(id));
   if (added.length > 0 || others.length > kept.length) {
     await rows(`/recipes?id=eq.${recipe}&select=id`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [...ids, ...kept] }) });
