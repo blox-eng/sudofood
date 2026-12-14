@@ -13,11 +13,17 @@ import { privileged } from "./store/privileged.ts";
 import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
+import { recipeResponse } from "./web/recipe.ts";
+import { robots, sitemap } from "./web/sitemap.ts";
+import { siteStats } from "./web/stats.ts";
 
 const app = new Hono<{ Bindings: Env }>();
 
 // A page: a path whose last part has no extension, or an .html file.
 const sitePage = /(^|\/)[^./]*$|\.html$/;
+
+// A recipe's page, with the slash a visitor may add. Any other path under /recipes/ is the 404 page.
+const recipePath = /^\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/?)$/;
 
 // Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
 // ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
@@ -67,10 +73,19 @@ app.use(async (c, next) => {
   if (ownMcpHost && path === "/mcp") return c.redirect(mcp.href, 308);
   // The metadata names the MCP host's resource, so only that host serves it.
   if (ownMcpHost && metadataPaths.includes(path)) return notFoundPage(c);
-  // The site's built files come first, as they would with no Worker in front of them.
+  // The landing page's totals, on the site only.
+  if (path === "/stats.json" && (c.req.method === "GET" || c.req.method === "HEAD")) return siteStats(c);
+  // The search engines' two files, on the site only: the sitemap joins the built pages and the recipes.
+  if (path === "/sitemap.xml" && (c.req.method === "GET" || c.req.method === "HEAD")) return sitemap(c);
+  if (path === "/robots.txt" && (c.req.method === "GET" || c.req.method === "HEAD")) return robots(c);
+  // The site's built files come first, as they would with no Worker in front of them; the build makes
+  // nothing under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {
+    const recipe = recipePath.exec(path);
+    if (recipe?.[2]) return c.redirect(`/recipes/${recipe[1]}`, 308);
     const asset = await c.env.ASSETS.fetch(c.req.raw);
     if (asset.status !== 404) return asset;
+    if (recipe) return recipeResponse(c, recipe[1]!);
   }
   return next();
 });

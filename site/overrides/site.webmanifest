@@ -1,7 +1,7 @@
 {
   "name": "sudo.food",
   "short_name": "sudo.food",
-  "description": "Recipes fitted to your kitchen, step by step, for cooks and their assistants.",
+  "description": "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
   "start_url": "/",
   "display": "browser",
   "theme_color": "#0f1110",

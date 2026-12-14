@@ -254,29 +254,23 @@ body {
 .md-typeset .hero h1 b {
   color: var(--green);
 }
+/* Two lines held for the typed line, so a long one wrapping does not move the buttons under it. */
 .md-typeset .mantra {
   color: var(--amber);
   margin: 0 0 0.6rem;
+  min-height: 2lh;
+}
+.md-typeset .mantra .typed::after {
+  content: "▌";
+  animation: cursor 1s steps(1) infinite;
+}
+.md-typeset .mantra.paused .typed::after {
+  animation: none;
 }
 .md-typeset .lede {
   color: var(--muted);
   max-width: 34em;
   margin: 0 0 1.2rem;
-}
-.md-typeset .add {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.8rem 0 0;
-}
-.md-typeset .add .launch {
-  flex: 1;
-  text-align: center;
-  text-decoration: none;
-}
-.md-typeset .add .launch:hover {
-  color: var(--ground);
-  background: var(--amber);
 }
 .md-typeset .hero-text .steps {
   list-style: none;
@@ -334,6 +328,7 @@ body {
   flex: 1;
 }
 .md-typeset .copy,
+.md-typeset .quick-start,
 .md-typeset .launch {
   font: inherit;
   font-weight: 700;
@@ -344,12 +339,52 @@ body {
   min-height: 2.2rem;
   cursor: pointer;
 }
+.md-typeset .copy.copied,
+.md-typeset .quick-start.copied {
+  background: var(--green);
+}
+.md-typeset .quick-start {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+}
+.md-typeset .quick-start[hidden],
+.md-typeset .prompt-box[hidden] {
+  display: none;
+}
+.md-typeset .prompt-box {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.5rem;
+  font: inherit;
+  color: var(--ink);
+  background: #161917;
+  border: 1px solid var(--line-green);
+  resize: vertical;
+}
+/* A status speaks to a screen reader only, until the clipboard is blocked and it says how to copy. */
 .md-typeset .copy-status {
   flex-basis: 100%;
-  color: var(--muted);
+  color: var(--amber);
 }
-.md-typeset .copy-status:empty {
+.md-typeset .prompt-status:not(.sr-only) {
+  display: block;
+  margin-top: 0.4rem;
+}
+/* The site's totals, like the header of top: numbers in green, the rest muted. */
+.md-typeset .stats {
+  margin-top: 0.5rem;
+  color: var(--muted);
+  white-space: pre;
+  overflow-x: auto;
+}
+.md-typeset .stats[hidden] {
   display: none;
+}
+.md-typeset .stats b {
+  color: var(--green);
 }
 /* Material sizes a figure to its content; the hero's fills its column. */
 .md-typeset .hero-figure {
@@ -377,16 +412,48 @@ body {
   color: var(--ink);
   font-weight: 400;
 }
-.md-typeset .connect {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0 1.2rem;
-}
 .md-typeset .connect .panel {
   margin-top: 1.4rem;
 }
-.md-typeset .connect .generic {
-  grid-column: 1 / -1;
+.md-typeset .tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0 0 0.8rem;
+}
+.md-typeset [role="tab"] {
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--line-green);
+  padding: 0.4rem 0.7rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+.md-typeset [role="tab"][aria-selected="true"] {
+  color: var(--ground);
+  background: var(--green);
+  border-color: var(--green);
+}
+/* Without script the tablist stays hidden, and every panel shows under its own heading. */
+.md-typeset .vendor-title {
+  margin: 0 0 0.5rem;
+  font-size: inherit;
+  color: var(--green);
+}
+.md-typeset .tabs[hidden] ~ .vendor + .vendor {
+  border-top: 1px dashed var(--line);
+  padding-top: 0.8rem;
+}
+.md-typeset .tabs[hidden],
+.md-typeset .vendor-title[hidden],
+.md-typeset .vendor[hidden] {
+  display: none;
+}
+.md-typeset .connect .steps {
+  list-style: decimal;
+  padding-left: 1.4rem;
+  margin: 0 0 0.6rem;
 }
 .md-typeset .vendor .launch {
   display: inline-block;
@@ -397,12 +464,12 @@ body {
   color: var(--ground);
   background: var(--amber);
 }
-.md-typeset .panel.vendor ol {
+.md-typeset .panel .vendor ol {
   list-style: decimal;
   padding-left: 1.4rem;
   margin: 0 0 0.6rem;
 }
-.md-typeset .panel.vendor li {
+.md-typeset .panel .vendor li {
   margin: 0 0 0.25rem;
 }
 .md-typeset .fine,
@@ -454,14 +521,67 @@ body {
 .md-typeset .pitch b {
   color: var(--green);
 }
+.md-typeset pre.joke {
+  margin: 1.2rem 0 0;
+  padding: 0.7rem;
+  border: 1px solid var(--line);
+  overflow-x: auto;
+  white-space: pre;
+}
+.md-typeset .joke-line {
+  margin: 0.4rem 0 0;
+}
 .md-typeset .more {
   margin: 1.2rem 0 0;
+}
+/* The Quick start toast: a small terminal, bottom right. */
+.toast {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 10;
+  box-sizing: border-box;
+  width: min(26rem, calc(100vw - 2rem));
+  background: #161917;
+  border: 1px solid var(--line-green);
+  color: var(--ink);
+  font: 0.7rem/1.7 "JetBrains Mono", monospace;
+}
+.toast[hidden] {
+  display: none;
+}
+.toast-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.2rem 0.6rem;
+  border-bottom: 1px solid var(--line-green);
+  color: var(--muted);
+}
+.toast-lines {
+  padding: 0.5rem 0.6rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.toast-line:last-child::after {
+  content: "▌";
+  color: var(--green);
+  animation: cursor 1s steps(1) infinite;
+}
+@keyframes cursor {
+  50% {
+    opacity: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .md-typeset .assistants .assistants-track {
     animation: none;
     width: auto;
     flex-wrap: wrap;
+  }
+  .toast-line:last-child::after,
+  .md-typeset .mantra .typed::after {
+    animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],
   .md-typeset .assistants-pause,
@@ -470,8 +590,7 @@ body {
   }
 }
 @media (max-width: 760px) {
-  .md-typeset .hero,
-  .md-typeset .connect {
+  .md-typeset .hero {
     grid-template-columns: minmax(0, 1fr);
   }
   .md-typeset .hero {

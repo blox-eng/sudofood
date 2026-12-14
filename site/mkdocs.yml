@@ -1,6 +1,8 @@
 # Built by scripts/build-site.ts, which writes docs/ from the OpenAPI spec first.
 site_name: sudo.food
-site_description: Recipes fitted to your kitchen, step by step, for cooks and their assistants.
+site_description: "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads."
+# The canonical link and the sitemap's addresses; scripts/build-site.ts sets it, tests build their own.
+site_url: !ENV [SITE_ORIGIN, "http://localhost:8787"]
 # scripts/build-site.ts sets both; tests build into temporary folders.
 docs_dir: !ENV [SITE_DOCS, docs]
 site_dir: !ENV [SITE_OUT, ../dist]
@@ -20,6 +22,8 @@ theme:
 # The link-preview card needs an absolute address: scripts/build-site.ts sets the site's origin.
 extra:
   origin: !ENV [SITE_ORIGIN, "http://localhost:8787"]
+  # The repo address in the footer; scripts/build-site.ts sets it from src/web/agent-prompt.ts.
+  repo: !ENV SITE_REPO
 
 # No search: the worker it loads is weight for three pages.
 plugins:

@@ -1,0 +1,382 @@
+import { env } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { Hono } from "hono";
+import { afterEach, beforeEach, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
+import { notFoundPage } from "../src/web/pages.ts";
+import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
+// After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
+import { contentUrl } from "../src/api/attachment.ts";
+
+const fixture = inject("auth");
+
+async function service(path: string, init: RequestInit) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+    ...init,
+    headers: { apikey: fixture.secretKey, "content-type": "application/json", prefer: "return=representation" },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+  return res;
+}
+
+function keysOf(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(keysOf);
+  if (value && typeof value === "object") return Object.entries(value).flatMap(([key, inner]) => [key, ...keysOf(inner)]);
+  return [];
+}
+
+describe("readRecipePage", () => {
+  it("gives a published recipe as the page shows it", async () => {
+    const page = (await readRecipePage(env, "carbonara"))!;
+
+    expect(page).toMatchObject({ slug: "carbonara", title: expect.any(String), level: expect.stringMatching(/^(easy|medium|hard)$/) });
+    expect(Number.isInteger(page.totalMinutes) && Number.isInteger(page.servings)).toBe(true);
+    expect(page.ingredients.length).toBeGreaterThan(0);
+    expect(page.ingredients[0]).toEqual({ name: expect.any(String), grams: expect.any(Number), estimated: expect.any(Boolean) });
+    expect(page.steps[0]).toEqual({ label: expect.any(String), text: expect.any(String) });
+    expect(page.rating.count).toBeGreaterThanOrEqual(0);
+    expect(page.rating.average === null).toBe(page.rating.count === 0);
+    expect(page.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("has no image for a recipe with no photo", async () => {
+    expect((await readRecipePage(env, "carbonara"))!.image).toBeUndefined();
+  });
+
+  it("gives the cover photo's address for a recipe with one", async () => {
+    const rows = (await (await service("/recipes?id=eq.calamari&select=attachment_ids", { method: "GET" })).json()) as { attachment_ids: string[] }[];
+    const attachment_ids = rows[0]!.attachment_ids;
+    expect(attachment_ids.length).toBeGreaterThan(0);
+
+    expect((await readRecipePage(env, "calamari"))!.image).toBe(contentUrl(env, attachment_ids[0]!));
+  });
+
+  it("gives no image while photos are not switched on", async () => {
+    expect((await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "calamari"))!.image).toBeUndefined();
+  });
+
+  it("marks a figure estimated when verify_fields holds its pointer", async () => {
+    const salmon = (await readRecipePage(env, "salmon"))!;
+
+    expect(salmon.ingredients.every((ingredient) => ingredient.estimated)).toBe(true);
+    expect(salmon.estimatedTotalMinutes).toBe(true);
+    expect(salmon.estimatedServings).toBe(true);
+  });
+
+  it("answers undefined for a draft, a rejected recipe and an unknown slug", async () => {
+    const created = await service("/recipes", { method: "POST", body: JSON.stringify({ title: "Rejected" }) });
+    const { id } = ((await created.json()) as { id: string }[])[0]!;
+    try {
+      await service(`/recipes?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ status: "rejected" }) });
+      for (const slug of ["smash-burger", id, "no-such-recipe"]) expect(await readRecipePage(env, slug), slug).toBeUndefined();
+    } finally {
+      await service(`/recipes?id=eq.${id}`, { method: "DELETE" });
+    }
+  });
+
+  it("gives the published current version, not a newer draft", async () => {
+    const before = (await readRecipePage(env, "salmon"))!;
+    const v1 = (await (await service("/recipe_versions?recipe_id=eq.salmon&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[];
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "salmon", version: 2, body: { ...v1[0]!.body, title: "A draft title" } }) });
+    try {
+      expect({ ...(await readRecipePage(env, "salmon")), updatedAt: before.updatedAt }).toEqual(before);
+      expect(before.title).not.toBe("A draft title");
+    } finally {
+      await service("/recipe_versions?recipe_id=eq.salmon&version=eq.2", { method: "DELETE" });
+    }
+  });
+
+  it("carries no cook's notes, handle or observations, at any depth", async () => {
+    for (const slug of ["carbonara", "calamari", "salmon"]) {
+      const keys = keysOf(await readRecipePage(env, slug));
+      for (const forbidden of ["notes", "handle", "observations"]) expect(keys, `${slug} ${forbidden}`).not.toContain(forbidden);
+    }
+  });
+});
+
+
+const site = "https://sudo.food";
+const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" };
+
+const carbonara: RecipePage = {
+  slug: "carbonara",
+  title: "Tagliatelle Carbonara",
+  level: "easy",
+  totalMinutes: 35,
+  servings: 2,
+  ingredients: [
+    { name: "Fresh tagliatelle (raw weight)", grams: 200, estimated: false },
+    { name: "Black pepper", estimated: false },
+  ],
+  steps: [
+    { label: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes." },
+    { label: "Toss it", text: "Toss the pasta with the eggs off the heat." },
+  ],
+  rating: { count: 0, average: null },
+  updatedAt: "2026-12-14T00:00:00+00:00",
+  estimatedTotalMinutes: false,
+  estimatedServings: false,
+};
+
+async function draw(page: RecipePage) {
+  const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page)).request("/", {}, split);
+  const markup = await res.text();
+  const block = /<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)?.[1] ?? "";
+  return { res, markup, block, visible: await visibleText(markup), ld: block ? JSON.parse(block) : undefined };
+}
+
+// The text a reader sees: the parser's text outside script and style, entities decoded.
+async function visibleText(markup: string): Promise<string> {
+  let text = "";
+  let hidden = 0;
+  const hide = { element: (element: Element) => {
+    hidden++;
+    element.onEndTag(() => void hidden--);
+  } };
+  await new HTMLRewriter()
+    .on("script", hide)
+    .on("style", hide)
+    .onDocument({ text: (chunk) => void (hidden === 0 && (text += ` ${chunk.text}`)) })
+    .transform(new Response(markup))
+    .text();
+  return text
+    .replace(/&quot;|&#39;|&lt;|&gt;|&amp;/g, (entity) => ({ "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">", "&amp;": "&" })[entity]!)
+    .replace(/\s+/g, " ");
+}
+
+describe("recipeDocument", () => {
+  it("escapes a stranger's words in the page and in the JSON-LD", async () => {
+    const hostile = { ...carbonara, title: "</script><script>alert(1)</script>", steps: [{ label: "Go", text: "<img src=x onerror=alert(1)>" }] };
+    const { markup, block, ld } = await draw(hostile);
+
+    expect(markup).not.toContain("<script>alert");
+    expect(markup).not.toContain("<img src=x");
+    expect(block).toContain("\\u003c/script>");
+    expect(block).not.toContain("</script>");
+    expect(ld.name).toBe(hostile.title);
+    expect(ld.recipeInstructions[0].text).toBe("<img src=x onerror=alert(1)>");
+  });
+
+  it("states the recipe as schema.org Recipe JSON-LD", async () => {
+    const { res, ld } = await draw(carbonara);
+
+    expect(res.status).toBe(200);
+    expect(ld).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "Recipe",
+      name: "Tagliatelle Carbonara",
+      recipeYield: "2 servings",
+      totalTime: "PT35M",
+      recipeIngredient: ["200 g Fresh tagliatelle (raw weight)", "Black pepper"],
+      recipeInstructions: [
+        { "@type": "HowToStep", name: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes." },
+        { "@type": "HowToStep", name: "Toss it", text: "Toss the pasta with the eggs off the heat." },
+      ],
+      author: { "@type": "Organization", name: "sudo.food" },
+    });
+    expect(ld).not.toHaveProperty("datePublished");
+  });
+
+  it("shows on the page everything the JSON-LD states", async () => {
+    const { ld, visible } = await draw({ ...carbonara, rating: { count: 2, average: 4.5 } });
+
+    for (const line of [ld.name, ld.recipeYield, "35 min", ...ld.recipeIngredient, ...ld.recipeInstructions.map((step: { text: string }) => step.text), "4.5/5 from 2 done cooks"]) {
+      expect(visible, line).toContain(line);
+    }
+    expect(ld.aggregateRating).toEqual({ "@type": "AggregateRating", ratingValue: 4.5, ratingCount: 2, bestRating: 5, worstRating: 1 });
+  });
+
+  it("states no rating when no done cook rated it", async () => {
+    const { ld, visible } = await draw(carbonara);
+
+    expect(ld).not.toHaveProperty("aggregateRating");
+    expect(visible).not.toContain("done cook");
+  });
+
+  it("has no image and no img tag with no photo, and both with one", async () => {
+    const bare = await draw(carbonara);
+    expect(bare.ld).not.toHaveProperty("image");
+    expect(bare.markup).not.toContain("<img");
+    expect(bare.markup).not.toContain("og:image");
+
+    const photo = `${split.API_URL}/attachments/6f1c0e6e-0c1c-4d4b-9d3e-0a6d2d1f7a11/content`;
+    const shown = await draw({ ...carbonara, image: photo });
+    expect(shown.ld.image).toBe(photo);
+    expect(shown.markup).toContain(`<img src="${photo}" alt="Tagliatelle Carbonara">`);
+    expect(shown.markup).toContain(`<meta property="og:image" content="${photo}">`);
+  });
+
+  it("shows an ingredient with no grams by its name alone", async () => {
+    const { visible, ld } = await draw(carbonara);
+
+    expect(visible).toContain("Black pepper");
+    expect(visible).not.toContain("g Black pepper");
+    expect(ld.recipeIngredient).toContain("Black pepper");
+  });
+
+  it("marks a figure nobody has checked with ≈ and says so once", async () => {
+    const checked = await draw(carbonara);
+    expect(checked.visible).not.toContain("≈");
+
+    const estimated = await draw({
+      ...carbonara,
+      ingredients: [{ name: "Fresh tagliatelle", grams: 200, estimated: true }, { name: "Black pepper", estimated: false }],
+      estimatedTotalMinutes: true,
+    });
+    expect(estimated.visible).toContain("≈ 200 g Fresh tagliatelle");
+    expect(estimated.visible).toContain("≈ 35 min");
+    expect(estimated.visible).not.toContain("≈ 2 servings");
+    expect(estimated.visible).toContain("≈ estimate, not yet checked");
+    expect(estimated.visible.match(/not yet checked/g)).toHaveLength(1);
+  });
+
+  it("describes itself to a search: description, canonical and Open Graph", async () => {
+    const { markup } = await draw(carbonara);
+
+    const description = /<meta name="description" content="([^"]*)">/.exec(markup)?.[1];
+    expect(description).toBe("Tagliatelle Carbonara. 2 servings, 35 min, easy.");
+    expect(markup).toContain(`<link rel="canonical" href="${site}/recipes/carbonara">`);
+    expect(markup).toContain('<meta property="og:title" content="Tagliatelle Carbonara">');
+    expect(markup).toContain(`<meta property="og:url" content="${site}/recipes/carbonara">`);
+    const long = await draw({ ...carbonara, title: "Long ".repeat(60) });
+    expect(/<meta name="description" content="([^"]*)">/.exec(long.markup)?.[1]!.length).toBeLessThanOrEqual(160);
+  });
+
+  it("lets this page show images from the API and caches it for five minutes", async () => {
+    const { res } = await draw(carbonara);
+
+    expect(res.headers.get("content-security-policy")).toContain(`img-src 'self' ${split.API_URL}`);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+  });
+
+  it("tells the cook how to connect their assistant", async () => {
+    const { visible, markup } = await draw(carbonara);
+
+    expect(visible).toContain("https://mcp.sudo.food");
+    for (const step of ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."]) expect(visible).toContain(step);
+    expect(markup).toContain('href="/"');
+  });
+});
+
+describe("renderPage without the recipe page's options", () => {
+  it("keeps its old headers and carries no description, canonical or JSON-LD", async () => {
+    const res = await new Hono<{ Bindings: Env }>().get("/", (c) => notFoundPage(c)).request("/", {}, split);
+    const markup = await res.text();
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("content-security-policy")).toContain("img-src 'self';");
+    for (const absent of ['name="description"', 'rel="canonical"', "ld+json", "og:"]) expect(markup).not.toContain(absent);
+  });
+});
+
+const apiHost = "https://api.sudo.food";
+const cached = ["carbonara", "calamari", "page-fixture"];
+
+// Waits for the edge cache's write too, so the next test starts from an empty cache.
+async function at(url: string, init?: RequestInit): Promise<Response> {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request(url, { redirect: "manual", ...init }), split, ctx);
+  await waitOnExecutionContext(ctx);
+  return res;
+}
+
+const databaseCalls = (spy: { mock: { calls: unknown[][] } }) =>
+  spy.mock.calls.filter(([input]) => String(input instanceof Request ? input.url : input).startsWith(env.SUPABASE_URL)).length;
+
+beforeEach(() => Promise.all(cached.map((slug) => caches.default.delete(`${site}/recipes/${slug}`))));
+afterEach(() => vi.restoreAllMocks());
+
+describe("/recipes/<slug> on the site", () => {
+  it("answers a published recipe's page, cacheable for five minutes, with its JSON-LD", async () => {
+    const res = await at(`${site}/recipes/carbonara`);
+    const markup = await res.text();
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(res.headers.has("x-cache")).toBe(false);
+    expect(markup).toContain('type="application/ld+json"');
+    expect(markup).toContain("<h1>");
+  });
+
+  it("sends a trailing slash on to the page with a 308", async () => {
+    const res = await at(`${site}/recipes/carbonara/`);
+
+    expect(res.status).toBe(308);
+    expect(res.headers.get("location")).toBe("/recipes/carbonara");
+  });
+
+  it("answers the 404 page, never cached, for a slug that is not a slug, a draft or an unknown recipe", async () => {
+    for (const path of ["/recipes/Carbonara", "/recipes/..%2fadmin", "/recipes/carbonara.json", "/recipes/smash-burger", "/recipes/no-such-recipe", "/recipes/"]) {
+      const res = await at(`${site}${path}`);
+
+      expect(res.status, path).toBe(404);
+      expect(res.headers.get("cache-control"), path).toBe("no-store");
+      expect(await res.text(), path).toContain("404: dinner not found");
+    }
+  });
+
+  it("still answers the REST recipe on the API host", async () => {
+    const res = await at(`${apiHost}/recipes/carbonara`);
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ id: "carbonara", status: "published" });
+  });
+
+  it("answers the second request from the edge cache with no database call", async () => {
+    const first = await at(`${site}/recipes/carbonara`);
+    const body = await first.text();
+    const spy = vi.spyOn(globalThis, "fetch");
+
+    const second = await at(`${site}/recipes/carbonara`);
+
+    expect(second.status).toBe(200);
+    expect(second.headers.get("x-cache")).toBe("hit");
+    expect(second.headers.get("content-security-policy")).toBe(first.headers.get("content-security-policy"));
+    expect(await second.text()).toBe(body);
+    expect(databaseCalls(spy)).toBe(0);
+  });
+
+  it("answers a HEAD after a GET from the same cache entry, with no body", async () => {
+    await at(`${site}/recipes/carbonara`);
+    const spy = vi.spyOn(globalThis, "fetch");
+
+    const head = await at(`${site}/recipes/carbonara`, { method: "HEAD" });
+
+    expect(head.status).toBe(200);
+    expect(head.headers.get("x-cache")).toBe("hit");
+    expect(await head.text()).toBe("");
+    expect(databaseCalls(spy)).toBe(0);
+  });
+
+  it("answers the down page, not a cached one, when the database cannot be reached", async () => {
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      return url.startsWith(env.SUPABASE_URL) ? Promise.reject(new TypeError("fetch failed")) : real(input, init);
+    });
+    expect((await at(`${site}/recipes/calamari`)).status).toBe(503);
+
+    vi.restoreAllMocks();
+    expect((await at(`${site}/recipes/calamari`)).status).toBe(200);
+  });
+
+  it("goes live the moment a recipe is published: its 404 was never kept", async () => {
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: "page-fixture", title: "Page fixture" }) });
+    try {
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "page-fixture", version: 1, body: { ...v1, title: "Page fixture" } }) });
+      expect((await at(`${site}/recipes/page-fixture`)).status).toBe(404);
+
+      expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1/publish`, { method: "POST" })).status).toBe(204);
+      const live = await at(`${site}/recipes/page-fixture`);
+
+      expect(live.status).toBe(200);
+      expect(await live.text()).toContain("Page fixture");
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1`, { method: "DELETE" })).status).toBe(204);
+      await service("/recipes?id=eq.page-fixture", { method: "DELETE" });
+    }
+  });
+});

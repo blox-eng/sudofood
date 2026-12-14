@@ -1,6 +1,7 @@
 // Server-rendered pages in the TUI look of docs/design/tui-reference.html.
 // Every value goes through `html`, which escapes it unless it is already markup.
 import type { Context } from "hono";
+import { repoUrl } from "./agent-prompt.ts";
 
 export class Markup {
   readonly value: string;
@@ -60,14 +61,34 @@ form{margin:0}
 footer{display:flex;gap:18px;color:#959083;flex-wrap:wrap}
 footer b{color:#0f1110;background:#9ccf6e;padding:0 4px}
 a{color:#9ccf6e}
+ul,ol{margin:0 0 10px;padding-left:22px}
+ul.plain{list-style:none;padding:0}
 `;
 
 // formAction: where a form may send the browser besides sudo.food itself (the consent's redirect).
-export type Page = { title: string; body: Markup; status?: number; scripts?: Markup; turnstile?: boolean; formAction?: string };
+// For a page a search engine reads: description, canonical, image (for Open Graph) and jsonLd (a schema.org object).
+// imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
+export type Page = {
+  title: string;
+  body: Markup;
+  status?: number;
+  scripts?: Markup;
+  turnstile?: boolean;
+  formAction?: string;
+  description?: string;
+  canonical?: string;
+  image?: string;
+  jsonLd?: object;
+  imgOrigin?: string;
+  cacheSeconds?: number;
+};
 
 // A new nonce per response: the page's own style and scripts run, nothing injected does.
 // Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.
-export function renderPage(c: Context, { title, body, status = 200, scripts, turnstile, formAction }: Page): Response {
+export function renderPage(
+  c: Context,
+  { title, body, status = 200, scripts, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds }: Page,
+): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const challenges = turnstile ? " https://challenges.cloudflare.com" : "";
   const csp = [
@@ -76,31 +97,36 @@ export function renderPage(c: Context, { title, body, status = 200, scripts, tur
     `style-src 'nonce-${nonce}'`,
     `frame-src${challenges || " 'none'"}`,
     "connect-src 'self'",
-    "img-src 'self'",
+    `img-src 'self'${imgOrigin ? ` ${imgOrigin}` : ""}`,
     "font-src 'self'",
     `form-action 'self'${formAction ? ` ${formAction}` : ""}`,
     "base-uri 'none'",
     "frame-ancestors 'none'",
   ].join("; ");
+  const search = html`${description && html`<meta name="description" content="${description}">`}${
+    canonical && html`<link rel="canonical" href="${canonical}"><meta property="og:title" content="${title}"><meta property="og:url" content="${canonical}">`
+  }${image && html`<meta property="og:image" content="${image}">`}${
+    jsonLd && html`<script nonce="${nonce}" type="application/ld+json">${new Markup(JSON.stringify(jsonLd).replaceAll("<", "\\u003c"))}</script>`
+  }`;
   const document = html`<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · sudo.food</title>
+<title>${title} · sudo.food</title>${search}
 <style nonce="${nonce}">${new Markup(style)}</style>
 ${turnstile ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
 </head>
 <body>
 <main>
 ${body}
-<footer><span><b>sudo.food</b> recipes in grams that scale</span></footer>
+<footer><span><b>sudo.food</b> recipes in grams that scale</span><a href="${repoUrl}">source</a></footer>
 </main>
 ${scripts ? html`<script nonce="${nonce}">${scripts}</script>` : ""}
 </body>
 </html>`;
   c.header("content-security-policy", csp);
-  c.header("cache-control", "no-store");
+  c.header("cache-control", cacheSeconds ? `public, max-age=${cacheSeconds}` : "no-store");
   c.header("referrer-policy", "same-origin");
   c.header("x-content-type-options", "nosniff");
   return c.html(document.value, status as 200);

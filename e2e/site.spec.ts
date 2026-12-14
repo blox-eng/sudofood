@@ -1,6 +1,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import type { Hosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 import { call } from "./cook.ts";
 import { local, test } from "./hosts.ts";
 
@@ -42,14 +43,24 @@ async function noSideScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
-test("sudo.food serves no cookbook, recipe or cook page: the 404 page leads home and to the API docs", async ({ page }) => {
-  for (const path of ["/recipes/", "/recipes/porchetta/", "/recipes/smash-burger/", "/cooks/"]) {
+test("sudo.food serves no cookbook list, cook page or unknown recipe: the 404 page leads home and to the API docs", async ({ page }) => {
+  for (const path of ["/recipes/", "/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"]) {
     const res = await open(page, path);
     expect(res.status(), path).toBe(404);
   }
   await expect(page.getByRole("heading", { name: "404: dinner not found. sudo make me dinner?" })).toBeVisible();
   await expect(page.getByRole("link", { name: "back home" })).toHaveAttribute("href", "/");
   await expect(page.getByRole("link", { name: "read the API docs" })).toHaveAttribute("href", "/docs/");
+  await clean(page);
+});
+
+test("a recipe page shows the recipe from the database", async ({ page }) => {
+  const carbonara = await call(`${local.api}/recipes/carbonara`);
+  const res = await open(page, "/recipes/carbonara/");
+  expect(res.status()).toBe(200);
+  expect(new URL(page.url()).pathname).toBe("/recipes/carbonara");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(carbonara.title);
+  await expect(page.getByRole("link", { name: "Quick start" })).toHaveAttribute("href", "/");
   await clean(page);
 });
 
@@ -74,6 +85,13 @@ test("/docs/filters shows the spec's filter examples, and each one answers from 
   const recipes = await call(await page.getByRole("link", { name: "total_minutes:[* TO 40] AND ingredients.tags:egg" }).getAttribute("href") as string);
   expect(recipes.items.map((recipe: { id: string }) => recipe.id)).toContain("carbonara");
   await clean(page);
+});
+
+test("/llms.txt answers the agent prompt as plain text", async ({ request }) => {
+  const response = await request.get(`${origin}/llms.txt`);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["content-type"]).toMatch(/^text\/plain/);
+  expect(await response.text()).toContain(agentPrompt(local.mcp));
 });
 
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {

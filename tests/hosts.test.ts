@@ -98,9 +98,10 @@ describe("the site host never handles REST or MCP", () => {
 
   it.each(["/recipes?limit=1", "/me", "/v1/recipes", "/v1"])("answers GET %s with its 404 page: REST answers only on its own host", async (path) => {
     const res = await at(`${site}${path}`);
+    const answered = res.status === 308 ? await at(new URL(res.headers.get("location")!, site).href) : res;
 
-    expect(res.status).toBe(404);
-    expect(await res.text()).toContain("404: dinner not found");
+    expect(answered.status).toBe(404);
+    expect(await answered.text()).toContain("404: dinner not found");
   });
 
   it.each(["/V1/recipes", "/v1%2Frecipes", "/v1/%2e%2e/mcp", "/MCP"])("does not serve %s, another spelling of a REST or MCP path", async (path) => {
@@ -140,11 +141,12 @@ describe("the site host never handles REST or MCP", () => {
 });
 
 describe("the site is the marketing site", () => {
-  it.each(["/recipes/porchetta", "/recipes/porchetta/", "/recipes/", "/cooks/"])("serves no cookbook, recipe or cook page at %s", async (path) => {
+  it.each(["/recipes/", "/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"])("serves no cookbook, cook page or unknown recipe at %s", async (path) => {
     const res = await at(`${site}${path}`);
+    const answered = res.status === 308 ? await at(new URL(res.headers.get("location")!, site).href) : res;
 
-    expect(res.status).toBe(404);
-    expect(await res.text()).toContain("404: dinner not found");
+    expect(answered.status).toBe(404);
+    expect(await answered.text()).toContain("404: dinner not found");
   });
 });
 

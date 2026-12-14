@@ -1,5 +1,8 @@
-// The landing page: the brick hero of docs/design/hero-reference.html, the copy box and the assistant
-// line's pause button. Bundled by scripts/build-site.ts into assets/hero.js.
+// The landing page: the brick hero of docs/design/hero-reference.html, the typed hero line, the address
+// and Quick start copy buttons, the site's totals, the assistant tabs and the assistant line's pause button. Bundled by
+// scripts/build-site.ts into assets/hero.js.
+
+import { mantras } from "./mantras.ts";
 
 type Mask = (x: number, y: number) => boolean;
 // A layer is a name, a colour, a height in cells, the cells it covers on a 7x7 grid, and a brick size
@@ -254,21 +257,256 @@ function startHero(figure: HTMLElement) {
   build(dish);
 }
 
-function startCopy(box: HTMLElement) {
-  const address = box.querySelector("code")!;
-  const status = box.querySelector<HTMLElement>("[role=status]")!;
-  box.querySelector("button")!.addEventListener("click", async () => {
-    // Cleared first, so a screen reader announces a second copy too.
-    status.textContent = "";
-    let message = "Copied";
-    try {
-      await navigator.clipboard.writeText(address.textContent!);
-    } catch {
-      getSelection()?.selectAllChildren(address);
-      message = "Press Ctrl+C or ⌘C to copy";
+// Milliseconds: a typed line's stay, an erased key, the range of a typed key, and the wait while
+// hidden or paused. Timers, not animation frames, so the hero asks for no frame while a dish holds.
+const LINE_HOLD = 5000;
+const ERASE_KEY = 18;
+const [KEY_MIN, KEY_MAX] = [55, 115];
+const IDLE = 250;
+
+// The markup shows the first line in full. After the hold it is erased and a random other line is
+// typed, one key at a time. A screen reader reads the whole line from the hidden span; the typed
+// half is aria-hidden, so the line is never read a letter at a time.
+function startMantra(mantra: HTMLElement, isPaused: () => boolean) {
+  const spoken = mantra.querySelector<HTMLElement>(".sr-only")!;
+  const typed = mantra.querySelector<HTMLElement>(".typed")!;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  if (reduce.matches) return;
+  let line = spoken.textContent!;
+  let length = line.length;
+  let erasing = true;
+
+  const later = (ms: number) => window.setTimeout(tick, ms);
+  const key = () => KEY_MIN + Math.random() * (KEY_MAX - KEY_MIN);
+
+  function tick() {
+    if (document.hidden || isPaused() || reduce.matches) return later(IDLE);
+    if (erasing && length > 0) {
+      typed.textContent = line.slice(0, --length);
+      return later(ERASE_KEY);
     }
-    setTimeout(() => (status.textContent = message), 100);
+    if (erasing) {
+      const others = mantras.filter((other) => other !== line);
+      line = others[Math.floor(Math.random() * others.length)]!;
+      spoken.textContent = line;
+      erasing = false;
+      return later(key());
+    }
+    typed.textContent = line.slice(0, ++length);
+    if (length < line.length) return later(key());
+    erasing = true;
+    return later(LINE_HOLD);
+  }
+
+  later(LINE_HOLD);
+}
+
+// True when the clipboard took the text; false when it is blocked or missing.
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const blockedMessage = "Press Ctrl+C or ⌘C to copy";
+
+// Cleared first, so a screen reader announces a second copy too. A blocked copy's message also shows.
+function announce(status: HTMLElement, message: string, blocked: boolean) {
+  status.textContent = "";
+  status.classList.toggle("sr-only", !blocked);
+  setTimeout(() => (status.textContent = message), 100);
+}
+
+// A copy button turns green with "✓ copied" for a while, then reads as before. Every click resets it
+// first, so a blocked copy right after a success never reads "✓ copied".
+function copied(button: HTMLButtonElement, ms: number) {
+  const label = button.textContent!;
+  let timer = 0;
+  const reset = () => {
+    clearTimeout(timer);
+    button.textContent = label;
+    button.classList.remove("copied");
+  };
+  const done = () => {
+    button.textContent = "✓ copied";
+    button.classList.add("copied");
+    timer = window.setTimeout(reset, ms);
+  };
+  return { reset, done };
+}
+
+function startAddressCopy(box: HTMLElement) {
+  const text = box.querySelector<HTMLElement>("[data-copy-text]")!;
+  const status = box.querySelector<HTMLElement>("[role=status]")!;
+  const button = box.querySelector("button")!;
+  const { reset, done } = copied(button, 2500);
+  button.addEventListener("click", async () => {
+    reset();
+    if (await copyText(text.textContent!)) {
+      done();
+      announce(status, "Copied", false);
+    } else {
+      getSelection()?.selectAllChildren(text);
+      announce(status, blockedMessage, true);
+    }
   });
+}
+
+// Milliseconds: per typed character, between lines, and the toast's stay.
+const TYPE = 8;
+const LINE = 120;
+const TOAST = 5000;
+const quickStartLines = ["$ sudo food quick-start", "[sudo] password for chef: ********"];
+
+function startPromptCopy(button: HTMLButtonElement, toast: HTMLElement) {
+  const prompt = button.dataset.prompt!;
+  const hero = button.parentElement!;
+  const box = hero.querySelector<HTMLTextAreaElement>(".prompt-box")!;
+  const status = hero.querySelector<HTMLElement>(".prompt-status")!;
+  const lines = toast.querySelector<HTMLElement>(".toast-lines")!;
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const { reset, done } = copied(button, TOAST);
+  let timers: number[] = [];
+
+  function show(texts: string[]) {
+    timers.forEach(clearTimeout);
+    timers = [];
+    lines.replaceChildren();
+    toast.hidden = false;
+    timers.push(window.setTimeout(() => (toast.hidden = true), TOAST));
+    if (reduce.matches) {
+      for (const text of texts) lines.append(line(text));
+      return;
+    }
+    let at = 0;
+    for (const text of texts) {
+      const node = line("");
+      timers.push(window.setTimeout(() => lines.append(node), at));
+      for (let i = 1; i <= text.length; i++) timers.push(window.setTimeout(() => (node.textContent = text.slice(0, i)), at + i * TYPE));
+      at += text.length * TYPE + LINE;
+    }
+  }
+
+  function line(text: string) {
+    const node = document.createElement("div");
+    node.className = "toast-line";
+    node.textContent = text;
+    return node;
+  }
+
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    reset();
+    if (await copyText(prompt)) {
+      box.hidden = true;
+      done();
+      show([...quickStartLines, "✓ copied. paste it into your assistant."]);
+      announce(status, "Copied. Paste it into your assistant.", false);
+    } else {
+      show([...quickStartLines, "clipboard: permission denied", "✗ press Ctrl+C or ⌘C, then paste it into your assistant."]);
+      box.value = prompt;
+      box.hidden = false;
+      box.focus();
+      box.select();
+      announce(status, blockedMessage, true);
+    }
+  });
+}
+
+type Stats = { since: string | null; chefs: number; recipes: number; cooking: number; done: number; kitchens: number; per_hour: number[] };
+
+const DAY = 86_400_000;
+const two = (n: number) => String(n).padStart(2, "0");
+const clockText = (now: Date) => `${two(now.getHours())}:${two(now.getMinutes())}:${two(now.getSeconds())}`;
+
+// Only an answer with every number in place shows: the block never makes one up.
+function readStats(value: unknown): Stats | undefined {
+  const s = value as Stats;
+  const counts = [s?.chefs, s?.recipes, s?.cooking, s?.done, s?.kitchens];
+  if (!counts.every(Number.isInteger) || !Array.isArray(s.per_hour) || s.per_hour.length !== 3) return undefined;
+  if (!s.per_hour.every(Number.isFinite) || (s.since !== null && Number.isNaN(Date.parse(`${s.since}T00:00:00Z`)))) return undefined;
+  return s;
+}
+
+const bold = (value: string | number) => Object.assign(document.createElement("b"), { textContent: String(value) });
+
+function statsLine(...parts: (string | Node)[]) {
+  const line = document.createElement("div");
+  line.className = "stats-line";
+  line.append(...parts);
+  return line;
+}
+
+// The site's totals under Quick start, like the header of top. Asked for once; the clock ticks on the
+// second, and under reduced motion it shows the time the page loaded. A failed answer leaves it hidden.
+async function startStats(block: HTMLElement) {
+  let stats: Stats | undefined;
+  try {
+    const res = await fetch("/stats.json");
+    stats = res.ok ? readStats(await res.json()) : undefined;
+  } catch {
+    return;
+  }
+  if (!stats) return;
+
+  const now = new Date();
+  // With no account yet, since is null: up 0 days.
+  const days = stats.since === null ? 0 : Math.max(0, Math.floor((now.getTime() - Date.parse(`${stats.since}T00:00:00Z`)) / DAY));
+  const [hour, day, week] = stats.per_hour.map((n) => bold(n.toFixed(2)));
+  const clock = document.createElement("span");
+  clock.textContent = clockText(now);
+  block.replaceChildren(
+    statsLine("top - ", clock, " up ", bold(days), days === 1 ? " day, " : " days, ", bold(stats.chefs), " chefs, load average: ", hour!, ", ", day!, ", ", week!),
+    statsLine("Recipes: ", bold(stats.recipes), " published · Cooks: ", bold(stats.cooking), " cooking, ", bold(stats.done), " done · Kitchens: ", bold(stats.kitchens)),
+  );
+  block.hidden = false;
+
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const tick = () => {
+    if (reduce.matches) return;
+    clock.textContent = clockText(new Date());
+    window.setTimeout(tick, 1000 - (Date.now() % 1000));
+  };
+  if (!reduce.matches) window.setTimeout(tick, 1000 - (Date.now() % 1000));
+}
+
+// The WAI-ARIA tabs pattern with automatic activation. In markup the tablist is hidden and every panel
+// shows under its own heading; the script shows the tablist, drops the headings and hides all panels
+// but the selected one.
+function startTabs(list: HTMLElement) {
+  const tabs = [...list.querySelectorAll<HTMLButtonElement>("[role=tab]")];
+  const panel = (tab: HTMLElement) => document.getElementById(tab.getAttribute("aria-controls")!)!;
+
+  function select(chosen: HTMLButtonElement, focus: boolean) {
+    for (const tab of tabs) {
+      const on = tab === chosen;
+      tab.setAttribute("aria-selected", String(on));
+      tab.tabIndex = on ? 0 : -1;
+      panel(tab).hidden = !on;
+    }
+    if (focus) chosen.focus();
+  }
+
+  const keys: Record<string, (i: number) => number> = {
+    ArrowRight: (i) => (i + 1) % tabs.length,
+    ArrowLeft: (i) => (i - 1 + tabs.length) % tabs.length,
+    Home: () => 0,
+    End: () => tabs.length - 1,
+  };
+  list.addEventListener("keydown", (event) => {
+    const move = keys[event.key];
+    const index = tabs.indexOf(event.target as HTMLButtonElement);
+    if (!move || index < 0) return;
+    event.preventDefault();
+    select(tabs[move(index)]!, true);
+  });
+  for (const tab of tabs) tab.addEventListener("click", () => select(tab, false));
+  for (const tab of tabs) panel(tab).querySelector<HTMLElement>(".vendor-title")!.hidden = true;
+  list.hidden = false;
+  select(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") ?? tabs[0]!, false);
 }
 
 function startAssistantLine(line: HTMLElement) {
@@ -282,7 +520,23 @@ function startAssistantLine(line: HTMLElement) {
 
 const figure = document.querySelector<HTMLElement>(".hero-figure");
 if (figure) startHero(figure);
-const copy = document.querySelector<HTMLElement>(".mcp");
-if (copy) startCopy(copy);
+const mantra = document.querySelector<HTMLElement>(".mantra");
+const pauses = [...document.querySelectorAll(".hero-pause, .assistants-pause")];
+const paused = () => pauses.some((pause) => pause.getAttribute("aria-pressed") === "true");
+if (mantra) {
+  startMantra(mantra, paused);
+}
+const copy = document.querySelector<HTMLElement>("[data-copy]");
+if (copy) startAddressCopy(copy);
+const quickStart = document.querySelector<HTMLButtonElement>(".quick-start");
+const toast = document.querySelector<HTMLElement>(".toast");
+if (quickStart && toast) startPromptCopy(quickStart, toast);
+const stats = document.querySelector<HTMLElement>("section.stats");
+if (stats) void startStats(stats);
+const tabs = document.querySelector<HTMLElement>("[role=tablist]");
+if (tabs) startTabs(tabs);
 const line = document.querySelector<HTMLElement>(".assistants");
 if (line) startAssistantLine(line);
+// The cursor stops blinking too: a paused line holds still (WCAG 2.2.2). Set up last, so each pause
+// button's own handler has toggled aria-pressed before this one reads it.
+if (mantra) for (const pause of pauses) pause.addEventListener("click", () => mantra.classList.toggle("paused", paused()));
