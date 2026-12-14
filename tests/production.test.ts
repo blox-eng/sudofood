@@ -57,7 +57,7 @@ describe("env.production", () => {
 
   it("the production config has its Storage region", () => {
     expect(vars.SUPABASE_S3_REGION).toBe("eu-central-1");
-    expect(photosReady({ ...vars, SUPABASE_S3_ACCESS_KEY_ID: "k", SUPABASE_S3_SECRET_ACCESS_KEY: "s" })).toBe(true);
+    expect(photosReady({ SUPABASE_S3_REGION: vars.SUPABASE_S3_REGION!, SUPABASE_S3_ACCESS_KEY_ID: "k", SUPABASE_S3_SECRET_ACCESS_KEY: "s" })).toBe(true);
   });
 
   it("holds no local address", () => {
