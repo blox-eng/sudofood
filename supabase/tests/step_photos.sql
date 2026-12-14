@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(8);
+select plan(13);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-steps-a@example.test'),
@@ -60,6 +60,57 @@ reset role;
 select is((select body -> 'steps' -> 1 -> 'attachment_ids' from public.recipe_versions where recipe_id = 'pgtap-steps' and version = 2),
   '["b1000000-0000-4000-8000-000000000001"]'::jsonb, 'the photo is kept on its step');
 select ok(not has_function_privilege('authenticated', 'private.check_step_photos()', 'execute'), 'a cook cannot run the check');
+
+-- Publishing a version adds its step photos to the recipe's photos (below, as the table owner, signed in as nobody).
+set local request.jwt.claims to '{}';
+create function pg_temp.sha(recipe text, ver integer) returns text language sql as $$
+  select private.content_sha256(private.version_content(r, rv))
+  from public.recipes r join public.recipe_versions rv on rv.recipe_id = r.id
+  where r.id = recipe and rv.version = ver
+$$;
+
+-- c1: the recipe's cover. e1: a photo it holds already. p1, p2, p3: B's confirmed photos, held by no recipe.
+insert into public.attachments (id, user_id, status) values
+  ('c1000000-0000-4000-8000-000000000001', null, 'uploaded'),
+  ('e1000000-0000-4000-8000-000000000001', null, 'uploaded'),
+  ('f1000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
+  ('f1000000-0000-4000-8000-000000000002', 'b0000000-0000-4000-8000-00000000000b', 'uploaded'),
+  ('f1000000-0000-4000-8000-000000000003', 'b0000000-0000-4000-8000-00000000000b', 'uploaded');
+insert into public.recipes (id, title, author_id, attachment_ids) values
+  ('pgtap-pub', 'Pgtap pub', 'b0000000-0000-4000-8000-00000000000b', array['c1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001']::uuid[]),
+  ('pgtap-rej', 'Pgtap rej', 'b0000000-0000-4000-8000-00000000000b', array['c1000000-0000-4000-8000-000000000001']::uuid[]);
+insert into public.recipe_versions (recipe_id, version, status, body) values
+  ('pgtap-pub', 1, 'published', '{"title": "Pgtap pub", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}]}'),
+  ('pgtap-pub', 2, 'draft', '{"title": "Pgtap pub", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["f1000000-0000-4000-8000-000000000002", "e1000000-0000-4000-8000-000000000001"]},
+      {"technique": "sear", "equipment_ids": [], "attachment_ids": ["f1000000-0000-4000-8000-000000000001", "f1000000-0000-4000-8000-000000000002"]}]}'),
+  ('pgtap-rej', 1, 'published', '{"title": "Pgtap rej", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": []}]}'),
+  ('pgtap-rej', 2, 'draft', '{"title": "Pgtap rej", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["f1000000-0000-4000-8000-000000000003"]}]}');
+select pg_temp.sha('pgtap-pub', 2) as sha_pub \gset
+
+set local role anon;
+select is((select count(*) from public.attachments where id in ('f1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002')), 0::bigint,
+  'a draft''s step photos stay the author''s: a stranger reads neither');
+reset role;
+
+set local role service_role;
+select private.publish_version('pgtap-pub', 2, :'sha_pub', 'pgtap-pub');
+update public.recipe_versions set status = 'rejected' where recipe_id = 'pgtap-rej' and version = 2 and status = 'draft';
+reset role;
+
+select is((select attachment_ids from public.recipes where id = 'pgtap-pub'),
+  array['c1000000-0000-4000-8000-000000000001', 'e1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002', 'f1000000-0000-4000-8000-000000000001']::uuid[],
+  'publishing adds the step photos the recipe lacks after its own, each once, the cover still first');
+select is((select current_version from public.recipes where id = 'pgtap-pub'), 2, 'the recipe moved to the published version');
+set local role anon;
+select is((select count(*) from public.attachments where id in ('f1000000-0000-4000-8000-000000000001', 'f1000000-0000-4000-8000-000000000002')), 2::bigint,
+  'after publishing, anyone reads the step photos');
+reset role;
+select is((select attachment_ids from public.recipes where id = 'pgtap-rej'), array['c1000000-0000-4000-8000-000000000001']::uuid[],
+  'rejecting a draft adds nothing to the recipe''s photos');
 
 select * from finish();
 rollback;
