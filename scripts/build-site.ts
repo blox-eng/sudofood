@@ -11,7 +11,7 @@ import { build } from "esbuild";
 import { type DefaultTreeAdapterTypes, parse, parseFragment } from "parse5";
 import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
-import { agentPrompt } from "../src/web/agent-prompt.ts";
+import { agentPrompt, assistants, connectSteps, repoUrl } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
 import { mantras } from "../site/mantras.ts";
 
@@ -54,7 +54,7 @@ const HEADLINE = "Give your agents root access to the kitchen.";
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
 // its hero line without script is the first approved line. Its headline titles the page.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nsteps: ${JSON.stringify(connectSteps)}\nassistants: ${JSON.stringify(assistants)}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
 
 // What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
 export const llmsTxt = (hosts: Hosts): string => `# sudo.food
@@ -298,7 +298,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   execFileSync(bin, ["build", "--quiet"], {
     cwd: site,
     stdio: "inherit",
-    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out, SITE_ORIGIN: hosts.site },
+    env: { ...process.env, NO_MKDOCS_2_WARNING: "1", SITE_DOCS: docs, SITE_OUT: out, SITE_ORIGIN: hosts.site, SITE_REPO: repoUrl },
   });
 
   // The Worker answers unknown paths with its own 404 page, and /sitemap.xml with the pages below and every published recipe.

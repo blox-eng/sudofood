@@ -4,3 +4,5 @@ export const agentPrompt = (mcp: string): string =>
 export const connectSteps = ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."];
 
 export const repoUrl = "https://github.com/blox-eng/sudofood";
+
+export const assistants = ["Claude", "ChatGPT", "Gemini", "Copilot", "Perplexity", "Le Chat", "Grok", "Meta AI", "DeepSeek", "Kimi", "Qwen"];

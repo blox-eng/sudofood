@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { agentPrompt } from "../src/web/agent-prompt.ts";
+import { agentPrompt, assistants, connectSteps } from "../src/web/agent-prompt.ts";
 
 const files = [
   "README.md",
@@ -52,11 +52,16 @@ describe("the repo's front door", () => {
     expect(text).toContain("It's not a shell command. Say it to your assistant.");
   });
 
-  it("README tells ChatGPT the way the site does", () => {
+  it("README names no coding tool and makes no plan claim", () => {
     const text = readme();
-    expect(text).not.toMatch(/developer mode/i);
-    expect(text).toMatch(/ChatGPT[^\n]*Business or Enterprise/);
-    expect(read("site/overrides/home.html")).toContain("Business and Enterprise/Edu");
+    for (const phrase of ["Claude Code", "Cursor", "Business or Enterprise", "developer mode"]) expect(text).not.toMatch(new RegExp(phrase, "i"));
+  });
+
+  it("README names the assistants of agent-prompt.ts and gives the three steps", () => {
+    const text = readme();
+    expect(text).toContain(`${assistants.join(", ")}, or anything else`);
+    expect(text).toContain("Claude, ChatGPT, Gemini, whatever.");
+    connectSteps.forEach((step, i) => expect(text).toContain(`${i + 1}. ${step}`));
   });
 
   it("README holds the agent prompt exactly", () => {

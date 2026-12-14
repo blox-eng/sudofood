@@ -300,7 +300,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 8. MCP Inspector (`npx @modelcontextprotocol/inspector`) against `https://mcp.sudo.food`, once with each protocol era: the 2026-07-28 one and the 2025 one. In each, the sign-in completes and `tools/list` answers. The Worker keeps no session, so the Inspector shows no session id.
 9. claude.ai on the web: **Settings**, **Connectors**, **Add custom connector**, with `https://mcp.sudo.food`, and again (after removing the first) with `https://mcp.sudo.food/`. Each time the sign-in completes and `get_kitchen` answers.
 10. Claude Code: `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp`. The browser opens sudo.food's sign-in, the loopback callback finishes it, and the tools list.
-11. ChatGPT developer mode: add the connector with the same address. The sign-in completes and the tools list.
+11. ChatGPT, on the web, following OpenAI's own page (`help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt`): **Plugins**, **+**, **Add custom MCP server**, with the same address. It needs a Business or Enterprise/Edu workspace; on Business an admin or owner adds it. The sign-in completes and the tools list.
 12. A salmon cook runs to its first checkpoint: in any of the connectors above, say "cook the salmon for 2" and mark steps done until the checkpoint question comes. The assistant asks the question and records the answer as observation `checkpoint-<step>`.
 13. The link and code sign-in:
     - Ask for a sign-in, open the link from the mail in the same browser: it signs in and the pop-up closes.

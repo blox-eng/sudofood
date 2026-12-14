@@ -6,7 +6,7 @@
 
 I love to cook. I hate maintaining recipes and their 1000 variations.
 
-sudo.food is an open cookbook your assistant cooks from. Claude, ChatGPT, Cursor, whatever. You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.
+sudo.food is an open cookbook your assistant cooks from. Claude, ChatGPT, Gemini, whatever. You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.
 
 No app. No subscription. No ads. No bullshit.
 
@@ -33,9 +33,7 @@ The address is `https://mcp.sudo.food`. It works the same in any assistant:
 
 An assistant without remote MCP can't reach sudo.food yet.
 
-- **Claude:** Settings, Connectors, Add custom connector. Paste the address.
-- **ChatGPT:** custom MCP servers are for ChatGPT Business or Enterprise/Edu on the web. On Business, admins and owners create the plugin. Steps are on https://sudo.food.
-- **Claude Code:** `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp` to sign in.
+Works with Claude, ChatGPT, Gemini, Copilot, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, or anything else with remote MCP. The exact clicks, where the makers' own help gives them, are on https://sudo.food.
 
 Or paste this into your assistant:
 
