@@ -147,7 +147,7 @@ test("an assistant asks to cook, the cook approves, and its token works on /me u
     })
   ).json();
   const me = await fetch(`http://api.localhost:8787/me`, { headers: { authorization: `Bearer ${tokens.access_token}` } });
-  expect(await me.json()).toEqual({ handle });
+  expect(await me.json()).toEqual({ handle, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
 
   await page.goto("/auth/account");
   await expect(page.getByText("E2E Assistant")).toBeVisible();
