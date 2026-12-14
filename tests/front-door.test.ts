@@ -44,12 +44,9 @@ describe("the repo's front door", () => {
     expect(text).toContain("No app. No subscription. No ads. No bullshit.");
   });
 
-  it("README holds the joke", () => {
+  it("README keeps one pun: no joke block, no fake sudo lines", () => {
     const text = readme();
-    expect(text).toContain(
-      "$ sudo food carbonara --for 2\n[sudo] password for chef: ********\nchef is in the sudoers file. This incident will be reported to your stomach.",
-    );
-    expect(text).toContain("It's not a shell command. Say it to your assistant.");
+    for (const gone of ["sudo food carbonara", "password for chef", "load average", "sudoers", "not a shell command"]) expect(text).not.toContain(gone);
   });
 
   it("README names no coding tool and makes no plan claim", () => {

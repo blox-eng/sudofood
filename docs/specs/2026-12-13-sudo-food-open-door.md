@@ -139,6 +139,7 @@ Ways it goes wrong:
 - 2026-12-13: photos go on in this work so recipe pages carry the dish's photo and qualify for rich results. Ways shown: (A) photos on, (B) the site's social card as the image, (C) no image, no rich result. Decided by: the owner (A).
 - 2026-12-13: spec approved. Decided by: the owner.
 - 2026-12-14: the Connect block names the chat assistants people cook with (Claude, ChatGPT, Gemini, Copilot, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, anything else), not coding tools: no Claude Code, Cursor or VS Code tab. A plan limit or a click path appears only when the assistant's maker states it, linked with the date read. Decided by: the owner ("sudo.food is not for coding, it's for cooking").
+- 2026-12-14: one pun, not a pile-up. The name and the headline stay; the joke block (page and README), the fake password line in the Quick start toast and the `top`-style stats line go. The stats read plainly: chefs, recipes, cooking now, cooked. Why: a cook's feedback that the sudo framing reads heavy, and "a gag that needs a disclaimer is doing too much". Decided by: the owner.
 - 2026-12-14: the Rich Results check runs on porchetta, which has photos; carbonara passes once it has one. Decided by: the owner.
 
 ## Left to the builder

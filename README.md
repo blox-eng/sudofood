@@ -15,14 +15,6 @@ No app. No subscription. No ads. No bullshit.
 [![Licence: MIT](https://img.shields.io/badge/licence-MIT-green)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-mcp.sudo.food-blue)](https://mcp.sudo.food)
 
-```
-$ sudo food carbonara --for 2
-[sudo] password for chef: ********
-chef is in the sudoers file. This incident will be reported to your stomach.
-```
-
-It's not a shell command. Say it to your assistant.
-
 ## Connect any assistant
 
 The address is `https://mcp.sudo.food`. It works the same in any assistant:

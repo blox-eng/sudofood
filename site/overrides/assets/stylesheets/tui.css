@@ -373,18 +373,13 @@ body {
   display: block;
   margin-top: 0.4rem;
 }
-/* The site's totals, like the header of top: numbers in green, the rest muted. */
+/* The site's totals: one muted line. */
 .md-typeset .stats {
   margin-top: 0.5rem;
   color: var(--muted);
-  white-space: pre;
-  overflow-x: auto;
 }
 .md-typeset .stats[hidden] {
   display: none;
-}
-.md-typeset .stats b {
-  color: var(--green);
 }
 /* Material sizes a figure to its content; the hero's fills its column. */
 .md-typeset .hero-figure {
@@ -520,16 +515,6 @@ body {
 }
 .md-typeset .pitch b {
   color: var(--green);
-}
-.md-typeset pre.joke {
-  margin: 1.2rem 0 0;
-  padding: 0.7rem;
-  border: 1px solid var(--line);
-  overflow-x: auto;
-  white-space: pre;
-}
-.md-typeset .joke-line {
-  margin: 0.4rem 0 0;
 }
 .md-typeset .more {
   margin: 1.2rem 0 0;
