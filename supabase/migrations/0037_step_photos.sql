@@ -2,7 +2,9 @@
 -- names only files the author uploaded and the Worker confirmed, or files its recipe already holds
 -- (a library photo); a link makes a file as readable as the recipe that shows it, as in
 -- check_attachment_ids (0013). A write with no signed-in caller (the service role, a migration) is
--- not held to this. On a change, only the photos a change adds are checked.
+-- not held to this. On a change, only the photos a change adds are checked. A recipe holds 50 photos
+-- at most: a version whose step photos would take it past that is refused, so publishing never
+-- has to drop one.
 create or replace function private.check_step_photos()
 returns trigger
 language plpgsql
@@ -13,6 +15,7 @@ declare
   owner uuid := auth.uid();
   held text[];
   unseen integer;
+  added integer;
 begin
   if owner is null then
     return new;
@@ -32,6 +35,13 @@ begin
   if unseen is not null then
     raise exception 'Step % names a photo that is not yours, or not yet confirmed.', unseen using errcode = 'PT403';
   end if;
+  select count(distinct lower(p.id)) into added
+  from jsonb_array_elements(new.body -> 'steps') s(step),
+    jsonb_array_elements_text(case when jsonb_typeof(s.step -> 'attachment_ids') = 'array' then s.step -> 'attachment_ids' else '[]' end) p(id)
+  where lower(p.id) <> all (held);
+  if cardinality(held) + added > 50 then
+    raise exception 'This recipe holds 50 photos; a version cannot add more.' using errcode = 'PT422';
+  end if;
   return new;
 end $$;
 
@@ -43,8 +53,8 @@ create trigger check_step_photos before insert or update of body on public.recip
   for each row execute function private.check_step_photos();
 
 -- A published version shows its steps' photos, so publishing adds the ones the recipe does not hold
--- to the recipe's photos, after its own (the cover stays first), each once, up to the 50 a recipe
--- holds. The function runs as its definer, with no caller, so check_attachment_ids lets the ids
+-- to the recipe's photos, after its own (the cover stays first), each once; check_step_photos has
+-- kept them within the 50 a recipe holds. The function runs as its definer, with no caller, so check_attachment_ids lets the ids
 -- through: check_step_photos has checked them when the version was written. Its own update of the
 -- photos runs only when there is one to add: any update of that column counts as a write to the
 -- recipe's triggers.
@@ -83,7 +93,7 @@ begin
       group by p.id::uuid
     ) f;
     if added is not null then
-      update public.recipes r set attachment_ids = (r.attachment_ids || added)[1:50] where r.id = new.recipe_id;
+      update public.recipes r set attachment_ids = r.attachment_ids || added where r.id = new.recipe_id;
     end if;
   end if;
   return null;

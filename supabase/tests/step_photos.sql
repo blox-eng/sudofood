@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(13);
+select plan(15);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-steps-a@example.test'),
@@ -111,6 +111,27 @@ select is((select count(*) from public.attachments where id in ('f1000000-0000-4
 reset role;
 select is((select attachment_ids from public.recipes where id = 'pgtap-rej'), array['c1000000-0000-4000-8000-000000000001']::uuid[],
   'rejecting a draft adds nothing to the recipe''s photos');
+
+-- A recipe holds 50 photos at most: a draft whose step photos would pass that is refused when it is written.
+-- d1..d50: the full recipe's photos. g1: B's confirmed photo that it lacks.
+insert into public.attachments (id, user_id, status)
+  select ('d0000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid, null, 'uploaded' from generate_series(1, 50) n;
+insert into public.attachments (id, user_id, status) values ('a2000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-00000000000b', 'uploaded');
+insert into public.recipes (id, title, author_id, attachment_ids)
+  select 'pgtap-full', 'Pgtap full', 'b0000000-0000-4000-8000-00000000000b', array_agg(('d0000000-0000-4000-8000-' || lpad(n::text, 12, '0'))::uuid) from generate_series(1, 50) n;
+
+set local role authenticated;
+set local request.jwt.claims to '{"sub":"b0000000-0000-4000-8000-00000000000b","role":"authenticated","session_id":"b5000000-0000-4000-8000-00000000000b"}';
+select throws_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-full', 1,
+  '{"title": "Pgtap full", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["a2000000-0000-4000-8000-000000000001"]}]}') $$,
+  'PT422', 'This recipe holds 50 photos; a version cannot add more.',
+  'a draft whose step photos would pass 50 is refused, not trimmed later');
+select lives_ok($$ insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-full', 2,
+  '{"title": "Pgtap full", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [],
+    "steps": [{"technique": "sear", "equipment_ids": [], "attachment_ids": ["d0000000-0000-4000-8000-000000000007"]}]}') $$,
+  'a full recipe''s step may still name a photo the recipe holds');
+reset role;
 
 select * from finish();
 rollback;
