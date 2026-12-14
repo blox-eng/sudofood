@@ -1,10 +1,13 @@
 // A published recipe as its page at /recipes/<slug>: read here, drawn below.
+import type { Context } from "hono";
 import { unavailable } from "../api/errors.ts";
 import { readRows } from "../api/routes/catalog.ts";
 import { contentUrl } from "../api/attachment.ts";
-import { photosReady } from "../config.ts";
+import { photosReady, readHosts } from "../config.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
+import { connectSteps } from "./agent-prompt.ts";
+import { html, panel, renderPage } from "./layout.ts";
 
 export type RecipePage = {
   slug: string;
@@ -66,4 +69,60 @@ async function readRating(read: ReturnType<typeof db>, slug: string): Promise<Re
     throw unavailable();
   }
   return (await res.json()) as RecipePage["rating"];
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
+const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
+const pageSeconds = 300;
+
+// 160 characters is what a search result shows; the facts stay and the title gives way.
+function describe({ title, servings, totalMinutes, level }: RecipePage): string {
+  const facts = `${plural(servings, "serving")}, ${totalMinutes} min, ${level}.`;
+  const room = 160 - facts.length - 2;
+  return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
+}
+
+export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage): Response {
+  const { site, api, mcp } = readHosts(c.env);
+  const { title, rating, image, estimatedServings, estimatedTotalMinutes } = page;
+  const canonical = `${site}/recipes/${page.slug}`;
+  const estimates = estimatedServings || estimatedTotalMinutes || page.ingredients.some((ingredient) => ingredient.estimated);
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Recipe",
+    name: title,
+    ...(image && { image }),
+    author: { "@type": "Organization", name: "sudo.food" },
+    recipeYield: plural(page.servings, "serving"),
+    totalTime: `PT${page.totalMinutes}M`,
+    recipeIngredient: page.ingredients.map(ingredientLine),
+    recipeInstructions: page.steps.map(({ label, text }) => ({ "@type": "HowToStep", name: label, text })),
+    ...(rating.count > 0 && {
+      aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, ratingCount: rating.count, bestRating: 5, worstRating: 1 },
+    }),
+  };
+  const body = html`${panel(
+    "[1] recipe",
+    html`<h1>${title}</h1>
+${image && html`<img src="${image}" alt="${title}">`}
+<p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}</p>
+${rating.count > 0 && html`<p>${rating.average}/5 from ${plural(rating.count, "done cook")}</p>`}
+${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
+  )}
+${panel(
+    "[2] ingredients",
+    html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`,
+  )}
+${panel(
+    "[3] steps",
+    html`<ol>${page.steps.map(({ label, text }) => html`<li><strong>${label}</strong> ${text}</li>`)}</ol>`,
+  )}
+${panel(
+    "[4] cook it with your assistant",
+    html`<p>Address: <b>${mcp}</b></p>
+<ol>${connectSteps.map((step) => html`<li>${step}</li>`)}</ol>
+<p><a href="/">Quick start</a></p>`,
+  )}`;
+  return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }

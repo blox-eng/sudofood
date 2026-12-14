@@ -1,6 +1,8 @@
 import { env } from "cloudflare:workers";
+import { Hono } from "hono";
 import { describe, expect, inject, it } from "vitest";
-import { readRecipePage } from "../src/web/recipe.ts";
+import { notFoundPage } from "../src/web/pages.ts";
+import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
 // After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
 import { contentUrl } from "../src/api/attachment.ts";
 
@@ -90,3 +92,164 @@ describe("readRecipePage", () => {
   });
 });
 
+
+const site = "https://sudo.food";
+const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" };
+
+const carbonara: RecipePage = {
+  slug: "carbonara",
+  title: "Tagliatelle Carbonara",
+  level: "easy",
+  totalMinutes: 35,
+  servings: 2,
+  ingredients: [
+    { name: "Fresh tagliatelle (raw weight)", grams: 200, estimated: false },
+    { name: "Black pepper", estimated: false },
+  ],
+  steps: [
+    { label: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes." },
+    { label: "Toss it", text: "Toss the pasta with the eggs off the heat." },
+  ],
+  rating: { count: 0, average: null },
+  updatedAt: "2026-12-14T00:00:00+00:00",
+  estimatedTotalMinutes: false,
+  estimatedServings: false,
+};
+
+async function draw(page: RecipePage) {
+  const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page)).request("/", {}, split);
+  const markup = await res.text();
+  const block = /<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)?.[1] ?? "";
+  const visible = markup
+    .replace(/<(script|style)[^]*?<\/\1>/g, "")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/&quot;|&#39;|&lt;|&gt;|&amp;/g, (entity) => ({ "&quot;": '"', "&#39;": "'", "&lt;": "<", "&gt;": ">", "&amp;": "&" })[entity]!)
+    .replace(/\s+/g, " ");
+  return { res, markup, block, visible, ld: block ? JSON.parse(block) : undefined };
+}
+
+describe("recipeDocument", () => {
+  it("escapes a stranger's words in the page and in the JSON-LD", async () => {
+    const hostile = { ...carbonara, title: "</script><script>alert(1)</script>", steps: [{ label: "Go", text: "<img src=x onerror=alert(1)>" }] };
+    const { markup, block, ld } = await draw(hostile);
+
+    expect(markup).not.toContain("<script>alert");
+    expect(markup).not.toContain("<img src=x");
+    expect(block).toContain("\\u003c/script>");
+    expect(block).not.toContain("</script>");
+    expect(ld.name).toBe(hostile.title);
+    expect(ld.recipeInstructions[0].text).toBe("<img src=x onerror=alert(1)>");
+  });
+
+  it("states the recipe as schema.org Recipe JSON-LD", async () => {
+    const { res, ld } = await draw(carbonara);
+
+    expect(res.status).toBe(200);
+    expect(ld).toMatchObject({
+      "@context": "https://schema.org",
+      "@type": "Recipe",
+      name: "Tagliatelle Carbonara",
+      recipeYield: "2 servings",
+      totalTime: "PT35M",
+      recipeIngredient: ["200 g Fresh tagliatelle (raw weight)", "Black pepper"],
+      recipeInstructions: [
+        { "@type": "HowToStep", name: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes." },
+        { "@type": "HowToStep", name: "Toss it", text: "Toss the pasta with the eggs off the heat." },
+      ],
+      author: { "@type": "Organization", name: "sudo.food" },
+    });
+    expect(ld).not.toHaveProperty("datePublished");
+  });
+
+  it("shows on the page everything the JSON-LD states", async () => {
+    const { ld, visible } = await draw({ ...carbonara, rating: { count: 2, average: 4.5 } });
+
+    for (const line of [ld.name, ld.recipeYield, "35 min", ...ld.recipeIngredient, ...ld.recipeInstructions.map((step: { text: string }) => step.text), "4.5/5 from 2 done cooks"]) {
+      expect(visible, line).toContain(line);
+    }
+    expect(ld.aggregateRating).toEqual({ "@type": "AggregateRating", ratingValue: 4.5, ratingCount: 2, bestRating: 5, worstRating: 1 });
+  });
+
+  it("states no rating when no done cook rated it", async () => {
+    const { ld, visible } = await draw(carbonara);
+
+    expect(ld).not.toHaveProperty("aggregateRating");
+    expect(visible).not.toContain("done cook");
+  });
+
+  it("has no image and no img tag with no photo, and both with one", async () => {
+    const bare = await draw(carbonara);
+    expect(bare.ld).not.toHaveProperty("image");
+    expect(bare.markup).not.toContain("<img");
+    expect(bare.markup).not.toContain("og:image");
+
+    const photo = `${split.API_URL}/attachments/6f1c0e6e-0c1c-4d4b-9d3e-0a6d2d1f7a11/content`;
+    const shown = await draw({ ...carbonara, image: photo });
+    expect(shown.ld.image).toBe(photo);
+    expect(shown.markup).toContain(`<img src="${photo}" alt="Tagliatelle Carbonara">`);
+    expect(shown.markup).toContain(`<meta property="og:image" content="${photo}">`);
+  });
+
+  it("shows an ingredient with no grams by its name alone", async () => {
+    const { visible, ld } = await draw(carbonara);
+
+    expect(visible).toContain("Black pepper");
+    expect(visible).not.toContain("g Black pepper");
+    expect(ld.recipeIngredient).toContain("Black pepper");
+  });
+
+  it("marks a figure nobody has checked with ≈ and says so once", async () => {
+    const checked = await draw(carbonara);
+    expect(checked.visible).not.toContain("≈");
+
+    const estimated = await draw({
+      ...carbonara,
+      ingredients: [{ name: "Fresh tagliatelle", grams: 200, estimated: true }, { name: "Black pepper", estimated: false }],
+      estimatedTotalMinutes: true,
+    });
+    expect(estimated.visible).toContain("≈ 200 g Fresh tagliatelle");
+    expect(estimated.visible).toContain("≈ 35 min");
+    expect(estimated.visible).not.toContain("≈ 2 servings");
+    expect(estimated.visible).toContain("≈ estimate, not yet checked");
+    expect(estimated.visible.match(/not yet checked/g)).toHaveLength(1);
+  });
+
+  it("describes itself to a search: description, canonical and Open Graph", async () => {
+    const { markup } = await draw(carbonara);
+
+    const description = /<meta name="description" content="([^"]*)">/.exec(markup)?.[1];
+    expect(description).toBe("Tagliatelle Carbonara. 2 servings, 35 min, easy.");
+    expect(markup).toContain(`<link rel="canonical" href="${site}/recipes/carbonara">`);
+    expect(markup).toContain('<meta property="og:title" content="Tagliatelle Carbonara">');
+    expect(markup).toContain(`<meta property="og:url" content="${site}/recipes/carbonara">`);
+    const long = await draw({ ...carbonara, title: "Long ".repeat(60) });
+    expect(/<meta name="description" content="([^"]*)">/.exec(long.markup)?.[1]!.length).toBeLessThanOrEqual(160);
+  });
+
+  it("lets this page show images from the API and caches it for five minutes", async () => {
+    const { res } = await draw(carbonara);
+
+    expect(res.headers.get("content-security-policy")).toContain(`img-src 'self' ${split.API_URL}`);
+    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+  });
+
+  it("tells the cook how to connect their assistant", async () => {
+    const { visible, markup } = await draw(carbonara);
+
+    expect(visible).toContain("https://mcp.sudo.food");
+    for (const step of ["Add a remote MCP server.", "Paste the address.", "Sign in with your email when it asks."]) expect(visible).toContain(step);
+    expect(markup).toContain('href="/"');
+  });
+});
+
+describe("renderPage without the recipe page's options", () => {
+  it("keeps its old headers and carries no description, canonical or JSON-LD", async () => {
+    const res = await new Hono<{ Bindings: Env }>().get("/", (c) => notFoundPage(c)).request("/", {}, split);
+    const markup = await res.text();
+
+    expect(res.status).toBe(404);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(res.headers.get("content-security-policy")).toContain("img-src 'self';");
+    for (const absent of ['name="description"', 'rel="canonical"', "ld+json", "og:"]) expect(markup).not.toContain(absent);
+  });
+});
