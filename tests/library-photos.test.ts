@@ -155,6 +155,28 @@ describe("a library recipe's numbered photos", () => {
     expect(await linkedTo("doner")).toContain(shown);
   }, 120_000);
 
+  it("leave step photos for the next run while a draft waits for the recipe", async () => {
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("2.jpg") });
+    const before = await current("doner");
+    const [{ body }] = (await rows<{ body: unknown }>(`/recipe_versions?select=body&recipe_id=eq.doner&version=eq.${before.version}`)) as [{ body: unknown }];
+    const draft = before.version + 1;
+    const written = await fetch(`${env.SUPABASE_URL}/rest/v1/recipe_versions`, {
+      method: "POST",
+      headers: { ...service, "content-type": "application/json" },
+      body: JSON.stringify({ recipe_id: "doner", version: draft, body }),
+    });
+    expect(written.status, await written.clone().text()).toBe(201);
+    try {
+      const out = execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env, LIBRARY_PHOTOS: folder("1.jpg") }, encoding: "utf8" });
+      expect(out).toContain("doner: a draft waits; step photos left for the next run");
+      expect((await current("doner")).version).toBe(before.version);
+      expect(await rows(`/recipe_versions?select=version,status&recipe_id=eq.doner&version=gt.${before.version}`)).toEqual([{ version: draft, status: "draft" }]);
+    } finally {
+      await rows(`/recipe_versions?recipe_id=eq.doner&version=eq.${draft}&status=eq.draft&select=version`, { method: "DELETE" });
+      seedLibraryPhotos(env);
+    }
+  }, 120_000);
+
   it("fail the run for a step the recipe does not have", () => {
     const outcome = () =>
       execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env, LIBRARY_PHOTOS: folder("99.jpg") }, stdio: "pipe" });

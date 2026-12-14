@@ -5,7 +5,7 @@
 // replaces the old one on its recipe. A file a killed run left confirming is confirmed again. The
 // library names no step for a photo, except a file named <n>.jpg: it goes on step n of the recipe's
 // current version through a new published version (the old one never changes), unless that version
-// already holds exactly those photos. LIBRARY_PHOTOS names another folder of photos (tests).
+// already holds exactly those photos or a draft waits for the recipe (then the photos wait too). LIBRARY_PHOTOS names another folder of photos (tests).
 //
 // `pnpm seed:photos` runs it after the migrations: wrangler.jsonc's vars for CLOUDFLARE_ENV (none is
 // the local stack), and SUPABASE_SECRET_KEY, SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY
@@ -120,7 +120,10 @@ for (const recipe of readdirSync(photos).sort()) {
 
   // Publishing writes a version, which links the current version's step photos to the recipe again: first, so the cleanup below has the last word.
   // A recipe with no numbered file keeps the step photos its versions hold.
-  if (photographs.size > 0) {
+  // A draft waiting for the recipe would never become current under a version published above it, so the photos wait.
+  const [draft] = photographs.size === 0 ? [] : await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&status=eq.draft&limit=1`);
+  if (draft !== undefined) console.log(`${recipe}: a draft waits; step photos left for the next run`);
+  else if (photographs.size > 0) {
     const version = await photographSteps(recipe, linked.current_version, body, photographs);
     if (version !== linked.current_version) console.log(`${recipe}: steps ${[...photographs.keys()].sort((a, b) => a - b).join(",")} photographed, version ${version}`);
   }
