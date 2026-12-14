@@ -68,15 +68,15 @@ const card = `
   <svg width="320" height="192" viewBox="2 6 20 12" style="flex:none"><path d="${MARK}" fill="${green}"/></svg>
   <div>
     <div style="font-size:28px;font-weight:700;letter-spacing:0.22em;color:${green}">SUDO.FOOD</div>
-    <div style="margin:28px 0;font-size:58px;line-height:1.1;font-weight:700">Tell your agents to sudo food.</div>
-    <div style="font-size:30px;line-height:1.35;color:${amber}">Every recipe is a guess.<br>Every cook debugs it.</div>
+    <div style="margin:28px 0;font-size:58px;line-height:1.1;font-weight:700">Give your agents <span style="color:${green}">root access</span> to the kitchen.</div>
+    <div style="font-size:30px;line-height:1.35;color:${amber}">You cook by feel.</div>
   </div>
 </div>`;
 
 const manifest = {
   name: "sudo.food",
   short_name: "sudo.food",
-  description: "Recipes fitted to your kitchen, step by step, for cooks and their assistants.",
+  description: "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
   start_url: "/",
   display: "browser",
   theme_color: ground,

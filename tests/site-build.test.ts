@@ -2,9 +2,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { buildSite, headers } from "../scripts/build-site.ts";
+import { buildSite, headers, llmsTxt } from "../scripts/build-site.ts";
 import { MARK } from "../scripts/make-icons.ts";
 import { readHosts } from "../src/config.ts";
+import { agentPrompt } from "../src/web/agent-prompt.ts";
 
 const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
 const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
@@ -15,6 +16,11 @@ function pngSize(file: string): [number, number] {
   expect(bytes.subarray(1, 4).toString(), file).toBe("PNG");
   return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)];
 }
+
+const HEADLINE = "Give your agents root access to the kitchen.";
+const LEDE = "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.";
+const DESCRIPTION =
+  "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.";
 
 const decode = (text: string) =>
   text.replace(/&(#\d+|lt|gt|quot|amp|#39);/g, (_, code: string) =>
@@ -49,6 +55,10 @@ describe("the built site", () => {
     await buildSite({ hosts: local, docs: join(dir, "docs"), out, cache: join(dir, "cache") });
   }, 300_000);
   afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  it("writes llms.txt beside the pages", () => {
+    expect(readFileSync(join(out, "llms.txt"), "utf8")).toBe(llmsTxt(local));
+  });
 
   it("has no cookbook, recipe or cook folder", () => {
     const folders = readdirSync(out, { recursive: true, withFileTypes: true })
@@ -103,6 +113,22 @@ describe("the built site", () => {
     expect(header).toMatch(/<svg class="tui-mark" aria-hidden="true"[^>]*>[\s\S]*<\/svg>\s*<b>sudo\.food<\/b>/);
   });
 
+  it("titles the landing page with the headline, and every other page with its own name first", () => {
+    expect(readFileSync(join(out, "index.html"), "utf8")).toContain(`<title>sudo.food · ${HEADLINE}</title>`);
+    expect(readFileSync(join(out, "docs", "filters", "index.html"), "utf8")).toMatch(/<title>[^<]+ · sudo\.food<\/title>/);
+  });
+
+  it("gives search and link previews the description and the headline, not the old card's line", () => {
+    const page = decode(readFileSync(join(out, "index.html"), "utf8"));
+    expect(page).toContain(`<meta name="description" content="${DESCRIPTION}">`);
+    expect(page).toContain(`<meta property="og:description" content="${DESCRIPTION}">`);
+    expect(page).toContain(`<meta property="og:title" content="sudo.food · ${HEADLINE}">`);
+    const alt = page.match(/<meta property="og:image:alt" content="([^"]*)">/)![1];
+    expect(alt).toContain(HEADLINE);
+    expect(alt).toContain("You cook by feel.");
+    expect(alt).not.toContain("Every recipe is a guess");
+  });
+
   it("shows the spec's filter examples at /docs/filters, each a link to the API", () => {
     const page = decode(readFileSync(join(out, "docs", "filters", "index.html"), "utf8"));
     for (const [path, filter] of [
@@ -129,6 +155,58 @@ describe("the built site", () => {
     expect(page).toContain("Open Food Facts codes © Open Food Facts contributors, ODbL");
     expect(page).toContain('href="https://opendatacommons.org/licenses/odbl/1-0/"');
     expect(page).toContain('href="/docs/data/"');
+  });
+});
+
+describe("the built pages' own addresses", () => {
+  const origin = "https://sudo.food";
+  const paths = ["/", "/docs/", "/docs/filters/", "/docs/data/"];
+  let dir: string;
+  let out: string;
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "sudofood-site-"));
+    out = join(dir, "out");
+    await buildSite({ hosts: split, docs: join(dir, "docs"), out, cache: join(dir, "cache") });
+  }, 300_000);
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  const pageAt = (path: string) => decode(readFileSync(join(out, path, "index.html"), "utf8"));
+
+  it("gives each page one canonical link, its own address", () => {
+    for (const path of paths) {
+      expect(pageAt(path).match(/<link rel="canonical"[^>]*>/g), path).toEqual([`<link rel="canonical" href="${origin}${path}">`]);
+    }
+  });
+
+  it("gives each page a title and a description of its own", () => {
+    const titles = paths.map((path) => /<title>([^<]*)<\/title>/.exec(pageAt(path))![1]);
+    const descriptions = paths.map((path) => /<meta name="description" content="([^"]*)">/.exec(pageAt(path))![1]);
+    expect(new Set(titles).size).toBe(paths.length);
+    expect(new Set(descriptions).size).toBe(paths.length);
+  });
+
+  it("keeps the built pages' sitemap as sitemap-pages.xml, and leaves sitemap.xml to the Worker", () => {
+    const pages = readFileSync(join(out, "sitemap-pages.xml"), "utf8");
+    expect([...pages.matchAll(/<loc>([^<]*)<\/loc>/g)].map((match) => match[1]).sort()).toEqual(paths.map((path) => `${origin}${path}`).sort());
+    expect(existsSync(join(out, "sitemap.xml"))).toBe(false);
+    expect(existsSync(join(out, "sitemap.xml.gz"))).toBe(false);
+  });
+});
+
+describe("llms.txt", () => {
+  it("llmsTxt names the prompt, the REST base and the OpenAPI address", () => {
+    const text = llmsTxt({ site: "https://s.test", api: "https://a.test", mcp: "https://m.test" });
+    expect(text.startsWith("# sudo.food\n")).toBe(true);
+    expect(text).toContain(agentPrompt("https://m.test"));
+    expect(text).toContain("https://a.test");
+    expect(text).toContain("https://a.test/openapi.json");
+    expect(text).not.toContain("<");
+  });
+
+  it("sums sudo.food up with the intent line", () => {
+    const text = llmsTxt({ site: "https://s.test", api: "https://a.test", mcp: "https://m.test" });
+    expect(text).toContain(`\n> ${LEDE}\n`);
   });
 });
 

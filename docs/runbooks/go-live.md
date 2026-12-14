@@ -106,7 +106,7 @@ Check (after step 12): `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.fo
    ```
    Check: `curl -s "https://$REF.supabase.co/storage/v1/bucket/attachments" -H "Authorization: Bearer $SECRET_KEY" -H "apikey: $SECRET_KEY" | jq '{public, file_size_limit}'` shows `false` and `5242880`.
 6. Photos can wait: sudo.food goes live without this step, and photos answer `503 photos-not-ready` ("Photos aren't switched on yet. Everything else works.") until "Switch photos on" below is done. Turn on Storage's S3 connection and make the Worker's S3 access key: **Storage**, **Settings**, **S3 Connection**, **Enable connection**, then **New access key** with the description `sudofood worker`. Copy the access key id and the secret access key into the owner's password manager: Supabase shows the secret once. They become the Worker secrets `SUPABASE_S3_ACCESS_KEY_ID` and `SUPABASE_S3_SECRET_ACCESS_KEY` (step 10). The key can read and write every bucket, so it goes only to the Worker and to the deploy's photo upload (step 10).
-   Put the region that page shows (the project's region, for example `eu-central-1`) in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder. A production build refuses every other placeholder; this one only warns, and photos stay off while it is there.
+   The region is done: `eu-central-1`, in part 3 of the open door.
    Check: the page lists the key, and its endpoint is `https://$REF.supabase.co/storage/v1/s3` (or `https://$REF.storage.supabase.co/storage/v1/s3`). The Worker signs addresses for `<SUPABASE_URL>/storage/v1/s3`.
 
 ### 7. Supabase: Auth
@@ -251,7 +251,7 @@ Rule shape (2026-12-11, chosen at the MCP deploy; kept 2026-12-13): one rule for
 Until this is done, every photo operation (prepare, confirm, delete and download a file, the photo link and its page, MCP's upload and download tools) answers `503 photos-not-ready`, `expand=attachments` gives each file's id with no download address, and everything else works.
 
 1. Do step 6 of "Supabase" above: the S3 connection, the access key and the region.
-2. Put the region in `env.production.vars.SUPABASE_S3_REGION` in `wrangler.jsonc`, in place of its `GO-LIVE` placeholder, in a pull request. Do not merge it yet.
+2. Done: `SUPABASE_S3_REGION` is `eu-central-1`, in part 3 of the open door.
 3. Add the two keys as Worker secrets:
    ```sh
    for name in SUPABASE_S3_ACCESS_KEY_ID SUPABASE_S3_SECRET_ACCESS_KEY; do
@@ -266,7 +266,7 @@ Until this is done, every photo operation (prepare, confirm, delete and download
    done
    ```
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows eight names.
-5. Merge the pull request of step 2, titled `fix:` (a `chore:` title makes no release and no deploy). The deploy runs again, uploads the library's photos and deploys the Worker with the region. To redeploy without a change, re-run the deploy job alone, not the whole run (a whole re-run re-runs `release`, finds no new version and skips the deploy): `gh run rerun <run-id> --job <deploy-job-id> --repo "$ORG/sudofood"`, with the job id from `gh run view <run-id> --repo "$ORG/sudofood" --json jobs`. Re-running the deploy of an older release after a newer one shipped rolls production back.
+5. The next release deploys with the secrets: a merged `feat:` or `fix:` pull request (a `chore:` title makes no release and no deploy). The deploy uploads the library's photos and deploys the Worker with the region. To redeploy without a change, re-run the deploy job alone, not the whole run (a whole re-run re-runs `release`, finds no new version and skips the deploy): `gh run rerun <run-id> --job <deploy-job-id> --repo "$ORG/sudofood"`, with the job id from `gh run view <run-id> --repo "$ORG/sudofood" --json jobs`. Re-running the deploy of an older release after a newer one shipped rolls production back.
    Check: the run's photo step shows no warning, and `curl -s https://api.sudo.food/recipes/porchetta?expand=attachments | jq '.attachments[0].download_url'` shows an address.
 
 ### 13. The done-when checks
@@ -300,7 +300,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 8. MCP Inspector (`npx @modelcontextprotocol/inspector`) against `https://mcp.sudo.food`, once with each protocol era: the 2026-07-28 one and the 2025 one. In each, the sign-in completes and `tools/list` answers. The Worker keeps no session, so the Inspector shows no session id.
 9. claude.ai on the web: **Settings**, **Connectors**, **Add custom connector**, with `https://mcp.sudo.food`, and again (after removing the first) with `https://mcp.sudo.food/`. Each time the sign-in completes and `get_kitchen` answers.
 10. Claude Code: `claude mcp add --transport http sudofood https://mcp.sudo.food`, then `/mcp`. The browser opens sudo.food's sign-in, the loopback callback finishes it, and the tools list.
-11. ChatGPT developer mode: add the connector with the same address. The sign-in completes and the tools list.
+11. ChatGPT, on the web, following OpenAI's own page (`help.openai.com/en/articles/12584461-developer-mode-and-mcp-apps-in-chatgpt`): **Plugins**, **+**, **Add custom MCP server**, with the same address. It needs a Business or Enterprise/Edu workspace; on Business an admin or owner adds it. The sign-in completes and the tools list.
 12. A salmon cook runs to its first checkpoint: in any of the connectors above, say "cook the salmon for 2" and mark steps done until the checkpoint question comes. The assistant asks the question and records the answer as observation `checkpoint-<step>`.
 13. The link and code sign-in:
     - Ask for a sign-in, open the link from the mail in the same browser: it signs in and the pop-up closes.

@@ -61,12 +61,18 @@ test("the API and MCP hosts never serve the site's pages", { tag: "@hosts" }, as
   }
 });
 
-test("the site host serves its pages, each with the site's CSP, and no recipe page", { tag: "@hosts" }, async ({ hosts }) => {
+test("the site host serves its pages, each with the site's CSP, and a published recipe's page", { tag: "@hosts" }, async ({ hosts }) => {
   for (const path of ["/", "/docs/", "/docs/filters/"]) {
     const res = await fetch(`${hosts.site}${path}`);
     expect(res.status, path).toBe(200);
     expect(isPage(res, await res.text()), path).toBe(true);
     expect(res.headers.get("content-security-policy"), path).toContain(`connect-src 'self' ${new URL(hosts.api).origin};`);
   }
-  for (const path of ["/recipes/", "/recipes/carbonara/"]) expect((await fetch(`${hosts.site}${path}`)).status, path).toBe(404);
+  expect((await fetch(`${hosts.site}/recipes/`)).status).toBe(404);
+  const slashed = await fetch(`${hosts.site}/recipes/carbonara/`, { redirect: "manual" });
+  expect(slashed.status).toBe(308);
+  expect(new URL(slashed.headers.get("location")!, hosts.site).pathname).toBe("/recipes/carbonara");
+  const recipe = await fetch(`${hosts.site}/recipes/carbonara`);
+  expect(recipe.status).toBe(200);
+  expect(await recipe.text()).toContain('"@type":"Recipe"');
 });

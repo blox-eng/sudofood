@@ -1,0 +1,161 @@
+// A published recipe as its page at /recipes/<slug>: read here, drawn below.
+import type { Context } from "hono";
+import { ApiError, unavailable } from "../api/errors.ts";
+import { readRows } from "../api/routes/catalog.ts";
+import { contentUrl } from "../api/attachment.ts";
+import { photosReady, readHosts } from "../config.ts";
+import type { Version } from "../domain/version.ts";
+import { db } from "../store/db.ts";
+import { connectSteps } from "./agent-prompt.ts";
+import { html, panel, renderPage } from "./layout.ts";
+import { notFoundPage } from "./pages.ts";
+
+export type RecipePage = {
+  slug: string;
+  title: string;
+  level: "easy" | "medium" | "hard";
+  totalMinutes: number;
+  servings: number;
+  ingredients: { name: string; grams?: number; estimated: boolean }[];
+  steps: { label: string; text: string }[];
+  rating: { count: number; average: number | null };
+  image?: string;
+  updatedAt: string;
+  estimatedTotalMinutes: boolean;
+  estimatedServings: boolean;
+};
+
+type Row = {
+  id: string;
+  title: string;
+  level: RecipePage["level"];
+  total_minutes: number;
+  body: Version;
+  attachment_ids: string[];
+  updated_at: string;
+};
+
+const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at";
+
+// Only the published current version, read as anyone: row-level security draws the same line.
+export async function readRecipePage(env: Env, slug: string): Promise<RecipePage | undefined> {
+  const read = db(env);
+  const [rows, rating] = await Promise.all([
+    readRows<Row>(read, `/recipes_current?select=${columns}&id=eq.${encodeURIComponent(slug)}&status=eq.published`),
+    readRating(read, slug),
+  ]).catch((err) => {
+    if (err instanceof ApiError) throw err;
+    console.error("recipe page: the database cannot be reached", err);
+    throw unavailable();
+  });
+  const row = rows[0];
+  if (!row) return undefined;
+  const unchecked = new Set(row.body.verify_fields);
+  return {
+    slug: row.id,
+    title: row.title,
+    level: row.level,
+    totalMinutes: row.total_minutes,
+    servings: row.body.base_servings,
+    ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
+    steps: row.body.steps.map(({ label, text }) => ({ label, text })),
+    rating,
+    ...(photosReady(env) && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
+    updatedAt: row.updated_at,
+    estimatedTotalMinutes: unchecked.has("/total_minutes"),
+    estimatedServings: unchecked.has("/base_servings"),
+  };
+}
+
+async function readRating(read: ReturnType<typeof db>, slug: string): Promise<RecipePage["rating"]> {
+  const res = await read("/rpc/recipe_rating", { method: "POST", body: JSON.stringify({ recipe: slug }) });
+  if (!res.ok) {
+    console.error("recipe page: the database answered", res.status, await res.text());
+    throw unavailable();
+  }
+  return (await res.json()) as RecipePage["rating"];
+}
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
+const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
+const pageSeconds = 300;
+
+// 160 characters is what a search result shows; the facts stay and the title gives way.
+function describe({ title, servings, totalMinutes, level }: RecipePage): string {
+  const facts = `${plural(servings, "serving")}, ${totalMinutes} min, ${level}.`;
+  const room = 160 - facts.length - 2;
+  return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
+}
+
+export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage): Response {
+  const { site, api, mcp } = readHosts(c.env);
+  const { title, rating, image, estimatedServings, estimatedTotalMinutes } = page;
+  const canonical = `${site}/recipes/${page.slug}`;
+  const estimates = estimatedServings || estimatedTotalMinutes || page.ingredients.some((ingredient) => ingredient.estimated);
+  const jsonLd = {
+    "@context": "https://schema.org",
+    "@type": "Recipe",
+    name: title,
+    ...(image && { image }),
+    author: { "@type": "Organization", name: "sudo.food" },
+    recipeYield: plural(page.servings, "serving"),
+    totalTime: `PT${page.totalMinutes}M`,
+    recipeIngredient: page.ingredients.map(ingredientLine),
+    recipeInstructions: page.steps.map(({ label, text }) => ({ "@type": "HowToStep", name: label, text })),
+    ...(rating.count > 0 && {
+      aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, ratingCount: rating.count, bestRating: 5, worstRating: 1 },
+    }),
+  };
+  const body = html`${panel(
+    "[1] recipe",
+    html`<h1>${title}</h1>
+${image && html`<img src="${image}" alt="${title}">`}
+<p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}</p>
+${rating.count > 0 && html`<p>${rating.average}/5 from ${plural(rating.count, "done cook")}</p>`}
+${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
+  )}
+${panel(
+    "[2] ingredients",
+    html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`,
+  )}
+${panel(
+    "[3] steps",
+    html`<ol>${page.steps.map(({ label, text }) => html`<li><strong>${label}</strong> ${text}</li>`)}</ol>`,
+  )}
+${panel(
+    "[4] cook it with your assistant",
+    html`<p>Address: <b>${mcp}</b></p>
+<ol>${connectSteps.map((step) => html`<li>${step}</li>`)}</ol>
+<p><a href="/">Quick start</a></p>`,
+  )}`;
+  return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
+}
+
+// The page at /recipes/<slug>, kept at the edge for five minutes. Only a page is kept, never a 404, so a
+// recipe the owner publishes is live at once; a changed one shows within the five minutes. Tests may run
+// without the edge cache or a context.
+export async function recipeResponse(c: Context<{ Bindings: Env }>, slug: string): Promise<Response> {
+  const cache = typeof caches === "undefined" ? undefined : caches.default;
+  const key = `${readHosts(c.env).site}/recipes/${slug}`;
+  const head = c.req.method === "HEAD";
+  const hit = await cache?.match(key);
+  if (hit) {
+    // A copy: the cache's own answer has headers that later middleware cannot set.
+    const copy = new Response(head ? null : hit.body, hit);
+    copy.headers.set("x-cache", "hit");
+    return copy;
+  }
+  const page = await readRecipePage(c.env, slug);
+  if (!page) return notFoundPage(c);
+  const res = recipeDocument(c, page);
+  if (cache) {
+    const stored = cache.put(key, res.clone());
+    try {
+      c.executionCtx.waitUntil(stored);
+    } catch {
+      await stored;
+    }
+  }
+  return head ? new Response(null, res) : res;
+}

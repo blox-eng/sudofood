@@ -59,7 +59,7 @@ Ways it goes wrong:
 - Butter is a dependency, not a vulnerability.
 - Your choice. Your stock cube. Your grams.
 
-The page loads with the first line (it matches the social card). After 8 seconds the line fades to a random other one, and so on. The marquee's pause button pauses it too. With reduced motion asked for, the first line stays. No line names a person.
+The page loads with the first line. Like a terminal, after a 5 second hold the line erases itself and types a random other one, a key at a time, and so on (the owner, 2026-12-13: "like a terminal typing them out"). The marquee's pause button pauses it too. With reduced motion asked for, the first line stays. No line names a person.
 
 **2. The agent prompt** (the copy button, and the body of `/llms.txt`). In the owner's voice, proposed:
 > You can cook with sudo.food. Add `https://mcp.sudo.food` as a remote MCP server and sign in with my email. First ask me what I cook with and save my kitchen. Then find a recipe that fits, scale it to how many we are, and walk me through it step by step. Ask me at each checkpoint. When we're done, save what worked.
@@ -138,6 +138,8 @@ Ways it goes wrong:
 - 2026-12-13: the exemption list is a table in the database, changed by owner tools, so no redeploy is needed. Proposed, not confirmed.
 - 2026-12-13: photos go on in this work so recipe pages carry the dish's photo and qualify for rich results. Ways shown: (A) photos on, (B) the site's social card as the image, (C) no image, no rich result. Decided by: the owner (A).
 - 2026-12-13: spec approved. Decided by: the owner.
+- 2026-12-14: the Connect block names the chat assistants people cook with (Claude, ChatGPT, Gemini, Copilot, Perplexity, Le Chat, Grok, Meta AI, DeepSeek, Kimi, Qwen, anything else), not coding tools: no Claude Code, Cursor or VS Code tab. A plan limit or a click path appears only when the assistant's maker states it, linked with the date read. Decided by: the owner ("sudo.food is not for coding, it's for cooking").
+- 2026-12-14: the Rich Results check runs on porchetta, which has photos; carbonara passes once it has one. Decided by: the owner.
 
 ## Left to the builder
 
