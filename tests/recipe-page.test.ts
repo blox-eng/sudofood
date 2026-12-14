@@ -33,7 +33,7 @@ describe("readRecipePage", () => {
     expect(Number.isInteger(page.totalMinutes) && Number.isInteger(page.servings)).toBe(true);
     expect(page.ingredients.length).toBeGreaterThan(0);
     expect(page.ingredients[0]).toEqual({ name: expect.any(String), grams: expect.any(Number), estimated: expect.any(Boolean) });
-    expect(page.steps[0]).toEqual({ label: expect.any(String), text: expect.any(String) });
+    expect(page.steps[0]).toEqual({ label: expect.any(String), text: expect.any(String), images: [] });
     expect(page.rating.count).toBeGreaterThanOrEqual(0);
     expect(page.rating.average === null).toBe(page.rating.count === 0);
     expect(page.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
@@ -53,6 +53,27 @@ describe("readRecipePage", () => {
 
   it("gives no image while photos are not switched on", async () => {
     expect((await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "calamari"))!.image).toBeUndefined();
+  });
+
+  it("gives each step's photo addresses from the current version's body, and none while photos are not switched on", async () => {
+    const photos = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: { steps: object[] } }[])[0]!.body;
+    const steps = v1.steps.map((step, i) => ({ ...step, ...(i === 1 && { attachment_ids: photos.slice(0, 2) }), ...(i === 2 && { attachment_ids: photos.slice(2) }) }));
+    await service("/attachments", { method: "POST", body: JSON.stringify(photos.map((id) => ({ id, user_id: null, status: "uploaded" }))) });
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: "step-photo-fixture", title: "Step photo fixture" }) });
+    try {
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "step-photo-fixture", version: 1, body: { ...v1, title: "Step photo fixture", steps } }) });
+      expect((await fetch(`${fixture.setupUrl}/versions/step-photo-fixture/1/publish`, { method: "POST" })).status).toBe(204);
+
+      const page = (await readRecipePage(env, "step-photo-fixture"))!;
+      expect(page.steps.map((step) => step.images)).toEqual(steps.map((_, i) => (i === 1 ? photos.slice(0, 2) : i === 2 ? photos.slice(2) : [])).map((ids) => ids.map((id) => contentUrl(env, id))));
+      const off = (await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "step-photo-fixture"))!;
+      expect(off.steps.every((step) => step.images.length === 0) && off.image === undefined).toBe(true);
+    } finally {
+      expect((await fetch(`${fixture.setupUrl}/versions/step-photo-fixture/1`, { method: "DELETE" })).status).toBe(204);
+      await service("/recipes?id=eq.step-photo-fixture", { method: "DELETE" });
+      await service(`/attachments?id=in.(${photos.join(",")})`, { method: "DELETE" });
+    }
   });
 
   it("marks a figure estimated when verify_fields holds its pointer", async () => {
@@ -109,8 +130,8 @@ const carbonara: RecipePage = {
     { name: "Black pepper", estimated: false },
   ],
   steps: [
-    { label: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes." },
-    { label: "Toss it", text: "Toss the pasta with the eggs off the heat." },
+    { label: "Boil the pasta", text: "Boil the pasta in salted water for 4 minutes.", images: [] },
+    { label: "Toss it", text: "Toss the pasta with the eggs off the heat.", images: [] },
   ],
   rating: { count: 0, average: null },
   updatedAt: "2026-12-14T00:00:00+00:00",
@@ -146,7 +167,7 @@ async function visibleText(markup: string): Promise<string> {
 
 describe("recipeDocument", () => {
   it("escapes a stranger's words in the page and in the JSON-LD", async () => {
-    const hostile = { ...carbonara, title: "</script><script>alert(1)</script>", steps: [{ label: "Go", text: "<img src=x onerror=alert(1)>" }] };
+    const hostile = { ...carbonara, title: "</script><script>alert(1)</script>", steps: [{ label: "Go", text: "<img src=x onerror=alert(1)>", images: [] }] };
     const { markup, block, ld } = await draw(hostile);
 
     expect(markup).not.toContain("<script>alert");
@@ -204,6 +225,52 @@ describe("recipeDocument", () => {
     expect(shown.ld.image).toBe(photo);
     expect(shown.markup).toContain(`<img src="${photo}" alt="Tagliatelle Carbonara">`);
     expect(shown.markup).toContain(`<meta property="og:image" content="${photo}">`);
+  });
+
+  describe("step photos", () => {
+    const [one, two, three] = [1, 2, 3].map((n) => `${split.API_URL}/attachments/6f1c0e6e-0c1c-4d4b-9d3e-0a6d2d1f7a0${n}/content`) as [string, string, string];
+    const photographed = { ...carbonara, steps: [carbonara.steps[0]!, { ...carbonara.steps[1]!, images: [two, three] }] };
+
+    it("draws each photo under its step's text, with the recipe and the step as its alt", async () => {
+      const { markup } = await draw(photographed);
+      const second = /<li><strong>Toss it<\/strong>([^]*?)<\/li>/.exec(markup)![1]!;
+
+      expect(second.indexOf("eggs off the heat.")).toBeGreaterThan(-1);
+      expect(second.indexOf("<img")).toBeGreaterThan(second.indexOf("eggs off the heat."));
+      expect(second).toContain(`<img src="${two}" alt="Tagliatelle Carbonara, Toss it" loading="lazy">`);
+      expect(second).toContain(`<img src="${three}" alt="Tagliatelle Carbonara, Toss it" loading="lazy">`);
+      expect(/<li><strong>Boil the pasta<\/strong>[^]*?<\/li>/.exec(markup)![0]).not.toContain("<img");
+    });
+
+    it("keeps a stranger's step label as text in the alt", async () => {
+      const { markup } = await draw({ ...photographed, steps: [{ label: '"><script>alert(1)</script>', text: "x", images: [two] }] });
+
+      expect(markup).not.toContain("<script>alert");
+      expect(markup).toContain('alt="Tagliatelle Carbonara, &quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;"');
+    });
+
+    it("lets every image but the cover load on scroll", async () => {
+      const { markup } = await draw({ ...photographed, image: one });
+      const tags = markup.match(/<img [^>]*>/g)!;
+
+      expect(tags).toHaveLength(3);
+      expect(tags.filter((tag) => !tag.includes('loading="lazy"'))).toEqual([`<img src="${one}" alt="Tagliatelle Carbonara">`]);
+    });
+
+    it("lists the cover first, then the step photos, in the JSON-LD, and each photographed step's own", async () => {
+      const { ld } = await draw({ ...photographed, image: one });
+
+      expect(ld.image).toEqual([one, two, three]);
+      expect(ld.recipeInstructions[1].image).toEqual([two, three]);
+      expect(ld.recipeInstructions[0]).not.toHaveProperty("image");
+    });
+
+    it("states no image and draws no img with no photo", async () => {
+      const { ld, markup } = await draw(carbonara);
+
+      expect(ld).not.toHaveProperty("image");
+      expect(markup).not.toContain("<img");
+    });
   });
 
   it("shows an ingredient with no grams by its name alone", async () => {

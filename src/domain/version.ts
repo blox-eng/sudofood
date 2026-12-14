@@ -256,6 +256,7 @@ export type Version = {
     text: string;
     technique: string;
     parameters?: Record<string, number | string>;
+    attachment_ids?: string[];
     equipment_ids: string[];
     ingredient_ids: string[];
     target?: Target;

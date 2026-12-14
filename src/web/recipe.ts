@@ -17,7 +17,7 @@ export type RecipePage = {
   totalMinutes: number;
   servings: number;
   ingredients: { name: string; grams?: number; estimated: boolean }[];
-  steps: { label: string; text: string }[];
+  steps: { label: string; text: string; images: string[] }[];
   rating: { count: number; average: number | null };
   image?: string;
   updatedAt: string;
@@ -51,6 +51,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   const row = rows[0];
   if (!row) return undefined;
   const unchecked = new Set(row.body.verify_fields);
+  const photos = photosReady(env);
   return {
     slug: row.id,
     title: row.title,
@@ -58,9 +59,9 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     totalMinutes: row.total_minutes,
     servings: row.body.base_servings,
     ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
-    steps: row.body.steps.map(({ label, text }) => ({ label, text })),
+    steps: row.body.steps.map(({ label, text, attachment_ids = [] }) => ({ label, text, images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [] })),
     rating,
-    ...(photosReady(env) && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
+    ...(photos && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
     updatedAt: row.updated_at,
     estimatedTotalMinutes: unchecked.has("/total_minutes"),
     estimatedServings: unchecked.has("/base_servings"),
@@ -93,16 +94,17 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
   const { title, rating, image, estimatedServings, estimatedTotalMinutes } = page;
   const canonical = `${site}/recipes/${page.slug}`;
   const estimates = estimatedServings || estimatedTotalMinutes || page.ingredients.some((ingredient) => ingredient.estimated);
+  const images = [...new Set([...(image ? [image] : []), ...page.steps.flatMap((step) => step.images)])];
   const jsonLd = {
     "@context": "https://schema.org",
     "@type": "Recipe",
     name: title,
-    ...(image && { image }),
+    ...(images.length > 0 && { image: images.length === 1 ? images[0] : images }),
     author: { "@type": "Organization", name: "sudo.food" },
     recipeYield: plural(page.servings, "serving"),
     totalTime: `PT${page.totalMinutes}M`,
     recipeIngredient: page.ingredients.map(ingredientLine),
-    recipeInstructions: page.steps.map(({ label, text }) => ({ "@type": "HowToStep", name: label, text })),
+    recipeInstructions: page.steps.map(({ label, text, images }) => ({ "@type": "HowToStep", name: label, text, ...(images.length > 0 && { image: images }) })),
     ...(rating.count > 0 && {
       aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, ratingCount: rating.count, bestRating: 5, worstRating: 1 },
     }),
@@ -121,7 +123,10 @@ ${panel(
   )}
 ${panel(
     "[3] steps",
-    html`<ol>${page.steps.map(({ label, text }) => html`<li><strong>${label}</strong> ${text}</li>`)}</ol>`,
+    html`<ol>${page.steps.map(
+      ({ label, text, images }) =>
+        html`<li><strong>${label}</strong> ${text}${images.map((src) => html`<img src="${src}" alt="${`${title}, ${label}`}" loading="lazy">`)}</li>`,
+    )}</ol>`,
   )}
 ${panel(
     "[4] cook it with your assistant",
