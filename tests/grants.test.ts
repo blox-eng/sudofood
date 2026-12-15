@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
-import { afterEach, describe, expect, inject, it } from "vitest";
+import { afterEach, describe, expect, inject, it, vi } from "vitest";
 import { isExempt, resetExemptions } from "../src/limits.ts";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
@@ -126,6 +126,31 @@ describe("the owner's grant tools", () => {
     expect(await grantsOf(idOf(cookOrdinary))).toBe("");
   });
 
+  it("refuse an answer meant for another tool", async () => {
+    const ordinary = idOf(cookOrdinary);
+    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary });
+    const other = await modernTool(fixture.owner, "remove_exemption", { account_id: ordinary }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    expect(JSON.stringify(other)).toContain("This answer is for another call. Call the tool again.");
+    expect(await grantsOf(ordinary)).toBe("");
+  });
+
+  it("refuse an answer that comes after ten minutes", async () => {
+    const ordinary = idOf(cookOrdinary);
+    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary });
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 601_000);
+    const late = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    vi.restoreAllMocks();
+    expect(JSON.stringify(late)).not.toContain('"granted":true');
+    expect(await grantsOf(ordinary)).toBe("");
+  });
+
   it("ask in a form even when the call already says confirm: true", async () => {
     const asked = await modernTool(fixture.owner, "add_exemption", { account_id: idOf(cookOrdinary), confirm: true });
     expect(asked.result.resultType).toBe("input_required");
@@ -200,6 +225,12 @@ describe("me", () => {
     const res = await fetch(`${fixture.setupUrl}/votes/${idOf(cookOrdinary)}/${idOf(cookGranted)}/1`, { method: "POST" });
     expect(res.status).toBe(200);
     expect(await me(cookOrdinary)).toMatchObject({ level: 0, score: 2, next_score: 3, next: "1 more 👍 to level 1" });
+  });
+
+  it("says nothing more to climb at level 3", async () => {
+    const res = await fetch(`${fixture.setupUrl}/votes/${idOf(cookGranted)}/${idOf(cookOrdinary)}/29`, { method: "POST" });
+    expect(res.status).toBe(200);
+    expect(await me(cookGranted)).toMatchObject({ level: 3, score: 30, next_score: null, next: null });
   });
 
   it("says when an account is limitless", async () => {

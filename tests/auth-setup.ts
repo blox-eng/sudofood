@@ -237,8 +237,11 @@ insert into public.recipes (id, title, status, author_id) values (current_settin
 insert into public.recipe_versions (recipe_id, version, status, body) values (current_setting('setup.id'), 1, 'published',
   '{"title": "Voted", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}');
 update public.recipes set current_version = 1 where id = current_setting('setup.id');
+-- The voter's done cooks are history, not new writes: the hourly cook cap would stop the setup at 20.
+set session_replication_role = replica;
 insert into public.cooks (id, user_id, handle, recipe_id, version, servings, body, status)
   select gen_random_uuid(), :'voter', 'voter', current_setting('setup.id'), 1, 2, '{"steps": []}', 'done' from generate_series(1, :n);
+set session_replication_role = default;
 update public.cooks set vote = 'up' where recipe_id = current_setting('setup.id');
 select current_setting('setup.id');`;
   const dropVoted = `begin;
@@ -292,7 +295,6 @@ select current_setting('setup.id');`;
         return res.writeHead(500).end();
       }
     }
-    // A grant, as the owner's tools make it: POST adds, DELETE removes.
     // A published recipe by one account with n 👍 from another account's done cooks: the score's input.
     const votes = /^\/votes\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
     if (votes && req.method === "POST") {
@@ -318,6 +320,7 @@ select current_setting('setup.id');`;
         return res.writeHead(500).end();
       }
     }
+    // A grant, as the owner's tools make it: POST adds, DELETE removes.
     const grant = /^\/grants\/([0-9a-f-]{36})\/(limitless|pool_pass)$/.exec(req.url ?? "");
     if (grant && (req.method === "POST" || req.method === "DELETE")) {
       const fn = req.method === "POST" ? "admin_add_grant" : "admin_remove_grant";
