@@ -73,7 +73,8 @@ const byOperation: Record<string, Marking> = {
   list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
-  get_recipe: { written: recipeWords, when: (row) => byCook(row) || parentByCook(row) },
+  // A recipe's votes carry other cooks' handles and comments, on every recipe.
+  get_recipe: { written: (key, row) => key === "votes" || recipeWords(key, row), sometimes: (key) => key !== "votes" },
   get_recipe_version: { written: authorWords, when: byCook },
   create_recipe: { written: authorWords, when: byCook },
   save_cook_as_recipe: { written: authorWords, when: byCook },

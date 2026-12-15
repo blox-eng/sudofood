@@ -23,7 +23,7 @@ Three PRs, in order: A (votes, levels, grants), B (publishing and take-down), C 
 - `src/api/routes/me.ts` (change) — level, score, next.
 - `src/mcp/untrusted.ts` (change) — `vote_comment` is strangers' words.
 - `src/web/recipe.ts` (change) — 👍/👎 counts and comments on the page.
-- `supabase/migrations/0043_recipe_votes.sql` (create) — `public.recipe_votes`, the page's and `get_recipe`'s vote read.
+- `supabase/migrations/0045_recipe_votes.sql` (create) — `public.recipe_votes`, the page's and `get_recipe`'s vote read.
 - `tests/mcp-client.ts` (change) — `connectModern({ forms })`: a 2026-07-28 client that declares, or does not declare, the elicitation capability, built on the raw `modernCall` of `tests/activity.test.ts`.
 - `tests/staircase.test.ts` (create) — the spec's done-when lines through `connectModern`.
 - `tests/votes.test.ts`, `tests/grants.test.ts`, `tests/publish.test.ts` (create) — route and MCP tests per PR.
@@ -141,7 +141,7 @@ Done when: the test passes and `tests/mcp-cook.test.ts` still passes. Commit: `f
 
 ### Task 12: the recipe page and `get_recipe` show the votes
 Surface: personal data.
-Files: `src/api/routes/recipes.ts`, `src/web/recipe.ts`, `supabase/migrations/0043_recipe_votes.sql`, `tests/recipe-page.test.ts`, `tests/votes.test.ts`.
+Files: `src/api/routes/recipes.ts`, `src/web/recipe.ts`, `supabase/migrations/0045_recipe_votes.sql`, `tests/recipe-page.test.ts`, `tests/votes.test.ts`.
 Test first: the page shows "👍 1 · 👎 0" and the comment with the handle; a comment `<script>alert(1)</script>` renders as text; a hidden cook's comment is absent; `get_recipe` returns `votes: {up, down, comments: [{handle, comment, vote}]}` with comments in `untrusted_text`; no email anywhere in the payload.
 Do: `public.recipe_votes(recipe text)` beside `recipe_rating`, newest 20 comments; the page draws them under the rating with the existing `html` escaping.
 Done when: both tests pass. Commit: `feat(web): a recipe shows its 👍, 👎 and what real cooks said`.
@@ -233,6 +233,9 @@ Nits left to the builder: the next free slug when `<slug>-2` is taken (try `-3`,
 - PR B, Task 9: a change's food codes become links before the version goes live (a security scan's finding: after, the change answered 412).
 - PR B, Tasks 9b and 9c (the owner's ruling A, 2026-12-15): `recipes.written_by_cook` (set by `publish_own_recipe`, kept when the cook's account goes) and `cooks.recipe_written_by_cook` (stamped when a cook starts) mark a cook-written recipe; MCP holds its text in `untrusted_text` in recipe answers, lists, the resource, a cook of it, its steps and a checkpoint asked as text. Tests that expected an author's change to wait for the owner now expect it live.
 - PR B, Task 10: owner routes are `/admin/recipes/{id}/take-down` and `/admin/recipes/{id}/restore`; a take-down clears the recipe's API reads and page from the edge (a list keeps it up to its minute); `based_on` names only a live parent and carries its `written_by_cook`.
+- PR C, Task 11: a client's `vote: "declined"` gets 400, not 422, like every other bad body on the API; the message stays "vote is up or down.". The server instructions stay as they are (a vote sentence went over 2400 characters); `update_cook`'s description names `vote` and `vote_comment`. A client with no forms gets the vote ask as text only on the call that marks the cook done.
+- PR C, Task 11 review: no 👍 or 👎 after a decline (the spec's anti-goal) is refused in the database by `0044_no_vote_after_decline.sql`: "You declined to vote on this cook." (409). 0043 is `self_publish`, so the votes read of Task 12 is `0045_recipe_votes.sql`.
+
 ## Cold read
 
 Cold read: 2026-12-15, 1 fresh reader(s). Blocker 5, major 10, nit 5. Fixed 19, contested 0, for the person 0, declined 1. Second read: 16 left (1 blocker, 8 major, 7 nit), put to the owner with the approval request.

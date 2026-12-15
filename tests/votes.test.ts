@@ -1,4 +1,5 @@
 import { env, exports } from "cloudflare:workers";
+import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
@@ -21,6 +22,7 @@ async function send(token: string, method: string, path: string, body?: unknown)
 
 let recipe = "";
 let takenDown = "";
+let shown = "";
 const started: [string, string][] = [];
 
 // The author's own live recipes: carbonara's body under a new title, never pork and over 55 minutes, so
@@ -38,6 +40,7 @@ async function publish(title: string, slug: string): Promise<string> {
 beforeAll(async () => {
   recipe = await publish(`Vote ${run}`, `selfpub-vote-${run}`);
   takenDown = await publish(`Vote ${run} down`, `selfpub-vote-${run}-down`);
+  shown = await publish(`Vote ${run} shown`, `selfpub-vote-${run}-shown`);
 }, 60_000);
 
 afterAll(async () => {
@@ -229,5 +232,55 @@ describe("the vote form", () => {
     expect((await modernTool(voter, "update_cook", { id, rating: 4 }, {}, noForms)).result.content).toHaveLength(1);
     expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "up" }, {}, noForms))).toMatchObject({ vote: "up" });
     expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "down" }, {}, noForms))).toMatchObject({ vote: "down" });
+  });
+});
+
+describe("a recipe's votes in get_recipe, hostile first", () => {
+  const hostile = "<script>alert(1)</script>";
+  const service = (path: string, body: object) =>
+    fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+      method: "PATCH",
+      headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+  const emailOf = async (token: string) => {
+    const res = await fetch(`${fixture.issuer}/admin/users/${decodeJwt(token).sub}`, { headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` } });
+    return ((await res.json()) as { email: string }).email;
+  };
+  let handle = "";
+
+  beforeAll(async () => {
+    handle = (await send(voter, "GET", "/me")).body.handle;
+    const liked = await startCook(voter, shown);
+    expect((await send(voter, "PATCH", `/cooks/${liked}`, { status: "done", vote: "up", vote_comment: hostile })).status).toBe(200);
+    const hidden = await startCook(voter, shown);
+    expect((await send(voter, "PATCH", `/cooks/${hidden}`, { status: "done", vote: "down", vote_comment: injection })).status).toBe(200);
+    const hid = await service(`/cooks?id=eq.${hidden}`, { hidden: true });
+    expect(hid.status, await hid.text()).toBeLessThan(300);
+    const own = await startCook(author, shown);
+    expect((await send(author, "PATCH", `/cooks/${own}`, { status: "done" })).status).toBe(200);
+  }, 60_000);
+
+  it("counts the voter's latest visible vote and shows its comment with the handle, and no email or user id", async () => {
+    const res = await exports.default.fetch(new Request(`${api}/recipes/${shown}`));
+    const body = (await res.json()) as any;
+
+    expect(body.votes).toEqual({ up: 1, down: 0, comments: [{ handle, comment: hostile, vote: "up" }] });
+    const text = JSON.stringify(body);
+    expect(text).not.toContain(injection);
+    for (const token of [voter, author]) {
+      expect(text).not.toContain(decodeJwt(token).sub);
+      expect(text).not.toContain(await emailOf(token));
+    }
+  });
+
+  it("keeps the votes inside untrusted_text in the MCP answer, never at the top level", async () => {
+    const reply = await modernTool(voter, "get_recipe", { id: shown }, {}, noForms);
+    const answer = answerOf(reply);
+
+    expect(answer.untrusted_text.votes).toEqual({ up: 1, down: 0, comments: [{ handle, comment: hostile, vote: "up" }] });
+    expect(answer.votes).toBeUndefined();
+    expect(reply.result.structuredContent.votes).toBeUndefined();
+    expect(reply.result.structuredContent.untrusted_text.votes.comments[0].comment).toBe(hostile);
   });
 });

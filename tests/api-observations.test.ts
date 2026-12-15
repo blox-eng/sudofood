@@ -93,7 +93,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(version.untrusted_text.body.title).toBe(draft.untrusted_text.title);
 
     const published = await tool("get_recipe", { id: "carbonara" });
-    expect(published).not.toHaveProperty("untrusted_text");
+    expect(Object.keys(published.untrusted_text)).toEqual(["votes"]);
   });
 
   it("wraps what a draft recipe and a draft technique say in their failure modes", async () => {

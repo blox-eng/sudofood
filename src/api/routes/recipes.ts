@@ -136,6 +136,16 @@ const recipeSchema = z
     verify_fields: z.array(z.string()).openapi({ description: "JSON pointers to the figures that are estimates." }),
     ingredients: z.array(z.looseObject({ id: z.string(), grams: z.number().optional().openapi({ description: "Exact grams for these servings." }) })),
     steps: z.array(z.looseObject({ technique: z.string(), equipment_ids: z.array(z.string()) })),
+    votes: z
+      .object({
+        up: z.int(),
+        down: z.int(),
+        comments: z.array(z.object({ handle: z.string(), comment: z.string(), vote: z.enum(["up", "down"]) })),
+      })
+      .openapi({
+        description:
+          "Each other account's latest 👍 or 👎 from a done cook of this recipe, any version, and the newest 20 of those that carry a comment, with the cook's handle. The handles and comments are strangers' words.",
+      }),
   })
   .openapi("Recipe", { description: "A recipe's current version, its ingredients weighed for the servings asked for." });
 
@@ -448,6 +458,15 @@ async function basedOn(env: Env, recipe: RecipeRow): Promise<z.infer<typeof reci
   return { uuid: recipe.based_on_uuid, version: recipe.based_on_version, id: parent.id, title: current?.title ?? parent.title, written_by_cook: parent.written_by_cook };
 }
 
+async function votesOf(read: Read, id: string): Promise<z.infer<typeof recipeSchema>["votes"]> {
+  const res = await read("/rpc/recipe_votes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ recipe: id }) });
+  if (!res.ok) {
+    console.error("recipe votes: the database answered", res.status, await res.text());
+    throw unavailable();
+  }
+  return (await res.json()) as z.infer<typeof recipeSchema>["votes"];
+}
+
 // What each recipe is matched against: a signed-in cook's saved kitchen gives fit, else needs.
 async function matcher(read: Read, signedIn: boolean) {
   const [kitchens, techniques, equipment, capabilities] = await Promise.all([
@@ -632,6 +651,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         ingredients,
         attachment_ids: recipe.attachment_ids,
         based_on: await basedOn(c.env, recipe),
+        votes: await votesOf(read, id),
       };
       c.header("etag", await etagOf(body));
       if (expand === undefined) return c.json(body, 200);
