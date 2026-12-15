@@ -14,7 +14,8 @@ async function get(path: string, headers: Record<string, string> = {}) {
 async function ids(filter: string): Promise<string[]> {
   const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`);
   expect(status, JSON.stringify(body)).toBe(200);
-  return body.items.map((item: { id: string }) => item.id);
+  // The library's recipes: other test files publish cook-written ones meanwhile.
+  return body.items.filter((item: { written_by_cook: boolean }) => !item.written_by_cook).map((item: { id: string }) => item.id);
 }
 
 const grams = (body: any) => body.ingredients.map((ingredient: any) => ingredient.grams);
@@ -238,7 +239,7 @@ describe("recipe versions", () => {
   it("lists the published versions of a recipe", async () => {
     const { body } = await get("http://api.localhost:8787/recipes/carbonara/versions");
     expect(body).toEqual({
-      items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String) }],
+      items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String), written_by_cook: false }],
       next: "",
     });
   });

@@ -264,7 +264,7 @@ describe("/admin acts only for the owner, from sudo.food itself", () => {
 });
 
 describe("the owner publishes drafts on /admin", () => {
-  it("publishes a recipe draft under the owner's slug, and its author's next version after it", async () => {
+  it("publishes a recipe draft under the owner's slug, and its author's next version goes live at once", async () => {
     const title = `Admin carbonara ${crypto.randomUUID().slice(0, 8)}`;
     const created = await send(author, "POST", "http://api.localhost:8787/recipes", await recipeBody(title));
     expect(created.status).toBe(201);
@@ -287,12 +287,11 @@ describe("the owner publishes drafts on /admin", () => {
 
       const next = await send(author, "PATCH", `http://api.localhost:8787/recipes/${slug}`, { total_minutes: 45 });
       expect(next.status).toBe(200);
-      expect(await next.json()).toMatchObject({ recipe_id: slug, version: 2, status: "draft", body: { total_minutes: 45 } });
+      // The author's change to their live recipe goes live at once.
+      expect(await next.json()).toMatchObject({ recipe_id: slug, version: 2, status: "published", body: { total_minutes: 45 } });
       const current = (await (await call(`http://api.localhost:8787/recipes/${slug}`, { headers: { authorization: `Bearer ${author}` } })).json()) as { version: number; total_minutes: number };
-      expect(current).toMatchObject({ version: 1, total_minutes: 40 });
+      expect(current).toMatchObject({ version: 2, total_minutes: 45 });
 
-      const second = await call("/admin/publish", await asOwnerForm({ ...formFor(await adminPage(), "/admin/publish", slug), slug }));
-      expect(second.status).toBe(303);
       const versions = await (await rest(`/recipe_versions?select=version,status,minutes:body->total_minutes&recipe_id=eq.${slug}&order=version`)).json();
       expect(versions).toEqual([
         { version: 1, status: "published", minutes: 40 },

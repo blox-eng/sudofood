@@ -22,7 +22,7 @@ const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (
 const stepWords: Written = (key) => key === "replacement_notes";
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
-const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
+const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at", "written_by_cook"]);
 const authorWords: Written = (key) => !serverSet.has(key);
 // A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
@@ -37,6 +37,10 @@ const reportWords: Written = (key) => key === "reason" || key === "handle" || ke
 const activityWords: Written = (key) => key === "handle" || key === "client";
 
 const isDraft = (row: Row) => row.status === "draft";
+// A recipe a cook wrote went live without the owner's review: its words are the cook's.
+const byCook = (row: Row) => isDraft(row) || row.written_by_cook === true;
+// A list item's title is the only text it carries that its author wrote freely.
+const titleWords: Written = (key) => key === "title";
 const hasDraft = (row: Row) => Boolean(row.draft);
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
@@ -57,12 +61,14 @@ const byOperation: Record<string, Marking> = {
   list_cooks: { written: cookWords, page: true },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
-  get_recipe: { written: authorWords, when: isDraft },
-  get_recipe_version: { written: authorWords, when: isDraft },
-  create_recipe: { written: authorWords, when: isDraft },
-  save_cook_as_recipe: { written: authorWords, when: isDraft },
+  get_recipe: { written: authorWords, when: byCook },
+  get_recipe_version: { written: authorWords, when: byCook },
+  create_recipe: { written: authorWords, when: byCook },
+  save_cook_as_recipe: { written: authorWords, when: byCook },
   suggest_swap: { written: (key) => key === "swap" },
-  update_recipe: { written: authorWords, when: isDraft },
+  list_recipes: { written: titleWords, page: true, when: byCook },
+  list_recipe_versions: { written: titleWords, page: true, when: byCook },
+  update_recipe: { written: authorWords, when: byCook },
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },
   update_technique: { written: authorWords, when: isDraft },

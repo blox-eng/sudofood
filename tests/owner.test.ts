@@ -609,7 +609,10 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     it("waits while the recipe has a draft version", async () => {
       const cook = await doneWith(copy, "pancetta", { name: "speck", tags: ["pork"] });
       const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-      expect((await send(suggester, "PATCH", `http://api.localhost:8787/recipes/${copy}`, { total_minutes: 61 })).status).toBe(200);
+      // An author's change goes live at once, so the waiting draft is put in directly.
+      const { version, body } = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${copy}/versions/1`)).json()) as { version: number; body: object };
+      const waitingDraft = await rest("/recipe_versions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ recipe_id: copy, version: version + 1, body: { ...body, total_minutes: 61 } }) });
+      expect(waitingDraft.ok, await waitingDraft.clone().text()).toBe(true);
       const client = await open(fixture.owner);
       const [draft] = await swapDraft(client, id);
       const waiting = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: copy });
@@ -626,10 +629,9 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
       const steps = current.steps.map((step: { ingredient_ids: string[] }) => ({ ...step, ingredient_ids: step.ingredient_ids.filter((one) => one !== "pancetta") }));
       const changed = await send(suggester, "PATCH", `http://api.localhost:8787/recipes/${copy}`, { ingredients, steps, verify_fields: [] });
       expect(changed.status, await changed.clone().text()).toBe(200);
-      const { version } = (await changed.json()) as { version: number };
+      // The author's change is live at once.
+      expect(await changed.json()).toMatchObject({ status: "published" });
       const client = await open(fixture.owner);
-      const [newer] = (JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${copy}"` })).text) as { items: { sha256: string }[] }).items;
-      expect((await toolText(client, "publish_draft", { kind: "recipe", id: copy, version, sha256: newer!.sha256, slug: copy })).isError).toBe(false);
       const [draft] = await swapDraft(client, id);
       const gone = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: copy });
       expect(gone.isError).toBe(true);

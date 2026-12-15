@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(26);
+select plan(30);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
@@ -67,6 +67,8 @@ select is(pg_temp.publish('draft-pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a',
 reset role;
 select is((select status from public.recipes where id = 'pgtap-self-a'), 'published', 'the recipe is published');
 select is((select status from public.recipe_versions where recipe_id = 'pgtap-self-a' and version = 1), 'published', 'its version 1 is published');
+select ok((select written_by_cook from public.recipes where id = 'pgtap-self-a'), 'a recipe its cook published is marked as the cook''s words');
+select ok(not (select written_by_cook from public.recipes where id = 'porchetta'), 'the library''s recipes are not');
 
 -- A new version of a live recipe keeps its address.
 insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-self-a', 2, pg_temp.body('Self A', 75));
@@ -119,6 +121,9 @@ select is((select status from public.recipes where id = 'pgtap-self-a'), 'taken_
 -- Restore.
 select is(public.admin_restore('pgtap-self-a'), 'ok', 'the owner restores it');
 select is((select status from public.recipes where id = 'pgtap-self-a'), 'published', 'the recipe is live again');
+select is((select written_by_cook from public.recipes_current where id = 'pgtap-self-a'), true, 'recipes_current carries the mark');
 
+delete from auth.users where id = 'a3000000-0000-4000-8000-0000000000a3';
+select ok((select written_by_cook and author_id is null from public.recipes where id = 'pgtap-self-a'), 'the mark stays when its cook''s account goes');
 select * from finish();
 rollback;

@@ -552,12 +552,13 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
       list: async () => {
         const res = await callRoute(toolRoute("list_recipes"), { limit: 100 }, env, caller);
         if (!res.ok) throw new Error(await errorMessage(res));
-        const { items } = (await res.json()) as { items: { id: string; title: string }[] };
+        const { items } = (await res.json()) as { items: { id: string; title: string; written_by_cook: boolean }[] };
         return {
+          // A list has no untrusted_text: a cook-written recipe goes by its address alone.
           resources: items.map((recipe) => ({
             uri: `sudofood://recipes/${recipe.id}`,
             name: recipe.id,
-            title: recipe.title,
+            ...(!recipe.written_by_cook && { title: recipe.title }),
             mimeType: "application/json",
           })),
         };
@@ -572,7 +573,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
       if ((JSON.parse(text) as { status: string }).status === "draft") {
         throw invalidParams(`'${clip(recipeId)}' is still a draft, so it isn't a resource yet.`);
       }
-      return { contents: [{ uri: uri.href, mimeType: "application/json", text }] };
+      return { contents: [{ uri: uri.href, mimeType: "application/json", text: untrusted("get_recipe", text) }] };
     },
   );
 

@@ -1,5 +1,9 @@
 -- A cook publishes their own recipe, and the owner can take any recipe down. Safe to run twice.
 
+-- A recipe its cook published went live without the owner's review: its words are the cook's. The mark
+-- stays when the cook's account goes (author_id becomes null). Only publish_own_recipe sets it.
+alter table public.recipes add column if not exists written_by_cook boolean not null default false;
+
 alter table public.recipes drop constraint if exists recipes_status_check;
 alter table public.recipes add constraint recipes_status_check
   check (status in ('draft', 'published', 'rejected', 'taken_down'));
@@ -60,6 +64,7 @@ as $$
 declare
   recipe public.recipes;
   draft public.recipe_versions;
+  published text;
 begin
   select * into recipe from public.recipes r
     where r.id = publish_own_recipe.recipe_id and r.author_id = author and r.status <> 'rejected';
@@ -77,9 +82,11 @@ begin
     raise exception 'The recipe names a food code sudo.food does not hold. Send the codes again.' using errcode = 'PT422';
   end if;
   begin
-    return private.publish_version(recipe.id, draft.version,
+    published := private.publish_version(recipe.id, draft.version,
       private.content_sha256(private.version_content(recipe, draft)),
       case when recipe.id like 'draft-%' then slug else recipe.id end);
+    update public.recipes r set written_by_cook = true where r.id = published;
+    return published;
   exception
     when unique_violation then
       raise exception 'That address is taken. Pick another.' using errcode = 'PT409';
@@ -128,3 +135,11 @@ create policy "published or own" on public.recipe_versions for select to anon, a
   using (exists (
     select 1 from public.recipes r where r.id = recipe_id
       and ((recipe_versions.status = 'published' and r.status <> 'taken_down') or r.author_id = (select auth.uid()))));
+
+create or replace view public.recipes_current with (security_invoker = true) as
+  select r.id, r.status, r.author_id, r.current_version, r.attachment_ids, r.created_at, r.updated_at,
+    v.body ->> 'title' as title, v.version, v.body, v.total_minutes, v.level, v.main, v.ingredient_tags,
+    v.technique_ids, v.equipment_ids, v.search, r.uuid, v.kind_tags, v.link_ids, r.based_on_uuid,
+    v.published_at, r.written_by_cook
+  from public.recipes r
+  join public.recipe_versions v on v.recipe_id = r.id and v.version = r.current_version;
