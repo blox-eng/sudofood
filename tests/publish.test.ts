@@ -107,3 +107,23 @@ describe("publish_recipe", () => {
     expect(taken.body.detail).toBe("That address is taken. Pick another.");
   });
 });
+
+describe("a change to your live recipe", () => {
+  const live = `selfpub-${run}-live`;
+
+  it("goes live at once, as the next version, for one draft slot", async () => {
+    const before = await draftsToday(cookA);
+    const changed = await send(cookA, "PATCH", `/recipes/${live}`, { total_minutes: 80 });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body).toMatchObject({ recipe_id: live, version: 2, status: "published" });
+    const read = await send(cookA, "GET", `/recipes/${live}`);
+    expect(read.body).toMatchObject({ version: 2, total_minutes: 80 });
+    expect(await draftsToday(cookA)).toBe(before + 1);
+  });
+
+  it("is still yours alone to make", async () => {
+    expect((await send(cookB, "PATCH", `/recipes/${live}`, { total_minutes: 90 })).status).toBe(404);
+    expect((await send(cookA, "PATCH", "/recipes/carbonara", { total_minutes: 90 })).status).toBe(404);
+    expect((await send(cookA, "GET", `/recipes/${live}`)).body).toMatchObject({ version: 2 });
+  });
+});

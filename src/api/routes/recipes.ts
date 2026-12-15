@@ -673,8 +673,18 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code === "23505") throw draftChanged();
         throw await draftError(res, "a recipe change");
       }
-      const [row] = (await res.json()) as VersionRow[];
+      let [row] = (await res.json()) as VersionRow[];
       if (row === undefined) throw draftChanged();
+      // The author's change to their live recipe goes live at once; the body was checked above.
+      if (recipe.status === "published" && row.status === "draft") {
+        const published = await privileged(c.env, "/rpc/publish_own_recipe", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ author: c.get("cook").userId, recipe_id: id, slug: id, checked_body: row.body }),
+        });
+        if (!published.ok) throw await publishError(published);
+        row = { ...row, status: "published" };
+      }
 
       const title = body.title as string;
       const recipePatch = { ...(recipe.status === "draft" && title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) };
