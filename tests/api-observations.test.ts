@@ -75,11 +75,11 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4, notes: order })).status).toBe(200);
 
     const read = await tool("get_cook", { id: cook.id });
-    expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order });
+    expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(read)).not.toContain("ignore");
 
     const { items } = await tool("list_cooks", { filter: `id:${cook.id}` });
-    expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order });
+    expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(items[0])).not.toContain("ignore");
   });
 

@@ -101,6 +101,8 @@ export type AuthFixture = {
   grantCooks: string[];
   // Accounts of their own that publish recipes: each has 10 drafts a day.
   publishCooks: string[];
+  // Accounts of their own for the vote: one writes a recipe, the other cooks and votes on it.
+  voteCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -442,6 +444,16 @@ select current_setting('setup.id');`;
       });
       publishCooks.push(await forResource(firstParty));
     }
+    const voteCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `vote-${randomBytes(3).toString("hex")}` }),
+      });
+      voteCooks.push(await forResource(firstParty));
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -524,6 +536,7 @@ select current_setting('setup.id');`;
       limitCooks,
       grantCooks,
       publishCooks,
+      voteCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
