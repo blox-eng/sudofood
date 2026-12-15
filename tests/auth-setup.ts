@@ -103,6 +103,8 @@ export type AuthFixture = {
   publishCooks: string[];
   // Accounts of their own for the vote: one writes a recipe, the other cooks and votes on it.
   voteCooks: string[];
+  // Accounts of their own for tests/staircase.test.ts: an author, two voters, one at level 0, one limitless.
+  staircaseCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -255,6 +257,8 @@ select current_setting('setup.id');`;
     delete from public.recipe_versions where recipe_id like 'voted-%' or recipe_id like 'selfpub-%';
     delete from public.recipes where id like 'voted-%' or id like 'selfpub-%';
     commit;`;
+  // Today's writes of a kind for one account, as if it had made them (tests/staircase.test.ts).
+  const addWrites = `insert into private.write_ledger (user_id, kind, at) select :'user'::uuid, :'kind', now() from generate_series(1, :n);`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
     select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
@@ -319,6 +323,31 @@ select current_setting('setup.id');`;
       try {
         const count = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${writes[1]}`, "-v", `kind=${writes[2]}`], {
           input: "select count(*) from private.write_ledger where user_id = :'user'::uuid and kind = :'kind' and at >= private.since_midnight()",
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(count.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const added = /^\/ledger\/([0-9a-f-]{36})\/([a-z]+)\/([0-9]{1,3})$/.exec(req.url ?? "");
+    if (added && req.method === "POST") {
+      try {
+        execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-q", "-v", `user=${added[1]}`, "-v", `kind=${added[2]}`, "-v", `n=${added[3]}`], {
+          input: addWrites,
+          stdio: ["pipe", "ignore", "inherit"],
+        });
+        return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    // How many signed-in writes of a kind everyone made today, as the daily pools count them.
+    const pool = /^\/ledger\/everyone\/([a-z]+)$/.exec(req.url ?? "");
+    if (pool && req.method === "GET") {
+      try {
+        const count = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `kind=${pool[1]}`], {
+          input: "select count(*) from private.write_ledger where user_id is not null and kind = :'kind' and at >= private.since_midnight()",
           encoding: "utf8",
         });
         return res.writeHead(200, { "content-type": "text/plain" }).end(count.trim());
@@ -454,6 +483,16 @@ select current_setting('setup.id');`;
       });
       voteCooks.push(await forResource(firstParty));
     }
+    const staircaseCooks: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `stair-${randomBytes(3).toString("hex")}` }),
+      });
+      staircaseCooks.push(await forResource(firstParty));
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -537,6 +576,7 @@ select current_setting('setup.id');`;
       grantCooks,
       publishCooks,
       voteCooks,
+      staircaseCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,

@@ -313,6 +313,8 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 17. The CPU time of production, under the Free plan's 10 ms. Make one owner `tools/list` and one `tools/call` (for example `list_recipes`) on `https://mcp.sudo.food`. In the dashboard, **Workers & Pages**, **sudofood**, **Observability**, find each of the two invocations (filter on the host `mcp.sudo.food`), open it and read its **CPU time**. Turn Workers Observability on first if the page asks for it (`wrangler.jsonc` does not set it).
     Check: the **CPU time** of the `tools/list` invocation and of the `tools/call` invocation are both shown, and both are under 10 ms. A missing or null value means the check was not made, not that it passed. `wrangler tail` is no substitute: do not read a CPU time from it.
 18. The checkpoint prompt in an older client: in a client that offers no forms, a checkpoint comes back as text, with its question and its answers, and the assistant asks the cook.
+19. The owner's own caps: ask your assistant to run `add_exemption` with your own account id; `me` gives it.
+    Check: `me` shows `limitless: true`.
 
 ## Free limits
 
