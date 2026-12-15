@@ -403,13 +403,15 @@ export const takeDownRecipe = takeDownRoute("take_down_recipe", "/admin/recipes/
   "Nobody but its author sees the recipe then: it leaves every list, search and page, and its 👍 stop counting.");
 export const restoreRecipe = takeDownRoute("restore_recipe", "/admin/recipes/{id}/restore", "Put a taken-down recipe back", "The recipe is live again.");
 
-// A taken-down recipe leaves the edge at once: its API reads and its page. A list keeps it up to its minute.
+// A taken-down recipe leaves this data centre's edge at once: its API reads, its page and its done cooks.
+// Other data centres, and lists, keep their copy up to its time: a minute for the API, five for a page.
 async function forgetRecipeAtEdge(env: Env, id: string) {
   const { api, site } = readHosts(env);
   const [current] = await readRows<{ current_version: number | null }>(byLink(env), `/recipes?select=current_version&id=eq.${id}`);
   const versions = Array.from({ length: current?.current_version ?? 0 }, (_, n) => `/recipes/${id}/versions/${n + 1}`);
   const keys = [...[`/recipes/${id}`, `/recipes/${id}/versions`, ...versions].map((path) => new URL(path, api).href), `${site}/recipes/${id}`];
-  await Promise.all(keys.map((key) => caches.default.delete(new Request(key))));
+  const done = await readRows<{ id: string }>(byLink(env), `/cooks?select=id&recipe_id=eq.${id}&status=eq.done`);
+  await Promise.all([...keys.map((key) => caches.default.delete(new Request(key))), ...done.map((cook) => forgetAtEdge(api, cook.id))]);
 }
 
 async function changeLive(env: Env, id: string, confirm: boolean | undefined, down: boolean) {

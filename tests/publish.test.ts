@@ -245,6 +245,15 @@ describe("the owner takes a recipe down", () => {
     const credited = answerOf(await modernTool(cookA, "get_recipe", { id: child }));
     expect(JSON.stringify(credited.untrusted_text)).toContain(`Selfpub ${run} down`);
 
+    // A done cook of it, with a replacement: what a copy or a swap is built from.
+    const cookId = crypto.randomUUID();
+    expect((await send(cookA, "PUT", `/cooks/${cookId}`, { recipe_id: down, servings: 2 })).status).toBe(201);
+    const line = template!.ingredients as { id: string }[];
+    const replaced = await send(cookA, "PUT", `/cooks/${cookId}/ingredients/${line[0]!.id}/replacement`, { name: "fresh pasta", tags: ["pasta"] });
+    expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
+    expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await exports.default.fetch(new Request(`${api}/cooks/${cookId}`))).status).toBe(200);
+
     const asked = await modernTool(fixture.owner, "take_down_recipe", { id: down });
     expect(asked.result.resultType).toBe("input_required");
     expect(asked.result.inputRequests.confirm.params.message).toContain(`Selfpub ${run} down`);
@@ -261,6 +270,17 @@ describe("the owner takes a recipe down", () => {
     expect((await send(cookA, "GET", `/recipes/${child}`)).body.based_on).toBeNull();
     const own = await send(cookB, "GET", `/recipes/${down}`);
     expect(own.body).toMatchObject({ status: "taken_down", notice: "Taken down by sudo.food's owner." });
+
+    // Its done cooks copy its text: they are their cooks' alone now, and nothing is built on them.
+    expect((await exports.default.fetch(new Request(`${api}/cooks/${cookId}`))).status).toBe(404);
+    // A third cook, neither the recipe's author (cookB) nor the cook's (cookA).
+    expect((await send(fixture.cookA, "GET", `/cooks/${cookId}`)).status).toBe(404);
+    expect((await send(cookA, "GET", `/cooks/${cookId}`)).status).toBe(200);
+    for (const [path, body] of [[`/cooks/${cookId}/recipe`, {}], [`/cooks/${cookId}/suggestions`, { line_id: line[0]!.id }]] as const) {
+      const refused = await send(cookA, "POST", path, body);
+      expect(refused.status, path).toBe(409);
+      expect(refused.body.detail, path).toBe("Its recipe was taken down, so nothing can be built on this cook.");
+    }
   });
 
   it("puts it back on restore", async () => {

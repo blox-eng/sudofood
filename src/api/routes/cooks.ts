@@ -712,6 +712,9 @@ function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missi
 
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
 // one leaves at once. apiUrl is any address on the API's host.
+// A taken-down recipe's text stays down: no copy or swap is built from a cook of it.
+const parentTakenDown = () => new ApiError(409, "recipe-taken-down", "Its recipe was taken down, so nothing can be built on this cook.");
+
 export async function forgetAtEdge(apiUrl: string, id: string) {
   const paths = [`/cooks/${id}`, `/cooks/${id}/steps`, `/cooks/${id}/observations`];
   await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, apiUrl)))));
@@ -1095,8 +1098,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row !== undefined) throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${made.recipe_draft_id}' already.`);
       }
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
-      const [parent] = await readRows<{ uuid: string }>(service, `/recipes?select=uuid&id=eq.${cook.recipe_id}`);
+      const [parent] = await readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`);
       if (version === undefined || parent === undefined) throw unavailable();
+      if (parent.status === "taken_down") throw parentTakenDown();
       const body = recipeFromCook(version.body, cook.body as unknown as Cook, c.req.valid("json").title);
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       const write = db(c.env, token);
@@ -1147,9 +1151,10 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const service = byLink(c.env);
       const [[version], [parent]] = await Promise.all([
         readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`),
-        readRows<{ uuid: string }>(service, `/recipes?select=uuid&id=eq.${cook.recipe_id}`),
+        readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`),
       ]);
       if (version === undefined || parent === undefined) throw unavailable();
+      if (parent.status === "taken_down") throw parentTakenDown();
       const swap = { ...swapFrom(line.replacement, version.body, cook.servings), ...(note !== undefined && { note }) };
       const answer = (row: Omit<z.infer<typeof suggestionSchema>, "recipe_id">) => ({ ...row, recipe_id: cook.recipe_id });
       const suggestionColumns = "id,line_id,swap,base_version,status,created_at";

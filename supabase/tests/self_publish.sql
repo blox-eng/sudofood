@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(32);
+select plan(34);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
@@ -106,11 +106,13 @@ set local role anon;
 set local request.jwt.claims = '{"role": "anon"}';
 select is((select count(*)::int from public.recipes_current where id = 'pgtap-self-a')
   + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 0, 'anon reads neither the recipe nor its versions');
+select is((select count(*)::int from public.cooks where recipe_id = 'pgtap-self-a'), 0, 'nor its done cooks, which copy its text');
 reset role;
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "b3000000-0000-4000-8000-0000000000b3", "role": "authenticated", "session_id": "b5300000-0000-4000-8000-0000000000b3"}';
 select is((select count(*)::int from public.recipes where id = 'pgtap-self-a')
   + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 0, 'another cook reads neither');
+select is((select count(*)::int from public.cooks where recipe_id = 'pgtap-self-a'), 1, 'a cook still reads their own cook of it');
 set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
 select is((select count(*)::int from public.recipes where id = 'pgtap-self-a')
   + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 4, 'the author still reads both');
