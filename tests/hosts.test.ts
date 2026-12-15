@@ -2,7 +2,7 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
-import { importJWK, SignJWT, type JWTPayload } from "jose";
+import { decodeJwt, importJWK, SignJWT, type JWTPayload } from "jose";
 import { describe, expect, inject, it } from "vitest";
 import worker from "../src/index.ts";
 
@@ -223,7 +223,7 @@ describe("tokens on the MCP host", () => {
 
     const me = await at(`${apiHost}/me`, { headers: bearer(fixture.cookCMcpHost) });
     expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ handle: fixture.handleC, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    expect(await me.json()).toEqual({ id: decodeJwt(fixture.cookCMcpHost).sub, handle: fixture.handleC, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 });
 

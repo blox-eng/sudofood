@@ -1,6 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { createRoute, OpenAPIHono, z } from "@hono/zod-openapi";
-import { errors, importJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
+import { decodeJwt, errors, importJWK, generateKeyPair, SignJWT, type JWTPayload } from "jose";
 import { createExecutionContext } from "cloudflare:test";
 import { describe, expect, inject, it } from "vitest";
 import { api } from "../src/api/app.ts";
@@ -103,18 +103,20 @@ describe("a cook route without a good token", () => {
 });
 
 describe("a cook route with a live sudo.food token", () => {
-  it("reaches the route and answers the cook's handle, never an email", async () => {
+  it("reaches the route and answers the cook's own account id and handle, never an email", async () => {
     const res = await get("http://api.localhost:8787/me", bearer(fixture.cookA));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    const body = await res.json();
+    expect(body).toEqual({ id: decodeJwt(fixture.cookA).sub, handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    expect(JSON.stringify(body)).not.toContain("@");
   });
 
   it("answers handle null for a cook who has not chosen one", async () => {
     const res = await get("http://api.localhost:8787/me", bearer(fixture.cookB));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    expect(await res.json()).toEqual({ id: decodeJwt(fixture.cookB).sub, handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 
   it("checks real tokens against the local stack's own JWKS", async () => {
@@ -379,7 +381,7 @@ describe("/mcp and sign-in", () => {
     const [reply] = await messages(await rpc(call(1, "me"), session));
 
     expect(reply.result.isError).toBeFalsy();
-    expect(JSON.parse(reply.result.content[0].text)).toEqual({ handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    expect(JSON.parse(reply.result.content[0].text)).toEqual({ id: decodeJwt(fixture.cookA).sub, handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 
   it("takes the cook from each request's token: no session binds one, and no token is refused", async () => {

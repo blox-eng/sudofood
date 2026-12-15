@@ -507,7 +507,9 @@ describe("the consent page", () => {
 
     const me = await call("http://api.localhost:8787/me", { headers: { authorization: `Bearer ${access_token}` } });
     expect(me.status).toBe(200);
-    expect(await me.json()).toEqual({ handle, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    const answer = await me.json();
+    expect(answer).toEqual({ id: claims.sub, handle, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    expect(JSON.stringify(answer)).not.toContain(email);
   });
 
   it("names a known assistant's host without the unchecked line", async () => {
