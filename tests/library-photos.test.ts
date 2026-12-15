@@ -34,7 +34,8 @@ describe("the library's photos", () => {
   }, 120_000);
 
   it("link each photo once to its published recipe, and none to a recipe without photos", async () => {
-    const recipes = await rows<{ id: string; attachment_ids: string[] }>(`/recipes?select=id,attachment_ids&status=eq.published&order=id`);
+    // The library's published recipes, by their ids: other test files may publish recipes of their own.
+    const recipes = await rows<{ id: string; attachment_ids: string[] }>(`/recipes?select=id,attachment_ids&status=eq.published&id=in.(${[...library].join(",")})&order=id`);
     expect(recipes.map((recipe) => recipe.id)).toEqual([...library].sort());
     const withPhotos = new Set(readdirSync(photos));
     for (const { id, attachment_ids } of recipes) {

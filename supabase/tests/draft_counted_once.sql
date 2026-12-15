@@ -32,7 +32,7 @@ select lives_ok(
 );
 select throws_ok(
   $$ select public.create_recipe_draft('Once more', '{}', '{"title": "Once more", "base_servings": 2, "main": "egg", "level": "easy", "total_minutes": 5, "ingredients": [], "steps": []}') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'a recipe past the cap is still refused'
 );
 reset role;

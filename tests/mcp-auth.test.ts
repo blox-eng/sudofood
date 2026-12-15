@@ -170,7 +170,7 @@ describe("every MCP request needs a checked sign-in", () => {
     // me answers the served cook's handle: cook A has one, cook B has none.
     const res = await rpc(call(2, "me"), { ...session, ...bearer(fixture.cookB) });
     expect(res.status).toBe(200);
-    expect(JSON.parse((await messages(res))[0].result.content[0].text)).toEqual({ handle: null });
+    expect(JSON.parse((await messages(res))[0].result.content[0].text)).toEqual({ handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 });
 

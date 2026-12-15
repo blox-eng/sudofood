@@ -59,10 +59,17 @@ describe("list_recipes", () => {
   });
 
   it("pages by total time with next, and next is empty on the last page", async () => {
-    const first = await get("http://api.localhost:8787/recipes?sort=-total_minutes&limit=3");
-    const second = await get(`http://api.localhost:8787/recipes?sort=-total_minutes&limit=3&next=${first.body.next}`);
-    expect(second.body.next).toBe("");
-    const minutes = [...first.body.items, ...second.body.items].map((item: any) => item.total_minutes);
+    const items: any[] = [];
+    let page = await get("http://api.localhost:8787/recipes?sort=-total_minutes&limit=3");
+    items.push(...page.body.items);
+    for (let n = 0; page.body.next !== "" && n < 20; n++) {
+      page = await get(`http://api.localhost:8787/recipes?sort=-total_minutes&limit=3&next=${page.body.next}`);
+      items.push(...page.body.items);
+    }
+    expect(page.body.next).toBe("");
+    // The library's five; other test files may publish recipes of their own meanwhile.
+    const library = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
+    const minutes = items.filter((item: any) => library.includes(item.id)).map((item: any) => item.total_minutes);
     expect(minutes).toHaveLength(5);
     expect(minutes).toEqual([...minutes].sort((a, b) => b - a));
   });

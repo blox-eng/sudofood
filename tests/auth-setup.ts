@@ -97,6 +97,8 @@ export type AuthFixture = {
   setupUrl: string;
   // Three cooks with handles that only tests/limits.test.ts reads as, so their per-minute counts are its own.
   limitCooks: string[];
+  // Accounts of their own for the staircase: grants and levels change their caps.
+  grantCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -230,6 +232,25 @@ export default async function setup(project: TestProject) {
   const setLimit = `update private.settings s set value = :'value' from private.settings before
     where s.key = :'key' and before.key = s.key returning before.value;`;
   // A cook at today's cap of new links (0029): as many link rows in the ledger as the cap.
+  const upVotes = `select set_config('setup.id', 'voted-' || substr(md5(random()::text), 1, 10), false);
+create temp table voted as select current_setting('setup.id') || '-' || n as id from generate_series(1, :n) n;
+insert into public.recipes (id, title, status, author_id) select id, 'Voted', 'published', :'author' from voted;
+insert into public.recipe_versions (recipe_id, version, status, body) select id, 1, 'published',
+  '{"title": "Voted", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}' from voted;
+update public.recipes set current_version = 1 where id in (select id from voted);
+-- The voter's done cooks are history, not new writes: the hourly cook cap would stop the setup at 20.
+set session_replication_role = replica;
+insert into public.cooks (id, user_id, handle, recipe_id, version, servings, body, status)
+  select gen_random_uuid(), :'voter', 'voter', id, 1, 2, '{"steps": []}', 'done' from voted;
+set session_replication_role = default;
+update public.cooks set vote = 'up' where recipe_id in (select id from voted);
+select current_setting('setup.id');`;
+  const dropVoted = `begin;
+    set local session_replication_role = replica;
+    delete from public.cooks where recipe_id like 'voted-%';
+    delete from public.recipe_versions where recipe_id like 'voted-%';
+    delete from public.recipes where id like 'voted-%';
+    commit;`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
     select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
   const downloadedToday = `select coalesce(sum(bytes), 0) from private.write_ledger
@@ -275,6 +296,45 @@ export default async function setup(project: TestProject) {
         return res.writeHead(500).end();
       }
     }
+    // n published recipes by one account, each with one 👍 from another account's done cook: score 2n.
+    const votes = /^\/votes\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
+    if (votes && req.method === "POST") {
+      try {
+        const recipe = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `author=${votes[1]}`, "-v", `voter=${votes[2]}`, "-v", `n=${votes[3]}`], {
+          input: upVotes,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(recipe.trim().split("\n").at(-1));
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const held = /^\/grants\/([0-9a-f-]{36})$/.exec(req.url ?? "");
+    if (held && req.method === "GET") {
+      try {
+        const kinds = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${held[1]}`], {
+          input: "select coalesce(string_agg(kind, ',' order by kind), '') from private.grants where user_id = :'user'::uuid",
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(kinds.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    // A grant, as the owner's tools make it: POST adds, DELETE removes.
+    const grant = /^\/grants\/([0-9a-f-]{36})\/(limitless|pool_pass)$/.exec(req.url ?? "");
+    if (grant && (req.method === "POST" || req.method === "DELETE")) {
+      const fn = req.method === "POST" ? "admin_add_grant" : "admin_remove_grant";
+      try {
+        const answer = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${grant[1]}`, "-v", `kind=${grant[2]}`], {
+          input: `select public.${fn}(:'user'::uuid, :'kind')`,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(answer.trim());
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
     const links = /^\/ledger\/link\/([0-9a-f-]{36})$/.exec(req.url ?? "");
     if (links && req.method === "POST") {
       try {
@@ -311,6 +371,8 @@ export default async function setup(project: TestProject) {
 
   const cleanUp = async () => {
     for (const id of userIds) await call(`${auth}/admin/users/${id}`, { method: "DELETE", headers: admin });
+    // The recipes /votes made outlive their authors; the database tests count the published ones.
+    execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input: dropVoted, stdio: ["pipe", "ignore", "inherit"] });
   };
 
   // Vitest skips the teardown when setup throws, so a failed setup removes its own cooks.
@@ -344,6 +406,16 @@ export default async function setup(project: TestProject) {
         body: JSON.stringify({ handle: `limits-${randomBytes(3).toString("hex")}` }),
       });
       limitCooks.push(await forResource(firstParty));
+    }
+    const grantCooks: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `grants-${randomBytes(3).toString("hex")}` }),
+      });
+      grantCooks.push(await forResource(firstParty));
     }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
@@ -425,6 +497,7 @@ export default async function setup(project: TestProject) {
       cookY,
       owner,
       limitCooks,
+      grantCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,

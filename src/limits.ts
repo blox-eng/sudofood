@@ -23,26 +23,55 @@ export const batchMessage = `Send at most ${maxBatch} calls in one batch.`;
 // The address is only a key of the binding's counter at the edge; it is never stored.
 // Cloudflare sets CF-Connecting-IP on every request from outside, so a request without it comes from
 // inside the Worker (an MCP tool calling the API in-process) and was counted where it came in.
-async function allowed(limiter: RateLimit, request: Request, cookId: string | undefined, calls: number): Promise<boolean> {
+async function allowed(env: Env, limiter: RateLimit, request: Request, cookId: string | undefined, calls: number): Promise<boolean> {
   const address = request.headers.get("cf-connecting-ip");
   if (!address || calls === 0) return true;
   // The binding takes a call while the count is below its limit, whatever the call's delta, so a
   // delta larger than a batch may be is never sent.
   if (calls > maxBatch) return false;
+  if (cookId !== undefined && (await isExempt(env, cookId))) return true;
   return (await limiter.limit({ key: cookId === undefined ? address : `cook:${cookId}`, delta: calls })).success;
+}
+
+// The accounts the owner made limitless (0041) skip the per-minute limits. Each isolate keeps an answer
+// for a minute; a lookup that fails counts as not exempt, so a broken lookup never lifts a limit.
+const exemptFor = 60_000;
+let exemptions = new Map<string, { exempt: boolean; until: number }>();
+
+export const resetExemptions = () => {
+  exemptions = new Map();
+};
+
+export async function isExempt(env: Env, cookId: string): Promise<boolean> {
+  const known = exemptions.get(cookId);
+  if (known && known.until > Date.now()) return known.exempt;
+  let exempt = false;
+  try {
+    const res = await privileged(env, "/rpc/rate_exempt", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ account: cookId }),
+    });
+    if (res.ok) exempt = (await res.json()) === true;
+    else await res.body?.cancel();
+  } catch (err) {
+    console.error("limits: the exemption lookup failed", err instanceof Error ? err.message : err);
+  }
+  exemptions.set(cookId, { exempt, until: Date.now() + exemptFor });
+  return exempt;
 }
 
 // Reads per minute: a signed-in cook's count is their own, so cooks behind one address never share it.
 export const readAllowed = (env: Env, request: Request, cookId: string | undefined, calls = 1) =>
-  allowed(env.READ_LIMIT, request, cookId, calls);
+  allowed(env, env.READ_LIMIT, request, cookId, calls);
 
 // Calls to a cook's or the owner's MCP tools per minute, per cook, apart from reads: each writes an
 // activity row, so they need a limit, and cooking and reading never spend each other's.
-export const cookCallsAllowed = (env: Env, request: Request, cookId: string, calls: number) => allowed(env.COOK_LIMIT, request, cookId, calls);
+export const cookCallsAllowed = (env: Env, request: Request, cookId: string, calls: number) => allowed(env, env.COOK_LIMIT, request, cookId, calls);
 
 // REST reads with no sign-in have a lower limit of their own, per address. Pages and /mcp keep
 // readAllowed's, so people behind one address still load the site.
-const anonymousReadAllowed = (env: Env, request: Request) => allowed(env.ANON_READ_LIMIT, request, undefined, 1);
+const anonymousReadAllowed = (env: Env, request: Request) => allowed(env, env.ANON_READ_LIMIT, request, undefined, 1);
 
 // Anonymous reads share a pool for the day, so they cannot use up the Free plan's 100,000 requests
 // and leave signed-in cooks none (a refusal inside the Worker costs a request too). The database
@@ -92,11 +121,11 @@ export async function anonymousDayOpen(env: Env, waitUntil: (promise: Promise<un
   return true;
 }
 
-export const formAllowed = (env: Env, request: Request) => allowed(env.FORM_LIMIT, request, undefined, 1);
+export const formAllowed = (env: Env, request: Request) => allowed(env, env.FORM_LIMIT, request, undefined, 1);
 
 // A page's files (scripts, styles, fonts, recipe photos): one page view loads several, so they have a
 // higher limit of their own.
-export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env.ASSET_LIMIT, request, cookId, 1);
+export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env, env.ASSET_LIMIT, request, cookId, 1);
 
 // Public REST reads. A token, when sent, only decides whose count this is; a bad one counts as none.
 // A read from inside the Worker (no CF-Connecting-IP) was counted where it came in and has no
@@ -122,7 +151,7 @@ export async function writeRefusal(res: Response): Promise<ApiError | undefined>
     .clone()
     .json()
     .catch(() => ({}))) as { code?: string; message?: string };
-  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message, message === accountDailyMessage ? { resets: "tomorrow" } : {});
+  if (code === "PT429" && message) return new ApiError(429, "rate-limited", message, message.startsWith(accountDailyMessage) ? { resets: "tomorrow" } : {});
   if (code === "PT507" && message) {
     console.error("storage ceiling: an upload was refused; stored files are over limit_storage_bytes in private.settings");
     return new ApiError(507, "storage-full", message);

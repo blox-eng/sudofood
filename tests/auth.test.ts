@@ -107,14 +107,14 @@ describe("a cook route with a live sudo.food token", () => {
     const res = await get("http://api.localhost:8787/me", bearer(fixture.cookA));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ handle: fixture.handleA });
+    expect(await res.json()).toEqual({ handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 
   it("answers handle null for a cook who has not chosen one", async () => {
     const res = await get("http://api.localhost:8787/me", bearer(fixture.cookB));
 
     expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ handle: null });
+    expect(await res.json()).toEqual({ handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 
   it("checks real tokens against the local stack's own JWKS", async () => {
@@ -379,7 +379,7 @@ describe("/mcp and sign-in", () => {
     const [reply] = await messages(await rpc(call(1, "me"), session));
 
     expect(reply.result.isError).toBeFalsy();
-    expect(JSON.parse(reply.result.content[0].text)).toEqual({ handle: fixture.handleA });
+    expect(JSON.parse(reply.result.content[0].text)).toEqual({ handle: fixture.handleA, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 
   it("takes the cook from each request's token: no session binds one, and no token is refused", async () => {

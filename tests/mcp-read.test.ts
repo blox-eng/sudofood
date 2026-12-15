@@ -108,7 +108,9 @@ describe("/mcp", () => {
     const { resources } = await client.listResources();
     const published = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
 
-    expect(resources.map((resource) => resource.uri).sort()).toEqual(published.map((id) => `sudofood://recipes/${id}`).sort());
+    // The library's five, and any recipe another test file published meanwhile.
+    const uris = resources.map((resource) => resource.uri);
+    for (const id of published) expect(uris).toContain(`sudofood://recipes/${id}`);
 
     const read = await client.readResource({ uri: "sudofood://recipes/carbonara" });
     expect(read.contents[0]).toMatchObject({ uri: "sudofood://recipes/carbonara", mimeType: "application/json" });

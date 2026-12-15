@@ -56,7 +56,7 @@ set local request.jwt.claims to '{"role":"service_role"}';
 select throws_ok(
   $$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
      values (gen_random_uuid(), 'c0000000-0000-4000-8000-0000000000c0', 'pgtap-caps', 1, 2, '{"steps": [{"technique": "sear"}]}') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'a cook past the account''s 40 a day is refused'
 );
 select lives_ok($$ insert into public.cooks (id, user_id, recipe_id, version, servings, body)
@@ -78,7 +78,7 @@ select pg_temp.as_user('c0000000-0000-4000-8000-0000000000c0');
 set local role authenticated;
 select throws_ok(
   $$ insert into public.observations (cook_id, id, step, answer) values ('cc000000-0000-4000-8000-000000000001', 'obs-2', 1, 'yes') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'an observation past the account''s 600 a day is refused'
 );
 reset role;
@@ -94,7 +94,7 @@ select pg_temp.as_user('c0000000-0000-4000-8000-0000000000c0');
 set local role authenticated;
 select throws_ok(
   $$ insert into public.attachments (content_type) values ('image/jpeg') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'a file past the account''s 20 a day is refused'
 );
 reset role;
@@ -114,7 +114,7 @@ select pg_temp.as_user('c0000000-0000-4000-8000-0000000000c0');
 set local role authenticated;
 select throws_ok(
   $$ insert into public.techniques (name, principle) values ('Caps draft 2', 'x') $$,
-  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow.',
+  'PT429', 'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'a draft past the account''s 10 a day is refused'
 );
 reset role;

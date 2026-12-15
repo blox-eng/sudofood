@@ -28,6 +28,7 @@ const setLimit = async (key: string, value: string) => {
 };
 
 const restore: [string, string][] = [];
+// A cap of 0 stays 0 at every level, so its answer names no level to reach.
 async function lower(key: string, value = "0") {
   restore.push([key, await setLimit(key, value)]);
 }
