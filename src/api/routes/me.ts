@@ -12,7 +12,7 @@ export const me = createRoute({
     "Returns the signed-in cook's handle, the name others see on their cooks, or null when they have not chosen one yet; " +
     "their level, score and what the next level takes, and whether the owner made them limitless. " +
     "The score counts each of their published recipes that other people's finished cooks gave a 👍 (and not more 👎 than 👍), plus each of those 👍. " +
-    "Levels start at scores 3, 10 and 30 and raise the daily and hourly caps on recipes, cooks, observations and files 2.5, 6 and 15 times. " +
+    "Levels start at scores 3, 10 and 30 and raise the daily and hourly caps on recipes, cooks, observations and files 2.5, 6 and 15 times, but a daily cap never past a quarter of that kind's daily pool for everyone. " +
     "Needs a sudo.food sign-in.",
   "x-access": "cook",
   "x-effect": "read",

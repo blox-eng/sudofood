@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(26);
+select plan(27);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a1000000-0000-4000-8000-0000000000a1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-votes-a@example.test'),
@@ -60,6 +60,10 @@ update public.cooks set vote = 'down' where id = 'c1000000-0000-4000-8000-000000
 select is(private.score('a1000000-0000-4000-8000-0000000000a1'), 0, 'the account''s latest vote is its vote: a 👎 after a 👍 takes it back');
 update public.cooks set vote = 'up' where id = 'c1000000-0000-4000-8000-000000000002';
 select is(private.score('a1000000-0000-4000-8000-0000000000a1'), 2, 'and a 👍 after that gives it again');
+update public.cooks set vote = 'down' where id = 'c1000000-0000-4000-8000-000000000001';
+update public.cooks set voted_at = null where id = 'c1000000-0000-4000-8000-000000000001';
+select is(private.score('a1000000-0000-4000-8000-0000000000a1'), 2, 'a vote with no time is never the latest');
+update public.cooks set vote = 'up' where id = 'c1000000-0000-4000-8000-000000000001';
 update public.cooks set hidden = true where id in ('c1000000-0000-4000-8000-000000000001', 'c1000000-0000-4000-8000-000000000002');
 select is(private.score('a1000000-0000-4000-8000-0000000000a1'), 0, 'a hidden cook''s vote does not count');
 update public.cooks set vote = 'up' where id = 'c1000000-0000-4000-8000-000000000007';

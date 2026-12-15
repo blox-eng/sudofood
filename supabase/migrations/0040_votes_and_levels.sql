@@ -63,7 +63,7 @@ as $$
     join public.cooks c on c.recipe_id = r.id
       and c.status = 'done' and not c.hidden and c.vote in ('up', 'down') and c.user_id <> account
     where r.author_id = account and r.status = 'published'
-    order by c.recipe_id, c.user_id, c.voted_at desc
+    order by c.recipe_id, c.user_id, c.voted_at desc nulls last, c.id
   ), tally as (
     select recipe_id,
       count(*) filter (where vote = 'up') as up,

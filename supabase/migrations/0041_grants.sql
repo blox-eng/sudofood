@@ -173,10 +173,12 @@ begin
     code := 'PT429';
     message := daily;
     -- Name the next level only when it raises this cap.
-    if scaled and level = 3 then
-      message := message || ' You''re at level 3, the top.';
-    elsif scaled and private.account_cap(write_kind, (array[1, 2.5, 6, 15])[level + 2]) > private.account_cap(write_kind, times) then
-      message := message || format(' You''re at level %s; %s more 👍 on your recipes reach level %s.', level, private.next_score(level) - score, level + 1);
+    if scaled then
+      if level = 3 then
+        message := message || ' You''re at level 3, the top.';
+      elsif private.account_cap(write_kind, (array[1, 2.5, 6, 15])[level + 2]) > private.account_cap(write_kind, times) then
+        message := message || format(' You''re at level %s; %s more 👍 on your recipes reach level %s.', level, private.next_score(level) - score, level + 1);
+      end if;
     end if;
     return;
   end if;
