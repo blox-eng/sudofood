@@ -396,6 +396,8 @@ const publishBox = (asked: Record<string, unknown>): ConfirmForm => ({
 });
 const confirmable: Record<string, Confirmable> = {
   publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
+  take_down_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
+  restore_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   add_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   remove_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   add_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },

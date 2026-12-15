@@ -44,6 +44,10 @@ const activityWords: Written = (key) => key === "handle" || key === "client";
 const isDraft = (row: Row) => row.status === "draft";
 // A recipe a cook wrote went live without the owner's review: its words are the cook's.
 const byCook = (row: Row) => isDraft(row) || row.written_by_cook === true;
+// A recipe credits its parent by title: a cook-written parent's title is that cook's words, in any recipe.
+const parentByCook = (row?: Row) => row === undefined || (row.based_on as Row | null | undefined)?.written_by_cook === true;
+const byCookOrAny = (row?: Row) => row === undefined || byCook(row);
+const recipeWords: Written = (key, row) => (byCookOrAny(row) && authorWords(key)) || (key === "based_on" && parentByCook(row));
 // A list item's title is the only text it carries that its author wrote freely.
 const titleWords: Written = (key) => key === "title";
 const hasDraft = (row: Row) => Boolean(row.draft);
@@ -66,7 +70,7 @@ const byOperation: Record<string, Marking> = {
   list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
-  get_recipe: { written: authorWords, when: byCook },
+  get_recipe: { written: recipeWords, when: (row) => byCook(row) || parentByCook(row) },
   get_recipe_version: { written: authorWords, when: byCook },
   create_recipe: { written: authorWords, when: byCook },
   save_cook_as_recipe: { written: authorWords, when: byCook },
@@ -82,6 +86,9 @@ const byOperation: Record<string, Marking> = {
   list_drafts: { written: draftWords, page: true },
   list_reports: { written: reportWords, page: true },
   list_activity: { written: activityWords, page: true },
+  // The owner's take-down names the recipe by its title, which may be a cook's words.
+  take_down_recipe: { written: (key) => key === "title" || key === "message" },
+  restore_recipe: { written: (key) => key === "title" || key === "message" },
 };
 
 // The keys of an operation's answer, or of its page's items, that strangers can write.

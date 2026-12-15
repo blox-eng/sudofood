@@ -359,7 +359,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     try {
       const carbonara = (await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara")).json()) as { uuid: string; title: string };
       const recipe = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${slug}`)).json()) as { based_on: unknown };
-      expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title });
+      expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title, written_by_cook: false });
       const origin = (await (await send(author, "GET", `http://api.localhost:8787/recipes?filter=${encodeURIComponent(`based_on:${carbonara.uuid}`)}`)).json()) as { items: { id: string }[] };
       expect(origin.items.map((item) => item.id)).toEqual([slug]);
       const later = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, {});

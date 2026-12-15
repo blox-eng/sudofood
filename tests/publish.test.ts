@@ -1,4 +1,4 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { describe, expect, inject, it } from "vitest";
 import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
@@ -220,5 +220,52 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const answer = answerOf(await modernTool(cookB, "get_recipe", { id: "carbonara" }));
     expect(answer.written_by_cook).toBe(false);
     expect(typeof answer.title).toBe("string");
+  });
+});
+
+describe("the owner takes a recipe down", () => {
+  const down = `selfpub-${run}-down`;
+  const child = `selfpub-${run}-words`;
+  const rest = (path: string, init: RequestInit = {}) =>
+    fetch(`${env.SUPABASE_URL}/rest/v1${path}`, { ...init, headers: { apikey: fixture.secretKey, "content-type": "application/json", ...(init.headers as Record<string, string>) } });
+
+  it("is the owner's alone", async () => {
+    const id = await draft(cookB, `Selfpub ${run} down`);
+    expect((await send(cookB, "POST", `/recipes/${id}/publication`, { slug: down, confirm: true })).status).toBe(200);
+    for (const name of ["take_down_recipe", "restore_recipe"]) {
+      expect(JSON.stringify(await modernTool(cookA, name, { id: down, confirm: true }))).toMatch(/Only sudo.food's owner can do this|Unknown tool|not found/i);
+    }
+    expect(await page(down)).toBe(200);
+  });
+
+  it("asks in a form that names the recipe, and takes it out of every list and page but its author's", async () => {
+    // A variation credits its parent: the credit goes with the parent, and a cook's title is the cook's words.
+    const [parent] = (await (await rest(`/recipes?select=uuid&id=eq.${down}`)).json()) as { uuid: string }[];
+    expect((await rest(`/recipes?id=eq.${child}`, { method: "PATCH", body: JSON.stringify({ based_on_uuid: parent!.uuid, based_on_version: 1 }) })).ok).toBe(true);
+    const credited = answerOf(await modernTool(cookA, "get_recipe", { id: child }));
+    expect(JSON.stringify(credited.untrusted_text)).toContain(`Selfpub ${run} down`);
+
+    const asked = await modernTool(fixture.owner, "take_down_recipe", { id: down });
+    expect(asked.result.resultType).toBe("input_required");
+    expect(asked.result.inputRequests.confirm.params.message).toContain(`Selfpub ${run} down`);
+    const done = await modernTool(fixture.owner, "take_down_recipe", { id: down }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+    });
+    expect(answerOf(done)).toMatchObject({ id: down, status: "taken_down" });
+
+    expect(await page(down)).toBe(404);
+    expect((await send(cookA, "GET", `/recipes/${down}`)).status).toBe(404);
+    const listed = await send(cookA, "GET", `/recipes?filter=${encodeURIComponent(`id:${down}`)}`);
+    expect(listed.body.items).toEqual([]);
+    expect((await send(cookA, "GET", `/recipes/${child}`)).body.based_on).toBeNull();
+    const own = await send(cookB, "GET", `/recipes/${down}`);
+    expect(own.body).toMatchObject({ status: "taken_down", notice: "Taken down by sudo.food's owner." });
+  });
+
+  it("puts it back on restore", async () => {
+    const done = await modernTool(fixture.owner, "restore_recipe", { id: down, confirm: true }, {}, noForms);
+    expect(answerOf(done)).toMatchObject({ id: down, status: "published" });
+    expect(await page(down)).toBe(200);
   });
 });

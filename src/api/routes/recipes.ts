@@ -118,7 +118,8 @@ const recipeSchema = z
   .looseObject({
     id: z.string(),
     uuid: uuidField,
-    status: z.enum(["published", "draft"]),
+    status: z.enum(["published", "draft", "taken_down"]),
+    notice: z.string().optional().openapi({ description: "To the author of a taken-down recipe: why nobody else sees it." }),
     version: z.int(),
     written_by_cook: z.boolean().openapi({ description: "true when a cook wrote it, not sudo.food: its words are the cook's, unreviewed." }),
     servings: z.int(),
@@ -126,7 +127,7 @@ const recipeSchema = z
     attachments: z.array(attachmentSchema).optional(),
     credit: z.string().optional().openapi({ description: `When an ingredient shows a code, "${offCredit}": show it wherever you show a code.` }),
     based_on: z
-      .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string() })
+      .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
       .nullable()
       .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as Based on <title>." }),
     title: z.string(),
@@ -401,7 +402,7 @@ type RecipeRow = {
   id: string;
   written_by_cook: boolean;
   uuid: string;
-  status: "published" | "draft";
+  status: "published" | "draft" | "taken_down";
   current_version: number | null;
   attachment_ids: string[];
   based_on_uuid: string | null;
@@ -411,9 +412,11 @@ type RecipeRow = {
 async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<RecipeRow> {
   const id = await idOf(byLink(env), "recipes", idOrUuid);
   const rows = slug.test(id)
-    ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,uuid,status,written_by_cook,current_version,attachment_ids,based_on_uuid,based_on_version&id=eq.${id}&status=in.(published,draft)`)
+    ? await readRows<RecipeRow>(byLink(env), `/recipes?select=id,uuid,status,written_by_cook,current_version,attachment_ids,based_on_uuid,based_on_version&id=eq.${id}&status=in.(published,draft,taken_down)`)
     : [];
-  if (rows[0] === undefined) throw await notFound(read, "recipes", "recipe", id, "See them all at /recipes.");
+  // A taken-down recipe is its author's alone: the caller's own read sees it only then.
+  const hidden = rows[0]?.status === "taken_down" && (await readRows<{ id: string }>(read, `/recipes?select=id&id=eq.${id}`)).length === 0;
+  if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", id, "See them all at /recipes.");
   return rows[0];
 }
 
@@ -431,12 +434,16 @@ export async function currentVersion(env: Env, read: Read, idOrUuid: string) {
 }
 
 // The recipe a recipe was made from, by its uuid, with its id and title as they are now.
+// The live recipe this one was made from; none once its parent is down or gone.
 async function basedOn(env: Env, recipe: RecipeRow): Promise<z.infer<typeof recipeSchema>["based_on"]> {
   if (recipe.based_on_uuid === null || recipe.based_on_version === null) return null;
-  const [parent] = await readRows<{ id: string; title: string }>(byLink(env), `/recipes?select=id,title&uuid=eq.${recipe.based_on_uuid}`);
+  const [parent] = await readRows<{ id: string; title: string; written_by_cook: boolean }>(
+    byLink(env),
+    `/recipes?select=id,title,written_by_cook&uuid=eq.${recipe.based_on_uuid}&status=eq.published`,
+  );
   if (parent === undefined) return null;
   const [current] = await readRows<{ title: string }>(byLink(env), `/recipes_current?select=title&id=eq.${parent.id}`);
-  return { uuid: recipe.based_on_uuid, version: recipe.based_on_version, id: parent.id, title: current?.title ?? parent.title };
+  return { uuid: recipe.based_on_uuid, version: recipe.based_on_version, id: parent.id, title: current?.title ?? parent.title, written_by_cook: parent.written_by_cook };
 }
 
 // What each recipe is matched against: a signed-in cook's saved kitchen gives fit, else needs.
@@ -616,6 +623,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         id,
         uuid,
         status: recipe.status,
+        ...(recipe.status === "taken_down" && { notice: "Taken down by sudo.food's owner." }),
         version: row.version,
         written_by_cook: recipe.written_by_cook,
         servings,
