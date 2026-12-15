@@ -132,7 +132,8 @@ begin
   end if;
 
   if write_kind <> 'handle'
-     and not private.holds(cook, 'pool_pass')
+     -- Both grants: a pool pass left behind when limitless went skips nothing.
+     and not (private.holds(cook, 'pool_pass') and private.holds(cook, 'limitless'))
      and (select count(*) from private.write_ledger l
           where l.kind = write_kind and l.user_id is not null and l.at >= private.since_midnight())
        >= private.setting(case write_kind when 'report' then 'limit_signed_in_reports_per_day' else 'limit_' || write_kind || 's_per_day' end) then

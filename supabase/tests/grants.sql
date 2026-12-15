@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(34);
+select plan(35);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a2000000-0000-4000-8000-0000000000a2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-a@example.test'),
@@ -110,6 +110,10 @@ select pg_temp.set('limit_drafts_per_day', (select count(*)::int from private.wr
 select is(pg_temp.refusal('c2000000-0000-4000-8000-0000000000c2', 'draft'), 'PT503', 'limitless still counts against the pool');
 select is(public.admin_add_grant('c2000000-0000-4000-8000-0000000000c2', 'pool_pass'), 'ok', 'the owner gives C the pool pass');
 select is(pg_temp.refusal('c2000000-0000-4000-8000-0000000000c2', 'draft'), 'ok', 'the pool pass skips the pool');
+-- Limitless taken back while the pool pass was being given: the pass alone skips nothing.
+delete from private.grants where user_id = 'c2000000-0000-4000-8000-0000000000c2' and kind = 'limitless';
+select is(pg_temp.refusal('c2000000-0000-4000-8000-0000000000c2', 'draft'), 'PT503', 'a pool pass without limitless skips no pool');
+insert into private.grants (user_id, kind) values ('c2000000-0000-4000-8000-0000000000c2', 'limitless');
 select pg_temp.restore('limit_drafts_per_day');
 
 select is(public.admin_remove_grant('c2000000-0000-4000-8000-0000000000c2', 'limitless'), 'ok', 'the owner takes limitless back');

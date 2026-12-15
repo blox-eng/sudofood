@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(22);
+select plan(25);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a1000000-0000-4000-8000-0000000000a1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-votes-a@example.test'),
@@ -76,6 +76,21 @@ select is((public.my_level() ->> 'level')::int, 0, 'my_level gives the caller''s
 select is((public.my_level() ->> 'next_score')::int, 3, 'my_level gives the next level''s score');
 reset role;
 select ok(not has_function_privilege('anon', 'public.my_level()', 'execute'), 'anon has no level');
+
+-- A vote set on insert meets the same rules.
+select throws_ok($$ insert into public.cooks (id, user_id, recipe_id, version, servings, body, status, vote) values
+  ('c1000000-0000-4000-8000-000000000008', 'a1000000-0000-4000-8000-0000000000a1', 'pgtap-votes-one', 1, 2, '{"steps": []}', 'done', 'up') $$,
+  'PT422', 'You can''t vote on your own recipe.', 'a vote set on insert is checked too');
+
+-- A cook votes on their own cooks only.
+insert into auth.sessions (id, user_id) values ('b5000000-0000-4000-8000-0000000000b5', 'b1000000-0000-4000-8000-0000000000b1');
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "b1000000-0000-4000-8000-0000000000b1", "role": "authenticated", "session_id": "b5000000-0000-4000-8000-0000000000b5"}';
+update public.cooks set vote = 'down' where id = 'c1000000-0000-4000-8000-000000000004';
+update public.cooks set vote = 'down', vote_comment = 'too salty' where id = 'c1000000-0000-4000-8000-000000000007';
+reset role;
+select is((select vote from public.cooks where id = 'c1000000-0000-4000-8000-000000000004'), 'declined', 'B cannot vote on A''s cook');
+select is((select vote || ': ' || vote_comment from public.cooks where id = 'c1000000-0000-4000-8000-000000000007'), 'down: too salty', 'B votes on their own cook');
 
 select * from finish();
 rollback;

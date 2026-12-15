@@ -32,12 +32,14 @@ begin
 end $$;
 
 drop trigger if exists check_vote on public.cooks;
-create trigger check_vote before update of vote on public.cooks
+create trigger check_vote before insert or update of vote on public.cooks
   for each row execute function private.check_vote();
 
 grant select (vote, vote_comment) on public.cooks to anon, authenticated;
 grant update (vote, vote_comment) on public.cooks to authenticated;
 
+-- private.score finds an author's published recipes on every write that scales.
+create index if not exists recipes_author_published on public.recipes (author_id) where status = 'published';
 create index if not exists cooks_votes on public.cooks (recipe_id)
   where status = 'done' and not hidden and vote in ('up', 'down');
 
