@@ -59,6 +59,9 @@ type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; so
 
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
+// An offered swap is its recipe author's but for what the server sets.
+const offerServerSet = new Set(["n", "from", "id", "grams", "recipe_written_by_cook"]);
+
 const byOperation: Record<string, Marking> = {
   put_cook: cookMarking,
   get_cook: cookMarking,
@@ -76,7 +79,7 @@ const byOperation: Record<string, Marking> = {
   save_cook_as_recipe: { written: authorWords, when: byCook },
   suggest_swap: { written: (key) => key === "swap" },
   // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
-  list_replacements: { written: (key) => key === "name" || key === "grade", page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
+  list_replacements: { written: (key) => !offerServerSet.has(key), page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
   list_recipes: { written: titleWords, page: true, when: byCook },
   list_recipe_versions: { written: titleWords, page: true, when: byCook },
   update_recipe: { written: authorWords, when: byCook },

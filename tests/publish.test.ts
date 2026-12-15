@@ -232,6 +232,8 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const swap = offers.items.find((offer: any) => offer.from === "swap");
     expect(swap.name).toBeUndefined();
     expect(swap.untrusted_text.name).toBe(injected);
+    expect(swap.tags).toBeUndefined();
+    expect(Array.isArray(swap.untrusted_text.tags)).toBe(true);
     const wrong = await modernTool(cookB, "replace_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
     expect(JSON.stringify(wrong)).not.toContain(injected);
     await modernTool(cookB, "delete_cook", { id });
