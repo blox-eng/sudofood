@@ -46,9 +46,12 @@ begin
 end $$;
 
 -- The author publishes their newest draft version: a draft recipe at the address they pick, a live
--- one under its own address. Everything the owner's review checks still holds: the address rule and
--- only published techniques and equipment.
-create or replace function public.publish_own_recipe(recipe_id text, slug text)
+-- one under its own address. Only the Worker calls it, after it checked checked_body (the version's
+-- body) as it checks every draft: a version written straight to the database is never published
+-- unchecked. Everything the owner's review checks still holds: the address rule, and only published
+-- techniques and equipment.
+drop function if exists public.publish_own_recipe(text, text);
+create or replace function public.publish_own_recipe(author uuid, recipe_id text, slug text, checked_body jsonb)
 returns text
 language plpgsql
 security definer
@@ -59,13 +62,19 @@ declare
   draft public.recipe_versions;
 begin
   select * into recipe from public.recipes r
-    where r.id = publish_own_recipe.recipe_id and r.author_id = (select auth.uid()) and r.status <> 'rejected';
+    where r.id = publish_own_recipe.recipe_id and r.author_id = author and r.status <> 'rejected';
   if found then
     select * into draft from public.recipe_versions v
       where v.recipe_id = recipe.id and v.status = 'draft' order by v.version desc limit 1;
   end if;
   if recipe.id is null or draft.version is null then
     raise exception 'No draft of yours has that id.' using errcode = 'PT404';
+  end if;
+  if draft.body is distinct from checked_body then
+    raise exception 'The draft changed while publishing. Try again.' using errcode = 'PT409';
+  end if;
+  if exists (select 1 from unnest(draft.link_ids) l(id) where not exists (select 1 from public.links k where k.id = l.id)) then
+    raise exception 'The recipe names a food code sudo.food does not hold. Send the codes again.' using errcode = 'PT422';
   end if;
   begin
     return private.publish_version(recipe.id, draft.version,
@@ -82,8 +91,8 @@ begin
   end;
 end $$;
 
-revoke all on function public.publish_own_recipe(text, text) from public, anon;
-grant execute on function public.publish_own_recipe(text, text) to authenticated;
+revoke all on function public.publish_own_recipe(uuid, text, text, jsonb) from public, anon, authenticated;
+grant execute on function public.publish_own_recipe(uuid, text, text, jsonb) to service_role;
 
 -- The owner takes a live recipe down and puts it back.
 create or replace function public.admin_take_down(recipe text)

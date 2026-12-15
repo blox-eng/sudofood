@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(25);
+select plan(26);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
@@ -31,28 +31,39 @@ insert into public.recipe_versions (recipe_id, version, body)
 
 grant execute on function pg_temp.body(text, integer) to authenticated;
 
+-- The Worker's call: the newest draft's body, as the Worker read and checked it.
+create function pg_temp.publish(recipe text, slug text) returns text language sql security definer as $$
+  select public.publish_own_recipe(coalesce((current_setting('request.jwt.claims', true)::jsonb ->> 'sub')::uuid, '00000000-0000-0000-0000-000000000000'),
+    recipe, slug, (select v.body from public.recipe_versions v where v.recipe_id = recipe and v.status = 'draft' order by v.version desc limit 1))
+$$;
+grant execute on function pg_temp.publish(text, text) to authenticated;
+
 -- Hostile first: another cook, anon, bad and taken addresses, a queued technique.
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "b3000000-0000-4000-8000-0000000000b3", "role": "authenticated", "session_id": "b5300000-0000-4000-8000-0000000000b3"}';
-select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'self-a') $$,
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-a', 'self-a') $$,
   'PT404', 'No draft of yours has that id.', 'B cannot publish A''s draft');
 reset role;
-select ok(not has_function_privilege('anon', 'public.publish_own_recipe(text, text)', 'execute'), 'anon cannot publish');
+select ok(not has_function_privilege('anon', 'public.publish_own_recipe(uuid, text, text, jsonb)', 'execute')
+  and not has_function_privilege('authenticated', 'public.publish_own_recipe(uuid, text, text, jsonb)', 'execute'),
+  'only the Worker publishes: a cook cannot skip its checks');
+select throws_ok($$ select public.publish_own_recipe('a3000000-0000-4000-8000-0000000000a3', 'draft-pgtap-self-a', 'self-a', '{}') $$,
+  'PT409', 'The draft changed while publishing. Try again.', 'a body other than the one the Worker checked is refused');
 
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
-select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'draft-x') $$,
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-a', 'draft-x') $$,
   'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.', 'an address cannot start with draft-');
-select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'Bad Slug') $$,
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-a', 'Bad Slug') $$,
   'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.', 'an address is lowercase, digits and hyphens');
-select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'porchetta') $$,
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-a', 'porchetta') $$,
   'PT409', 'That address is taken. Pick another.', 'a taken address is refused');
-select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-queued', 'self-queued') $$,
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-queued', 'self-queued') $$,
   'PT422', 'The recipe names techniques or equipment that are not published: pgtap-unpublished-tech. Publish them first.',
   'a recipe naming a technique still in the owner''s queue waits');
 
 -- A publishes.
-select is(public.publish_own_recipe('draft-pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'A publishes their draft at their address');
+select is(pg_temp.publish('draft-pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'A publishes their draft at their address');
 reset role;
 select is((select status from public.recipes where id = 'pgtap-self-a'), 'published', 'the recipe is published');
 select is((select status from public.recipe_versions where recipe_id = 'pgtap-self-a' and version = 1), 'published', 'its version 1 is published');
@@ -61,8 +72,8 @@ select is((select status from public.recipe_versions where recipe_id = 'pgtap-se
 insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-self-a', 2, pg_temp.body('Self A', 75));
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
-select is(public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'a new version of a live recipe goes live under its own address');
-select throws_ok($$ select public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a') $$,
+select is(pg_temp.publish('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'a new version of a live recipe goes live under its own address');
+select throws_ok($$ select pg_temp.publish('pgtap-self-a', 'pgtap-self-a') $$,
   'PT404', 'No draft of yours has that id.', 'with no draft left, there is nothing to publish');
 reset role;
 select is((select current_version from public.recipes where id = 'pgtap-self-a'), 2, 'version 2 is current');
@@ -101,7 +112,7 @@ reset role;
 -- A new version stays down.
 set local role authenticated;
 set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
-select is(public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'the author can still publish a new version');
+select is(pg_temp.publish('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'the author can still publish a new version');
 reset role;
 select is((select status from public.recipes where id = 'pgtap-self-a'), 'taken_down', 'and the recipe stays down');
 
