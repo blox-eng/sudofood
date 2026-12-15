@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
+import { readConfig } from "../../config.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
@@ -318,7 +319,71 @@ export const updateRecipe = createRoute({
   },
 });
 
-export const recipeRoutes = [listRecipes, getRecipe, createRecipe, updateRecipe, listRecipeVersions, getRecipeVersion];
+const publicationBody = z.object({
+  slug: z.string().optional().openapi({ description: "The address to publish a new recipe at; a live recipe keeps its own. Without it, one from the title." }),
+  confirm: z.boolean().optional().openapi({ description: "true to publish; without it nothing is published, and the answer says the address." }),
+});
+const publicationAnswer = z
+  .object({
+    published: z.boolean().optional(),
+    id: z.string().optional().openapi({ description: "The recipe's id, its address, once published." }),
+    url: z.string().optional().openapi({ description: "The recipe's page." }),
+    confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing was published: ask the cook, then send confirm: true." }),
+    slug: z.string().optional().openapi({ description: "The address it would go live at." }),
+    message: z.string().optional().openapi({ description: "What would happen, to ask the cook; or, when done is false, why nothing happened." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the cook declined or closed the form: nothing was published." }),
+  })
+  .openapi("Publication");
+export const publishRecipe = createRoute({
+  ...draftWrite,
+  method: "post",
+  path: "/recipes/{id}/publication",
+  operationId: "publish_recipe",
+  summary: "Publish your recipe",
+  description:
+    "Puts your recipe's newest draft version live, where anyone can read and cook it. A new recipe goes live at slug; a live one keeps its address. " +
+    "Without confirm: true nothing is published, and the answer gives the address to ask the cook about. Uses none of your daily drafts. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: recipeId }),
+    body: { required: true, content: { "application/json": { schema: publicationBody } } },
+  },
+  responses: {
+    200: { description: "Published, or the address it would take.", content: { "application/json": { schema: publicationAnswer } } },
+    400: errorResponse("The draft is not valid or not safe. The detail says why."),
+    404: errorResponse("No draft of yours has that id."),
+    409: errorResponse("The address is taken, or the draft changed while publishing."),
+    422: errorResponse("The address breaks the rule, or the recipe names techniques or equipment that are not published yet."),
+    ...draftResponses,
+  },
+});
+
+export const recipeRoutes = [listRecipes, getRecipe, createRecipe, updateRecipe, publishRecipe, listRecipeVersions, getRecipeVersion];
+
+// A title as an address: lowercase letters, digits and hyphens, at most 63 characters.
+export function slugFromTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 63)
+    .replace(/-+$/, "");
+}
+
+// The title's address, or its next free one: -2, -3, … within 63 characters.
+async function freeSlug(env: Env, title: string): Promise<string> {
+  const base = slugFromTitle(title).length >= 2 ? slugFromTitle(title) : "recipe";
+  const tries = [base, ...Array.from({ length: 19 }, (_, n) => `${base.slice(0, 63 - String(n + 2).length - 1).replace(/-+$/, "")}-${n + 2}`)];
+  const taken = new Set((await readRows<{ id: string }>(byLink(env), `/recipes?select=id&id=in.(${tries.join(",")})`)).map((row) => row.id));
+  return tries.find((one) => !taken.has(one)) ?? `${base.slice(0, 54)}-${crypto.randomUUID().slice(0, 8)}`;
+}
+
+async function publishError(res: Response): Promise<ApiError> {
+  const { code, message } = (await res.clone().json().catch(() => ({}))) as { code?: string; message?: string };
+  const status = ({ PT404: 404, PT409: 409, PT422: 422 } as const)[code ?? ""];
+  if (status !== undefined && message) return new ApiError(status, status === 404 ? "not-found" : status === 409 ? "conflict" : "unprocessable", message);
+  return draftError(res, "a publish");
+}
+
 
 export type VersionRow = z.infer<typeof versionBodySchema>;
 export const versionColumns = "recipe_id,version,status,created_at,body";
@@ -618,6 +683,33 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");
       }
       return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row, newest.body as Record<string, unknown>), 200);
+    })
+    .openapi(publishRecipe, async (c) => {
+      const { slug: sent, confirm } = c.req.valid("json");
+      const cook = c.get("cook");
+      const write = db(c.env, cook.token);
+      const id = await idOf(write, "recipes", c.req.valid("param").id);
+      const notYours = new ApiError(404, "not-found", "No draft of yours has that id.");
+      if (!slug.test(id)) throw notYours;
+      const [recipe] = await readRows<{ title: string; status: string; author_id: string | null }>(write, `/recipes?select=title,status,author_id&id=eq.${id}`);
+      if (recipe === undefined || recipe.author_id !== cook.userId || recipe.status === "rejected") throw notYours;
+      const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&status=eq.draft&order=version.desc&limit=1`);
+      if (newest === undefined) throw notYours;
+      const address = id.startsWith("draft-") ? (sent ?? (await freeSlug(c.env, recipe.title))) : id;
+      const origin = readConfig(c.env).publicOrigin;
+      if (confirm !== true) {
+        return c.json({ confirm_needed: true as const, slug: address, message: `Publish "${recipe.title}" at ${origin}/recipes/${address}? Anyone can read and cook it then.` }, 200);
+      }
+      // A version written straight to the database gets the same checks as one sent here.
+      await checkRecipeDraft(write, newest.body);
+      const res = await privileged(c.env, "/rpc/publish_own_recipe", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ author: cook.userId, recipe_id: id, slug: address, checked_body: newest.body }),
+      });
+      if (!res.ok) throw await publishError(res);
+      const published = (await res.json()) as string;
+      return c.json({ published: true, id: published, url: `${origin}/recipes/${published}` }, 200);
     })
     .openapi(listRecipeVersions, async (c) => {
       const read = await reader(c);

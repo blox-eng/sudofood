@@ -381,7 +381,17 @@ const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   properties: { confirm: { type: "boolean", title: "Confirm", default: true } },
   required: ["confirm"],
 });
+// The cook may change the address in the form; it starts at the one the route offers.
+const publishBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: String(asked.message),
+  properties: {
+    slug: { type: "string", title: "Address", default: String(asked.slug) },
+    confirm: { type: "boolean", title: "Publish", default: true },
+  },
+  required: ["slug", "confirm"],
+});
 const confirmable: Record<string, Confirmable> = {
+  publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
   add_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   remove_exemption: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   add_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },

@@ -99,6 +99,8 @@ export type AuthFixture = {
   limitCooks: string[];
   // Accounts of their own for the staircase: grants and levels change their caps.
   grantCooks: string[];
+  // Accounts of their own that publish recipes: each has 10 drafts a day.
+  publishCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -247,9 +249,9 @@ update public.cooks set vote = 'up' where recipe_id in (select id from voted);
 select current_setting('setup.id');`;
   const dropVoted = `begin;
     set local session_replication_role = replica;
-    delete from public.cooks where recipe_id like 'voted-%';
-    delete from public.recipe_versions where recipe_id like 'voted-%';
-    delete from public.recipes where id like 'voted-%';
+    delete from public.cooks where recipe_id like 'voted-%' or recipe_id like 'selfpub-%';
+    delete from public.recipe_versions where recipe_id like 'voted-%' or recipe_id like 'selfpub-%';
+    delete from public.recipes where id like 'voted-%' or id like 'selfpub-%';
     commit;`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
     select :'user'::uuid, 'link', now() from generate_series(1, private.setting('limit_link_per_day'));`;
@@ -305,6 +307,19 @@ select current_setting('setup.id');`;
           encoding: "utf8",
         });
         return res.writeHead(200, { "content-type": "text/plain" }).end(recipe.trim().split("\n").at(-1));
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    // How many writes of a kind an account made today, as the daily caps count them.
+    const writes = /^\/ledger\/([0-9a-f-]{36})\/([a-z]+)$/.exec(req.url ?? "");
+    if (writes && req.method === "GET") {
+      try {
+        const count = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${writes[1]}`, "-v", `kind=${writes[2]}`], {
+          input: "select count(*) from private.write_ledger where user_id = :'user'::uuid and kind = :'kind' and at >= private.since_midnight()",
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "text/plain" }).end(count.trim());
       } catch {
         return res.writeHead(500).end();
       }
@@ -417,6 +432,16 @@ select current_setting('setup.id');`;
       });
       grantCooks.push(await forResource(firstParty));
     }
+    const publishCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `publish-${randomBytes(3).toString("hex")}` }),
+      });
+      publishCooks.push(await forResource(firstParty));
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -498,6 +523,7 @@ select current_setting('setup.id');`;
       owner,
       limitCooks,
       grantCooks,
+      publishCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
