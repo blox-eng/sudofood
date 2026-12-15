@@ -87,7 +87,12 @@ describe("MCP errors", () => {
     const { client } = await connect(fixture.cookA);
     const filter = "total_minutes:[* TO 40] AND ingredients.tags:egg";
     const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
-    const rest = await (await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`)).json();
+    // The same cook on both sides: another test file may save this cook a kitchen meanwhile, and a kitchen changes the answer.
+    const rest = await (
+      await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`, {
+        headers: { authorization: `Bearer ${fixture.cookA}` },
+      })
+    ).json();
 
     expect(JSON.parse(result.content[0].text)).toEqual(rest);
   });
