@@ -1,4 +1,4 @@
-import { exports } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
@@ -20,26 +20,33 @@ async function send(token: string, method: string, path: string, body?: unknown)
 }
 
 let recipe = "";
+let takenDown = "";
 const started: [string, string][] = [];
 
-// The author's own live recipe: carbonara's body under a new title, never pork and over 55 minutes, so it
-// is never another recipe's alternative. Under selfpub-, as the library tests that list recipes expect, and the teardown removes it.
-beforeAll(async () => {
+// The author's own live recipes: carbonara's body under a new title, never pork and over 55 minutes, so
+// it is never another recipe's alternative. Under selfpub-, as the library tests that list recipes
+// expect, and the teardown removes them.
+async function publish(title: string, slug: string): Promise<string> {
   const { body: template } = (await (await exports.default.fetch(new Request(`${api}/recipes/carbonara/versions/1`))).json()) as { body: object };
-  const made = await send(author, "POST", "/recipes", { ...template, title: `Vote ${run}`, total_minutes: 70 });
+  const made = await send(author, "POST", "/recipes", { ...template, title, total_minutes: 70 });
   expect(made.status, JSON.stringify(made.body)).toBe(201);
-  const published = await send(author, "POST", `/recipes/${made.body.recipe_id}/publication`, { slug: `selfpub-vote-${run}`, confirm: true });
+  const published = await send(author, "POST", `/recipes/${made.body.recipe_id}/publication`, { slug, confirm: true });
   expect(published.status, JSON.stringify(published.body)).toBe(200);
-  recipe = published.body.id;
-});
+  return published.body.id;
+}
+
+beforeAll(async () => {
+  recipe = await publish(`Vote ${run}`, `selfpub-vote-${run}`);
+  takenDown = await publish(`Vote ${run} down`, `selfpub-vote-${run}-down`);
+}, 60_000);
 
 afterAll(async () => {
   for (const [token, id] of started) await send(token, "DELETE", `/cooks/${id}`);
 });
 
-async function startCook(token: string): Promise<string> {
+async function startCook(token: string, of = recipe): Promise<string> {
   const id = crypto.randomUUID();
-  const res = await send(token, "PUT", `/cooks/${id}`, { recipe_id: recipe });
+  const res = await send(token, "PUT", `/cooks/${id}`, { recipe_id: of });
   expect(res.status, JSON.stringify(res.body)).toBe(201);
   started.push([token, id]);
   return id;
@@ -72,7 +79,8 @@ describe("a vote, hostile first", () => {
     const reply = await modernTool(voter, "update_cook", { id, status: "done" });
     expect(asked(reply), JSON.stringify(reply)).toBe(true);
     const form = reply.result.inputRequests.vote.params;
-    expect(form.message).toContain(`Vote ${run}`);
+    expect(form.message).toContain("How was this recipe?");
+    expect(form.message).not.toContain(`Vote ${run}`);
     const { properties, required } = form.requestedSchema;
     expect(Object.keys(properties).sort()).toEqual(["comment", "vote"]);
     expect(properties.vote.enum).toEqual(["up", "down"]);
@@ -117,6 +125,37 @@ describe("a vote, hostile first", () => {
     expect(res.body.detail).toBe("A comment comes with a vote, up or down.");
   });
 
+  it("refuses a vote after a decline, from a call or a replayed form", async () => {
+    const id = await startCook(voter);
+    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    const decline = { requestState: reply.result.requestState, inputResponses: { vote: { action: "decline" } } };
+    expect(answerOf(await modernTool(voter, "update_cook", { id, status: "done" }, decline))).toMatchObject({ vote: "declined" });
+
+    const res = await send(voter, "PATCH", `/cooks/${id}`, { vote: "up" });
+    expect(res.status).toBe(409);
+    expect(res.body.detail).toBe("You declined to vote on this cook.");
+    const replayed = await modernTool(voter, "update_cook", { id, status: "done" }, {
+      requestState: reply.result.requestState,
+      inputResponses: { vote: { action: "accept", content: { vote: "up" } } },
+    });
+    expect(replayed.result.isError).toBe(true);
+    expect(answerOf(replayed).message).toBe("You declined to vote on this cook.");
+    expect((await cookOf(voter, id)).vote).toBe("declined");
+  });
+
+  it("never asks for a vote on a recipe the cook can no longer read", async () => {
+    const id = await startCook(voter, takenDown);
+    const taken = await fetch(`${env.SUPABASE_URL}/rest/v1/recipes?id=eq.${takenDown}`, {
+      method: "PATCH",
+      headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+      body: JSON.stringify({ status: "taken_down" }),
+    });
+    expect(taken.status, await taken.text()).toBeLessThan(300);
+    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    expect(asked(reply)).toBe(false);
+    expect(answerOf(reply)).toMatchObject({ status: "done", can_vote: false });
+  });
+
   it("refuses an answer for another cook", async () => {
     const first = await startCook(voter);
     const second = await startCook(voter);
@@ -133,6 +172,14 @@ describe("a vote, hostile first", () => {
 });
 
 describe("the vote form", () => {
+  it("names a sudo.food recipe, whose author is no account, and asks for a vote on it", async () => {
+    const id = await startCook(voter, "carbonara");
+    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    expect(asked(reply)).toBe(true);
+    const { title } = (await cookOf(voter, id)).body;
+    expect(reply.result.inputRequests.vote.params.message).toContain(`How was ${title}?`);
+  });
+
   it("stores the vote and the comment on accept, and asks no more", async () => {
     const id = await startCook(voter);
     const reply = await modernTool(voter, "update_cook", { id, status: "done", rating: 5 });
@@ -179,6 +226,7 @@ describe("the vote form", () => {
     const reply = await modernTool(voter, "update_cook", { id, status: "done" }, {}, noForms);
     expect(asked(reply)).toBe(false);
     expect(JSON.parse(reply.result.content[1].text).vote.message).toMatch(/👍 or 👎/);
+    expect((await modernTool(voter, "update_cook", { id, rating: 4 }, {}, noForms)).result.content).toHaveLength(1);
     expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "up" }, {}, noForms))).toMatchObject({ vote: "up" });
     expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "down" }, {}, noForms))).toMatchObject({ vote: "down" });
   });

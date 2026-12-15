@@ -780,9 +780,11 @@ async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
 
 type WithAuthor = Omit<CookRow, "retry_of"> & { author?: { recipes: { author_id: string | null } | null } | null };
 
-// Whether to ask the cook for a vote: done, none yet, and the recipe is someone else's.
+// Whether to ask the cook for a vote: done, none yet, and a recipe the cook can read that is someone
+// else's. A recipe whose author's account is gone reads with author_id null.
 function voteAsked({ author, ...cook }: WithAuthor, userId: string) {
-  return { cook, can_vote: cook.status === "done" && cook.vote === null && author?.recipes?.author_id !== userId };
+  const recipe = author?.recipes;
+  return { cook, can_vote: cook.status === "done" && cook.vote === null && recipe != null && recipe.author_id !== userId };
 }
 
 type CookLine = Cook["ingredients"][number];

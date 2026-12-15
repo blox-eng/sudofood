@@ -2,7 +2,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(27);
+select plan(29);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a1000000-0000-4000-8000-0000000000a1', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-votes-a@example.test'),
@@ -25,7 +25,8 @@ insert into public.cooks (id, user_id, recipe_id, version, servings, body, statu
   ('c1000000-0000-4000-8000-000000000004', 'a1000000-0000-4000-8000-0000000000a1', 'pgtap-votes-one', 1, 2, '{"steps": []}', 'done'),
   ('c1000000-0000-4000-8000-000000000005', 'b1000000-0000-4000-8000-0000000000b1', 'pgtap-votes-two', 1, 2, '{"steps": []}', 'done'),
   ('c1000000-0000-4000-8000-000000000006', 'b1000000-0000-4000-8000-0000000000b1', 'pgtap-votes-two', 1, 2, '{"steps": []}', 'done'),
-  ('c1000000-0000-4000-8000-000000000007', 'b1000000-0000-4000-8000-0000000000b1', 'pgtap-votes-nobody', 1, 2, '{"steps": []}', 'done');
+  ('c1000000-0000-4000-8000-000000000007', 'b1000000-0000-4000-8000-0000000000b1', 'pgtap-votes-nobody', 1, 2, '{"steps": []}', 'done'),
+  ('c1000000-0000-4000-8000-000000000008', 'b1000000-0000-4000-8000-0000000000b1', 'pgtap-votes-nobody', 1, 2, '{"steps": []}', 'done');
 
 -- What a vote may hold.
 select throws_ok($$ update public.cooks set vote = 'maybe' where id = 'c1000000-0000-4000-8000-000000000001' $$,
@@ -42,6 +43,10 @@ select throws_ok($$ update public.cooks set vote = 'up' where id = 'c1000000-000
   'PT422', 'You can''t vote on your own recipe.', 'the author cannot vote on their own recipe');
 select lives_ok($$ update public.cooks set vote = 'declined' where id = 'c1000000-0000-4000-8000-000000000004' $$,
   'the author may decline: it is no vote');
+select lives_ok($$ update public.cooks set vote = 'declined' where id = 'c1000000-0000-4000-8000-000000000008' $$,
+  'a cook may decline to vote');
+select throws_ok($$ update public.cooks set vote = 'up' where id = 'c1000000-0000-4000-8000-000000000008' $$,
+  'PT409', 'You declined to vote on this cook.', 'no vote after a decline');
 
 -- Who may read and write a vote.
 select ok(has_column_privilege('anon', 'public.cooks', 'vote', 'select'), 'anon reads votes of public cooks');

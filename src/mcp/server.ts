@@ -291,10 +291,10 @@ type State = CheckpointState | VoteState | ConfirmState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
-function subjectOf(ctx: ServerContext): string {
+function signedIn(ctx: ServerContext): McpCaller {
   const caller = ctx.http?.authInfo?.extra?.caller as McpCaller | undefined;
   if (caller === undefined) throw new Error("no caller");
-  return caller.cookId;
+  return caller;
 }
 
 // The state's key, derived once per isolate and again when AUTH_SECRET changes.
@@ -305,7 +305,7 @@ let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
 async function stateCodec(env: Env) {
   if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
   const key = await stateKey.key;
-  return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
+  return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${signedIn(ctx).cookId}` });
 }
 
 // A checkpoint of a cook-written recipe is that cook's words: its question, answers and fix go inside untrusted_text.
@@ -387,19 +387,21 @@ const voteText = {
 
 // update_cook's MCP layer, when the route says can_vote and the call sent no vote. A 2026-07-28 client
 // that shows forms gets a form naming the recipe, with a signed state to echo (answerVote); any other
-// client gets the ask as text.
+// client gets the ask as text, on the call that marks the cook done. A cook-written recipe's title is
+// that cook's words, so its form does not name it.
 async function askForVote(
   env: Env,
   ctx: ServerContext,
   era: McpRequestContext["era"],
-  cookId: string,
-  title: string,
+  args: Record<string, unknown>,
+  read: { body: { title: string }; recipe_written_by_cook: boolean },
   cook: CallToolResult["content"],
 ): Promise<Answer> {
-  if (era !== "modern" || !offersForms(ctx)) return done([...cook, voteText]);
-  const requestState = await (await stateCodec(env)).mint({ kind: "vote", cookId }, ctx);
+  if (era !== "modern" || !offersForms(ctx)) return done(args.status === "done" ? [...cook, voteText] : cook);
+  const requestState = await (await stateCodec(env)).mint({ kind: "vote", cookId: String(args.id) }, ctx);
+  const recipe = read.recipe_written_by_cook ? "this recipe" : clip(read.body.title);
   const vote = confirmRequest({
-    message: `How was ${clip(title)}? 👍 or 👎, and a comment if you like. It shows with your handle on the recipe.`,
+    message: `How was ${recipe}? 👍 or 👎, and a comment if you like. It shows with your handle on the recipe.`,
     properties: {
       vote: { type: "string", title: "👍 up or 👎 down", enum: ["up", "down"] },
       comment: { type: "string", title: "Comment", maxLength: 500 },
@@ -422,7 +424,8 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
     if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call update_cook again to be asked.");
     change = { vote, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) };
   } else if (reply.kind === "elicit" && reply.action === "decline") {
-    await declineVote(env, caller.authorization?.replace(/^Bearer /, "") ?? "", state.cookId);
+    // Straight to the database: the route refuses declined, since only the server may store it.
+    await declineVote(env, signedIn(ctx).authorization.replace(/^Bearer /, ""), state.cookId);
   }
   const res = await callRoute(route, { id: state.cookId, ...change }, env, caller);
   if (!res.ok) return errorResult(res);
@@ -527,8 +530,8 @@ async function answerTool(
     if (checkpoint) return askAtCheckpoint(env, ctx, era, caller, String(parsed.data.id), step, checkpoint, content, read.recipe_written_by_cook);
   }
   if (route.operationId === "update_cook" && parsed.data.vote === undefined) {
-    const read = JSON.parse(text) as { can_vote: boolean; body: { title: string } };
-    if (read.can_vote) return askForVote(env, ctx, era, String(parsed.data.id), read.body.title, content);
+    const read = JSON.parse(text) as { can_vote: boolean; body: { title: string }; recipe_written_by_cook: boolean };
+    if (read.can_vote) return askForVote(env, ctx, era, parsed.data, read, content);
   }
   return done(content);
 }
