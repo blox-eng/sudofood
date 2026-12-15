@@ -673,8 +673,10 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code === "23505") throw draftChanged();
         throw await draftError(res, "a recipe change");
       }
-      let [row] = (await res.json()) as VersionRow[];
-      if (row === undefined) throw draftChanged();
+      const [written] = (await res.json()) as VersionRow[];
+      if (written === undefined) throw draftChanged();
+      // Codes become links while the version is still a draft: a published version never changes.
+      let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
       // The author's change to their live recipe goes live at once; the body was checked above.
       if (recipe.status === "published" && row.status === "draft") {
         const published = await privileged(c.env, "/rpc/publish_own_recipe", {
@@ -692,7 +694,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");
       }
-      return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row, newest.body as Record<string, unknown>), 200);
+      return withVersionEtag(c, write, row, 200);
     })
     .openapi(publishRecipe, async (c) => {
       const { slug: sent, confirm } = c.req.valid("json");

@@ -121,9 +121,19 @@ describe("a change to your live recipe", () => {
     expect(await draftsToday(cookA)).toBe(before + 1);
   });
 
+  it("goes live with the food codes it sends", async () => {
+    const { body: current } = await send(cookA, "GET", `/recipes/${live}/versions/2`);
+    const ingredients = current.body.ingredients.map((line: object, n: number) => (n === 0 ? { ...line, codes: ["en:pasta"] } : line));
+    const changed = await send(cookA, "PATCH", `/recipes/${live}`, { ingredients });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+    expect(changed.body).toMatchObject({ version: 3, status: "published" });
+    const shown = await send(cookA, "GET", `/recipes/${live}/versions/3`);
+    expect(shown.body.body.ingredients[0].codes).toEqual(["en:pasta"]);
+  });
+
   it("is still yours alone to make", async () => {
     expect((await send(cookB, "PATCH", `/recipes/${live}`, { total_minutes: 90 })).status).toBe(404);
     expect((await send(cookA, "PATCH", "/recipes/carbonara", { total_minutes: 90 })).status).toBe(404);
-    expect((await send(cookA, "GET", `/recipes/${live}`)).body).toMatchObject({ version: 2 });
+    expect((await send(cookA, "GET", `/recipes/${live}`)).body).toMatchObject({ version: 3 });
   });
 });
