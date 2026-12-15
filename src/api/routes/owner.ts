@@ -420,7 +420,9 @@ async function changeLive(env: Env, id: string, confirm: boolean | undefined, do
   if (down && recipe.status !== "published") throw new ApiError(409, "conflict", "That recipe is not live.");
   if (!down && recipe.status !== "taken_down") throw new ApiError(409, "conflict", "That recipe is not taken down.");
   if (confirm !== true) {
-    const message = down ? `Take "${recipe.title}" down? Nobody but its author sees it then.` : `Put "${recipe.title}" back live?`;
+    const message = down
+      ? `Take "${recipe.title}" down? Nobody but its author sees it then.`
+      : `Put "${recipe.title}" back live? Its author may have changed it while it was down.`;
     return { confirm_needed: true as const, message, id: recipe.id, title: recipe.title };
   }
   await rpc<string>(env, down ? "admin_take_down" : "admin_restore", { recipe: recipe.id });

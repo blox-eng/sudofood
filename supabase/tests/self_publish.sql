@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(34);
+select plan(35);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
@@ -116,6 +116,15 @@ select is((select count(*)::int from public.cooks where recipe_id = 'pgtap-self-
 set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
 select is((select count(*)::int from public.recipes where id = 'pgtap-self-a')
   + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 4, 'the author still reads both');
+reset role;
+
+-- A copy of a taken-down recipe does not go live either.
+insert into public.recipes (id, title, author_id, based_on_uuid, based_on_version)
+  select 'draft-pgtap-self-copy', 'Self copy', 'b3000000-0000-4000-8000-0000000000b3', uuid, 1 from public.recipes where id = 'pgtap-self-a';
+insert into public.recipe_versions (recipe_id, version, body) values ('draft-pgtap-self-copy', 1, pg_temp.body('Self copy', 70));
+set local request.jwt.claims = '{"sub": "b3000000-0000-4000-8000-0000000000b3", "role": "authenticated"}';
+select throws_ok($$ select pg_temp.publish('draft-pgtap-self-copy', 'pgtap-self-copy') $$,
+  'PT409', 'The recipe it was made from was taken down, so it cannot go live.', 'a copy of a taken-down recipe stays a draft');
 reset role;
 
 -- A new version stays down.

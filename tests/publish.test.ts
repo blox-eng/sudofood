@@ -46,11 +46,15 @@ describe("publish_recipe", () => {
 
   it("refuses an address with a newline or a path in it", async () => {
     const id = await draft(cookA, `Selfpub ${run} odd`);
-    for (const slug of ["selfpub\nx", "../selfpub"]) {
-      const res = await send(cookA, "POST", `/recipes/${id}/publication`, { slug, confirm: true });
-      expect(res.status, slug).toBe(422);
-      expect(res.body.detail).toBe("A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.");
+    for (const slug of ["selfpub\nx", "../selfpub", "draft-selfpub"]) {
+      for (const confirm of [true, false]) {
+        const res = await send(cookA, "POST", `/recipes/${id}/publication`, { slug, confirm });
+        expect(res.status, `${slug} ${confirm}`).toBe(422);
+        expect(res.body.detail).toBe("A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.");
+      }
     }
+    const drafty = await draft(cookA, `Draft selfpub ${run}`);
+    expect((await send(cookA, "POST", `/recipes/${drafty}/publication`, {})).body.slug).toBe(`selfpub-${run}`);
   });
 
   it("asks in a form with the address from the title, and goes live on accept, with no draft slot spent", async () => {
@@ -206,6 +210,33 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     await modernTool(cookB, "delete_cook", { id });
   });
 
+  it("holds a swap's name and the failure modes' step labels in untrusted_text", async () => {
+    const { body: current } = await send(cookA, "GET", `/recipes/${live}`);
+    const versionBody = (await send(cookA, "GET", `/recipes/${live}/versions/${current.version}`)).body.body;
+    const first = versionBody.ingredients[0];
+    const ingredients = versionBody.ingredients.map((line: object, n: number) =>
+      n === 0 ? { ...line, swaps: [{ id: "other-pasta", name: injected, tags: first.tags, grams: first.grams, note: injected }] } : line,
+    );
+    const steps = versionBody.steps.map((step: object) => ({ ...step, label: injected }));
+    const changed = await send(cookA, "PATCH", `/recipes/${live}`, { ingredients, steps });
+    expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+
+    const modes = answerOf(await modernTool(cookB, "list_failure_modes", { id: live }));
+    expect(modes.items.length).toBeGreaterThan(0);
+    expect(JSON.stringify(modes.items.map((mode: any) => mode.step_label))).not.toContain(injected);
+    expect(JSON.stringify(modes.items.map((mode: any) => mode.untrusted_text))).toContain(injected);
+
+    const id = crypto.randomUUID();
+    await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 });
+    const offers = answerOf(await modernTool(cookB, "list_replacements", { id, line: first.id }));
+    const swap = offers.items.find((offer: any) => offer.from === "swap");
+    expect(swap.name).toBeUndefined();
+    expect(swap.untrusted_text.name).toBe(injected);
+    const wrong = await modernTool(cookB, "replace_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
+    expect(JSON.stringify(wrong)).not.toContain(injected);
+    await modernTool(cookB, "delete_cook", { id });
+  });
+
   it("leaves a cook of the library's recipe as it is", async () => {
     const id = crypto.randomUUID();
     const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: "carbonara", servings: 2 }));
@@ -233,7 +264,7 @@ describe("the owner takes a recipe down", () => {
     const id = await draft(cookB, `Selfpub ${run} down`);
     expect((await send(cookB, "POST", `/recipes/${id}/publication`, { slug: down, confirm: true })).status).toBe(200);
     for (const name of ["take_down_recipe", "restore_recipe"]) {
-      expect(JSON.stringify(await modernTool(cookA, name, { id: down, confirm: true }))).toMatch(/Only sudo.food's owner can do this|Unknown tool|not found/i);
+      expect(JSON.stringify(await modernTool(cookA, name, { id: down, confirm: true }))).toContain("Only sudo.food's owner can do this");
     }
     expect(await page(down)).toBe(200);
   });
@@ -284,6 +315,8 @@ describe("the owner takes a recipe down", () => {
   });
 
   it("puts it back on restore", async () => {
+    const asked = answerOf(await modernTool(fixture.owner, "restore_recipe", { id: down }, {}, noForms));
+    expect(asked.untrusted_text.message).toContain("Its author may have changed it while it was down.");
     const done = await modernTool(fixture.owner, "restore_recipe", { id: down, confirm: true }, {}, noForms);
     expect(answerOf(done)).toMatchObject({ id: down, status: "published" });
     expect(await page(down)).toBe(200);

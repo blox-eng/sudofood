@@ -65,6 +65,7 @@ declare
   recipe public.recipes;
   draft public.recipe_versions;
   published text;
+  parent_status text;
 begin
   select * into recipe from public.recipes r
     where r.id = publish_own_recipe.recipe_id and r.author_id = author and r.status <> 'rejected';
@@ -74,6 +75,14 @@ begin
   end if;
   if recipe.id is null or draft.version is null then
     raise exception 'No draft of yours has that id.' using errcode = 'PT404';
+  end if;
+  -- A copy of a taken-down recipe stays a draft. The parent row stays locked until this commits, so a
+  -- take-down running at the same moment waits for it.
+  if recipe.based_on_uuid is not null then
+    select p.status into parent_status from public.recipes p where p.uuid = recipe.based_on_uuid for share;
+    if parent_status = 'taken_down' then
+      raise exception 'The recipe it was made from was taken down, so it cannot go live.' using errcode = 'PT409';
+    end if;
   end if;
   if draft.body is distinct from checked_body then
     raise exception 'The draft changed while publishing. Try again.' using errcode = 'PT409';

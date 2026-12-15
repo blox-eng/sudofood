@@ -381,7 +381,9 @@ export function slugFromTitle(title: string): string {
 
 // The title's address, or its next free one: -2, -3, … within 63 characters.
 async function freeSlug(env: Env, title: string): Promise<string> {
-  const base = slugFromTitle(title).length >= 2 ? slugFromTitle(title) : "recipe";
+  // No address starts with draft-: a title "Draft …" offers the rest.
+  const fromTitle = slugFromTitle(title).replace(/^draft(-|$)/, "");
+  const base = fromTitle.length >= 2 ? fromTitle : "recipe";
   const tries = [base, ...Array.from({ length: 19 }, (_, n) => `${base.slice(0, 63 - String(n + 2).length - 1).replace(/-+$/, "")}-${n + 2}`)];
   const taken = new Set((await readRows<{ id: string }>(byLink(env), `/recipes?select=id&id=in.(${tries.join(",")})`)).map((row) => row.id));
   return tries.find((one) => !taken.has(one)) ?? `${base.slice(0, 54)}-${crypto.randomUUID().slice(0, 8)}`;
@@ -727,6 +729,10 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&status=eq.draft&order=version.desc&limit=1`);
       if (newest === undefined) throw notYours;
       const address = id.startsWith("draft-") ? (sent ?? (await freeSlug(c.env, recipe.title))) : id;
+      // The address rule the database holds (check_slug), so the form never offers one it refuses.
+      if (!slug.test(address) || address.length < 2 || address.length > 63 || address.startsWith("draft-")) {
+        throw new ApiError(422, "unprocessable", "A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.");
+      }
       const origin = readConfig(c.env).publicOrigin;
       if (confirm !== true) {
         return c.json({ confirm_needed: true as const, slug: address, message: `Publish "${recipe.title}" at ${origin}/recipes/${address}? Anyone can read and cook it then.` }, 200);

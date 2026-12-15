@@ -14,7 +14,7 @@ import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -471,6 +471,7 @@ const offerSchema = z
     tags: z.array(z.string()),
     grams: z.number().openapi({ description: "Grams for this cook's servings." }),
     grade: z.string().optional(),
+    recipe_written_by_cook: cookFields.recipe_written_by_cook,
   })
   .openapi("ReplacementOffer");
 
@@ -1037,7 +1038,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale"),
       ]);
       const offered = replacementsFor({ ingredients: cook.body.ingredients as Version["ingredients"] }, line, kitchen?.pantry ?? [], { ingredients });
-      const items = offered.map(({ link_ids: _, ...offer }, at) => ({ n: at + 1, ...offer }));
+      const items = offered.map(({ link_ids: _, ...offer }, at) => ({ n: at + 1, ...offer, recipe_written_by_cook: cook.recipe_written_by_cook }));
       return c.json(listItems(items, c.req.valid("query"), offers), 200);
     })
     .openapi(replaceIngredient, async (c) => {
@@ -1051,7 +1052,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
         const swaps = (line.swaps ?? []).map((one) => one.id);
-        if (swap === undefined) throw new ApiError(404, "not-found", swaps.length === 0 ? `${line.name} has no swaps.` : `${line.name} has no swap '${sent.swap_id}'. Its swaps: ${swaps.join(", ")}.`);
+        // The line by its id: its name may be a cook's words.
+        if (swap === undefined) throw new ApiError(404, "not-found", swaps.length === 0 ? `The line '${lineId}' has no swaps.` : `The line '${lineId}' has no swap '${clip(sent.swap_id)}'. Its swaps: ${swaps.join(", ")}.`);
         replacement = swap;
       } else if (sent.ingredient_id !== undefined) {
         const [ingredients, [kitchen]] = await Promise.all([
@@ -1088,6 +1090,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
       }
       const service = byLink(c.env);
+      // Before the copy it may already have made: nothing is built on a taken-down recipe.
+      const [parent] = await readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`);
+      if (parent?.status === "taken_down") throw parentTakenDown();
       const [made] = await readRows<{ recipe_draft_id: string | null }>(service, `/cooks?select=recipe_draft_id&id=eq.${id}`);
       if (made?.recipe_draft_id) {
         const [row] = await readRows<VersionRow>(service, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${made.recipe_draft_id}&version=eq.1`);
@@ -1098,9 +1103,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row !== undefined) throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${made.recipe_draft_id}' already.`);
       }
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
-      const [parent] = await readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`);
       if (version === undefined || parent === undefined) throw unavailable();
-      if (parent.status === "taken_down") throw parentTakenDown();
       const body = recipeFromCook(version.body, cook.body as unknown as Cook, c.req.valid("json").title);
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       const write = db(c.env, token);

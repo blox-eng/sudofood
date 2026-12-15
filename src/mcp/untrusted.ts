@@ -75,6 +75,8 @@ const byOperation: Record<string, Marking> = {
   create_recipe: { written: authorWords, when: byCook },
   save_cook_as_recipe: { written: authorWords, when: byCook },
   suggest_swap: { written: (key) => key === "swap" },
+  // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
+  list_replacements: { written: (key) => key === "name" || key === "grade", page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
   list_recipes: { written: titleWords, page: true, when: byCook },
   list_recipe_versions: { written: titleWords, page: true, when: byCook },
   update_recipe: { written: authorWords, when: byCook },
