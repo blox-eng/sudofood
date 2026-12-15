@@ -4,7 +4,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(30);
+select plan(32);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
@@ -90,6 +90,11 @@ insert into public.cooks (id, user_id, recipe_id, version, servings, body, statu
   ('c3000000-0000-4000-8000-000000000001', 'b3000000-0000-4000-8000-0000000000b3', 'pgtap-self-a', 2, 2, '{"steps": []}', 'done');
 update public.cooks set vote = 'up' where id = 'c3000000-0000-4000-8000-000000000001';
 select is(private.score('a3000000-0000-4000-8000-0000000000a3'), 2, 'a live recipe with a 👍 scores');
+insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
+  ('c3000000-0000-4000-8000-000000000002', 'b3000000-0000-4000-8000-0000000000b3', 'porchetta', 1, 2, '{"steps": []}', 'cooking');
+select is((select array_agg(recipe_written_by_cook order by id) from public.cooks where id in ('c3000000-0000-4000-8000-000000000001', 'c3000000-0000-4000-8000-000000000002')),
+  array[true, false], 'a cook of a cook-written recipe carries the mark; a cook of the library''s does not');
+select ok(not has_column_privilege('authenticated', 'public.cooks', 'recipe_written_by_cook', 'update'), 'no cook clears the mark');
 
 -- The owner takes it down.
 select ok(not has_function_privilege('authenticated', 'public.admin_take_down(text)', 'execute'), 'a cook cannot take a recipe down');

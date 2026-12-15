@@ -17,9 +17,14 @@ const cookWords: Written = (key) => key === "handle" || key === "notes";
 // A cook's own replacement is the cook's words, and its name runs through the body's steps.
 const ownReplacement = (row: Row) =>
   ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
-const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row)));
-// A step's replacement notes can name a cook's own replacement.
-const stepWords: Written = (key) => key === "replacement_notes";
+// A cook of a recipe a cook wrote copies that cook's steps and weights into its body.
+const recipeByCook = (row?: Row) => row === undefined || row.recipe_written_by_cook === true;
+const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row) || recipeByCook(row)));
+const cookSummaryWords: Written = (key, row) => cookWords(key) || (key === "title" && recipeByCook(row));
+// A step's replacement notes can name a cook's own replacement; a step of a cook-written recipe is all
+// its author's words but for what the server sets.
+const stepServerSet = new Set(["n", "state", "technique", "equipment_ids", "ingredient_ids", "verify_fields", "recipe_written_by_cook"]);
+const stepWords: Written = (key, row) => key === "replacement_notes" || (recipeByCook(row) && !stepServerSet.has(key));
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
 const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at", "written_by_cook"]);
@@ -57,8 +62,8 @@ const byOperation: Record<string, Marking> = {
   update_cook_step: cookMarking,
   replace_ingredient: cookMarking,
   clear_replacement: cookMarking,
-  list_cook_steps: { written: stepWords, page: true },
-  list_cooks: { written: cookWords, page: true },
+  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && !stepServerSet.has(key) },
+  list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
   get_recipe: { written: authorWords, when: byCook },

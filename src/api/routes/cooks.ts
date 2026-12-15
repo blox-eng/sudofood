@@ -104,6 +104,7 @@ const cookFields = {
   rating: z.int().nullable(),
   notes: z.string().nullable(),
   attachment_ids: z.array(z.uuid()),
+  recipe_written_by_cook: z.boolean().openapi({ description: "true when its recipe was written by a cook, not sudo.food: its steps and weights are that cook's words." }),
   created_at: z.string(),
   updated_at: z.string(),
 };
@@ -132,8 +133,8 @@ const summarySchema = z.object({ ...cookFields, title: z.string() }).openapi("Co
 
 type CookRow = z.infer<typeof cookSchema>;
 
-const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at,body";
-const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at";
+const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at,body";
+const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at";
 
 const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
 const stepNumber = z.coerce
@@ -306,7 +307,10 @@ export const listCookSteps = createRoute({
   description: "Lists a cook's steps as resolved for its kitchen, each with its number n and state. Filter with Lucene, for example state:todo.",
   request: { params: z.object({ id: cookId }), query: strictQuery(listQuery(steps).shape) },
   responses: {
-    200: { description: "A page of steps.", content: { "application/json": { schema: listSchema(stepSchema.extend({ n: z.int() })) } } },
+    200: {
+      description: "A page of steps.",
+      content: { "application/json": { schema: listSchema(stepSchema.extend({ n: z.int(), recipe_written_by_cook: cookFields.recipe_written_by_cook })) } },
+    },
     ...listResponses,
     404: errorResponse("No cook you can read has that id."),
   },
@@ -984,7 +988,12 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(listCookSteps, async (c) => {
       const { cook } = await readCook(c, c.req.valid("param").id);
-      const items = cook.body.steps.map((step, n) => ({ n: n + 1, ...step, verify_fields: flagged(cook.body.verify_fields, `/steps/${n}/`) }));
+      const items = cook.body.steps.map((step, n) => ({
+        n: n + 1,
+        ...step,
+        verify_fields: flagged(cook.body.verify_fields, `/steps/${n}/`),
+        recipe_written_by_cook: cook.recipe_written_by_cook,
+      }));
       return c.json(listItems(items, c.req.valid("query"), steps), 200);
     })
     .openapi(updateCookStep, async (c) => {

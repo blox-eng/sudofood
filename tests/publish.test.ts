@@ -174,6 +174,48 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(JSON.stringify(resources)).not.toContain(injected);
   });
 
+  it("holds the recipe's words in untrusted_text in a cook of it, its steps and its list", async () => {
+    const id = crypto.randomUUID();
+    const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 }));
+    expect(started.recipe_written_by_cook).toBe(true);
+    expect(started.body).toBeUndefined();
+    expect(started.untrusted_text.body.title).toBe(injected);
+    const steps = answerOf(await modernTool(cookB, "list_cook_steps", { id }));
+    expect(steps.items.length).toBeGreaterThan(0);
+    for (const step of steps.items) {
+      expect(step.text).toBeUndefined();
+      expect(typeof step.untrusted_text.text).toBe("string");
+    }
+    const listed = answerOf(await modernTool(cookB, "list_cooks", { filter: `recipe_id:${live}` }));
+    expect(listed.items[0].title).toBeUndefined();
+    expect(listed.items[0].untrusted_text.title).toBe(injected);
+    await modernTool(cookB, "delete_cook", { id });
+  });
+
+  it("holds a checkpoint's question in untrusted_text when it comes as text", async () => {
+    const { body: current } = await send(cookA, "GET", `/recipes/${live}`);
+    const versionBody = (await send(cookA, "GET", `/recipes/${live}/versions/${current.version}`)).body.body;
+    const steps = versionBody.steps.map((step: object, n: number) => (n === 0 ? { ...step, checkpoint: { question: injected, answers: ["yes", "no"], fix: injected } } : step));
+    expect((await send(cookA, "PATCH", `/recipes/${live}`, { steps })).status).toBe(200);
+    const id = crypto.randomUUID();
+    await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 });
+    const reply = await modernTool(cookB, "update_cook_step", { id, n: 1, state: "done" }, {}, noForms);
+    const asked = reply.result.content.map((part: { text: string }) => JSON.parse(part.text)).find((part: any) => part.checkpoint);
+    expect(asked.checkpoint.question).toBeUndefined();
+    expect(asked.checkpoint.untrusted_text.question).toBe(injected);
+    await modernTool(cookB, "delete_cook", { id });
+  });
+
+  it("leaves a cook of the library's recipe as it is", async () => {
+    const id = crypto.randomUUID();
+    const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: "carbonara", servings: 2 }));
+    expect(started.recipe_written_by_cook).toBe(false);
+    expect(typeof started.body.title).toBe("string");
+    const steps = answerOf(await modernTool(cookB, "list_cook_steps", { id }));
+    expect(typeof steps.items[0].text).toBe("string");
+    await modernTool(cookB, "delete_cook", { id });
+  });
+
   it("leaves the library's recipes as they are", async () => {
     const answer = answerOf(await modernTool(cookB, "get_recipe", { id: "carbonara" }));
     expect(answer.written_by_cook).toBe(false);

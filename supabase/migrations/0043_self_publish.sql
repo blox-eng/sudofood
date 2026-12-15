@@ -143,3 +143,24 @@ create or replace view public.recipes_current with (security_invoker = true) as
     v.published_at, r.written_by_cook
   from public.recipes r
   join public.recipe_versions v on v.recipe_id = r.id and v.version = r.current_version;
+
+-- A cook copies its recipe's steps and weights: a cook of a cook-written recipe holds the cook's words.
+-- The mark is the recipe's when the cook starts; only this trigger sets it.
+alter table public.cooks add column if not exists recipe_written_by_cook boolean not null default false;
+
+create or replace function private.stamp_recipe_written_by_cook()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  new.recipe_written_by_cook := coalesce((select r.written_by_cook from public.recipes r where r.id = new.recipe_id), false);
+  return new;
+end $$;
+revoke all on function private.stamp_recipe_written_by_cook() from public, anon, authenticated;
+
+drop trigger if exists stamp_recipe_written_by_cook on public.cooks;
+create trigger stamp_recipe_written_by_cook before insert on public.cooks
+  for each row execute function private.stamp_recipe_written_by_cook();
+grant select (recipe_written_by_cook) on public.cooks to anon, authenticated;
