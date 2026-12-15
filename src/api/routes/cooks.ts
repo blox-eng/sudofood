@@ -1194,7 +1194,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getShoppingList, async (c) => {
       const { read, cook, signedIn } = await readCook(c, c.req.valid("param").id);
       const [kitchen] = signedIn ? await readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry") : [];
-      const missing = lacking(cook, kitchen?.pantry ?? []);
+      // A cook-written recipe's ingredient names are its author's words: name its lines by id.
+      const missing = lacking(cook, kitchen?.pantry ?? []).map((item) => (cook.recipe_written_by_cook ? { ...item, name: item.ingredient_id } : item));
       const need = missing.map((item) => (item.grams === undefined ? item.name : `${item.grams} g ${item.name}`));
       const detail = need.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${need.join(", ")}.`;
       throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing });

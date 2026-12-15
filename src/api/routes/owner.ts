@@ -410,7 +410,9 @@ async function forgetRecipeAtEdge(env: Env, id: string) {
   const [current] = await readRows<{ current_version: number | null }>(byLink(env), `/recipes?select=current_version&id=eq.${id}`);
   const versions = Array.from({ length: current?.current_version ?? 0 }, (_, n) => `/recipes/${id}/versions/${n + 1}`);
   const keys = [...[`/recipes/${id}`, `/recipes/${id}/versions`, ...versions].map((path) => new URL(path, api).href), `${site}/recipes/${id}`];
-  const done = await readRows<{ id: string }>(byLink(env), `/cooks?select=id&recipe_id=eq.${id}&status=eq.done`);
+  // The policy already refuses fresh reads; this clears cached copies, of the first 1000 cooks. Any past
+  // them leave within their minute.
+  const done = await readRows<{ id: string }>(byLink(env), `/cooks?select=id&recipe_id=eq.${id}&status=eq.done&order=updated_at.desc&limit=1000`);
   await Promise.all([...keys.map((key) => caches.default.delete(new Request(key))), ...done.map((cook) => forgetAtEdge(api, cook.id))]);
 }
 

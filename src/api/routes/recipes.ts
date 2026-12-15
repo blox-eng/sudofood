@@ -382,7 +382,7 @@ export function slugFromTitle(title: string): string {
 // The title's address, or its next free one: -2, -3, … within 63 characters.
 async function freeSlug(env: Env, title: string): Promise<string> {
   // No address starts with draft-: a title "Draft …" offers the rest.
-  const fromTitle = slugFromTitle(title).replace(/^draft(-|$)/, "");
+  const fromTitle = slugFromTitle(title).replace(/^(draft(-|$))+/, "");
   const base = fromTitle.length >= 2 ? fromTitle : "recipe";
   const tries = [base, ...Array.from({ length: 19 }, (_, n) => `${base.slice(0, 63 - String(n + 2).length - 1).replace(/-+$/, "")}-${n + 2}`)];
   const taken = new Set((await readRows<{ id: string }>(byLink(env), `/recipes?select=id&id=in.(${tries.join(",")})`)).map((row) => row.id));

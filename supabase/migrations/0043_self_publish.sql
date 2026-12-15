@@ -175,8 +175,8 @@ create trigger stamp_recipe_written_by_cook before insert on public.cooks
 grant select (recipe_written_by_cook) on public.cooks to anon, authenticated;
 
 -- A done cook copies its recipe's text: it is public only while the caller can read its recipe, so a
--- taken-down recipe's cooks are their own cooks' alone.
+-- taken-down recipe's cooks are read only by their cooks and the recipe's author.
 drop policy if exists "own or public" on public.cooks;
 create policy "own or public" on public.cooks for select to anon, authenticated
   using (user_id = (select auth.uid())
-    or (status = 'done' and not hidden and exists (select 1 from public.recipes r where r.id = recipe_id)));
+    or (status = 'done' and not hidden and exists (select 1 from public.recipes r where r.id = cooks.recipe_id)));

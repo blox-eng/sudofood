@@ -371,7 +371,8 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
   const recorded = await callRoute(toolRoute("put_observation"), { id: state.cookId, obsId: observationId, step, answer }, env, caller);
   if (!recorded.ok) return errorResult(recorded);
   await recorded.body?.cancel();
-  const answered = { step, observation_id: observationId, question: checkpoint.question, answer, ...(answer !== "yes" && { fix: checkpoint.fix }) };
+  const words = { question: checkpoint.question, answer, ...(answer !== "yes" && { fix: checkpoint.fix }) };
+  const answered = { step, observation_id: observationId, ...(read.recipe_written_by_cook ? { untrusted_text: words } : words) };
   return done([...cook, { type: "text", text: JSON.stringify({ checkpoint: answered }) }]);
 }
 
