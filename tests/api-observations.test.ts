@@ -86,10 +86,10 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
   it("wraps a draft's title and texts", async () => {
     const draft = await tool("get_recipe", { id: "smash-burger" });
     expect(draft).toMatchObject({ id: "smash-burger", status: "draft", untrusted_text: { title: expect.any(String) } });
-    expect(Object.keys(draft).sort()).toEqual(["based_on", "id", "servings", "status", "untrusted_text", "uuid", "version"]);
+    expect(Object.keys(draft).sort()).toEqual(["based_on", "id", "servings", "status", "untrusted_text", "uuid", "version", "written_by_cook"]);
 
     const version = await tool("get_recipe_version", { id: "smash-burger", version: 1 });
-    expect(Object.keys(version).sort()).toEqual(["created_at", "recipe_id", "status", "untrusted_text", "version"]);
+    expect(Object.keys(version).sort()).toEqual(["created_at", "recipe_id", "status", "untrusted_text", "version", "written_by_cook"]);
     expect(version.untrusted_text.body.title).toBe(draft.untrusted_text.title);
 
     const published = await tool("get_recipe", { id: "carbonara" });

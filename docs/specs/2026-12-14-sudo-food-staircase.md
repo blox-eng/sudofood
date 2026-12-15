@@ -106,6 +106,7 @@ A recipe's first 👍 counts twice on purpose: once as a recipe with a 👍, onc
 - 2026-12-15: spec approved. Decided by: the owner.
 - 2026-12-15 — Each account counts once per recipe, by its latest 👍 or 👎 (a private `voted_at` marks when a vote last changed). — because one done cook per vote let a second account give 40 points a day. — the owner, after the review.
 - 2026-12-15 — A level raises a daily cap at most to a quarter of the pool for that kind; the daily answer names the next level only when it raises that cap. — because at level 3 one account could empty the files pool. — the owner, after the security scan.
+- 2026-12-15 — A cook-written recipe's text reaches assistants as strangers' words (inside untrusted_text) wherever they read it: recipe answers, lists, the recipe resource, and the cooks and steps of that recipe. The library's recipes stay as they are. — because self-published text is no longer reviewed by the owner. — the owner, after the security scan.
 
 ## Left to the builder
 

@@ -14,7 +14,8 @@ async function get(path: string, headers: Record<string, string> = {}) {
 async function ids(filter: string): Promise<string[]> {
   const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`);
   expect(status, JSON.stringify(body)).toBe(200);
-  return body.items.map((item: { id: string }) => item.id);
+  // The library's recipes: other test files publish cook-written ones meanwhile.
+  return body.items.filter((item: { written_by_cook: boolean }) => !item.written_by_cook).map((item: { id: string }) => item.id);
 }
 
 const grams = (body: any) => body.ingredients.map((ingredient: any) => ingredient.grams);
@@ -131,7 +132,8 @@ describe("list_recipes by Open Food Facts code", () => {
   it("finds the recipes whose lines or swaps are of a kind that holds the code", async () => {
     const { status, body } = await get(`http://api.localhost:8787/recipes?filter=${encodeURIComponent('ingredients.code:"en:pork"')}`);
     expect(status, JSON.stringify(body)).toBe(200);
-    expect(body.items.map((item: { id: string }) => item.id).sort()).toEqual(["carbonara", "porchetta"]);
+    // Other test files publish copies of the library's carbonara; the library's own are these two.
+    expect(body.items.map((item: { id: string }) => item.id).filter((id: string) => !id.startsWith("selfpub-")).sort()).toEqual(["carbonara", "porchetta"]);
     for (const item of body.items) {
       expect(item).not.toHaveProperty("codes");
       expect(item).not.toHaveProperty("credit");
@@ -237,7 +239,7 @@ describe("recipe versions", () => {
   it("lists the published versions of a recipe", async () => {
     const { body } = await get("http://api.localhost:8787/recipes/carbonara/versions");
     expect(body).toEqual({
-      items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String) }],
+      items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String), written_by_cook: false }],
       next: "",
     });
   });
@@ -261,9 +263,11 @@ describe("recipe versions", () => {
 describe("step photos", () => {
   const photo = crypto.randomUUID();
   const strangerPhoto = crypto.randomUUID();
+  // A live recipe of cook A's own, so their change goes live on it and not on the library's carbonara.
+  const live = `selfpub-steps-${crypto.randomUUID().slice(0, 8)}`;
   const send = (token: string, body: unknown) =>
     exports.default.fetch(
-      new Request("http://api.localhost:8787/recipes/carbonara", {
+      new Request(`http://api.localhost:8787/recipes/${live}`, {
         method: "PATCH",
         headers: { ...bearer(token), "content-type": "application/json" },
         body: JSON.stringify(body),
@@ -274,22 +278,30 @@ describe("step photos", () => {
     return body.body.steps.map((step: object, i: number) => (i === 0 ? { ...step, attachment_ids: ids } : step));
   };
 
-  // The cook A owns the carbonara for these tests; the draft versions they write are removed after.
+  // The test setup removes selfpub- recipes at the end.
   beforeAll(async () => {
-    await service("/recipes?id=eq.carbonara", { method: "PATCH", body: JSON.stringify({ author_id: cookA }) });
+    const { body: carbonara } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: live, title: "Step photos", author_id: cookA }) });
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: live, version: 1, body: { ...carbonara.body, title: "Step photos", total_minutes: 70 } }) });
+    const published = await exports.default.fetch(
+      new Request(`http://api.localhost:8787/recipes/${live}/publication`, {
+        method: "POST",
+        headers: { ...bearer(fixture.cookA), "content-type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      }),
+    );
+    expect(published.status, await published.clone().text()).toBe(200);
     await service("/attachments", { method: "POST", body: JSON.stringify([{ id: photo, user_id: cookA, status: "uploaded" }]) });
   });
   afterAll(async () => {
-    await service("/recipe_versions?recipe_id=eq.carbonara&status=eq.draft", { method: "DELETE" });
-    await service("/recipes?id=eq.carbonara", { method: "PATCH", body: JSON.stringify({ author_id: null }) });
     await service(`/attachments?id=in.(${photo},${strangerPhoto})`, { method: "DELETE" });
   });
 
-  it("makes a draft version of a published recipe that holds the step's photos", async () => {
+  it("puts a live recipe's step photos live as its next version", async () => {
     const res = await send(fixture.cookA, { steps: await stepsWith([photo]) });
     const body = (await res.json()) as any;
     expect(res.status, JSON.stringify(body)).toBe(200);
-    expect(body).toMatchObject({ version: 2, status: "draft" });
+    expect(body).toMatchObject({ version: 2, status: "published" });
     expect(body.body.steps[0].attachment_ids).toEqual([photo]);
   });
 

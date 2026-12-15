@@ -228,6 +228,11 @@ Nits left to the builder: the next free slug when `<slug>-2` is taken (try `-3`,
 
 - After PR A's review (owner's rulings, 2026-12-15): `private.score` takes each account's latest vote per recipe (`cooks.voted_at`, set by `check_vote`); `private.account_cap` stops a level's raise at a quarter of the pool. Both land in 0040 and 0041 in place, since PR A was not yet deployed.
 
+- PR B, Task 7: `publish_own_recipe(author, recipe_id, slug, checked_body)` runs for the Worker only (service_role), with the version's body as the Worker checked it: a version written straight to the database is never published past the Worker's draft checks (a security scan's finding). It refuses an unknown food-code link. The version read policy names `recipe_versions.status`: unqualified, it read the recipe's status and showed a live recipe's draft to anyone (caught by its own test).
+- PR B, Task 8: the form's yes field stays `confirm` (titled "Publish") so decline works as for the grants; a taken title address offers the next free one, up to `-20`.
+- PR B, Task 9: a change's food codes become links before the version goes live (a security scan's finding: after, the change answered 412).
+- PR B, Tasks 9b and 9c (the owner's ruling A, 2026-12-15): `recipes.written_by_cook` (set by `publish_own_recipe`, kept when the cook's account goes) and `cooks.recipe_written_by_cook` (stamped when a cook starts) mark a cook-written recipe; MCP holds its text in `untrusted_text` in recipe answers, lists, the resource, a cook of it, its steps and a checkpoint asked as text. Tests that expected an author's change to wait for the owner now expect it live.
+- PR B, Task 10: owner routes are `/admin/recipes/{id}/take-down` and `/admin/recipes/{id}/restore`; a take-down clears the recipe's API reads and page from the edge (a list keeps it up to its minute); `based_on` names only a live parent and carries its `written_by_cook`.
 ## Cold read
 
 Cold read: 2026-12-15, 1 fresh reader(s). Blocker 5, major 10, nit 5. Fixed 19, contested 0, for the person 0, declined 1. Second read: 16 left (1 blocker, 8 major, 7 nit), put to the owner with the approval request.

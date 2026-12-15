@@ -303,9 +303,9 @@ describe("the activity record", () => {
     ]);
   });
 
-  it("the owner's tools/list holds eleven tools, and a cook's holds none of them", async () => {
+  it("the owner's tools/list holds thirteen tools, and a cook's holds none of them", async () => {
     const ownerTools = routes.filter((route) => route["x-access"] === "owner").map((route) => route.operationId);
-    expect(ownerTools).toHaveLength(11);
+    expect(ownerTools).toHaveLength(13);
     for (const name of ["list_activity", "add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass"]) expect(ownerTools).toContain(name);
     const owned = (await (await open(fixture.owner)).listTools()).tools.map((tool) => tool.name);
     const cooks = (await (await open(cook)).listTools()).tools.map((tool) => tool.name);

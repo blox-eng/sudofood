@@ -14,7 +14,7 @@ import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -104,6 +104,7 @@ const cookFields = {
   rating: z.int().nullable(),
   notes: z.string().nullable(),
   attachment_ids: z.array(z.uuid()),
+  recipe_written_by_cook: z.boolean().openapi({ description: "true when its recipe was written by a cook, not sudo.food: its steps and weights are that cook's words." }),
   created_at: z.string(),
   updated_at: z.string(),
 };
@@ -132,8 +133,8 @@ const summarySchema = z.object({ ...cookFields, title: z.string() }).openapi("Co
 
 type CookRow = z.infer<typeof cookSchema>;
 
-const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at,body";
-const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,created_at,updated_at";
+const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at,body";
+const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at";
 
 const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
 const stepNumber = z.coerce
@@ -306,7 +307,10 @@ export const listCookSteps = createRoute({
   description: "Lists a cook's steps as resolved for its kitchen, each with its number n and state. Filter with Lucene, for example state:todo.",
   request: { params: z.object({ id: cookId }), query: strictQuery(listQuery(steps).shape) },
   responses: {
-    200: { description: "A page of steps.", content: { "application/json": { schema: listSchema(stepSchema.extend({ n: z.int() })) } } },
+    200: {
+      description: "A page of steps.",
+      content: { "application/json": { schema: listSchema(stepSchema.extend({ n: z.int(), recipe_written_by_cook: cookFields.recipe_written_by_cook })) } },
+    },
     ...listResponses,
     404: errorResponse("No cook you can read has that id."),
   },
@@ -467,6 +471,7 @@ const offerSchema = z
     tags: z.array(z.string()),
     grams: z.number().openapi({ description: "Grams for this cook's servings." }),
     grade: z.string().optional(),
+    recipe_written_by_cook: cookFields.recipe_written_by_cook,
   })
   .openapi("ReplacementOffer");
 
@@ -708,6 +713,9 @@ function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missi
 
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
 // one leaves at once. apiUrl is any address on the API's host.
+// A taken-down recipe's text stays down: no copy or swap is built from a cook of it.
+const parentTakenDown = () => new ApiError(409, "recipe-taken-down", "Its recipe was taken down, so nothing can be built on this cook.");
+
 export async function forgetAtEdge(apiUrl: string, id: string) {
   const paths = [`/cooks/${id}`, `/cooks/${id}/steps`, `/cooks/${id}/observations`];
   await Promise.all(paths.map((path) => caches.default.delete(new Request(new URL(path, apiUrl)))));
@@ -984,7 +992,12 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(listCookSteps, async (c) => {
       const { cook } = await readCook(c, c.req.valid("param").id);
-      const items = cook.body.steps.map((step, n) => ({ n: n + 1, ...step, verify_fields: flagged(cook.body.verify_fields, `/steps/${n}/`) }));
+      const items = cook.body.steps.map((step, n) => ({
+        n: n + 1,
+        ...step,
+        verify_fields: flagged(cook.body.verify_fields, `/steps/${n}/`),
+        recipe_written_by_cook: cook.recipe_written_by_cook,
+      }));
       return c.json(listItems(items, c.req.valid("query"), steps), 200);
     })
     .openapi(updateCookStep, async (c) => {
@@ -1025,7 +1038,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         readRows<Ingredient>(read, "/ingredients?select=id,name,tags,grade_scale"),
       ]);
       const offered = replacementsFor({ ingredients: cook.body.ingredients as Version["ingredients"] }, line, kitchen?.pantry ?? [], { ingredients });
-      const items = offered.map(({ link_ids: _, ...offer }, at) => ({ n: at + 1, ...offer }));
+      const items = offered.map(({ link_ids: _, ...offer }, at) => ({ n: at + 1, ...offer, recipe_written_by_cook: cook.recipe_written_by_cook }));
       return c.json(listItems(items, c.req.valid("query"), offers), 200);
     })
     .openapi(replaceIngredient, async (c) => {
@@ -1039,7 +1052,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
         const swaps = (line.swaps ?? []).map((one) => one.id);
-        if (swap === undefined) throw new ApiError(404, "not-found", swaps.length === 0 ? `${line.name} has no swaps.` : `${line.name} has no swap '${sent.swap_id}'. Its swaps: ${swaps.join(", ")}.`);
+        // The line by its id: its name may be a cook's words.
+        if (swap === undefined) throw new ApiError(404, "not-found", swaps.length === 0 ? `The line '${lineId}' has no swaps.` : `The line '${lineId}' has no swap '${clip(sent.swap_id)}'. Its swaps: ${swaps.join(", ")}.`);
         replacement = swap;
       } else if (sent.ingredient_id !== undefined) {
         const [ingredients, [kitchen]] = await Promise.all([
@@ -1076,6 +1090,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
       }
       const service = byLink(c.env);
+      // Before the copy it may already have made: nothing is built on a taken-down recipe.
+      const [parent] = await readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`);
+      if (parent?.status === "taken_down") throw parentTakenDown();
       const [made] = await readRows<{ recipe_draft_id: string | null }>(service, `/cooks?select=recipe_draft_id&id=eq.${id}`);
       if (made?.recipe_draft_id) {
         const [row] = await readRows<VersionRow>(service, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${made.recipe_draft_id}&version=eq.1`);
@@ -1086,7 +1103,6 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row !== undefined) throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${made.recipe_draft_id}' already.`);
       }
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
-      const [parent] = await readRows<{ uuid: string }>(service, `/recipes?select=uuid&id=eq.${cook.recipe_id}`);
       if (version === undefined || parent === undefined) throw unavailable();
       const body = recipeFromCook(version.body, cook.body as unknown as Cook, c.req.valid("json").title);
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
@@ -1138,9 +1154,10 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const service = byLink(c.env);
       const [[version], [parent]] = await Promise.all([
         readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`),
-        readRows<{ uuid: string }>(service, `/recipes?select=uuid&id=eq.${cook.recipe_id}`),
+        readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`),
       ]);
       if (version === undefined || parent === undefined) throw unavailable();
+      if (parent.status === "taken_down") throw parentTakenDown();
       const swap = { ...swapFrom(line.replacement, version.body, cook.servings), ...(note !== undefined && { note }) };
       const answer = (row: Omit<z.infer<typeof suggestionSchema>, "recipe_id">) => ({ ...row, recipe_id: cook.recipe_id });
       const suggestionColumns = "id,line_id,swap,base_version,status,created_at";
@@ -1177,7 +1194,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getShoppingList, async (c) => {
       const { read, cook, signedIn } = await readCook(c, c.req.valid("param").id);
       const [kitchen] = signedIn ? await readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry") : [];
-      const missing = lacking(cook, kitchen?.pantry ?? []);
+      // A cook-written recipe's ingredient names are its author's words: name its lines by id.
+      const missing = lacking(cook, kitchen?.pantry ?? []).map((item) => (cook.recipe_written_by_cook ? { ...item, name: item.ingredient_id } : item));
       const need = missing.map((item) => (item.grams === undefined ? item.name : `${item.grams} g ${item.name}`));
       const detail = need.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${need.join(", ")}.`;
       throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing });

@@ -142,11 +142,15 @@ describe("the owner's grant tools", () => {
     const asked = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary });
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + 601_000);
-    const late = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary }, {
-      requestState: asked.result.requestState,
-      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
-    });
-    vi.restoreAllMocks();
+    let late: unknown;
+    try {
+      late = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary }, {
+        requestState: asked.result.requestState,
+        inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
     expect(JSON.stringify(late)).not.toContain('"granted":true');
     expect(await grantsOf(ordinary)).toBe("");
   });

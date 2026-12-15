@@ -9,7 +9,7 @@ import { type Ingredient, problems, type RecipeSwap, swapGradeProblems, type Ver
 import { privileged } from "../../store/privileged.ts";
 import { ApiError, clip, unavailable } from "../errors.ts";
 import { draftTechniqueSchema, readRows } from "./catalog.ts";
-import { draftTargetProblems } from "./recipes.ts";
+import { draftTargetProblems, slugFromTitle } from "./recipes.ts";
 
 // One cached key set per team, for the isolate's life; jose refetches on an unknown key id.
 const keySets = new Map<string, ReturnType<typeof createRemoteJWKSet>>();
@@ -69,12 +69,7 @@ export const suggestedSlug = (draft: Draft) =>
   draft.kind === "swap"
     ? (draft.content as SwapContent).recipe.id
     : draft.id.startsWith("draft-")
-    ? draftTitle(draft)
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
-        .slice(0, 63)
-        .replace(/-+$/, "")
+    ? slugFromTitle(draftTitle(draft))
     : draft.id;
 
 async function checked(res: Response, what: string): Promise<Response> {

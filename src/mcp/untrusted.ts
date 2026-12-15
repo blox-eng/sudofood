@@ -17,12 +17,17 @@ const cookWords: Written = (key) => key === "handle" || key === "notes";
 // A cook's own replacement is the cook's words, and its name runs through the body's steps.
 const ownReplacement = (row: Row) =>
   ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
-const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row)));
-// A step's replacement notes can name a cook's own replacement.
-const stepWords: Written = (key) => key === "replacement_notes";
+// A cook of a recipe a cook wrote copies that cook's steps and weights into its body.
+const recipeByCook = (row?: Row) => row === undefined || row.recipe_written_by_cook === true;
+const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row) || recipeByCook(row)));
+const cookSummaryWords: Written = (key, row) => cookWords(key) || (key === "title" && recipeByCook(row));
+// A step's replacement notes can name a cook's own replacement; a step of a cook-written recipe is all
+// its author's words but for what the server sets.
+const stepServerSet = new Set(["n", "state", "technique", "equipment_ids", "ingredient_ids", "verify_fields", "recipe_written_by_cook"]);
+const stepWords: Written = (key, row) => key === "replacement_notes" || (recipeByCook(row) && !stepServerSet.has(key));
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
-const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at"]);
+const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at", "written_by_cook"]);
 const authorWords: Written = (key) => !serverSet.has(key);
 // A failure mode of a draft recipe or technique: everything but what the server sets is its author's.
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
@@ -37,6 +42,14 @@ const reportWords: Written = (key) => key === "reason" || key === "handle" || ke
 const activityWords: Written = (key) => key === "handle" || key === "client";
 
 const isDraft = (row: Row) => row.status === "draft";
+// A recipe a cook wrote went live without the owner's review: its words are the cook's.
+const byCook = (row: Row) => isDraft(row) || row.written_by_cook === true;
+// A recipe credits its parent by title: a cook-written parent's title is that cook's words, in any recipe.
+const parentByCook = (row?: Row) => row === undefined || (row.based_on as Row | null | undefined)?.written_by_cook === true;
+const byCookOrAny = (row?: Row) => row === undefined || byCook(row);
+const recipeWords: Written = (key, row) => (byCookOrAny(row) && authorWords(key)) || (key === "based_on" && parentByCook(row));
+// A list item's title is the only text it carries that its author wrote freely.
+const titleWords: Written = (key) => key === "title";
 const hasDraft = (row: Row) => Boolean(row.draft);
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
@@ -46,6 +59,9 @@ type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; so
 
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
+// An offered swap is its recipe author's but for what the server sets.
+const offerServerSet = new Set(["n", "from", "id", "grams", "recipe_written_by_cook"]);
+
 const byOperation: Record<string, Marking> = {
   put_cook: cookMarking,
   get_cook: cookMarking,
@@ -53,16 +69,20 @@ const byOperation: Record<string, Marking> = {
   update_cook_step: cookMarking,
   replace_ingredient: cookMarking,
   clear_replacement: cookMarking,
-  list_cook_steps: { written: stepWords, page: true },
-  list_cooks: { written: cookWords, page: true },
+  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && !stepServerSet.has(key) },
+  list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
-  get_recipe: { written: authorWords, when: isDraft },
-  get_recipe_version: { written: authorWords, when: isDraft },
-  create_recipe: { written: authorWords, when: isDraft },
-  save_cook_as_recipe: { written: authorWords, when: isDraft },
+  get_recipe: { written: recipeWords, when: (row) => byCook(row) || parentByCook(row) },
+  get_recipe_version: { written: authorWords, when: byCook },
+  create_recipe: { written: authorWords, when: byCook },
+  save_cook_as_recipe: { written: authorWords, when: byCook },
   suggest_swap: { written: (key) => key === "swap" },
-  update_recipe: { written: authorWords, when: isDraft },
+  // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
+  list_replacements: { written: (key) => !offerServerSet.has(key), page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
+  list_recipes: { written: titleWords, page: true, when: byCook },
+  list_recipe_versions: { written: titleWords, page: true, when: byCook },
+  update_recipe: { written: authorWords, when: byCook },
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },
   update_technique: { written: authorWords, when: isDraft },
@@ -71,6 +91,9 @@ const byOperation: Record<string, Marking> = {
   list_drafts: { written: draftWords, page: true },
   list_reports: { written: reportWords, page: true },
   list_activity: { written: activityWords, page: true },
+  // The owner's take-down names the recipe by its title, which may be a cook's words.
+  take_down_recipe: { written: (key) => key === "title" || key === "message" },
+  restore_recipe: { written: (key) => key === "title" || key === "message" },
 };
 
 // The keys of an operation's answer, or of its page's items, that strangers can write.

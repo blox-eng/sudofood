@@ -197,7 +197,8 @@ describe("readRecipePage", () => {
   });
 
   it("has no family for a recipe with none", async () => {
-    const page = (await readRecipePage(env, "carbonara"))!;
+    // The doner: other test files publish copies of the carbonara while this one runs.
+    const page = (await readRecipePage(env, "doner"))!;
 
     expect(page.variations).toEqual([]);
     expect(page).not.toHaveProperty("basedOn");

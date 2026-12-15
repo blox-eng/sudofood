@@ -10,7 +10,7 @@ import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../er
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listItems, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { deleteCook, draftTitle, drafts, hideCook, noSuchCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
-import { listResponses, slug } from "./catalog.ts";
+import { byLink, listResponses, readRows, slug } from "./catalog.ts";
 import { forgetAtEdge } from "./cooks.ts";
 
 export const ownerOnlyMessage = "Only sudo.food's owner can do this.";
@@ -371,7 +371,68 @@ async function changeGrant(env: Env, body: z.infer<typeof grantBody>, kind: Gran
   return { account_id: account.id, handle: account.handle, grant: kind, granted: add };
 }
 
-export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook, addExemption, removeExemption, addPoolPass, removePoolPass];
+const recipeSlug = z.string().regex(slug, { error: "id is the recipe's id, as list_recipes gives it." }).openapi({ param: { name: "id", in: "path" } });
+const confirmOnly = z.object({ confirm: z.boolean().optional().openapi({ description: "true to act. Without it nothing changes, and the answer says what would." }) });
+const takeDownAnswer = z
+  .object({
+    id: z.string().optional(),
+    title: z.string().optional(),
+    status: z.enum(["published", "taken_down"]).optional().openapi({ description: "The recipe's status now." }),
+    confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing changed: confirm with the owner, then send confirm: true." }),
+    message: z.string().optional().openapi({ description: "What would change, to ask the owner; or, when done is false, why nothing changed." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the owner declined or closed the form: nothing changed." }),
+  })
+  .openapi("TakeDownAnswer");
+const takeDownRoute = (operationId: string, path: string, summary: string, description: string) =>
+  createRoute({
+    ...ownerWrite,
+    path,
+    operationId,
+    summary,
+    description: `${description} Send confirm: true to act; without it nothing changes. Only sudo.food's owner can do this.`,
+    request: { params: z.object({ id: recipeSlug }), body: { required: true, content: { "application/json": { schema: confirmOnly } } } },
+    responses: {
+      200: { description: "Done, or what would change.", content: { "application/json": { schema: takeDownAnswer } } },
+      400: errorResponse("The id is not a recipe id."),
+      404: errorResponse("No recipe has that id."),
+      409: errorResponse("The recipe is not live, or not taken down."),
+      ...ownerResponses,
+    },
+  });
+export const takeDownRecipe = takeDownRoute("take_down_recipe", "/admin/recipes/{id}/take-down", "Take a live recipe down",
+  "Nobody but its author sees the recipe then: it leaves every list, search and page, and its 👍 stop counting.");
+export const restoreRecipe = takeDownRoute("restore_recipe", "/admin/recipes/{id}/restore", "Put a taken-down recipe back", "The recipe is live again.");
+
+// A taken-down recipe leaves this data centre's edge at once: its API reads, its page and its done cooks.
+// Other data centres, and lists, keep their copy up to its time: a minute for the API, five for a page.
+async function forgetRecipeAtEdge(env: Env, id: string) {
+  const { api, site } = readHosts(env);
+  const [current] = await readRows<{ current_version: number | null }>(byLink(env), `/recipes?select=current_version&id=eq.${id}`);
+  const versions = Array.from({ length: current?.current_version ?? 0 }, (_, n) => `/recipes/${id}/versions/${n + 1}`);
+  const keys = [...[`/recipes/${id}`, `/recipes/${id}/versions`, ...versions].map((path) => new URL(path, api).href), `${site}/recipes/${id}`];
+  // The policy already refuses fresh reads; this clears cached copies, of the first 1000 cooks. Any past
+  // them leave within their minute.
+  const done = await readRows<{ id: string }>(byLink(env), `/cooks?select=id&recipe_id=eq.${id}&status=eq.done&order=updated_at.desc&limit=1000`);
+  await Promise.all([...keys.map((key) => caches.default.delete(new Request(key))), ...done.map((cook) => forgetAtEdge(api, cook.id))]);
+}
+
+async function changeLive(env: Env, id: string, confirm: boolean | undefined, down: boolean) {
+  const [recipe] = await readRows<{ id: string; status: string; title: string }>(byLink(env), `/recipes_current?select=id,status,title&id=eq.${id}`);
+  if (recipe === undefined) throw new ApiError(404, "not-found", "No recipe has that id.");
+  if (down && recipe.status !== "published") throw new ApiError(409, "conflict", "That recipe is not live.");
+  if (!down && recipe.status !== "taken_down") throw new ApiError(409, "conflict", "That recipe is not taken down.");
+  if (confirm !== true) {
+    const message = down
+      ? `Take "${recipe.title}" down? Nobody but its author sees it then.`
+      : `Put "${recipe.title}" back live? Its author may have changed it while it was down.`;
+    return { confirm_needed: true as const, message, id: recipe.id, title: recipe.title };
+  }
+  await rpc<string>(env, down ? "admin_take_down" : "admin_restore", { recipe: recipe.id });
+  await forgetRecipeAtEdge(env, recipe.id);
+  return { id: recipe.id, title: recipe.title, status: down ? ("taken_down" as const) : ("published" as const) };
+}
+
+export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook, addExemption, removeExemption, addPoolPass, removePoolPass, takeDownRecipe, restoreRecipe];
 
 // A technique, equipment or suggested swap draft has no version; publish and reject read it as 0.
 function draftNamed(body: { kind: "recipe" | "technique" | "equipment" | "swap"; id: string; version: number | null }) {
@@ -439,5 +500,7 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(addExemption, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "limitless", true), 200))
     .openapi(removeExemption, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "limitless", false), 200))
     .openapi(addPoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", true), 200))
-    .openapi(removePoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", false), 200));
+    .openapi(removePoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", false), 200))
+    .openapi(takeDownRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, true), 200))
+    .openapi(restoreRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, false), 200));
 }

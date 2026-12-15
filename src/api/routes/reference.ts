@@ -39,7 +39,7 @@ const failureModeSchema = z
     cause: z.string(),
     fix: z.string(),
     verify,
-    draft: z.boolean().openapi({ description: "true when the recipe or the step's technique is a draft: its words are its author's, not reviewed." }),
+    draft: z.boolean().openapi({ description: "true when the recipe is a draft or written by a cook, or the step's technique is a draft: its words are its author's, not reviewed." }),
     observed: z.int().openapi({ description: "How many observations of done, public cooks of this recipe named it at this step." }),
   })
   .openapi("FailureMode");
@@ -169,7 +169,8 @@ export function addReferenceRoutes(app: OpenAPIHono<ApiEnv>) {
         ),
         readRows<Observed>(read, `/rpc/observed_failure_modes?recipe=${id}`),
       ]);
-      const modes = failureModes(row.body, recipe.status === "draft", techniques, observed);
+      // A cook-written recipe's step labels are its author's words, unreviewed, as a draft's are.
+      const modes = failureModes(row.body, recipe.status === "draft" || recipe.written_by_cook, techniques, observed);
       return c.json(listItems(modes, c.req.valid("query"), failureModeList), 200);
     })
     .openapi(listStandards, (c) => c.json(listItems(standards, c.req.valid("query"), standardList), 200))
