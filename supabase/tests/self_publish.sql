@@ -1,0 +1,113 @@
+-- A cook publishes their own recipe (0043): only their own draft, at a free address, and only when
+-- everything it names is published. The owner can take a recipe down: it leaves every list and page
+-- but its author's, and comes back on restore.
+begin;
+create extension if not exists pgtap with schema extensions;
+
+select plan(25);
+
+insert into auth.users (id, instance_id, aud, role, email) values
+  ('a3000000-0000-4000-8000-0000000000a3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-a@example.test'),
+  ('b3000000-0000-4000-8000-0000000000b3', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-self-b@example.test');
+insert into auth.sessions (id, user_id) values
+  ('a5300000-0000-4000-8000-0000000000a3', 'a3000000-0000-4000-8000-0000000000a3'),
+  ('b5300000-0000-4000-8000-0000000000b3', 'b3000000-0000-4000-8000-0000000000b3');
+insert into public.profiles (user_id, handle) values
+  ('a3000000-0000-4000-8000-0000000000a3', 'pgtap_self_a'),
+  ('b3000000-0000-4000-8000-0000000000b3', 'pgtap_self_b');
+
+create function pg_temp.body(title text, minutes integer) returns jsonb language sql immutable as $$
+  select jsonb_build_object('title', title, 'base_servings', 2, 'main', 'salmon', 'level', 'easy',
+    'total_minutes', minutes, 'ingredients', '[]'::jsonb, 'steps', '[]'::jsonb)
+$$;
+insert into public.recipes (id, title, author_id) values
+  ('draft-pgtap-self-a', 'Self A', 'a3000000-0000-4000-8000-0000000000a3'),
+  ('draft-pgtap-self-queued', 'Self queued', 'a3000000-0000-4000-8000-0000000000a3');
+insert into public.recipe_versions (recipe_id, version, body) values
+  ('draft-pgtap-self-a', 1, pg_temp.body('Self A', 70));
+insert into public.recipe_versions (recipe_id, version, body)
+  select 'draft-pgtap-self-queued', 1, jsonb_set(pg_temp.body('Self queued', 70), '{steps}',
+    jsonb_build_array(jsonb_build_object('technique', 'pgtap-unpublished-tech', 'equipment_ids', '[]'::jsonb, 'ingredient_ids', '[]'::jsonb, 'done_when', 'done')));
+
+grant execute on function pg_temp.body(text, integer) to authenticated;
+
+-- Hostile first: another cook, anon, bad and taken addresses, a queued technique.
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "b3000000-0000-4000-8000-0000000000b3", "role": "authenticated", "session_id": "b5300000-0000-4000-8000-0000000000b3"}';
+select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'self-a') $$,
+  'PT404', 'No draft of yours has that id.', 'B cannot publish A''s draft');
+reset role;
+select ok(not has_function_privilege('anon', 'public.publish_own_recipe(text, text)', 'execute'), 'anon cannot publish');
+
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
+select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'draft-x') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.', 'an address cannot start with draft-');
+select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'Bad Slug') $$,
+  'PT422', 'A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.', 'an address is lowercase, digits and hyphens');
+select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-a', 'porchetta') $$,
+  'PT409', 'That address is taken. Pick another.', 'a taken address is refused');
+select throws_ok($$ select public.publish_own_recipe('draft-pgtap-self-queued', 'self-queued') $$,
+  'PT422', 'The recipe names techniques or equipment that are not published: pgtap-unpublished-tech. Publish them first.',
+  'a recipe naming a technique still in the owner''s queue waits');
+
+-- A publishes.
+select is(public.publish_own_recipe('draft-pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'A publishes their draft at their address');
+reset role;
+select is((select status from public.recipes where id = 'pgtap-self-a'), 'published', 'the recipe is published');
+select is((select status from public.recipe_versions where recipe_id = 'pgtap-self-a' and version = 1), 'published', 'its version 1 is published');
+
+-- A new version of a live recipe keeps its address.
+insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-self-a', 2, pg_temp.body('Self A', 75));
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
+select is(public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'a new version of a live recipe goes live under its own address');
+select throws_ok($$ select public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a') $$,
+  'PT404', 'No draft of yours has that id.', 'with no draft left, there is nothing to publish');
+reset role;
+select is((select current_version from public.recipes where id = 'pgtap-self-a'), 2, 'version 2 is current');
+insert into public.recipe_versions (recipe_id, version, body) values ('pgtap-self-a', 3, pg_temp.body('Self A', 80));
+set local role anon;
+set local request.jwt.claims = '{"role": "anon"}';
+select is((select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 2, 'anon reads a live recipe''s published versions, not its draft');
+reset role;
+
+-- A 👍 for the score checks below.
+insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
+  ('c3000000-0000-4000-8000-000000000001', 'b3000000-0000-4000-8000-0000000000b3', 'pgtap-self-a', 2, 2, '{"steps": []}', 'done');
+update public.cooks set vote = 'up' where id = 'c3000000-0000-4000-8000-000000000001';
+select is(private.score('a3000000-0000-4000-8000-0000000000a3'), 2, 'a live recipe with a 👍 scores');
+
+-- The owner takes it down.
+select ok(not has_function_privilege('authenticated', 'public.admin_take_down(text)', 'execute'), 'a cook cannot take a recipe down');
+select is(public.admin_take_down('pgtap-self-a'), 'ok', 'the owner takes A''s recipe down');
+select is((select status from public.recipes where id = 'pgtap-self-a'), 'taken_down', 'the recipe is taken down');
+select is(private.score('a3000000-0000-4000-8000-0000000000a3'), 0, 'a taken-down recipe scores nothing');
+
+set local role anon;
+set local request.jwt.claims = '{"role": "anon"}';
+select is((select count(*)::int from public.recipes_current where id = 'pgtap-self-a')
+  + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 0, 'anon reads neither the recipe nor its versions');
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "b3000000-0000-4000-8000-0000000000b3", "role": "authenticated", "session_id": "b5300000-0000-4000-8000-0000000000b3"}';
+select is((select count(*)::int from public.recipes where id = 'pgtap-self-a')
+  + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 0, 'another cook reads neither');
+set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
+select is((select count(*)::int from public.recipes where id = 'pgtap-self-a')
+  + (select count(*)::int from public.recipe_versions where recipe_id = 'pgtap-self-a'), 4, 'the author still reads both');
+reset role;
+
+-- A new version stays down.
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "a3000000-0000-4000-8000-0000000000a3", "role": "authenticated", "session_id": "a5300000-0000-4000-8000-0000000000a3"}';
+select is(public.publish_own_recipe('pgtap-self-a', 'pgtap-self-a'), 'pgtap-self-a', 'the author can still publish a new version');
+reset role;
+select is((select status from public.recipes where id = 'pgtap-self-a'), 'taken_down', 'and the recipe stays down');
+
+-- Restore.
+select is(public.admin_restore('pgtap-self-a'), 'ok', 'the owner restores it');
+select is((select status from public.recipes where id = 'pgtap-self-a'), 'published', 'the recipe is live again');
+
+select * from finish();
+rollback;

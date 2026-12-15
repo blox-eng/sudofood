@@ -1,0 +1,121 @@
+-- A cook publishes their own recipe, and the owner can take any recipe down. Safe to run twice.
+
+alter table public.recipes drop constraint if exists recipes_status_check;
+alter table public.recipes add constraint recipes_status_check
+  check (status in ('draft', 'published', 'rejected', 'taken_down'));
+
+create or replace function private.publish_recipe()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  newest integer := (
+    select max(v.version) from public.recipe_versions v
+    where v.recipe_id = new.recipe_id and v.status = 'published'
+  );
+  added uuid[];
+begin
+  -- A rejected recipe stays rejected, and a taken-down one stays down.
+  update public.recipes r
+  set current_version = newest,
+      status = case when newest is null or r.status in ('rejected', 'taken_down') then r.status else 'published' end
+  where r.id = new.recipe_id;
+
+  if newest is not null then
+    select array_agg(f.id order by f.pos) into added
+    from (
+      select p.id::uuid as id, min(s.n * 1000 + p.k) as pos
+      from public.recipe_versions v
+        cross join public.recipes r
+        cross join lateral jsonb_array_elements(v.body -> 'steps') with ordinality s(step, n)
+        cross join lateral jsonb_array_elements_text(
+          case when jsonb_typeof(s.step -> 'attachment_ids') = 'array' then s.step -> 'attachment_ids' else '[]' end
+        ) with ordinality p(id, k)
+      where v.recipe_id = new.recipe_id and v.version = newest and r.id = new.recipe_id
+        and p.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        and p.id::uuid <> all (r.attachment_ids)
+      group by p.id::uuid
+    ) f;
+    if added is not null then
+      update public.recipes r set attachment_ids = r.attachment_ids || added where r.id = new.recipe_id;
+    end if;
+  end if;
+  return null;
+end $$;
+
+-- The author publishes their newest draft version: a draft recipe at the address they pick, a live
+-- one under its own address. Everything the owner's review checks still holds: the address rule and
+-- only published techniques and equipment.
+create or replace function public.publish_own_recipe(recipe_id text, slug text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  recipe public.recipes;
+  draft public.recipe_versions;
+begin
+  select * into recipe from public.recipes r
+    where r.id = publish_own_recipe.recipe_id and r.author_id = (select auth.uid()) and r.status <> 'rejected';
+  if found then
+    select * into draft from public.recipe_versions v
+      where v.recipe_id = recipe.id and v.status = 'draft' order by v.version desc limit 1;
+  end if;
+  if recipe.id is null or draft.version is null then
+    raise exception 'No draft of yours has that id.' using errcode = 'PT404';
+  end if;
+  begin
+    return private.publish_version(recipe.id, draft.version,
+      private.content_sha256(private.version_content(recipe, draft)),
+      case when recipe.id like 'draft-%' then slug else recipe.id end);
+  exception
+    when unique_violation then
+      raise exception 'That address is taken. Pick another.' using errcode = 'PT409';
+    when sqlstate 'PT409' then
+      if sqlerrm like 'The slug % is in use.' then
+        raise exception 'That address is taken. Pick another.' using errcode = 'PT409';
+      end if;
+      raise;
+  end;
+end $$;
+
+revoke all on function public.publish_own_recipe(text, text) from public, anon;
+grant execute on function public.publish_own_recipe(text, text) to authenticated;
+
+-- The owner takes a live recipe down and puts it back.
+create or replace function public.admin_take_down(recipe text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.recipes r set status = 'taken_down' where r.id = recipe and r.status = 'published';
+  if found then return 'ok'; end if;
+  return case when exists (select 1 from public.recipes r where r.id = recipe) then 'not-live' else 'no-recipe' end;
+end $$;
+
+create or replace function public.admin_restore(recipe text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  update public.recipes r set status = 'published' where r.id = recipe and r.status = 'taken_down';
+  if found then return 'ok'; end if;
+  return case when exists (select 1 from public.recipes r where r.id = recipe) then 'not-taken-down' else 'no-recipe' end;
+end $$;
+
+revoke all on function public.admin_take_down(text), public.admin_restore(text) from public, anon, authenticated;
+grant execute on function public.admin_take_down(text), public.admin_restore(text) to service_role;
+
+-- A taken-down recipe and its versions are its author's alone to read.
+drop policy if exists "published or own" on public.recipe_versions;
+create policy "published or own" on public.recipe_versions for select to anon, authenticated
+  using (exists (
+    select 1 from public.recipes r where r.id = recipe_id
+      and ((recipe_versions.status = 'published' and r.status <> 'taken_down') or r.author_id = (select auth.uid()))));
