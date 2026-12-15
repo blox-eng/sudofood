@@ -441,7 +441,8 @@ async function answerTool(
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
     return refused("This answer is for another call. Call the tool again.");
   }
-  if (confirmable[route.operationId] !== undefined && parsed.data.confirm !== true && era === "modern" && offersForms(ctx)) {
+  // A client that shows forms always asks the person: a confirm: true the model wrote does not count.
+  if (confirmable[route.operationId] !== undefined && era === "modern" && offersForms(ctx)) {
     return answerConfirmable(env, ctx, caller, route, parsed.data, state);
   }
   const res = await callRoute(route, parsed.data, env, caller);

@@ -126,6 +126,31 @@ describe("the owner's grant tools", () => {
     expect(await grantsOf(idOf(cookOrdinary))).toBe("");
   });
 
+  it("ask in a form even when the call already says confirm: true", async () => {
+    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: idOf(cookOrdinary), confirm: true });
+    expect(asked.result.resultType).toBe("input_required");
+    expect(await grantsOf(idOf(cookOrdinary))).toBe("");
+  });
+
+  it("say only what will happen: no pool pass to take back with limitless", async () => {
+    const asked = await modernTool(fixture.owner, "remove_exemption", { account_id });
+    const form = JSON.stringify(asked.result.inputRequests.confirm);
+    expect(form).toMatch(/Take limitless back from grants-[0-9a-f]+\?/);
+    expect(form).not.toContain("pool pass");
+  });
+
+  it("refuse a change that cannot happen before any form", async () => {
+    const ordinary = idOf(cookOrdinary);
+    const first = await modernTool(fixture.owner, "add_pool_pass", { account_id: ordinary });
+    expect(first.result?.resultType).not.toBe("input_required");
+    expect(JSON.stringify(first)).toContain("Make the account limitless first.");
+    for (const name of ["remove_pool_pass", "remove_exemption"]) {
+      const none = await modernTool(fixture.owner, name, { account_id: ordinary });
+      expect(none.result?.resultType, name).not.toBe("input_required");
+      expect(JSON.stringify(none), name).toContain("That account has no such grant.");
+    }
+  });
+
   it("take confirm: true from a client with no forms, and ask in words without it", async () => {
     const words = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {}, noForms);
     expect(answerOf(words)).toMatchObject({ confirm_needed: true, account_id });
@@ -145,6 +170,8 @@ describe("the owner's grant tools", () => {
   });
 
   it("take limitless back with the pool pass", async () => {
+    const asked = await modernTool(fixture.owner, "remove_exemption", { account_id }, {}, noForms);
+    expect(answerOf(asked).message).toMatch(/Take limitless back from grants-[0-9a-f]+\? Their pool pass goes too\./);
     const removed = await modernTool(fixture.owner, "remove_exemption", { account_id, confirm: true }, {}, noForms);
     expect(answerOf(removed)).toMatchObject({ grant: "limitless", granted: false });
     expect(await grantsOf(account_id)).toBe("");

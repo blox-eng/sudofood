@@ -337,8 +337,10 @@ export const addPoolPass = grantRoute("add_pool_pass", "/admin/grants/pool-pass"
 export const removePoolPass = grantRoute("remove_pool_pass", "/admin/grants/pool-pass/removal", "Take the pool pass back",
   "The account counts against the daily pools for everyone again.");
 
+const limitlessFirst = "Make the account limitless first.";
+const noSuchGrant = "That account has no such grant.";
 const grantWords: Record<GrantKind, { add: string; remove: string }> = {
-  limitless: { add: "Make %s limitless? They skip their own daily caps and the per-minute limits.", remove: "Take limitless back from %s? Their pool pass goes too." },
+  limitless: { add: "Make %s limitless? They skip their own daily caps and the per-minute limits.", remove: "Take limitless back from %s?" },
   pool_pass: { add: "Give %s the pool pass? They skip the daily pools for everyone.", remove: "Take the pool pass back from %s?" },
 };
 
@@ -352,14 +354,18 @@ async function changeGrant(env: Env, body: z.infer<typeof grantBody>, kind: Gran
   const account = await rpc<{ id: string; handle: string | null; grants: GrantKind[] } | null>(env, "admin_account", { account: body.account_id });
   if (account === null) throw new ApiError(404, "not-found", noAccount);
   const named = account.handle ?? "this account";
+  // Refuse what cannot happen before the owner is asked to confirm it.
+  if (add && kind === "pool_pass" && !account.grants.includes("limitless")) throw new ApiError(409, "conflict", limitlessFirst);
+  if (!add && !account.grants.includes(kind)) throw new ApiError(404, "not-found", noSuchGrant);
   if (body.confirm !== true) {
-    const words = grantWords[kind][add ? "add" : "remove"].replace("%s", named);
+    let words = grantWords[kind][add ? "add" : "remove"].replace("%s", named);
+    if (!add && kind === "limitless" && account.grants.includes("pool_pass")) words += " Their pool pass goes too.";
     return { confirm_needed: true as const, message: words, account_id: account.id, handle: account.handle };
   }
   const answer = await rpc<string>(env, add ? "admin_add_grant" : "admin_remove_grant", { account: account.id, kind });
   if (answer === "no-account") throw new ApiError(404, "not-found", noAccount);
-  if (answer === "needs-limitless") throw new ApiError(409, "conflict", "Make the account limitless first.");
-  if (answer === "not-granted") throw new ApiError(404, "not-found", "That account has no such grant.");
+  if (answer === "needs-limitless") throw new ApiError(409, "conflict", limitlessFirst);
+  if (answer === "not-granted") throw new ApiError(404, "not-found", noSuchGrant);
   // Other isolates keep their answer up to a minute (src/limits.ts).
   resetExemptions();
   return { account_id: account.id, handle: account.handle, grant: kind, granted: add };
