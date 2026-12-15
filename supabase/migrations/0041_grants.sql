@@ -94,6 +94,22 @@ as $$
 $$;
 
 -- 0021's function, with the grants and the levels.
+-- An account's daily cap at a level: the cap as set, times the level, but a raise stops at a quarter of
+-- the pool for that kind, so no one account can empty the day for everyone.
+create or replace function private.account_cap(write_kind text, times numeric)
+returns integer
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select case when times = 1 then private.setting('limit_' || write_kind || '_per_day')::integer
+    else least(floor(private.setting('limit_' || write_kind || '_per_day') * times),
+      greatest(private.setting('limit_' || write_kind || '_per_day'), floor(private.setting('limit_' || write_kind || 's_per_day') / 4.0)))::integer
+  end
+$$;
+revoke all on function private.account_cap(text, numeric) from public, anon, authenticated;
+
 create or replace function private.write_refusal(cook uuid, write_kind text, out code text, out message text)
 language plpgsql
 stable
@@ -153,12 +169,14 @@ begin
 
   if (select count(*) from private.write_ledger l
       where l.user_id = cook and l.kind = write_kind and l.at >= private.since_midnight())
-     >= floor(private.setting('limit_' || write_kind || '_per_day') * times) then
+     >= private.account_cap(write_kind, times) then
     code := 'PT429';
     message := daily;
-    if scaled then
-      message := message || case when level = 3 then ' You''re at level 3, the top.'
-        else format(' You''re at level %s; %s more 👍 on your recipes reach level %s.', level, private.next_score(level) - score, level + 1) end;
+    -- Name the next level only when it raises this cap.
+    if scaled and level = 3 then
+      message := message || ' You''re at level 3, the top.';
+    elsif scaled and private.account_cap(write_kind, (array[1, 2.5, 6, 15])[level + 2]) > private.account_cap(write_kind, times) then
+      message := message || format(' You''re at level %s; %s more 👍 on your recipes reach level %s.', level, private.next_score(level) - score, level + 1);
     end if;
     return;
   end if;

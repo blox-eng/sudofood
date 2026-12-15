@@ -38,7 +38,7 @@ An app with no forms: the assistant shows the address and asks in chat, then cal
 - The recipe page and `get_recipe` show the 👍 and 👎 counts and the comments with the handle. `vote_comment` joins the field names that `src/mcp/untrusted.ts` puts under `untrusted_text`. The page escapes it as it escapes cooks' notes.
 
 **Climb.** Your level rises with your score. ("Level", so it is never mixed up with a cook's steps.) Your score is: the number of your recipes that have at least one 👍 and are not below zero, plus every 👍 on your recipes.
-A 👍 counts only from a done, non-hidden cook by another account. A recipe is below zero when it has more 👎 than 👍, or the owner took it down.
+A 👍 counts only from a done, non-hidden cook by another account, and each account counts once per recipe: its latest 👍 or 👎 there. A recipe is below zero when it has more 👎 than 👍, or the owner took it down.
 
 ```
 level score   your caps
@@ -47,6 +47,8 @@ level score   your caps
 2     10      every cap ×6
 3     30      every cap ×15
 ```
+
+A level raises a daily cap at most to a quarter of the pool for that kind, and never below the cap as set. Files stop at 50 a day from level 1.
 
 "Every cap" is each account cap on what one person writes, rounded down: recipes (`limit_draft_per_day`), cooks, observations and files (`limit_attachment_per_day`, the "photos" above), and their `_per_hour` twins. These do not scale: the report, handle and link caps, `limit_mcp_activity_per_day`, the shared pools, the storage ceiling and the per-minute Worker limits.
 
@@ -71,7 +73,8 @@ A recipe's first 👍 counts twice on purpose: once as a recipe with a 👍, onc
 ## Anti-goals (failure even if it works)
 
 - A cook climbs by publishing alone, or by voting on their own recipes.
-- A second account votes many times on one recipe without a done cook each time. The cost of a vote is a whole cook.
+- A second account votes many times on one recipe. Each account is one vote per recipe, and a vote costs a whole cook.
+- One account at a high level empties a daily pool for everyone.
 - A form asks for a password, a key or an email.
 - A vote is recorded after a decline, or a recipe is published after a decline or a cancel.
 - An account that the owner did not grant skips a cap.
@@ -101,6 +104,8 @@ A recipe's first 👍 counts twice on purpose: once as a recipe with a 👍, onc
 - 2026-12-15 — The ten answers to the second cold read (which caps scale, files as photos, the level-1 check, double count, metered call, take-down, votes per recipe, variations, `declined`, the old plan) and no backfill. — the owner.
 - 2026-12-15 — Correction while planning: `limit_account_writes_per_day` and `limit_photo_per_day` were removed in `0018_daily_backstops.sql`, so "every cap" names only the caps that exist. Same intent, no scope change. — the author, reported to the owner.
 - 2026-12-15: spec approved. Decided by: the owner.
+- 2026-12-15 — Each account counts once per recipe, by its latest 👍 or 👎 (a private `voted_at` marks when a vote last changed). — because one done cook per vote let a second account give 40 points a day. — the owner, after the review.
+- 2026-12-15 — A level raises a daily cap at most to a quarter of the pool for that kind; the daily answer names the next level only when it raises that cap. — because at level 3 one account could empty the files pool. — the owner, after the security scan.
 
 ## Left to the builder
 

@@ -1,9 +1,12 @@
 -- A done cook carries one vote on the recipe it cooked: up, down, or declined (asked and refused, never
 -- counted), with an optional comment. Only a real cook votes, and never on the cook's own recipe.
 -- A cook's score: the published recipes they wrote that have a 👍 and are not below zero, plus the 👍
--- on those recipes. Levels start at scores 3, 10 and 30. Safe to run twice.
+-- on those recipes. Each account's latest 👍 or 👎 on a recipe is its one vote there, so more cooks of
+-- the same recipe do not add more votes. Levels start at scores 3, 10 and 30. Safe to run twice.
 alter table public.cooks add column if not exists vote text;
 alter table public.cooks add column if not exists vote_comment text;
+-- When the vote last changed: an edit to the cook's notes does not make an old vote the latest.
+alter table public.cooks add column if not exists voted_at timestamptz;
 alter table public.cooks drop constraint if exists cooks_vote_check;
 alter table public.cooks add constraint cooks_vote_check check (vote in ('up', 'down', 'declined'));
 alter table public.cooks drop constraint if exists cooks_vote_comment_check;
@@ -18,7 +21,11 @@ security definer
 set search_path = ''
 as $$
 begin
-  if new.vote is null or new.vote is not distinct from old.vote then
+  if new.vote is not distinct from old.vote then
+    return new;
+  end if;
+  new.voted_at := case when new.vote is null then null else clock_timestamp() end;
+  if new.vote is null then
     return new;
   end if;
   if new.status <> 'done' then
@@ -50,15 +57,19 @@ stable
 security definer
 set search_path = ''
 as $$
-  with tally as (
-    select r.id,
-      count(*) filter (where c.vote = 'up') as up,
-      count(*) filter (where c.vote = 'down') as down
+  with latest as (
+    select distinct on (c.recipe_id, c.user_id) c.recipe_id, c.vote
     from public.recipes r
     join public.cooks c on c.recipe_id = r.id
       and c.status = 'done' and not c.hidden and c.vote in ('up', 'down') and c.user_id <> account
     where r.author_id = account and r.status = 'published'
-    group by r.id
+    order by c.recipe_id, c.user_id, c.voted_at desc
+  ), tally as (
+    select recipe_id,
+      count(*) filter (where vote = 'up') as up,
+      count(*) filter (where vote = 'down') as down
+    from latest
+    group by recipe_id
   )
   select coalesce(count(*) + sum(up), 0)::integer from tally where up >= 1 and up >= down
 $$;

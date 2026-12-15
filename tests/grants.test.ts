@@ -228,7 +228,7 @@ describe("me", () => {
   });
 
   it("says nothing more to climb at level 3", async () => {
-    const res = await fetch(`${fixture.setupUrl}/votes/${idOf(cookGranted)}/${idOf(cookOrdinary)}/29`, { method: "POST" });
+    const res = await fetch(`${fixture.setupUrl}/votes/${idOf(cookGranted)}/${idOf(cookOrdinary)}/15`, { method: "POST" });
     expect(res.status).toBe(200);
     expect(await me(cookGranted)).toMatchObject({ level: 3, score: 30, next_score: null, next: null });
   });

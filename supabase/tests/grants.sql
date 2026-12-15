@@ -4,16 +4,18 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(35);
+select plan(42);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a2000000-0000-4000-8000-0000000000a2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-a@example.test'),
   ('b2000000-0000-4000-8000-0000000000b2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-b@example.test'),
-  ('c2000000-0000-4000-8000-0000000000c2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-c@example.test');
+  ('c2000000-0000-4000-8000-0000000000c2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-c@example.test'),
+  ('e2000000-0000-4000-8000-0000000000e2', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-grants-e@example.test');
 insert into public.profiles (user_id, handle) values
   ('a2000000-0000-4000-8000-0000000000a2', 'pgtap_grants_a'),
   ('b2000000-0000-4000-8000-0000000000b2', 'pgtap_grants_b'),
-  ('c2000000-0000-4000-8000-0000000000c2', 'pgtap_grants_c');
+  ('c2000000-0000-4000-8000-0000000000c2', 'pgtap_grants_c'),
+  ('e2000000-0000-4000-8000-0000000000e2', 'pgtap_grants_e');
 
 create temp table saved_settings on commit drop as select key, value from private.settings;
 create function pg_temp.set(name text, v integer) returns void language sql as $$
@@ -52,13 +54,13 @@ select is((private.write_refusal('a2000000-0000-4000-8000-0000000000a2', 'draft'
   'You''ve reached today''s limit for your account. Try again tomorrow. You''re at level 0; 3 more 👍 on your recipes reach level 1.',
   'the daily answer names the level and the 👍 to the next');
 
--- Level 1: A's recipe with two 👍 from two of B's done cooks is score 3.
+-- Level 1: A's recipe with a 👍 each from B and E is score 3.
 insert into public.recipes (id, title, status, author_id) values ('pgtap-grants', 'Grants', 'published', 'a2000000-0000-4000-8000-0000000000a2');
 insert into public.recipe_versions (recipe_id, version, status, body) values ('pgtap-grants', 1, 'published',
   '{"title": "Grants", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}');
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status, vote) values
   ('c2000000-0000-4000-8000-000000000001', 'b2000000-0000-4000-8000-0000000000b2', 'pgtap-grants', 1, 2, '{"steps": []}', 'done', null),
-  ('c2000000-0000-4000-8000-000000000002', 'b2000000-0000-4000-8000-0000000000b2', 'pgtap-grants', 1, 2, '{"steps": []}', 'done', null);
+  ('c2000000-0000-4000-8000-000000000002', 'e2000000-0000-4000-8000-0000000000e2', 'pgtap-grants', 1, 2, '{"steps": []}', 'done', null);
 update public.cooks set vote = 'up' where id in ('c2000000-0000-4000-8000-000000000001', 'c2000000-0000-4000-8000-000000000002');
 select is(private.score('a2000000-0000-4000-8000-0000000000a2'), 3, 'A is at score 3');
 select is(pg_temp.refusal('a2000000-0000-4000-8000-0000000000a2', 'draft'), 'ok', 'level 1: the 11th recipe passes');
@@ -82,6 +84,24 @@ select pg_temp.wrote('a2000000-0000-4000-8000-0000000000a2', 'cook', 49);
 select is(pg_temp.refusal('a2000000-0000-4000-8000-0000000000a2', 'cook'), 'ok', 'level 1: the 50th cook this hour passes (20 × 2.5)');
 select pg_temp.wrote('a2000000-0000-4000-8000-0000000000a2', 'cook', 1);
 select is(pg_temp.refusal('a2000000-0000-4000-8000-0000000000a2', 'cook'), 'PT429', 'level 1: the 51st cook this hour is refused');
+
+-- A level raises an account's daily cap at most to a quarter of the pool, and never lowers it.
+-- The pools as they are live; the local seed makes them huge.
+select pg_temp.set('limit_drafts_per_day', 200), pg_temp.set('limit_cooks_per_day', 2000),
+  pg_temp.set('limit_observations_per_day', 20000), pg_temp.set('limit_attachments_per_day', 200);
+select is(private.account_cap('draft', 1), 10, 'level 0: the cap as set');
+select is(private.account_cap('draft', 2.5), 25, 'level 1: 10 × 2.5');
+select is(private.account_cap('draft', 15), 50, 'level 3: a quarter of the 200 pool, not 150');
+select is(private.account_cap('cook', 15), 500, 'level 3 cooks: a quarter of the 2000 pool, not 600');
+select is(private.account_cap('attachment', 2.5), 50, 'files: 20 × 2.5 = 50 is already a quarter of the pool');
+select is((select count(*)::int from unnest(array['draft', 'cook', 'observation', 'attachment']) k
+  where private.account_cap(k, 15) >= private.setting('limit_' || k || 's_per_day')), 0, 'no level''s cap reaches its pool');
+select pg_temp.clear('a2000000-0000-4000-8000-0000000000a2');
+select pg_temp.wrote('a2000000-0000-4000-8000-0000000000a2', 'attachment', 50);
+select is((private.write_refusal('a2000000-0000-4000-8000-0000000000a2', 'attachment')).message,
+  'You''ve reached today''s limit for your account. Try again tomorrow.', 'no level line where the next level raises nothing');
+select pg_temp.restore('limit_drafts_per_day'), pg_temp.restore('limit_cooks_per_day'),
+  pg_temp.restore('limit_observations_per_day'), pg_temp.restore('limit_attachments_per_day');
 
 -- A cap is rounded down, and reports and handles do not scale.
 select pg_temp.clear('a2000000-0000-4000-8000-0000000000a2');

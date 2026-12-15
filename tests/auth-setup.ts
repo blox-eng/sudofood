@@ -233,16 +233,17 @@ export default async function setup(project: TestProject) {
     where s.key = :'key' and before.key = s.key returning before.value;`;
   // A cook at today's cap of new links (0029): as many link rows in the ledger as the cap.
   const upVotes = `select set_config('setup.id', 'voted-' || substr(md5(random()::text), 1, 10), false);
-insert into public.recipes (id, title, status, author_id) values (current_setting('setup.id'), 'Voted', 'published', :'author');
-insert into public.recipe_versions (recipe_id, version, status, body) values (current_setting('setup.id'), 1, 'published',
-  '{"title": "Voted", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}');
-update public.recipes set current_version = 1 where id = current_setting('setup.id');
+create temp table voted as select current_setting('setup.id') || '-' || n as id from generate_series(1, :n) n;
+insert into public.recipes (id, title, status, author_id) select id, 'Voted', 'published', :'author' from voted;
+insert into public.recipe_versions (recipe_id, version, status, body) select id, 1, 'published',
+  '{"title": "Voted", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}' from voted;
+update public.recipes set current_version = 1 where id in (select id from voted);
 -- The voter's done cooks are history, not new writes: the hourly cook cap would stop the setup at 20.
 set session_replication_role = replica;
 insert into public.cooks (id, user_id, handle, recipe_id, version, servings, body, status)
-  select gen_random_uuid(), :'voter', 'voter', current_setting('setup.id'), 1, 2, '{"steps": []}', 'done' from generate_series(1, :n);
+  select gen_random_uuid(), :'voter', 'voter', id, 1, 2, '{"steps": []}', 'done' from voted;
 set session_replication_role = default;
-update public.cooks set vote = 'up' where recipe_id = current_setting('setup.id');
+update public.cooks set vote = 'up' where recipe_id in (select id from voted);
 select current_setting('setup.id');`;
   const dropVoted = `begin;
     set local session_replication_role = replica;
@@ -295,7 +296,7 @@ select current_setting('setup.id');`;
         return res.writeHead(500).end();
       }
     }
-    // A published recipe by one account with n 👍 from another account's done cooks: the score's input.
+    // n published recipes by one account, each with one 👍 from another account's done cook: score 2n.
     const votes = /^\/votes\/([0-9a-f-]{36})\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
     if (votes && req.method === "POST") {
       try {
