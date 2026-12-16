@@ -420,4 +420,25 @@ describe("variationFromCook", () => {
     expect(vary([at(6, { minutes: Number.POSITIVE_INFINITY })]).body.steps[5]!.minutes).toBe(2);
     expect(vary([at(6, { minutes: 10080 })]).body.steps[5]!.minutes).toBe(10080);
   });
+
+  it("raises a target under the step's floor with no reading: chiken for the beef publishes 63, not the pink beef's 55", () => {
+    const chiken = withReplacements(carbonara, replaced(cookOf("carbonara"), "beef-sirloin", own("chiken", [], 150)), heats);
+    const { body: variation, kept } = vary([], { handle: "alice" }, carbonara, chiken);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 63, rest_minutes: 0 });
+    expect(variation.verify_fields).toContain("/steps/4/target");
+    expect(kept).toEqual(["Kept 63 °C at step 5: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("publishes an unchanged recipe's noted targets as they are, with no reading", () => {
+    const { body: variation, kept } = vary([]);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 55, rest_minutes: 0, note: "the beef stays pink at about 55 °C" });
+    expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+    expect(kept).toEqual([]);
+  });
+
+  it("keeps the pancetta's 63 under bacon bits with no reading", () => {
+    const bits = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("bacon bits", [], 70)), heats);
+    const { body: variation } = vary([], { handle: "alice" }, carbonara, bits);
+    expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+  });
 });
