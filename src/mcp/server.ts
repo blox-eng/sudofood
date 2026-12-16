@@ -297,13 +297,19 @@ function signedIn(ctx: ServerContext): McpCaller {
   return caller;
 }
 
-// The state's key, derived once per isolate and again when AUTH_SECRET changes.
+// The state's key, derived once per isolate and again when AUTH_SECRET changes or a derivation fails.
 let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
 
 // Signs the state a checkpoint question sends to the client, which echoes it with the answer: the cook
 // and the step, for 10 minutes, bound to the method and the account that was asked.
-async function stateCodec(env: Env) {
-  if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
+export async function stateCodec(env: Env) {
+  if (stateKey?.secret !== env.AUTH_SECRET) {
+    const memo = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
+    memo.key.catch(() => {
+      if (stateKey === memo) stateKey = undefined;
+    });
+    stateKey = memo;
+  }
   const key = await stateKey.key;
   return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${signedIn(ctx).cookId}` });
 }
