@@ -184,8 +184,8 @@ function hottestOf(lines: Version["ingredients"]): Standard | null {
 
 // A cook's own variation (spec §4.2): recipeFromCook's body with the cook's latest minutes, numeric
 // step parameters and core temperatures carried over. A core temperature never goes under the floor:
-// the hottest standard of every food the step held, lowered to the recipe's own target only when the
-// recipe notes why and the step's lines are the recipe's. A target under it rises to it, read or not.
+// the recipe's own target when the recipe notes why and the step's lines are the recipe's, otherwise
+// the hottest standard of every food the step held. A target under it rises to it, read or not.
 export function variationFromCook(
   version: Version,
   cook: Cook,
@@ -216,7 +216,7 @@ export function variationFromCook(
 
     for (const [name, value] of Object.entries(read)) {
       const own = step.parameters?.[name];
-      if (typeof own !== "number" || !Number.isFinite(value) || value === own) continue;
+      if (typeof own !== "number" || !inRange(name, value) || value === own) continue;
       next.parameters![name] = value;
       verify.add(`/steps/${n}/parameters/${name}`);
     }
@@ -229,8 +229,8 @@ export function variationFromCook(
       ...version.ingredients.filter((line) => recipeStep.ingredient_ids.includes(line.id)),
     ]);
     const unchanged = !cook.ingredients.some((line) => line.replacement !== undefined && recipeStep.ingredient_ids.includes(line.id));
-    const noted = recipeStep.target?.note !== undefined && unchanged ? recipeStep.target.core_c : Number.POSITIVE_INFINITY;
-    const floor = standard === null ? Number.NEGATIVE_INFINITY : Math.min(standard.core_c, noted);
+    const noted = recipeStep.target?.note !== undefined && unchanged;
+    const floor = noted ? recipeStep.target!.core_c : (standard?.core_c ?? Number.NEGATIVE_INFINITY);
 
     const core = read.core_c;
     const readable = typeof core === "number" && Number.isFinite(core) && core >= 0 && core <= 300 && core !== target.core_c;
@@ -251,6 +251,10 @@ export function variationFromCook(
   });
 
   return { body: { ...base, ...(wanted.note !== undefined && { note: wanted.note }), verify_fields: [...verify], steps }, kept: keptLines };
+}
+
+function inRange(name: string, value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && (!name.endsWith("_c") || value <= 300);
 }
 
 function defaultTitle(title: string): string {

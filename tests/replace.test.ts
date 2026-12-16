@@ -436,6 +436,42 @@ describe("variationFromCook", () => {
     expect(kept).toEqual([]);
   });
 
+  it("holds a noted target above the standard as the floor: the rolled porchetta read at 65 °C keeps 70 and its note", () => {
+    const porchetta = body("porchetta");
+    const { body: variation, kept } = vary([at(7, { core_c: 65 })], { handle: "alice" }, porchetta, cookOf("porchetta"));
+    expect(variation.steps[6]!.target).toEqual(porchetta.steps[6]!.target);
+    expect(variation.steps[6]!.target!.core_c).toBe(70);
+    expect(kept).toEqual(["Kept 70 °C at step 7: sudo.food does not publish below the safe core temperature."]);
+    expect(variation.verify_fields).toEqual(porchetta.verify_fields);
+  });
+
+  it("carries a reading above a noted target: the rolled porchetta read at 75 °C publishes 75", () => {
+    const porchetta = body("porchetta");
+    const { body: variation, kept } = vary([at(7, { core_c: 75 })], { handle: "alice" }, porchetta, cookOf("porchetta"));
+    expect(variation.steps[6]!.target).toEqual({ core_c: 75, rest_minutes: 20 });
+    expect(variation.verify_fields).toContain("/steps/6/target");
+    expect(kept).toEqual([]);
+  });
+
+  it("lowers a target with no note down to the standard: 74 on the pancetta read at 70 °C publishes 70", () => {
+    const hot = structuredClone(carbonara);
+    hot.steps[2]!.target = { core_c: 74, rest_minutes: 3 };
+    const start = resolve(hot, everything, hot.base_servings, catalog);
+    if (!start.ok) throw new Error("carbonara does not resolve");
+    const { body: variation, kept } = variationFromCook(hot, start.cook, [at(3, { core_c: 70 })], { handle: "alice" });
+    expect(variation.steps[2]!.target).toEqual({ core_c: 70, rest_minutes: 3 });
+    expect(kept).toEqual([]);
+  });
+
+  it("carries a parameter reading only when it is finite and in range", () => {
+    const porchetta = body("porchetta");
+    const { body: variation } = vary([at(7, { heat_c: 1e300 }), at(6, { heat_c: -500 })], { handle: "alice" }, porchetta, cookOf("porchetta"));
+    expect(variation.steps[6]!.parameters).toEqual({ heat_c: 150 });
+    expect(variation.steps[5]!.parameters).toEqual({ heat_c: 260 });
+    expect(variation.verify_fields).toEqual(porchetta.verify_fields);
+    expect(vary([at(7, { heat_c: 300 }), at(6, { heat_c: 0 })], { handle: "alice" }, porchetta, cookOf("porchetta")).body.steps[6]!.parameters).toEqual({ heat_c: 300 });
+  });
+
   it("keeps the pancetta's 63 under bacon bits with no reading", () => {
     const bits = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("bacon bits", [], 70)), heats);
     const { body: variation } = vary([], { handle: "alice" }, carbonara, bits);
