@@ -3,7 +3,7 @@
 Spec: docs/specs/2026-12-16-cook-variations.md
 Spec approved: 2026-12-16
 Test command: pnpm check
-Plan approved: no
+Plan approved: 2026-12-16 by the owner
 Next: builder:build
 
 One PR, issue #3. The swap queue leaves first (Tasks 1 and 2), then the variation is built (Tasks 3 to 6), then the spec's done-when lines run end to end (Task 7). Each task ends green on `pnpm check`.
