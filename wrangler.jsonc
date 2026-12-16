@@ -66,7 +66,8 @@
     { "tag": "v2", "deleted_classes": ["McpSession"] }
   ],
   // The deploy: `wrangler deploy` with CLOUDFLARE_ENV=production or --env production (release.yml), which
-  // builds the site for production first (build), so a local build in dist/ never ships.
+  // builds the site for production first (build), so a production deploy never ships a local build in dist/.
+  // A plain `wrangler deploy` with no environment still uploads the local site to this Worker: never run it.
   // Everything above is local. An environment inherits the name, assets, cron and migrations, but not
   // vars, rate limits or required secrets, so those are repeated here. The name is kept, so the
   // migrations apply to the one Worker. A "GO-LIVE: ..." value is filled in at go-live

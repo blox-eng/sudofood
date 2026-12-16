@@ -23,7 +23,7 @@ import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
-import { toolErrorFor, type Problem } from "./errors.ts";
+import { badShape, toolErrorFor, type Problem } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
@@ -618,7 +618,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         const structured = (answer.result as CallToolResult).structuredContent;
         if (answer.outcome === "ok" && output !== undefined && (structured === undefined || (await output["~standard"].validate(structured)).issues !== undefined)) {
           console.error(`mcp: ${route.operationId} answered outside its output schema`);
-          answer = failed(500, downMessage);
+          answer = { result: badShape(), outcome: "tool_error", code: "SERVICE_ERROR" };
         }
         record(ctx, route.operationId, started, answer.outcome, answer.code);
         return answer.result;

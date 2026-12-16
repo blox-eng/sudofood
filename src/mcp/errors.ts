@@ -32,6 +32,14 @@ function codeFor(status: number, problem: Problem | undefined): Code {
 
 // A failed tool's answer: one JSON text block, { code, message, retryable }, and isError. A server error
 // says the down words, never the server's own. A 501 passes on what it knows is missing.
+// An answer outside the tool's own output schema is sudo.food's bug: the same call gets the same answer,
+// so a retry only repeats it, and a retried write makes a second draft.
+export const badShapeMessage = "sudo.food answered in a shape it does not promise. That is a bug on sudo.food's side; trying again gives the same answer.";
+export const badShape = (): CallToolResult => ({
+  isError: true,
+  content: [{ type: "text", text: JSON.stringify({ code: "SERVICE_ERROR", message: badShapeMessage, retryable: false }) }],
+});
+
 export function toolErrorFor(status: number, problem?: Problem, message?: string): CallToolResult {
   const { code, retryable } = codeFor(status, problem);
   let words = message ?? problem?.detail ?? "";
