@@ -979,7 +979,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       }
       const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
       if (!result.ok) {
-        const byCooks = await readRows<{ id: string }>(read, "/recipes?select=id&status=eq.published&written_by_cook=is.true");
+        const named = [recipe.id, ...result.alternatives.map((one) => one.id)].join(",");
+        const byCooks = await readRows<{ id: string }>(read, `/recipes?select=id&written_by_cook=is.true&id=in.(${named})`);
         throw cannotCook(recipe.id, recipe.body, result, catalog, byCooks.map((row) => row.id));
       }
 
