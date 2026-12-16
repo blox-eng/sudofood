@@ -251,3 +251,7 @@ Run `builder:review` on the PR, with the spec `docs/specs/2026-12-16-cook-variat
 ## Cold read
 
 Cold read: not cold-read. Reason: the run that wrote this plan was told not to start agents, and a cold read needs a fresh agent.
+
+## Changes during build
+
+- Task 2: `private.from_own_cook` drops after `public.swap_suggestions`, not before it. A policy on the table depends on the function, so the planned order failed `db:reset` with 2BP01.
