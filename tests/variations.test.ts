@@ -107,6 +107,19 @@ function unsafe(body: Record<string, unknown>): Record<string, unknown> {
 const liveFrom = async (token: string) =>
   (await (await rest(`/recipes?select=id&based_on_uuid=eq.${parentUuid}&author_id=eq.${idOf(token)}&status=eq.published`)).json()) as { id: string }[];
 
+// A save through the Worker's own fetch handler, in this isolate, so a spy on fetch sees its writes.
+async function saveInWorker(token: string, id: string, body: Record<string, unknown>) {
+  const res = await worker.fetch(
+    new Request(`${api}/cooks/${id}/recipe`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: JSON.stringify(body) }),
+    env,
+    createExecutionContext(),
+  );
+  const text = await res.text();
+  return { status: res.status, text, body: JSON.parse(text) as any };
+}
+
+const keptCool = "Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature.";
+
 const writesToday = async (token: string) => Number(await (await fetch(`${fixture.setupUrl}/ledger/${idOf(token)}/draft`)).text());
 
 let origin = "";
@@ -359,11 +372,66 @@ describe("a save goes live once, and only as the Worker checked it", () => {
   it("makes one live recipe from two saves of the same cook at once, and both answer it", async () => {
     const id = await doneCook(cookD);
     const title = `Selfpub var ${run} twice`;
-    const [first, second] = await Promise.all([save(cookD, id, { title }), save(cookD, id, { title })]);
+    const real = globalThis.fetch;
+    let drafts = 0;
+    let held = false;
+    const { promise: bothDrafted, resolve: draftsMade } = Promise.withResolvers<void>();
+    // The first save's link of its draft waits until the second save has made its own draft, so both
+    // reach the link with a draft in hand.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const sent = typeof init?.body === "string" ? init.body : "";
+      if (!held && init?.method === "PATCH" && url.includes(`/cooks?id=eq.${id}`) && sent.includes("recipe_draft_id")) {
+        held = true;
+        await bothDrafted;
+      }
+      const res = await real(input, init);
+      if (url.includes("/rpc/create_recipe_draft") && ++drafts === 2) draftsMade();
+      return res;
+    });
+    const [first, second] = await Promise.all([saveInWorker(cookD, id, { title }), saveInWorker(cookD, id, { title })]);
+    vi.restoreAllMocks();
+    expect(held && drafts === 2).toBe(true);
     expect([first.status, second.status].sort(), `${first.text} ${second.text}`).toEqual([200, 201]);
     expect(first.body.id).toBe(`${parent}-twice`);
     expect(second.body.id).toBe(first.body.id);
     expect((await liveFrom(cookD)).map((row) => row.id)).toEqual([`${parent}-twice`]);
+  });
+
+  it("keeps the kept lines in the answer of the save whose draft the other save published first", async () => {
+    const id = await startCook(cookD);
+    expect((await send(cookD, "PUT", `/cooks/${id}/observations/core-3`, { step: 3, actual: { core_c: 50 } })).status).toBe(201);
+    await finish(cookD, id);
+    const title = `Selfpub var ${run} raced cool`;
+    const real = globalThis.fetch;
+    let held = false;
+    const { promise: otherPublished, resolve: published } = Promise.withResolvers<void>();
+    // The save that links its draft hears so only after the other save has published that draft.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const res = await real(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      const sent = typeof init?.body === "string" ? init.body : "";
+      if (url.includes("/rpc/publish_own_recipe") && res.ok) published();
+      if (!held && init?.method === "PATCH" && url.includes(`/cooks?id=eq.${id}`) && sent.includes("recipe_draft_id")) {
+        if (((await res.clone().json()) as unknown[]).length > 0) {
+          held = true;
+          await otherPublished;
+        }
+      }
+      return res;
+    });
+    const answers = await Promise.all([saveInWorker(cookD, id, { title }), saveInWorker(cookD, id, { title })]);
+    vi.restoreAllMocks();
+    expect(held).toBe(true);
+    expect(answers.map((answer) => answer.status).sort(), answers.map((answer) => answer.text).join(" ")).toEqual([200, 201]);
+    expect(answers.some((answer) => answer.body.kept.includes(keptCool)), answers.map((answer) => answer.text).join(" ")).toBe(true);
+  });
+
+  it("never credits a waiting draft another account wrote", async () => {
+    const id = await doneCook(cookD);
+    const draftId = await waitingDraft(cookB, id, await recipeBody(`Selfpub var ${run} not yours`), false);
+    await save(cookD, id, {});
+    expect(await (await rest(`/recipes?select=based_on_uuid,status&id=eq.${draftId}`)).json()).toEqual([{ based_on_uuid: null, status: "draft" }]);
   });
 
   it("credits a waiting draft that does not name its recipe before it goes live", async () => {

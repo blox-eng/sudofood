@@ -5,12 +5,9 @@ create extension if not exists pgtap with schema extensions;
 select plan(12);
 
 insert into auth.users (id, instance_id, aud, role, email) values
-  ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test'),
-  ('b0000000-0000-4000-8000-00000000000b', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-b@example.test');
-insert into auth.sessions (id, user_id) values
-  ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a'),
-  ('b5000000-0000-4000-8000-00000000000b', 'b0000000-0000-4000-8000-00000000000b');
-insert into public.profiles (user_id, handle) values ('a0000000-0000-4000-8000-00000000000a', 'pgtap_a'), ('b0000000-0000-4000-8000-00000000000b', 'pgtap_b');
+  ('a0000000-0000-4000-8000-00000000000a', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-cook-a@example.test');
+insert into auth.sessions (id, user_id) values ('a5000000-0000-4000-8000-00000000000a', 'a0000000-0000-4000-8000-00000000000a');
+insert into public.profiles (user_id, handle) values ('a0000000-0000-4000-8000-00000000000a', 'pgtap_a');
 insert into public.recipes (id, title, author_id) values ('pgtap-mine', 'Pgtap mine', 'a0000000-0000-4000-8000-00000000000a');
 insert into public.recipe_versions (recipe_id, version, status, body) values
   ('pgtap-mine', 1, 'published', '{"title": "Pgtap mine", "base_servings": 2, "main": "salmon", "level": "easy",
@@ -21,9 +18,7 @@ insert into public.recipe_versions (recipe_id, version, body) values
     "total_minutes": 20, "ingredients": [], "steps": []}');
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
   ('c1000000-0000-4000-8000-000000000002', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-mine', 1, 2,
-    '{"steps": [], "ingredients": [{"id": "salmon", "replacement": {"from": "own", "id": "cod", "name": "Cod"}}, {"id": "dill"}]}', 'done'),
-  ('c1000000-0000-4000-8000-000000000003', 'a0000000-0000-4000-8000-00000000000a', 'pgtap-mine', 1, 2, '{"steps": []}', 'cooking'),
-  ('c1000000-0000-4000-8000-000000000004', 'b0000000-0000-4000-8000-00000000000b', 'pgtap-mine', 1, 2, '{"steps": []}', 'done');
+    '{"steps": [], "ingredients": [{"id": "salmon", "replacement": {"from": "own", "id": "cod", "name": "Cod"}}, {"id": "dill"}]}', 'done');
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
 select throws_ok($$ insert into public.recipes (title, based_on_uuid) values ('Mine', gen_random_uuid()) $$,

@@ -1201,19 +1201,20 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         privileged(c.env, path, { method: "PATCH", headers: { "content-type": "application/json", ...(prefer && { prefer }) }, body: JSON.stringify(body) });
       const credit = { based_on_uuid: parent.uuid, based_on_version: cook.version };
 
-      const live = async (recipeId: string) => {
+      const live = async (recipeId: string, kept: string[] = []) => {
         const [row] = await readRows<{ body: Version }>(service, `/recipes_current?select=body&id=eq.${recipeId}`);
         if (row === undefined) throw unavailable();
-        return c.json(variation(recipeId, row.body, []), 200);
+        return c.json(variation(recipeId, row.body, kept), 200);
       };
       const goLive = async (draftId: string, kept: string[]) => {
         const published = await publishVariation(c.env, write, userId, draftId);
         if (published !== undefined) return c.json(variation(published.id, published.body, kept), 201);
-        // Another save of this cook published it first: answer that one.
+        // Another save of this cook published it first: answer that one. The cook links one draft only,
+        // so after this save linked its own the one published is this save's body, and its kept holds.
         const { recipe_draft_id: now } = await linkOf();
         const [recipe] = now ? await readRows<{ status: string }>(service, `/recipes?select=status&id=eq.${now}`) : [];
         if (now === null || recipe?.status !== "published") throw unavailable();
-        return live(now);
+        return live(now, kept);
       };
       // The variation an earlier save of this cook made: answered as it is, or published now.
       const resave = async (draftId: string) => {
@@ -1223,7 +1224,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (recipe?.status === "rejected") throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${draftId}' already.`);
         if (recipe?.status !== "draft") throw unavailable();
         // A waiting draft goes live only crediting the recipe it came from.
-        if (recipe.based_on_uuid === null && !(await patch(`/recipes?id=eq.${draftId}&based_on_uuid=is.null`, credit)).ok) throw unavailable();
+        if (recipe.based_on_uuid === null && !(await patch(`/recipes?id=eq.${draftId}&author_id=eq.${userId}&based_on_uuid=is.null`, credit)).ok) throw unavailable();
         return goLive(draftId, []);
       };
 

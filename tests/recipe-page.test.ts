@@ -131,7 +131,7 @@ async function withCookWritten<T>(run: (fixtureWritten: { mother: string; child:
     const parent = ((await (await service(`/recipes?id=eq.${slugs.mother}&select=uuid`, { method: "GET" })).json()) as { uuid: string }[])[0]!.uuid;
     await publish(slugs.child, "Cook child", { author_id: user, written_by_cook: true, based_on_uuid: parent }, { note: variationNote });
     await publish(slugs.library, "Library child", { based_on_uuid: parent }, {});
-    const account = (await (await fetch([fixture.issuer, "admin", "users", user].join("/"), { headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` } })).json()) as { email: string };
+    const account = (await (await fetch(`${fixture.issuer}/admin/users/${user}`, { headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` } })).json()) as { email: string };
     return await run({ ...slugs, handle, user, email: account.email });
   } finally {
     for (const slug of [slugs.library, slugs.child, slugs.mother]) {
@@ -433,6 +433,19 @@ describe("recipeDocument", () => {
         const visible = await visibleText(await (await at(`${site}/recipes/${library}`)).text());
         expect(visible).not.toContain(` by ${handle}`);
       });
+    });
+
+    it("keeps a note that closes a script out of the JSON-LD and the meta tags, and every script block whole", async () => {
+      const note = "</script><script>alert(1)</script>";
+      const plain = await draw(carbonara);
+      const { markup, block } = await draw({ ...carbonara, handle: "alice_cooks", note });
+      const scripts = (plain.markup.match(/<script\b/g) ?? []).length;
+
+      expect(scripts).toBeGreaterThan(0);
+      expect(block).not.toContain("alert(1)");
+      for (const tag of markup.match(/<meta\b[^>]*>/g) ?? []) expect(tag).not.toContain("alert(1)");
+      expect((markup.match(/<script\b/g) ?? []).length).toBe(scripts);
+      expect((markup.match(/<\/script>/g) ?? []).length).toBe(scripts);
     });
 
     it("draws by <handle> beside the based-on line, and the note under it", async () => {
