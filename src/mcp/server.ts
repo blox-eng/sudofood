@@ -23,7 +23,7 @@ import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { type Activity, recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
-import { toolErrorFor, type Problem } from "./errors.ts";
+import { badShape, toolErrorFor, type Problem } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
@@ -297,13 +297,19 @@ function signedIn(ctx: ServerContext): McpCaller {
   return caller;
 }
 
-// The state's key, derived once per isolate and again when AUTH_SECRET changes.
+// The state's key, derived once per isolate and again when AUTH_SECRET changes or a derivation fails.
 let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
 
 // Signs the state a checkpoint question sends to the client, which echoes it with the answer: the cook
 // and the step, for 10 minutes, bound to the method and the account that was asked.
-async function stateCodec(env: Env) {
-  if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
+export async function stateCodec(env: Env) {
+  if (stateKey?.secret !== env.AUTH_SECRET) {
+    const memo = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
+    memo.key.catch(() => {
+      if (stateKey === memo) stateKey = undefined;
+    });
+    stateKey = memo;
+  }
   const key = await stateKey.key;
   return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${signedIn(ctx).cookId}` });
 }
@@ -606,6 +612,13 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           // The SDK would send the exception's own words, which may name what failed inside.
           console.error(`mcp: ${route.operationId} threw`);
           answer = failed(500, downMessage);
+        }
+        // The SDK checks the answer against the output schema after this handler returns, and would
+        // send its own words for a mismatch: the same check runs here, so the row and the answer agree.
+        const structured = (answer.result as CallToolResult).structuredContent;
+        if (answer.outcome === "ok" && output !== undefined && (structured === undefined || (await output["~standard"].validate(structured)).issues !== undefined)) {
+          console.error(`mcp: ${route.operationId} answered outside its output schema`);
+          answer = { result: badShape(), outcome: "tool_error", code: "SERVICE_ERROR" };
         }
         record(ctx, route.operationId, started, answer.outcome, answer.code);
         return answer.result;

@@ -15,28 +15,31 @@ import { forgetAtEdge } from "./cooks.ts";
 
 export const ownerOnlyMessage = "Only sudo.food's owner can do this.";
 
-// The owner's account id by the lowered OWNER_EMAIL, for the isolate's life. Only an answer is kept:
-// a failed lookup throws, and the next request asks again.
-const owners = new Map<string, string | null>();
+// The owner's account id by the lowered OWNER_EMAIL: a found account for the isolate's life, "no
+// account" for a minute, so an owner who signs up later is found without a new isolate. Only an answer
+// is kept: a failed lookup throws, and the next request asks again.
+const owners = new Map<string, { id: string | null; at: number }>();
+const noOwnerMs = 60_000;
 
 export async function ownerId(env: Env): Promise<string | undefined> {
   const email = asciiLower(env.OWNER_EMAIL ?? "");
   if (email === "") return undefined;
-  if (!owners.has(email)) {
-    try {
-      const res = await privileged(env, "/rpc/admin_owner_id", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ owner_email: email }),
-      });
-      if (!res.ok) throw new Error(`the database answered ${res.status}`);
-      owners.set(email, (await res.json()) as string | null);
-    } catch (err) {
-      console.error("owner: the owner lookup failed", err instanceof Error ? err.message : err);
-      throw new ApiError(503, "sign-in-unavailable", signInUnavailable);
-    }
+  const known = owners.get(email);
+  if (known !== undefined && (known.id !== null || Date.now() - known.at < noOwnerMs)) return known.id ?? undefined;
+  try {
+    const res = await privileged(env, "/rpc/admin_owner_id", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ owner_email: email }),
+    });
+    if (!res.ok) throw new Error(`the database answered ${res.status}`);
+    const id = (await res.json()) as string | null;
+    owners.set(email, { id, at: Date.now() });
+    return id ?? undefined;
+  } catch (err) {
+    console.error("owner: the owner lookup failed", err instanceof Error ? err.message : err);
+    throw new ApiError(503, "sign-in-unavailable", signInUnavailable);
   }
-  return owners.get(email) ?? undefined;
 }
 
 export async function isOwnerCaller(env: Env, cookId: string): Promise<boolean> {

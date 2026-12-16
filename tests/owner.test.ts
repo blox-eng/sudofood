@@ -3,6 +3,7 @@ import { createExecutionContext } from "cloudflare:test";
 import type { Client } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, onTestFinished, vi } from "vitest";
+import { ownerId } from "../src/api/routes/owner.ts";
 import worker from "../src/index.ts";
 import { connect } from "./mcp-client.ts";
 
@@ -138,6 +139,21 @@ function failOwnerLookupOnce() {
   vi.spyOn(console, "error").mockImplementation(() => {});
   return lookups;
 }
+
+describe("the owner lookup", () => {
+  it("finds an owner account made after a lookup found none, within a minute", async () => {
+    const later = { ...env, OWNER_EMAIL: `late-owner-${crypto.randomUUID().slice(0, 8)}@example.test` };
+    const id = crypto.randomUUID();
+    let account: string | null = null;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(account));
+
+    expect(await ownerId(later)).toBeUndefined();
+    account = id;
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 61_000);
+    expect(await ownerId(later)).toBe(id);
+  });
+});
 
 describe("the owner's tools are the owner's alone", () => {
   it("a cook's tools/list holds no owner tool", async () => {

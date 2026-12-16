@@ -29,6 +29,12 @@ describe("env.production", () => {
     expect(production.preview_urls).toBe(false);
   });
 
+  it("builds the site for production before each deploy, so a local build in dist/ never ships", () => {
+    expect(production.build.command).toBe("CLOUDFLARE_ENV=production pnpm build:site");
+    // wrangler dev runs the build of the config it reads: the local one builds nothing.
+    expect(local.build.command).toBeUndefined();
+  });
+
   it("keeps the Worker's name, so its Durable Objects stay the same namespace", () => {
     expect(production.name).toBe("sudofood");
   });

@@ -1,10 +1,12 @@
 import { env } from "cloudflare:workers";
-import { createExecutionContext, createScheduledController } from "cloudflare:test";
+import { createExecutionContext, createScheduledController, waitOnExecutionContext } from "cloudflare:test";
 import type { Client } from "@modelcontextprotocol/client";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
 import { routes } from "../src/api/app.ts";
 import worker from "../src/index.ts";
+import { badShapeMessage } from "../src/mcp/errors.ts";
+import * as untrustedModule from "../src/mcp/untrusted.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -72,7 +74,15 @@ async function text(client: Client, name: string, args: Record<string, unknown> 
 
 const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 // A 2026-07-28 request, so the client's name rides in its _meta.
-const modernCall = (name: string, args: object, clientName: string | null, token = cook, address?: string, more: { capabilities?: object; retry?: object } = {}) =>
+// more.ctx lets a test wait on the activity write that follows the answer.
+const modernCall = (
+  name: string,
+  args: object,
+  clientName: string | null,
+  token = cook,
+  address?: string,
+  more: { capabilities?: object; retry?: object; ctx?: ExecutionContext } = {},
+) =>
   worker.fetch(
     new Request("http://localhost/mcp", {
       method: "POST",
@@ -94,7 +104,7 @@ const modernCall = (name: string, args: object, clientName: string | null, token
       }),
     }),
     env,
-    createExecutionContext(),
+    more.ctx ?? createExecutionContext(),
   );
 
 describe("the activity record holds no personal data", () => {
@@ -164,6 +174,7 @@ describe("a cook's refused owner calls", () => {
 
   it("a batch of owner calls writes one row", async () => {
     const call = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+    const ctx = createExecutionContext();
     const res = await worker.fetch(
       new Request("http://localhost/mcp", {
         method: "POST",
@@ -171,14 +182,12 @@ describe("a cook's refused owner calls", () => {
         body: JSON.stringify([call(1, "hide_cook"), call(2, "hide_cook"), call(3, "remove_cook")]),
       }),
       env,
-      createExecutionContext(),
+      ctx,
     );
     expect(res.status).toBe(403);
     await res.body?.cancel();
-    const rows = await activity("tool:hide_cook OR tool:remove_cook", (found) => found.length >= 1);
-    // A moment for any second row to land.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(await activity("tool:hide_cook OR tool:remove_cook")).toHaveLength(rows.length);
+    await waitOnExecutionContext(ctx);
+    const rows = await activity("tool:hide_cook OR tool:remove_cook");
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({ tool: "hide_cook", outcome: "refused", code: "403" });
   });
@@ -189,10 +198,11 @@ describe("a cook's refused owner calls", () => {
       const read = await worker.fetch(new Request(`http://api.localhost:8787/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": "198.51.100.200" } }), env, createExecutionContext());
       await read.body?.cancel();
     }
-    const res = await modernCall("list_drafts", {}, "over", fixture.cookV, "198.51.100.200");
+    const ctx = createExecutionContext();
+    const res = await modernCall("list_drafts", {}, "over", fixture.cookV, "198.51.100.200", { ctx });
     expect(res.status).toBe(429);
     await res.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await waitOnExecutionContext(ctx);
     const viaOwner = await ownerGet(`http://api.localhost:8787/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
     const items = ((await viaOwner.json()) as { items: Row[] }).items;
     expect(items.filter((row) => row.user_id === decodeJwt(fixture.cookV).sub)).toEqual([]);
@@ -255,10 +265,11 @@ describe("the activity record of a checkpoint question", () => {
   const garbage = { retry: { requestState: "v1.garbage.garbage" } };
 
   it("under the read limit a garbage state answers -32602 and writes one row", async () => {
-    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "garbage", cook, undefined, garbage);
+    const ctx = createExecutionContext();
+    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "garbage", cook, undefined, { ...garbage, ctx });
     expect(await refusedCode(res)).toBe(-32602);
-    const rows = await activity("tool:update_cook_step AND outcome:refused", (found) => found.some((row) => row.client === "garbage"));
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await waitOnExecutionContext(ctx);
+    const rows = await activity("tool:update_cook_step AND outcome:refused");
     expect(rows.filter((row) => row.client === "garbage")).toHaveLength(1);
   });
 
@@ -276,10 +287,11 @@ describe("the activity record of a checkpoint question", () => {
       const read = await worker.fetch(new Request(`http://api.localhost:8787/recipes/carbonara`, { headers: { authorization: `Bearer ${fixture.cookV}`, "cf-connecting-ip": address } }), env, createExecutionContext());
       await read.body?.cancel();
     }
-    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, garbage);
+    const ctx = createExecutionContext();
+    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, { ...garbage, ctx });
     expect(res.status).toBe(429);
     await res.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, 300));
+    await waitOnExecutionContext(ctx);
     const other = decodeJwt(fixture.cookV).sub!;
     expect((await refusedRows()).filter((row) => row.user_id === other && row.client === "flood")).toEqual([]);
   });
@@ -301,6 +313,18 @@ describe("the activity record", () => {
       { outcome: "refused", code: "-32602" },
       { outcome: "tool_error", code: "NOT_FOUND" },
     ]);
+  });
+
+  it("an answer that fails the tool's output schema is a tool error, not ok", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(untrustedModule, "untrusted").mockReturnValue(JSON.stringify({ items: "not a list" }));
+    const answer = await text(await open(cook), "list_techniques");
+    expect(answer.isError).toBe(true);
+    // The mismatch repeats on every call, and a retried write would make a second draft.
+    expect(JSON.parse(answer.text)).toEqual({ code: "SERVICE_ERROR", message: badShapeMessage, retryable: false });
+
+    const rows = await activity("tool:list_techniques", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ outcome: "tool_error", code: "SERVICE_ERROR" });
   });
 
   it("the owner's tools/list holds thirteen tools, and a cook's holds none of them", async () => {

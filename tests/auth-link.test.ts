@@ -137,6 +137,24 @@ describe("the sign-in link, against hostile input", () => {
     expect(res.headers.get("location")).toBeNull();
   });
 
+  it("a sign-out that fails after a mismatched link is logged, and still signs nobody in", async () => {
+    const jar = await sendLink(newEmail(), consent);
+    const attacker = newEmail();
+    await sendLink(attacker);
+    const { tokenHash } = await mailFor(attacker);
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+      (input instanceof Request ? input.url : String(input)).includes("/logout") ? new Response("the auth server broke", { status: 500 }) : real(input, init),
+    );
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const res = await post("/auth/link", { token_hash: tokenHash }, { cookie: jar });
+    expect(res.status).toBe(403);
+    expect(sessionCookies(res)).toEqual([]);
+    expect(logged.mock.calls.map(([message]) => String(message))).toContain("link: ending the mismatched link's session failed: 500");
+    expect(JSON.stringify(logged.mock.calls)).not.toContain(attacker);
+  });
+
   it("a forged binding cookie signs nobody in", async () => {
     const attacker = newEmail();
     await sendLink(attacker);
