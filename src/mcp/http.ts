@@ -94,7 +94,7 @@ export function allowedOrigin(origin: string | null, env: Env): boolean {
 
 const corsHeaders = {
   "access-control-allow-methods": "POST, OPTIONS",
-  "access-control-allow-headers": "authorization, content-type, accept, mcp-session-id, mcp-protocol-version, mcp-method, mcp-name, last-event-id",
+  "access-control-allow-headers": "authorization, content-type, accept, mcp-protocol-version, mcp-method, mcp-name",
   "access-control-expose-headers": "www-authenticate, retry-after",
   "access-control-max-age": "600",
 };

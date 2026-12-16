@@ -239,6 +239,7 @@ describe("cross-origin requests to MCP", () => {
     expect(res.headers.get("access-control-allow-origin")).toBe("https://claude.ai");
     const allowed = res.headers.get("access-control-allow-headers")!.toLowerCase();
     for (const name of ["authorization", "content-type", "mcp-protocol-version", "mcp-method", "mcp-name"]) expect(allowed).toContain(name);
+    for (const name of ["mcp-session-id", "last-event-id"]) expect(allowed).not.toContain(name);
     expect(res.headers.get("access-control-expose-headers")).toBe("www-authenticate, retry-after");
     expect(res.headers.get("vary")?.toLowerCase()).toContain("origin");
   });
