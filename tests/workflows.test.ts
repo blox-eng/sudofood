@@ -17,9 +17,7 @@ type Workflow = Env & { on?: unknown; permissions?: unknown; concurrency?: unkno
 const deploySecrets = [
   "CLOUDFLARE_ACCOUNT_ID",
   "CLOUDFLARE_API_TOKEN",
-  "SUPABASE_ACCESS_TOKEN",
   "SUPABASE_DB_URL",
-  "SUPABASE_PROJECT_REF",
   "SUPABASE_S3_ACCESS_KEY_ID",
   "SUPABASE_S3_SECRET_ACCESS_KEY",
   "SUPABASE_SECRET_KEY",
@@ -195,7 +193,7 @@ function releaseProblems(text: string): string[] {
   // The CLI reads supabase/config.toml for every command, db push included, and the config names
   // supabase/signing_keys.json, which only the local test setup makes: the deploy makes a throwaway one
   // first (the v0.1.0 deploy failed without it, 2026-12-13).
-  const order = ["pnpm build:site", "scripts/check-captcha.ts", "scripts/ensure-signing-key.sh", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
+  const order = ["pnpm build:site", "scripts/ensure-signing-key.sh", "supabase db push", "pnpm seed:photos", "wrangler deploy"];
   const at = order.map((command) => deploy?.steps?.findIndex((step) => step.run?.includes(command)) ?? -1);
   if (at.some((index) => index < 0) || at.some((index, i) => i > 0 && index <= at[i - 1]!)) {
     problems.push(`release.yml must run ${order.join(", then ")} in the deploy job, in that order`);
@@ -234,7 +232,7 @@ function releaseProblems(text: string): string[] {
     const once = [...text.matchAll(new RegExp(`secrets\\.${name}\\b`, "g"))].length === 1;
     if (!once || seed?.env?.[name] !== `\${{ secrets.${name} }}`) problems.push(`${name} belongs in the photo seed step's env alone`);
   }
-  if (targets.some((step) => step.if !== undefined)) problems.push("the captcha check, the db push, the photo seed and the Worker deploy take no if:");
+  if (targets.some((step) => step.if !== undefined)) problems.push("the db push, the photo seed and the Worker deploy take no if:");
   for (const item of [...jobs, ...steps(workflow)]) {
     if (item["continue-on-error"] !== undefined && item["continue-on-error"] !== false) problems.push("continue-on-error lets a failed deploy step pass");
     if (/always\(\)/.test(String(item.if ?? ""))) problems.push("always() runs a step after a failed one");
@@ -242,7 +240,7 @@ function releaseProblems(text: string): string[] {
   for (const path of secretPaths(workflow)) {
     const [, jobName, index, key] = /^jobs\.([^.]+)\.steps\.(\d+)\.(env)\.[^.]+$/.exec(path) ?? [];
     const step = key && workflow.jobs?.[jobName!]?.steps?.[Number(index)];
-    if (!step || (!targets.includes(step) && step !== action)) problems.push(`a secret outside the step env of the semantic-release step, the captcha check, the db push, the photo seed or the Worker deploy: ${path}`);
+    if (!step || (!targets.includes(step) && step !== action)) problems.push(`a secret outside the step env of the semantic-release step, the db push, the photo seed or the Worker deploy: ${path}`);
   }
   return problems;
 }
@@ -330,10 +328,6 @@ ${semrelPlugins.map(({ env, version, sha256 }) => `          ${env}_VERSION: ${v
       - run: pnpm build:site
         env:
           CLOUDFLARE_ENV: production
-      - run: node scripts/check-captcha.ts
-        env:
-          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          SUPABASE_PROJECT_REF: \${{ secrets.SUPABASE_PROJECT_REF }}
       - run: pnpm exec sh scripts/ensure-signing-key.sh
       - run: pnpm exec supabase db push --remote="$SUPABASE_DB_URL" --yes
         env:
@@ -538,7 +532,7 @@ describe("the workflow guard refuses", () => {
   });
 
   it("a db push without the CLI's local signing key", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     expect(releaseProblems(goodRelease.replace("      - run: pnpm exec sh scripts/ensure-signing-key.sh\n", ""))).toContain(message);
   });
 
@@ -547,26 +541,15 @@ describe("the workflow guard refuses", () => {
   });
 
   it("a release that deploys before it builds the site, or without it", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const build = "      - run: pnpm build:site\n        env:\n          CLOUDFLARE_ENV: production\n";
     expect(releaseProblems(goodRelease.replace(build, ""))).toContain(message);
     const late = goodRelease.replace(build, "").replace("      - run: pnpm install --frozen-lockfile\n", "      - run: pnpm install --frozen-lockfile\n      - run: pnpm exec wrangler deploy --dry-run\n").concat(build);
     expect(releaseProblems(late)).toContain(message);
   });
 
-  it("a release that deploys without checking that Supabase's sign-in captcha is on, or checks it after the db push", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
-    const check = /      - run: node scripts\/check-captcha\.ts\n(        .*\n)+?(?=      - )/;
-    const step = check.exec(goodRelease)![0];
-    expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
-    expect(releaseProblems(goodRelease.replace(step, "").concat(step))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("      - run: node scripts/check-captcha.ts\n", "      - if: success()\n        run: node scripts/check-captcha.ts\n"))).toContain(
-      "the captcha check, the db push, the photo seed and the Worker deploy take no if:",
-    );
-  });
-
   it("a release that deploys the Worker without the library's photos, or uploads them before the migrations", () => {
-    const message = "release.yml must run pnpm build:site, then scripts/check-captcha.ts, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
+    const message = "release.yml must run pnpm build:site, then scripts/ensure-signing-key.sh, then supabase db push, then pnpm seed:photos, then wrangler deploy in the deploy job, in that order";
     const step = /      - run: pnpm seed:photos\n(        .*\n)+?(?=      - )/.exec(goodRelease)![0];
     expect(releaseProblems(goodRelease.replace(step, ""))).toContain(message);
     expect(releaseProblems(goodRelease.replace(step, "").replace("      - run: pnpm exec supabase db push", `${step}      - run: pnpm exec supabase db push`))).toContain(message);
@@ -628,8 +611,8 @@ describe("the workflow guard refuses", () => {
     const url = "          SUPABASE_DB_URL: \${{ secrets.SUPABASE_DB_URL }}\n";
     expect(releaseProblems(goodRelease.replace(url, ""))).toContain(message);
     expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_ACCOUNT_ID:", `${url}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(message);
-    expect(releaseProblems(goodRelease.replace("          SUPABASE_PROJECT_REF:", `${url}          SUPABASE_PROJECT_REF:`))).toContain(message);
-    expect(releaseProblems(goodRelease.replace(url, `${url}          SUPABASE_ACCESS_TOKEN: \${{ secrets.SUPABASE_ACCESS_TOKEN }}\n`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_API_TOKEN:", `${url}          CLOUDFLARE_API_TOKEN:`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace(url, `${url}          SUPABASE_SECRET_KEY: \${{ secrets.SUPABASE_SECRET_KEY }}\n`))).toContain(message);
   });
 
   it("a site build or a Worker deploy that does not select production", () => {
@@ -653,7 +636,7 @@ describe("the workflow guard refuses", () => {
 
   it("a secret anywhere but the step env of the db push or the Worker deploy", () => {
     const secret = "${{ secrets.CLOUDFLARE_API_TOKEN }}";
-    const message = "a secret outside the step env of the semantic-release step, the captcha check, the db push, the photo seed or the Worker deploy";
+    const message = "a secret outside the step env of the semantic-release step, the db push, the photo seed or the Worker deploy";
     const outside = [
       goodRelease.replace("jobs:\n", `env:\n  TOKEN: ${secret}\njobs:\n`),
       goodRelease.replace("    environment: production\n", `    environment: production\n    env:\n      TOKEN: ${secret}\n`),
@@ -679,7 +662,7 @@ describe("the workflow guard refuses", () => {
   it("always(), or any condition on the db push or the Worker deploy", () => {
     expect(releaseProblems(goodRelease.replace("      - run: pnpm build:site\n", "      - run: pnpm build:site\n        if: always()\n")).join()).toContain("always() runs a step after a failed one");
     expect(releaseProblems(goodRelease.replace("    if: needs.release.outputs.version != ''\n", "    if: ${{ always() }}\n")).join()).toContain("always() runs a step after a failed one");
-    const message = "the captcha check, the db push, the photo seed and the Worker deploy take no if:";
+    const message = "the db push, the photo seed and the Worker deploy take no if:";
     expect(releaseProblems(goodRelease.replace("      - run: pnpm exec wrangler deploy\n", "      - run: pnpm exec wrangler deploy\n        if: github.ref == 'refs/heads/main'\n"))).toContain(message);
     expect(releaseProblems(goodRelease.replace("      - run: pnpm exec supabase db push", "      - if: success()\n        run: pnpm exec supabase db push"))).toContain(message);
   });

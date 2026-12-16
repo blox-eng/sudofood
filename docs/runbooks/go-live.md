@@ -24,7 +24,7 @@ The person who runs the steps reads it from there, for example `SUPABASE_ACCESS_
 
 **The Supabase token.** The owner's token is scoped to this project (`sbp_...`). It does these steps:
 - Read the project (step 6.1) and run SQL through the Management API (step 6.5).
-- Read the auth config, and write it in steps 7.1, 7.3, 7.4, 8.5 and 8.6. The deploy's captcha check only reads it (step 2.2).
+- Read the auth config, and write it in steps 7.1, 7.3, 7.4, 8.5 and 8.6.
 It was missing these permissions, so their values come from the dashboard:
 - `GET /v1/projects/$REF/api-keys` needs `api_gateway_keys_read`. Take the publishable key (step 12.1) and the secret key from **Project Settings**, **API Keys**.
 - The pooler config needs `database_pooling_config_read`. Take the Session pooler URL (step 2.2) from **Connect**, **Session pooler**.
@@ -54,12 +54,10 @@ It was missing these permissions, so their values come from the dashboard:
    `gh api -X PUT "repos/$ORG/sudofood/environments/production" -F "deployment_branch_policy[protected_branches]=false" -F "deployment_branch_policy[custom_branch_policies]=true"`
    `gh api -X POST "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -f name=main`
    Check: `gh api "repos/$ORG/sudofood/environments/production/deployment-branch-policies" -q '.branch_policies[].name'` shows only `main`.
-2. Add the five secrets as environment secrets, not repository secrets. Each command asks for the value.
-   `for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_ACCESS_TOKEN SUPABASE_PROJECT_REF SUPABASE_DB_URL; do gh secret set "$name" --env production --repo "$ORG/sudofood"; done`
+2. Add the three secrets as environment secrets, not repository secrets. Each command asks for the value.
+   `for name in CLOUDFLARE_API_TOKEN CLOUDFLARE_ACCOUNT_ID SUPABASE_DB_URL; do gh secret set "$name" --env production --repo "$ORG/sudofood"; done`
    - `CLOUDFLARE_API_TOKEN`: these permissions only: Workers Scripts Edit, Workers Routes Edit and Zone Read for `sudo.food`, and Account Settings Read.
    - `CLOUDFLARE_ACCOUNT_ID`: the account that holds the zone `sudo.food`.
-   - `SUPABASE_ACCESS_TOKEN`: a token scoped to this project, for the deploy's captcha check only. The check reads the auth config. **Project settings: Read and write** and **Auth config: Read only** are enough; that is what the owner granted.
-   - `SUPABASE_PROJECT_REF`: the project ref, for the captcha check.
    - `SUPABASE_DB_URL`: the **Session pooler** connection string, with the database password in it (dashboard, **Connect**, **Session pooler**: port `5432`, user `postgres.<ref>`). The db push uses it, and no token: the Supabase CLI refuses a project-scoped token for `--remote=<ref>`. GitHub's runners have no IPv6, and the direct host `db.<ref>.supabase.co` has only IPv6, so use the pooler, not the direct URL. URL-encode each special character of the password (`@` is `%40`, `#` is `%23`, `/` is `%2F`, `:` is `%3A`).
    Check: `gh secret list --env production --repo "$ORG/sudofood"` shows the five names. `gh secret list --repo "$ORG/sudofood"` shows none of them. Step 10 adds one more, and "Switch photos on" two more, once Supabase has made them.
 
@@ -139,7 +137,7 @@ The hosted settings must match `supabase/config.toml`, except for the local addr
    Check: in step 13, a token that an assistant gets carries `"aud": "https://mcp.sudo.food"`. Without the hook, it carries `"authenticated"` and the Worker refuses it.
 3. Turn on Supabase's captcha with the **sign-in** Turnstile widget's secret (step 4). Its tokens go only to Supabase; the Worker never sees this secret.
    `curl -sS --fail-with-body -X PATCH "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" -H "content-type: application/json" -d '{"security_captcha_enabled":true,"security_captcha_provider":"turnstile","security_captcha_secret":"<the sudofood-signin secret>"}'`
-   Check: `SUPABASE_PROJECT_REF=$REF SUPABASE_ACCESS_TOKEN=$SUPABASE_ACCESS_TOKEN node scripts/check-captcha.ts` shows `Supabase Auth checks sign-in tokens with Turnstile.` The deploy runs the same check and stops while captcha is off.
+   Check: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{security_captcha_enabled, security_captcha_provider}'` shows `true` and `turnstile`. The deploy does not check it: the Worker passes the sign-in token to Supabase unchecked, so this weekly check is the only guard.
    Check: a code request with no token is refused.
    `curl -s -X POST "https://$REF.supabase.co/auth/v1/otp" -H "apikey: <the publishable key>" -H "content-type: application/json" -d '{"email":"nobody@example.com","create_user":false}' | jq -r .error_code` shows `captcha_failed`.
 4. Turn on passkeys and the OAuth 2.1 server, with dynamic client registration and the consent path, in one PATCH:
@@ -322,7 +320,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 ## Free limits
 
 sudo.food runs on free plans only. This section lists each free limit, what happens at the limit, and where to watch it.
-Do a check of each item once a week after go-live, and after each spike in traffic. Each week, also run the captcha check of step 7.3: the deploy checks it, but a change after a deploy shows only there.
+Do a check of each item once a week after go-live, and after each spike in traffic. Each week, also run the captcha check of step 7.3: nothing else notices when Supabase's captcha is off.
 
 ### Cloudflare Workers Free
 
