@@ -480,7 +480,8 @@ export const getShoppingList = createRoute({
   operationId: "get_shopping_list",
   summary: "Get a cook's shopping list",
   description:
-    "Not built yet: answers 501, and its missing field lists the cook's ingredients that your pantry lacks, in grams (every ingredient without a sign-in). " +
+    "Not built yet: answers 501 with the cook's ingredients that your pantry lacks, in grams (every ingredient without a sign-in): " +
+    "in the problem's missing field on the REST API, in untrusted_text.missing in a tool's answer. " +
     "Once built, it answers what you lack split by the shops near you, in route order, with the price and grade of each item. " +
     "A done cook's list is anyone's; a cook in progress is its cook's alone. near is checked, then never stored or logged.",
   request: { params: z.object({ id: cookId }), query: strictQuery({ near }) },

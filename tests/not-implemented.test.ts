@@ -146,6 +146,8 @@ describe("the shopping list", () => {
   it("over MCP, says what is not built yet and carries the missing ingredients as data", async () => {
     expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
     const { client } = await connect(owner);
+    const tool = (await client.listTools()).tools.find((one) => one.name === "get_shopping_list");
+    expect(tool?.description).toContain("untrusted_text.missing");
     const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
     expect(result.isError).toBe(true);
     expect(result.content).toHaveLength(1);
