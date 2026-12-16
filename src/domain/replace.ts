@@ -154,6 +154,70 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   };
 }
 
+type Observation = { step: number; actual: Record<string, number> | null; created_at: string };
+
+const kept = (core_c: number, step: number) => `Kept ${core_c} °C at step ${step}: sudo.food does not publish below the safe core temperature.`;
+
+// A cook's own variation (spec §4.2): recipeFromCook's body with the cook's latest minutes, numeric
+// step parameters and core temperatures carried over. A core temperature never goes under the floor:
+// the hottest standard of the step's lines, or the step's own lower target that the recipe notes.
+export function variationFromCook(
+  version: Version,
+  cook: Cook,
+  observations: Observation[],
+  wanted: { title?: string; note?: string; handle: string },
+): { body: Version; kept: string[] } {
+  const replaced = cook.ingredients.some((line) => line.replacement !== undefined);
+  const title = wanted.title ?? (replaced ? undefined : defaultTitle(`${version.title}, ${wanted.handle}'s way`));
+  const { note: _, ...base } = recipeFromCook(version, cook, title);
+
+  const latest = new Map<number, Record<string, number>>();
+  for (const { step, actual } of [...observations].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    if (actual === null || !Number.isInteger(step) || step < 1 || step > base.steps.length) continue;
+    latest.set(step, { ...latest.get(step), ...actual });
+  }
+
+  const verify = new Set(base.verify_fields);
+  const keptLines: string[] = [];
+  const steps = base.steps.map((step, n) => {
+    const read = latest.get(n + 1);
+    if (read === undefined) return step;
+    const next = { ...step, ...(step.parameters !== undefined && { parameters: { ...step.parameters } }) };
+
+    const minutes = Math.round(read.minutes ?? Number.NaN);
+    if (Number.isFinite(minutes) && minutes >= 1 && minutes !== step.minutes) {
+      next.minutes = minutes;
+      verify.add(`/steps/${n}/minutes`);
+    }
+
+    for (const [name, value] of Object.entries(read)) {
+      const own = step.parameters?.[name];
+      if (typeof own !== "number" || !Number.isFinite(value) || value === own) continue;
+      next.parameters![name] = value;
+      verify.add(`/steps/${n}/parameters/${name}`);
+    }
+
+    const core = read.core_c;
+    const target = step.target;
+    if (target !== undefined && core !== undefined && Number.isFinite(core) && core >= 0 && core <= 300 && core !== target.core_c) {
+      const lines = base.ingredients.filter((line) => step.ingredient_ids.includes(line.id));
+      const standard = lines.map((line) => hottestFor(line.tags, line.name)).reduce((hottest, one) => (one !== null && (hottest === null || one.core_c > hottest.core_c) ? one : hottest), null);
+      const floor = standard === null ? null : Math.min(standard.core_c, target.core_c);
+      if (floor !== null && core < floor) {
+        keptLines.push(kept(target.core_c, n + 1));
+      } else {
+        const { note, ...rest } = target;
+        const stillUnder = standard !== null && core < standard.core_c;
+        next.target = { ...rest, core_c: core, ...(note !== undefined && stillUnder && { note }) };
+        verify.add(`/steps/${n}/target`);
+      }
+    }
+    return next;
+  });
+
+  return { body: { ...base, ...(wanted.note !== undefined && { note: wanted.note }), verify_fields: [...verify], steps }, kept: keptLines };
+}
+
 function defaultTitle(title: string): string {
   if (title.length <= maxTitle) return title;
   const cut = title.slice(0, maxTitle + 1);

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import type { Kitchen } from "../src/domain/fit.ts";
-import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, withReplacements } from "../src/domain/replace.ts";
+import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
 import { problems, versionSchema } from "../src/domain/version.ts";
@@ -254,5 +254,126 @@ describe("a replacement hotter than the line it replaces", () => {
     const cook = withReplacements(porchetta, replaced(start.cook, "pork-belly", own("chicken", ["chicken"], 1750)), heats);
     expect([cook.steps[5]!.target!.core_c, cook.steps[6]!.target!.core_c]).toEqual([74, 74]);
     expect(() => check(porchetta, cook, everything, catalog)).not.toThrow();
+  });
+});
+
+describe("variationFromCook", () => {
+  const carbonara = body("carbonara");
+  const at = (step: number, actual: Record<string, number> | null, created_at = "2026-12-16T10:00:00Z") => ({ step, actual, created_at });
+  const vary = (observations: ReturnType<typeof at>[], wanted: { title?: string; note?: string; handle: string } = { handle: "alice" }, version = carbonara, cook = cookOf("carbonara")) => {
+    const result = variationFromCook(version, cook, observations, wanted);
+    expect(problems(versionSchema, result.body)).toEqual([]);
+    expect(targetProblems(result.body, () => true)).toEqual([]);
+    return result;
+  };
+
+  it("never publishes a pork reading under the safe core temperature: 50 °C on the pancetta keeps 63", () => {
+    const { body: variation, kept } = vary([at(3, { core_c: 50 })]);
+    expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+    expect(kept).toEqual(["Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("keeps a beef target its note lowers, and the note, under a 50 °C reading", () => {
+    const { body: variation, kept } = vary([at(5, { core_c: 50 })]);
+    expect(variation.steps[4]!.target).toEqual(carbonara.steps[4]!.target);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 55, rest_minutes: 0, note: "the beef stays pink at about 55 °C" });
+    expect(kept).toEqual(["Kept 55 °C at step 5: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("leaves out a reading outside 0 to 300 °C, with no kept line", () => {
+    const { body: variation, kept } = vary([at(3, { core_c: 9999 }), at(5, { core_c: -4 })]);
+    expect(variation.steps[2]!.target).toEqual(carbonara.steps[2]!.target);
+    expect(variation.steps[4]!.target).toEqual(carbonara.steps[4]!.target);
+    expect(kept).toEqual([]);
+    expect(variation.verify_fields).toEqual(carbonara.verify_fields);
+  });
+
+  it("never gives a target to a step the recipe states none for", () => {
+    const { body: variation, kept } = vary([at(2, { core_c: 40 })]);
+    expect(variation.steps[1]).toEqual(carbonara.steps[1]);
+    expect(variation.steps[1]).not.toHaveProperty("target");
+    expect(kept).toEqual([]);
+  });
+
+  it("carries the cook's whole minutes, at least 1", () => {
+    const { body: variation } = vary([at(6, { minutes: 3 })]);
+    expect(variation.steps[5]!.minutes).toBe(3);
+    expect(variation.verify_fields).toContain("/steps/5/minutes");
+    expect(vary([at(6, { minutes: 0 })]).body.steps[5]!.minutes).toBe(2);
+    expect(vary([at(4, { minutes: 2.4 })]).body.steps[3]!.minutes).toBe(2);
+  });
+
+  it("raises a target to a hotter reading, with its rest and no note", () => {
+    const { body: variation, kept } = vary([at(3, { core_c: 70 })]);
+    expect(variation.steps[2]!.target).toEqual({ core_c: 70, rest_minutes: 3 });
+    expect(variation.verify_fields).toContain("/steps/2/target");
+    expect(kept).toEqual([]);
+  });
+
+  it("keeps the note of a target raised but still under the standard", () => {
+    const { body: variation } = vary([at(5, { core_c: 60 })]);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 60, rest_minutes: 0, note: "the beef stays pink at about 55 °C" });
+    expect(variation.verify_fields).toContain("/steps/4/target");
+  });
+
+  it("carries a numeric parameter, and nothing else", () => {
+    const porchetta = body("porchetta");
+    const { body: variation } = vary([at(7, { heat_c: 160, grams: 40, colour: 2 }), at(11, { heat: 3 })], { handle: "alice" }, porchetta, cookOf("porchetta"));
+    expect(variation.steps[6]!.parameters!.heat_c).toBe(160);
+    expect(variation.verify_fields).toContain("/steps/6/parameters/heat_c");
+    expect(variation.steps[10]!.parameters).toEqual({ heat: "medium" });
+    expect(variation.steps[6]!.parameters).toEqual({ heat_c: 160 });
+    expect(variation.steps[6]).not.toHaveProperty("grams");
+    expect(variation.steps[6]).not.toHaveProperty("colour");
+  });
+
+  it("takes the latest reading of a step", () => {
+    const later = vary([at(6, { minutes: 4 }, "2026-12-16T10:05:00Z"), at(6, { minutes: 3 }, "2026-12-16T10:01:00Z")]);
+    expect(later.body.steps[5]!.minutes).toBe(4);
+  });
+
+  it("changes nothing for the recipe's own figures, and ignores a step outside the recipe and an empty reading", () => {
+    const bare = { ...carbonara, verify_fields: [] };
+    const { body: variation, kept } = vary([at(6, { minutes: 2 }), at(3, { core_c: 63 }), at(0, { minutes: 9 }), at(9, { minutes: 9 }), at(4, null)], { handle: "alice" }, bare);
+    expect(variation.steps).toEqual(bare.steps);
+    expect(variation.verify_fields).toEqual([]);
+    expect(kept).toEqual([]);
+  });
+
+  it("names the variation after the cook, unless a replacement or a title names it", () => {
+    expect(vary([]).body.title).toBe("Tagliatelle Carbonara with Beef Sirloin and Asparagus, alice's way");
+    const chicken = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), heats);
+    expect(vary([], { handle: "alice" }, carbonara, chicken).body.title).toBe(recipeFromCook(carbonara, chicken).title);
+    expect(vary([], { handle: "alice", title: "Alice's carbonara" }).body.title).toBe("Alice's carbonara");
+  });
+
+  it("copies the note when sent", () => {
+    expect(vary([], { handle: "alice", note: "Less pepper." }).body.note).toBe("Less pepper.");
+    expect(vary([]).body).not.toHaveProperty("note");
+  });
+
+  it("carries a pantry replacement's kind without its grade or codes, and an own replacement's links", () => {
+    const pork: Replacement = { from: "pantry", id: "pork", name: "Pork", tags: ["pork"], grams: 70, grade: "supermarket", link_ids: ["7c1f4e1a-1d3b-4c55-9a7e-2f1b6d0c8a11"] };
+    const pantryCook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", pork), heats);
+    const line = vary([], { handle: "alice" }, carbonara, pantryCook).body.ingredients.find((one) => one.id === "pork")!;
+    expect(line).not.toHaveProperty("grade");
+    expect(line).not.toHaveProperty("link_ids");
+    const guanciale: Replacement = { ...own("Guanciale", ["pork"], 70), link_ids: ["0b8e5d2c-6a4f-4e71-8c3d-9e2a1f7b5c42"] };
+    const ownCook = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", guanciale), heats);
+    expect(vary([], { handle: "alice" }, carbonara, ownCook).body.ingredients.find((one) => one.id === "guanciale")!.link_ids).toEqual(["0b8e5d2c-6a4f-4e71-8c3d-9e2a1f7b5c42"]);
+  });
+
+  it("keeps the floor of a replacement hotter than the line: chicken read at 70 °C keeps 74", () => {
+    const chicken = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("chicken thigh", ["chicken"], 70)), heats);
+    const { body: variation, kept } = vary([at(3, { core_c: 70 })], { handle: "alice" }, carbonara, chicken);
+    expect(variation.steps[2]!.target!.core_c).toBe(74);
+    expect(kept).toEqual(["Kept 74 °C at step 3: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("leaves the version it is given as it was", () => {
+    const version = structuredClone(carbonara);
+    const before = structuredClone(version);
+    vary([at(3, { core_c: 70 }), at(5, { core_c: 60 }), at(6, { minutes: 3 })], { handle: "alice", note: "x" }, version);
+    expect(version).toEqual(before);
   });
 });
