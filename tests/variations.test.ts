@@ -1,13 +1,16 @@
 import { env, exports } from "cloudflare:workers";
+import { createExecutionContext } from "cloudflare:test";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
 import { jpeg } from "./fixtures/images.ts";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
 // A cook saves their own variation of a recipe, live at once (docs/specs/2026-12-16-cook-variations.md).
-// A cooks and saves; B reads, and cooks A's variation; C fills its own day of drafts.
+// A cooks and saves; B reads, and cooks A's variation; C fills its own day of drafts; D saves the drafts
+// a race or a late write leaves.
 const fixture = inject("auth");
-const [cookA, cookB, cookC] = fixture.variationCooks as [string, string, string];
+const [cookA, cookB, cookC, cookD] = fixture.variationCooks as [string, string, string, string];
 const idOf = (token: string) => decodeJwt(token).sub as string;
 const api = "http://api.localhost:8787";
 const site = "http://localhost:8787";
@@ -77,6 +80,33 @@ async function doneCook(token: string, recipe = parent): Promise<string> {
 }
 const save = (token: string, id: string, body: Record<string, unknown> = {}) => send(token, "POST", `/cooks/${id}/recipe`, body);
 
+// A draft made the old way: written by the cook with create_recipe_draft, straight to the database, and
+// linked to the cook as an earlier save did; credited to the parent unless told not to.
+async function waitingDraft(token: string, cookId: string, body: Record<string, unknown>, credit = true): Promise<string> {
+  const made = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_recipe_draft`, {
+    method: "POST",
+    headers: { apikey: fixture.publishableKey, authorization: `Bearer ${token}`, "content-type": "application/json" },
+    body: JSON.stringify({ title: body.title, attachment_ids: [], body }),
+  });
+  expect(made.status, await made.clone().text()).toBe(200);
+  const draftId = (await made.json()) as string;
+  if (credit) {
+    expect((await rest(`/recipes?id=eq.${draftId}`, { method: "PATCH", body: JSON.stringify({ based_on_uuid: parentUuid, based_on_version: 1 }) })).ok).toBe(true);
+  }
+  expect((await rest(`/cooks?id=eq.${cookId}`, { method: "PATCH", body: JSON.stringify({ recipe_draft_id: draftId }) })).ok).toBe(true);
+  return draftId;
+}
+
+// Carbonara's step 3 (the pancetta) at 40 °C, with no note: under the safe core temperature.
+function unsafe(body: Record<string, unknown>): Record<string, unknown> {
+  const steps = structuredClone(body.steps) as { target?: Record<string, unknown> }[];
+  steps[2]!.target = { core_c: 40, rest_minutes: 3 };
+  return { ...body, steps };
+}
+
+const liveFrom = async (token: string) =>
+  (await (await rest(`/recipes?select=id&based_on_uuid=eq.${parentUuid}&author_id=eq.${idOf(token)}&status=eq.published`)).json()) as { id: string }[];
+
 const writesToday = async (token: string) => Number(await (await fetch(`${fixture.setupUrl}/ledger/${idOf(token)}/draft`)).text());
 
 let origin = "";
@@ -88,6 +118,10 @@ beforeAll(async () => {
   await publish(cookB, `Selfpub var ${run} down`, downParent);
   parentUuid = (await send(undefined, "GET", `/recipes/${parent}`)).body.uuid;
 }, 60_000);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 afterAll(async () => {
   for (const [token, id] of started) await send(token, "DELETE", `/cooks/${id}`);
@@ -180,7 +214,9 @@ describe("saving a variation, hostile first", () => {
     expect(recipe.status).toBe(200);
     const shown = await page(saved.body.id);
     expect(shown.status).toBe(200);
-    for (const text of [recipe.text, shown.text, saved.text]) {
+    const overMcp = await modernTool(cookB, "get_recipe", { id: saved.body.id }, {}, noForms);
+    expect(overMcp.result.isError, JSON.stringify(overMcp)).toBeFalsy();
+    for (const text of [recipe.text, shown.text, saved.text, overMcp.result.content[0].text]) {
       for (const secret of [cookNote, observationNote, photo, code, "example.test", idOf(cookA)]) expect(text).not.toContain(secret);
     }
   });
@@ -262,20 +298,97 @@ describe("saving a variation", () => {
     expect((await send(cookA, "PUT", `/cooks/${id}/ingredients/pancetta/replacement`, { name: "smoked chicken thigh", tags: ["chicken"] })).status).toBe(200);
     await finish(cookA, id);
     const title = `Selfpub var ${run} old`;
-    const made = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/create_recipe_draft`, {
-      method: "POST",
-      headers: { apikey: fixture.publishableKey, authorization: `Bearer ${cookA}`, "content-type": "application/json" },
-      body: JSON.stringify({ title, attachment_ids: [], body: await recipeBody(title) }),
-    });
-    expect(made.status, await made.clone().text()).toBe(200);
-    const draftId = (await made.json()) as string;
-    const credited = await rest(`/recipes?id=eq.${draftId}`, { method: "PATCH", body: JSON.stringify({ based_on_uuid: parentUuid, based_on_version: 1 }) });
-    expect(credited.ok).toBe(true);
-    expect((await rest(`/cooks?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ recipe_draft_id: draftId }) })).ok).toBe(true);
+    await waitingDraft(cookA, id, await recipeBody(title));
 
     const saved = await save(cookA, id, {});
     expect(saved.status, saved.text).toBe(201);
     expect(saved.body).toMatchObject({ id: `${parent}-old`, url: `${origin}/recipes/${parent}-old`, title, kept: [], based_on: { id: parent } });
     expect((await send(undefined, "GET", `/recipes/${parent}-old`)).body).toMatchObject({ status: "published", written_by_cook: true });
+  });
+});
+
+describe("a save goes live once, and only as the Worker checked it", () => {
+  it("refuses a body the cook wrote into the new draft after the Worker checked it, and nothing goes live", async () => {
+    const id = await doneCook(cookD);
+    const real = globalThis.fetch;
+    let patched = false;
+    // The cook's own write to their draft version (0013 lets an author PATCH it), landing deterministically
+    // between the save's link of the draft and its publish.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const res = await real(input, init);
+      const url = input instanceof Request ? input.url : String(input);
+      const sent = typeof init?.body === "string" ? init.body : "";
+      if (!patched && init?.method === "PATCH" && url.includes(`/cooks?id=eq.${id}`) && sent.includes("recipe_draft_id")) {
+        patched = true;
+        const draftId = JSON.parse(sent).recipe_draft_id as string;
+        const versions = `${env.SUPABASE_URL}/rest/v1/recipe_versions?recipe_id=eq.${draftId}&version=eq.1`;
+        const asCook = { apikey: fixture.publishableKey, authorization: `Bearer ${cookD}`, "content-type": "application/json" };
+        const [stored] = (await (await real(`${versions}&select=body`, { headers: asCook })).json()) as { body: Record<string, unknown> }[];
+        const late = await real(versions, { method: "PATCH", headers: asCook, body: JSON.stringify({ body: unsafe(stored!.body) }) });
+        expect(late.ok, await late.clone().text()).toBe(true);
+      }
+      return res;
+    });
+    const res = await worker.fetch(
+      new Request(`${api}/cooks/${id}/recipe`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cookD}`, "content-type": "application/json" },
+        body: JSON.stringify({ title: `Selfpub var ${run} late` }),
+      }),
+      env,
+      createExecutionContext(),
+    );
+    vi.restoreAllMocks();
+    expect(patched).toBe(true);
+    const text = await res.text();
+    expect(res.status, text).toBe(400);
+    expect(JSON.parse(text).detail).toContain("The draft is not safe");
+    expect(await liveFrom(cookD)).toEqual([]);
+  });
+
+  it("refuses a waiting draft whose stored body is unsafe, and nothing goes live", async () => {
+    const id = await doneCook(cookD);
+    const draftId = await waitingDraft(cookD, id, unsafe(await recipeBody(`Selfpub var ${run} unsafe`)));
+    const res = await save(cookD, id, {});
+    expect(res.status, res.text).toBe(400);
+    expect(res.body.detail).toContain("The draft is not safe");
+    expect(await (await rest(`/recipes?select=status&id=eq.${draftId}`)).json()).toEqual([{ status: "draft" }]);
+    expect(await liveFrom(cookD)).toEqual([]);
+  });
+
+  it("makes one live recipe from two saves of the same cook at once, and both answer it", async () => {
+    const id = await doneCook(cookD);
+    const title = `Selfpub var ${run} twice`;
+    const [first, second] = await Promise.all([save(cookD, id, { title }), save(cookD, id, { title })]);
+    expect([first.status, second.status].sort(), `${first.text} ${second.text}`).toEqual([200, 201]);
+    expect(first.body.id).toBe(`${parent}-twice`);
+    expect(second.body.id).toBe(first.body.id);
+    expect((await liveFrom(cookD)).map((row) => row.id)).toEqual([`${parent}-twice`]);
+  });
+
+  it("credits a waiting draft that does not name its recipe before it goes live", async () => {
+    const id = await doneCook(cookD);
+    await waitingDraft(cookD, id, await recipeBody(`Selfpub var ${run} uncredited`), false);
+    const res = await save(cookD, id, {});
+    expect(res.status, res.text).toBe(201);
+    expect(res.body).toMatchObject({ id: `${parent}-uncredited`, based_on: { id: parent } });
+    expect((await send(undefined, "GET", `/recipes/${parent}-uncredited`)).body.based_on).toMatchObject({ id: parent, uuid: parentUuid });
+  });
+
+  it("keeps the default title, with the cook's handle, inside untrusted_text", async () => {
+    const id = await doneCook(cookA);
+    const { handle } = (await send(cookA, "GET", `/cooks/${id}`)).body as { handle: string };
+    const title = `Selfpub var ${run}, ${handle}'s way`;
+    const reply = await modernTool(cookA, "save_cook_as_recipe", { id }, {}, noForms);
+    expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
+    const answer = answerOf(reply);
+    expect(answer.untrusted_text.title).toBe(title);
+    const { untrusted_text: _, ...top } = answer;
+    expect(JSON.stringify(top)).not.toContain(title);
+
+    const read = answerOf(await modernTool(cookB, "get_recipe", { id: answer.id }, {}, noForms));
+    expect(read.untrusted_text.title).toBe(title);
+    const { untrusted_text: __, ...shown } = read;
+    expect(JSON.stringify(shown)).not.toContain(title);
   });
 });

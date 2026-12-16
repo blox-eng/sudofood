@@ -377,7 +377,8 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     expect(((await again.json()) as { id: string }).id).toBe(saved.id);
 
     const client = await open(fixture.owner);
-    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${saved.id}"` })).text) as { items: unknown[] };
+    // The draft's own id is gone once it is live, so the queue is searched by its title.
+    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `title:"Selfpub owner ${run} chicken"` })).text) as { items: unknown[] };
     expect(listed.items).toEqual([]);
 
     const original = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${parent}`)).json()) as { uuid: string; title: string };
