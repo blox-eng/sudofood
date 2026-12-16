@@ -441,7 +441,7 @@ export async function currentVersion(env: Env, read: Read, idOrUuid: string) {
     byLink(env),
     `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
   );
-  if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
+  if (row === undefined) throw new ApiError(404, "not-found", "This recipe has no version to read yet.");
   return { recipe, row };
 }
 
@@ -785,7 +785,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         byLink(c.env),
         `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
       );
-      if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);
+      if (row === undefined) throw new ApiError(404, "not-found", `This recipe has no version ${version}.`);
       return withVersionEtag(c, byLink(c.env), row, 200, written_by_cook);
     });
 }

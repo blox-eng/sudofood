@@ -380,7 +380,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
       expect(origin.items.map((item) => item.id)).toEqual([slug]);
       const later = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, {});
       expect(later.status).toBe(409);
-      expect(((await later.json()) as { detail: string }).detail).toBe(`This cook became the recipe '${slug}' already.`);
+      expect(((await later.json()) as { detail: string }).detail).toBe("This cook became a recipe already.");
       expect(await carbonaraVersions()).toEqual(before);
     } finally {
       await unpublishRecipe(slug);

@@ -254,7 +254,7 @@ describe("recipe versions", () => {
   it("answers a version that does not exist with 404", async () => {
     expect(await get("http://api.localhost:8787/recipes/carbonara/versions/9")).toMatchObject({
       status: 404,
-      body: problem(404, "not-found", "The recipe 'carbonara' has no version 9."),
+      body: problem(404, "not-found", "This recipe has no version 9."),
     });
     expect((await get("http://api.localhost:8787/recipes/porchetto/versions")).status).toBe(404);
   });

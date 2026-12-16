@@ -523,11 +523,11 @@ describe("the cook replaces an ingredient", () => {
     expect(done.body.detail).toBe("A replacement is chosen while the cook is cooking.");
   });
 
-  it("names the lines when the line is unknown, and takes one choice at a time", async () => {
+  it("counts the lines when the line is unknown, and takes one choice at a time", async () => {
     const cook = await startedByX("carbonara");
     const unknown = await asX("PUT", replacement(cook.id, "bacon"), { ingredient_id: "pork" });
     expect(unknown.status).toBe(404);
-    expect(unknown.body.detail).toMatch(/^The cook has no line 'bacon'\. Its lines: tagliatelle, beef-sirloin, pancetta/);
+    expect(unknown.body.detail).toBe("The cook has no line with that id. It has 11 lines; get_cook lists them.");
     const two = await asX("PUT", replacement(cook.id), { ingredient_id: "pork", name: "pork" });
     expect(two.status).toBe(400);
     expect(two.body.detail).toBe("Name one of swap_id, ingredient_id or name.");

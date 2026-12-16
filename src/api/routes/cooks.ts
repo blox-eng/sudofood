@@ -14,7 +14,7 @@ import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -803,6 +803,9 @@ async function withCodes(read: Read, cook: CookRow): Promise<CookRow> {
   return { ...cook, body: { ...cook.body, ingredients }, credit: offCredit } as CookRow;
 }
 
+// A line's id may be a cook's words (a cook-written recipe's), so no message names one.
+const noLine = (lines: CookLine[]) => new ApiError(404, "not-found", `The cook has no line with that id. It has ${lines.length} lines; get_cook lists them.`);
+
 const notReplacing = () => new ApiError(409, "cook-not-cooking", "A replacement is chosen while the cook is cooking.");
 
 // The cook's own cook and the line asked for, ready for a replacement.
@@ -811,8 +814,8 @@ async function cookLine(c: Context<ApiEnv>, id: string, lineId: string) {
   if (!own) throw noCook(id);
   const lines = cook.body.ingredients as CookLine[];
   const line = lines.find((one) => one.id === lineId);
-  if (line === undefined) throw new ApiError(404, "not-found", `The cook has no line '${lineId}'. Its lines: ${lines.map((one) => one.id).join(", ")}.`);
-  return { read, cook, line };
+  if (line === undefined) throw noLine(lines);
+  return { read, cook, line, n: lines.indexOf(line) + 1 };
 }
 
 // Sets or clears one line's replacement, replays every replacement from the version's own targets,
@@ -875,8 +878,9 @@ const and = (items: string[]) => (items.length < 2 ? items.join("") : `${items.s
 
 // "The porchetta must reach 70 °C core, then rest 20 minutes, and your kitchen can't measure core
 // temperature. Add one with 'I have a meat thermometer', or try: carbonara, salmon."
-function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalog: Catalog): ApiError {
-  const name = recipeId.replaceAll("-", " ");
+// A cook-written recipe's address is its author's words: the message names it, and offers it, by none.
+function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalog: Catalog, byCooks: string[]): ApiError {
+  const name = byCooks.includes(recipeId) ? "recipe" : recipeId.replaceAll("-", " ");
   const asks = refusal.missing.flatMap((m) => ("capability" in m ? [m] : []));
   const sentences: string[] = [];
   const subject = () => (sentences.length === 0 ? `The ${name}` : "It also");
@@ -893,7 +897,7 @@ function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalo
   for (const m of refusal.missing) if ("reason" in m) sentences.push(`${subject()} ${m.reason}.`);
 
   const add = asks.length === 0 ? "" : `Add ${asks.length === 1 ? "one" : "them"} with ${and(asks.map((m) => `'I have ${m.ask}'`))}`;
-  const ids = refusal.alternatives.map((a) => a.id).join(", ");
+  const ids = refusal.alternatives.flatMap((a) => (byCooks.includes(a.id) ? [] : [a.id])).join(", ");
   const offer =
     ids === "" ? `${add ? `${add}. ` : ""}No other recipe fits your kitchen yet.` : add ? `${add}, or try: ${ids}.` : `Try: ${ids}.`;
   return new ApiError(422, "kitchen-cannot-cook", `${sentences.join(" ")} ${offer}`, {
@@ -974,7 +978,10 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw await notFound(read, "recipes", "recipe", wanted.recipe_id, "See them all at /recipes.");
       }
       const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
-      if (!result.ok) throw cannotCook(recipe.id, recipe.body, result, catalog);
+      if (!result.ok) {
+        const byCooks = await readRows<{ id: string }>(read, "/recipes?select=id&status=eq.published&written_by_cook=is.true");
+        throw cannotCook(recipe.id, recipe.body, result, catalog, byCooks.map((row) => row.id));
+      }
 
       const body = { ...result.cook, steps: result.cook.steps.map((step) => ({ ...step, state: "todo" })) };
       // Only the Worker writes a resolved body, the one the safety check passed (migration 0013).
@@ -1112,7 +1119,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(replaceIngredient, async (c) => {
       const { id, line: lineId } = c.req.valid("param");
       const sent = c.req.valid("json");
-      const { read, cook, line } = await cookLine(c, id, lineId);
+      const { read, cook, line, n } = await cookLine(c, id, lineId);
       // Before any link is made: a link is a row no role deletes.
       if (cook.status !== "cooking") throw notReplacing();
       const grams = sent.grams ?? line.grams ?? 0;
@@ -1120,8 +1127,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
         const swaps = (line.swaps ?? []).map((one) => one.id);
-        // The line by its id: its name may be a cook's words.
-        if (swap === undefined) throw new ApiError(404, "not-found", swaps.length === 0 ? `The line '${lineId}' has no swaps.` : `The line '${lineId}' has no swap '${clip(sent.swap_id)}'. Its swaps: ${swaps.join(", ")}.`);
+        if (swap === undefined) {
+          throw new ApiError(404, "not-found", swaps.length === 0 ? `Line ${n} has no swaps.` : `Line ${n} has no swap with that id. list_replacements lists its ${swaps.length}.`);
+        }
         replacement = swap;
       } else if (sent.ingredient_id !== undefined) {
         const [ingredients, [kitchen]] = await Promise.all([
@@ -1168,7 +1176,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
           c.header("etag", await etagOf(row));
           return c.json(row, 200);
         }
-        if (row !== undefined) throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${made.recipe_draft_id}' already.`);
+        if (row !== undefined) throw new ApiError(409, "already-a-recipe", "This cook became a recipe already.");
       }
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
       if (version === undefined || parent === undefined) throw unavailable();
@@ -1214,7 +1222,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
       }
       const line = lines.find((one) => one.id === line_id);
-      if (line === undefined) throw new ApiError(404, "not-found", `The cook has no line '${line_id}'. Its lines: ${lines.map((one) => one.id).join(", ")}.`);
+      if (line === undefined) throw noLine(lines);
       if (line.replacement === undefined) throw new ApiError(409, "no-replacement", "This line has no replacement in the cook.");
       if (line.replacement.from === "swap" || (line.swaps ?? []).some((one) => one.id === line.replacement!.id)) {
         throw new ApiError(409, "already-a-swap", "That replacement is already a swap of the recipe.");
@@ -1262,9 +1270,14 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getShoppingList, async (c) => {
       const { read, cook, signedIn } = await readCook(c, c.req.valid("param").id);
       const [kitchen] = signedIn ? await readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry") : [];
-      // A cook-written recipe's ingredient names are its author's words: name its lines by id.
+      // A cook-written recipe's ingredient names and ids are its author's words: the message names its lines by number.
       const missing = lacking(cook, kitchen?.pantry ?? []).map((item) => (cook.recipe_written_by_cook ? { ...item, name: item.ingredient_id } : item));
-      const need = missing.map((item) => (item.grams === undefined ? item.name : `${item.grams} g ${item.name}`));
+      const lineIds = (cook.body.ingredients as CookLine[]).map((line) => line.id);
+      const need = missing.map(({ ingredient_id, name, grams }) => {
+        if (!cook.recipe_written_by_cook) return grams === undefined ? name : `${grams} g ${name}`;
+        const line = `line ${lineIds.indexOf(ingredient_id) + 1}`;
+        return grams === undefined ? line : `${grams} g of ${line}`;
+      });
       const detail = need.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${need.join(", ")}.`;
       throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing });
     })

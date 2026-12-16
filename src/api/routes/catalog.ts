@@ -94,9 +94,11 @@ export async function codesOf(read: Read, ids: string[]): Promise<(id: string) =
   };
 }
 
-// A 404 that names the published ids closest to the one asked for, or where to see them all.
+// A 404 that names the published ids closest to the one asked for, or where to see them all. A
+// cook-written recipe's id is its author's words, so it is never one of them.
 export async function notFound(read: Read, table: string, noun: string, id: string, otherwise: string): Promise<ApiError> {
-  const ids = (await readRows<{ id: string }>(read, `/${table}?select=id&status=eq.published`)).map((row) => row.id);
+  const ours = table === "recipes" ? "&written_by_cook=is.false" : "";
+  const ids = (await readRows<{ id: string }>(read, `/${table}?select=id&status=eq.published${ours}`)).map((row) => row.id);
   return new ApiError(404, "not-found", missingDetail(noun, id, closest(id, ids), otherwise));
 }
 
