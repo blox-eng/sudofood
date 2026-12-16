@@ -4,13 +4,13 @@ import { decodeJwt } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { jpeg } from "./fixtures/images.ts";
-import { answerOf, modernTool, noForms } from "./mcp-client.ts";
+import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
 
 // A cook saves their own variation of a recipe, live at once (docs/specs/2026-12-16-cook-variations.md).
 // A cooks and saves; B reads, and cooks A's variation; C fills its own day of drafts; D saves the drafts
-// a race or a late write leaves.
+// a race or a late write leaves; E cooks the done-when lines, on a day of drafts A has not spent.
 const fixture = inject("auth");
-const [cookA, cookB, cookC, cookD] = fixture.variationCooks as [string, string, string, string];
+const [cookA, cookB, cookC, cookD, cookE] = fixture.variationCooks as [string, string, string, string, string];
 const idOf = (token: string) => decodeJwt(token).sub as string;
 const api = "http://api.localhost:8787";
 const site = "http://localhost:8787";
@@ -390,5 +390,82 @@ describe("a save goes live once, and only as the Worker checked it", () => {
     expect(read.untrusted_text.title).toBe(title);
     const { untrusted_text: __, ...shown } = read;
     expect(JSON.stringify(shown)).not.toContain(title);
+  });
+});
+
+describe("done when: a cook's variation over MCP, end to end", () => {
+  const recipe = `selfpub-var-${run}-dw`;
+  const tool = async (token: string, name: string, args: Record<string, unknown>) => {
+    const reply = await modernTool(token, name, args, {}, noForms);
+    expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
+    return answerOf(reply);
+  };
+  const cookOf = async (token: string): Promise<string> => {
+    const { id } = await tool(token, "put_cook", { id: crypto.randomUUID(), recipe_id: recipe, servings: 2 });
+    started.push([token, id]);
+    return id;
+  };
+  const versions = async () => [(await send(undefined, "GET", `/recipes/${recipe}/versions`)).body, (await send(undefined, "GET", `/recipes/${recipe}/versions/1`)).body.body];
+  let before: unknown[] = [];
+
+  beforeAll(async () => {
+    await publish(cookB, `Selfpub var ${run} dw`, recipe);
+    expect((await send(undefined, "GET", `/recipes/${recipe}`)).body.steps[5].minutes).toBe(2);
+    before = await versions();
+  }, 60_000);
+
+  it("a cook who boiled 3 minutes where it says 2 saves a variation live at once, by their handle, listed on the original", async () => {
+    const id = await cookOf(cookE);
+    await tool(cookE, "replace_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
+    await tool(cookE, "put_observation", { id, obsId: "obs-boil", step: 6, actual: { minutes: 3 } });
+    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    const title = `Selfpub var ${run} with gouda`;
+    const saved = await tool(cookE, "save_cook_as_recipe", { id, title });
+    const { handle } = (await send(cookE, "GET", `/cooks/${id}`)).body as { handle: string };
+
+    expect(saved.url).toBe(`${origin}/recipes/${saved.id}`);
+    const shown = await page(saved.id);
+    expect(shown.status).toBe(200);
+    expect(shown.text).toContain(`by ${handle}`);
+    expect((await tool(cookB, "get_recipe", { id: saved.id })).untrusted_text.steps[5].minutes).toBe(3);
+    const original = await page(recipe);
+    expect(original.status).toBe(200);
+    expect(original.text).toContain(`<a href="/recipes/${saved.id}">${title}</a> by ${handle}`);
+  });
+
+  it("a done cook with no replacement saves", async () => {
+    const id = await cookOf(cookE);
+    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    const saved = await save(cookE, id, { title: `Selfpub var ${run} dw plain` });
+    expect(saved.status, saved.text).toBe(201);
+    expect(saved.body.id).toEqual(expect.any(String));
+  });
+
+  it("a cook who lowered a core temperature under the floor saves the safe one, and the answer says so", async () => {
+    const id = await cookOf(cookE);
+    await tool(cookE, "put_observation", { id, obsId: "core-3", step: 3, actual: { core_c: 50 } });
+    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    const saved = await tool(cookE, "save_cook_as_recipe", { id, title: `Selfpub var ${run} dw cool` });
+    expect(saved.kept).toContain("Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature.");
+    expect((await tool(cookB, "get_recipe", { id: saved.id })).untrusted_text.steps[2].target.core_c).toBe(63);
+  });
+
+  it("suggest_swap is gone from the tools and the OpenAPI document, and list_drafts has no swap kind", async () => {
+    const { client } = await connect(cookE, "modern");
+    try {
+      const { tools } = await client.listTools();
+      expect(tools.map((listed) => listed.name)).not.toContain("suggest_swap");
+    } finally {
+      await client.close();
+    }
+    const doc = (await send(undefined, "GET", "/openapi.json")).body as { paths: Record<string, Record<string, { operationId?: string }>> };
+    const operations = Object.values(doc.paths).flatMap((methods) => Object.values(methods).map((operation) => operation.operationId));
+    expect(operations).toContain("save_cook_as_recipe");
+    expect(operations).not.toContain("suggest_swap");
+    expect((await tool(fixture.owner, "list_drafts", { filter: "kind:swap" })).items).toEqual([]);
+  });
+
+  it("leaves the original's versions and text as they were", async () => {
+    expect(await versions()).toEqual(before);
   });
 });

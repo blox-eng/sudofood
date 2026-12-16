@@ -104,7 +104,8 @@ export type AuthFixture = {
   // Accounts of their own for the vote: one writes a recipe, the other cooks and votes on it.
   voteCooks: string[];
   // Accounts of their own for tests/variations.test.ts: A cooks and saves, B reads and cooks A's variation,
-  // C fills its day's drafts, so A's day stays its own, and D saves the drafts a race or a late write leaves.
+  // C fills its day's drafts, so A's day stays its own, D saves the drafts a race or a late write leaves, and
+  // E cooks the spec's done-when lines on a day of drafts of its own.
   variationCooks: string[];
   // Accounts of their own for tests/staircase.test.ts: an author, two voters, one at level 0, one limitless.
   staircaseCooks: string[];
@@ -489,7 +490,7 @@ select current_setting('setup.id');`;
       voteCooks.push(await forResource(firstParty));
     }
     const variationCooks: string[] = [];
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
