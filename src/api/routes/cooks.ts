@@ -865,7 +865,7 @@ async function withPantry(read: Read, cook: CookRow): Promise<CookRow> {
 
 async function readCatalog(read: Read): Promise<Catalog> {
   const [recipes, techniques, equipment, capabilities, ingredients] = await Promise.all([
-    readRows<Catalog["recipes"][number] & { version: number }>(read, "/recipes_current?select=id,status,version,body&status=eq.published"),
+    readRows<Catalog["recipes"][number] & { version: number }>(read, "/recipes_current?select=id,status,written_by_cook,version,body&status=eq.published"),
     readRows<Technique>(read, "/techniques?select=id,name,needs,heats,grade_hints&status=eq.published"),
     readRows<Equipment>(read, "/equipment?select=id,name,capability_ids,basic&status=eq.published"),
     readRows<Capability>(read, "/capabilities?select=id,name,ask"),
@@ -878,14 +878,14 @@ const and = (items: string[]) => (items.length < 2 ? items.join("") : `${items.s
 
 // "The porchetta must reach 70 °C core, then rest 20 minutes, and your kitchen can't measure core
 // temperature. Add one with 'I have a meat thermometer', or try: carbonara, salmon."
-// A cook-written recipe's address is its author's words: the message names it, and offers it, by none.
-function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalog: Catalog, byCooks: string[]): ApiError {
-  const name = byCooks.includes(recipeId) ? "recipe" : recipeId.replaceAll("-", " ");
+// A cook-written recipe's address is its author's words: the message names it by none.
+function cannotCook(recipe: Catalog["recipes"][number], refusal: Refusal, catalog: Catalog): ApiError {
+  const name = recipe.written_by_cook ? "recipe" : recipe.id.replaceAll("-", " ");
   const asks = refusal.missing.flatMap((m) => ("capability" in m ? [m] : []));
   const sentences: string[] = [];
   const subject = () => (sentences.length === 0 ? `The ${name}` : "It also");
   if (asks.some((m) => m.capability === "core-reading")) {
-    const target = version.steps.find((step) => step.target && stepNeeds(step, catalog).includes("core-reading"))?.target;
+    const target = recipe.body.steps.find((step) => step.target && stepNeeds(step, catalog).includes("core-reading"))?.target;
     sentences.push(
       target
         ? `The ${name} must reach ${target.core_c} °C core, then rest ${target.rest_minutes} minutes, and your kitchen can't measure core temperature.`
@@ -897,7 +897,7 @@ function cannotCook(recipeId: string, version: Version, refusal: Refusal, catalo
   for (const m of refusal.missing) if ("reason" in m) sentences.push(`${subject()} ${m.reason}.`);
 
   const add = asks.length === 0 ? "" : `Add ${asks.length === 1 ? "one" : "them"} with ${and(asks.map((m) => `'I have ${m.ask}'`))}`;
-  const ids = refusal.alternatives.flatMap((a) => (byCooks.includes(a.id) ? [] : [a.id])).join(", ");
+  const ids = refusal.alternatives.map((a) => a.id).join(", ");
   const offer =
     ids === "" ? `${add ? `${add}. ` : ""}No other recipe fits your kitchen yet.` : add ? `${add}, or try: ${ids}.` : `Try: ${ids}.`;
   return new ApiError(422, "kitchen-cannot-cook", `${sentences.join(" ")} ${offer}`, {
@@ -978,11 +978,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw await notFound(read, "recipes", "recipe", wanted.recipe_id, "See them all at /recipes.");
       }
       const result = resolve(recipe.body, kitchen ?? null, wanted.servings ?? recipe.body.base_servings, catalog);
-      if (!result.ok) {
-        const named = [recipe.id, ...result.alternatives.map((one) => one.id)].join(",");
-        const byCooks = await readRows<{ id: string }>(read, `/recipes?select=id&written_by_cook=is.true&id=in.(${named})`);
-        throw cannotCook(recipe.id, recipe.body, result, catalog, byCooks.map((row) => row.id));
-      }
+      if (!result.ok) throw cannotCook(recipe, result, catalog);
 
       const body = { ...result.cook, steps: result.cook.steps.map((step) => ({ ...step, state: "todo" })) };
       // Only the Worker writes a resolved body, the one the safety check passed (migration 0013).

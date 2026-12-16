@@ -74,9 +74,10 @@ export function scaledIngredients(version: Version, servings: number): Version["
 }
 
 // Up to two published recipes that fit the kitchen: the same main ingredient first, then the quickest.
+// A cook-written recipe's address and title are its author's words, so it is never offered.
 function alternatives(version: Version, kitchen: Kitchen, catalog: Catalog): Alternative[] {
   return catalog.recipes
-    .filter((r) => r.status === "published" && r.body !== version && problems(versionSchema, r.body).length === 0 && fit(r.body, kitchen, catalog).fit !== "missing")
+    .filter((r) => r.status === "published" && !r.written_by_cook && r.body !== version && problems(versionSchema, r.body).length === 0 && fit(r.body, kitchen, catalog).fit !== "missing")
     .sort((a, b) => Number(b.body.main === version.main) - Number(a.body.main === version.main) || a.body.total_minutes - b.body.total_minutes)
     .slice(0, 2)
     .map((r) => ({ id: r.id, title: r.body.title, total_minutes: r.body.total_minutes }));

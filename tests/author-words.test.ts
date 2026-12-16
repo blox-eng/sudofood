@@ -145,5 +145,22 @@ describe("an error about a cook-written recipe", () => {
     expect(leaks(message), message).toBe(false);
   });
 
-
+  it("never says no other recipe fits when only cook-written ones were dropped", async () => {
+    const carbonara = (await send(cook, "GET", "/recipes/carbonara/versions/1")).body.body;
+    // Two cook-written recipes that fit an empty kitchen, closer to carbonara than any of sudo.food's.
+    const quick = [1, 2].map((minutes) => `selfpub-quick-${minutes}-${run}`);
+    for (const [n, address] of quick.entries()) {
+      await published("calamari", address, (template) => ({ ...template, title: `Quick ${n + 1} ${run}`, main: carbonara.main, total_minutes: n + 1 }));
+    }
+    try {
+      expect((await send(cook, "PUT", "/kitchens/me", { equipment_ids: [], pantry: [], avoided_technique_ids: [] })).status).toBeLessThan(300);
+      const answer = await send(cook, "PUT", `/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
+      expect(answer.status).toBe(422);
+      expect(answer.body.detail).not.toContain("No other recipe fits");
+      expect(answer.body.detail).not.toMatch(/selfpub-quick/);
+      expect(answer.body.alternatives.length).toBeGreaterThan(0);
+    } finally {
+      for (const address of quick) await takeDown(address);
+    }
+  });
 });
