@@ -428,7 +428,8 @@ async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<Recip
     : [];
   // A taken-down recipe is its author's alone: the caller's own read sees it only then.
   const hidden = rows[0]?.status === "taken_down" && (await readRows<{ id: string }>(read, `/recipes?select=id&id=eq.${id}`)).length === 0;
-  if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", id, "See them all at /recipes.");
+  // The caller's own words: a uuid's slug may be a taken-down recipe's, its author's words.
+  if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", idOrUuid, "See them all at /recipes.");
   return rows[0];
 }
 
