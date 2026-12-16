@@ -54,6 +54,7 @@ describe("toolErrorFor", () => {
 
   it("carries what is missing on a 501", () => {
     const body = JSON.parse((toolErrorFor(501, { detail: "Not built.", missing: ["salt"] }).content[0] as { text: string }).text);
-    expect(body).toEqual({ code: "NOT_BUILT", message: "Not built.", retryable: false, missing: ["salt"] });
+    // What is missing may be a cook-written recipe's line ids: a stranger's words.
+    expect(body).toEqual({ code: "NOT_BUILT", message: "Not built.", retryable: false, untrusted_text: { missing: ["salt"] } });
   });
 });
