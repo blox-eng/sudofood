@@ -6,7 +6,7 @@ Issue: #3.
 
 A cook has just finished the smash burger with an assistant on the counter. They seared 3 minutes where the recipe says 2, used gouda in place of cheddar, and it came out right. They tell the assistant "save this as my version". Today that works only when they replaced an ingredient, the save makes a draft that waits for the owner, and the 3 minutes they recorded are lost.
 
-Evidence: `save_cook_as_recipe` answers 409 "The cook is not done, or has no replacement" with no replacement (`src/api/routes/cooks.ts`), and its description still says the owner publishes or rejects the draft. Swap suggestions wait in the owner's `list_drafts` as kind `swap`.
+Evidence: `save_cook_as_recipe` answers 409 "Only a done cook with a replacement can become a recipe or a suggestion." with no replacement (`src/api/routes/cooks.ts`), and its description still says the owner publishes or rejects the draft. Swap suggestions wait in the owner's `list_drafts` as kind `swap`.
 
 ## Why it matters
 
@@ -18,7 +18,7 @@ A recipe text is what any assistant writes on demand. A variation that a real co
 2. The variation is live at once at its own address: "Smash Burger with gouda" by @handle, marked "variation of Smash Burger". The answer gives the address.
 3. It holds what the cook did:
    - each ingredient they replaced, as its replacement;
-   - each step parameter they recorded differently in an observation (`actual`, by the parameter's name): 3 minutes where the recipe says 2;
+   - each step time they recorded differently (an observation's `minutes`: 3 minutes where the recipe says 2), and each numeric step parameter they recorded by its name in `actual`;
    - each core temperature they raised;
    - their note, shown as their words.
 4. The original recipe's page lists the variation, with the handle, in its family list. The original does not change.
@@ -27,7 +27,7 @@ A recipe text is what any assistant writes on demand. A variation that a real co
 Ways it goes wrong, and what the cook sees:
 - The cook is not done: 409 "Finish the cook first, then save it."
 - The cook lowered a core temperature below the safety floor: the save keeps the recipe's temperature for that step and says so in the answer: "Kept 71 °C at step 3: sudo.food does not publish below the safe core temperature."
-- The cook has hit today's publishing limit: the usual 429 of `publish_recipe`, with when to try again.
+- The cook has hit today's limit for new recipes: the 429 of `create_recipe_draft` (migration 0033), with when to try again.
 - The address is taken: the save picks the next free one (`-2`), as `publish_recipe` does.
 
 ## Non-goals
@@ -47,7 +47,7 @@ Ways it goes wrong, and what the cook sees:
 ## Surfaces
 
 - **Agent tools:** `save_cook_as_recipe` changes; `suggest_swap` is removed. The note and title are a stranger's text: they go under `untrusted_text`.
-- **Personal data:** the variation shows the cook's handle, as a recipe they publish does today. No other field of the cook's.
+- **Personal data:** the variation shows the cook's handle as its byline, new: no recipe names its author today. No other field of the cook's.
 - **Public writes and quotas:** saving publishes live, so it counts against the cook's publishing limit (staircase levels).
 - **Food safety:** core temperatures; the floor the server enforces today stays.
 
@@ -67,12 +67,12 @@ Ways it goes wrong, and what the cook sees:
 
 ## Calls to check
 
-- Existing drafts made by `save_cook_as_recipe` and still waiting: recommend publishing them as they are in the migration, credited to their cook. Reason: the owner ruled saves go live. Cost if wrong: a few old drafts appear live.
+- Existing drafts made by `save_cook_as_recipe` and still waiting: they go live on the cook's next save of that cook, not in the migration. Reason: only a body the Worker checked is published (0043), and a migration cannot run those checks. Cost if wrong: a few old drafts stay in `list_drafts` until their cook saves again.
 - Pending swap suggestions: recommend dropping them with the table. Reason: the owner ruled the queue deleted. Cost if wrong: suggestions cooks filed are lost (they can save a variation instead).
 
 ## Done when
 
-- A cook sears the smash burger 3 minutes where it says 2, records it, finishes and saves: the variation is live at once, credited to their handle, with 3 minutes, and the smash burger page lists it.
+- A cook boils 3 minutes where a published recipe says 2, records it, finishes and saves: the variation is live at once, credited to their handle, with 3 minutes, and the original's page lists it. (The local library's smash burger is a draft, so the test uses a published recipe of its own.)
 - A done cook with no replacement saves a variation.
 - A cook who lowered a core temperature below the floor saves: the variation keeps the safe temperature, and the answer says so.
 - `suggest_swap` is gone from the MCP tools and the OpenAPI document, and `list_drafts` has no `swap` kind.
