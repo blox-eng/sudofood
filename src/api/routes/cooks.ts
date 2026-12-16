@@ -14,7 +14,7 @@ import { photoLink } from "../../photos/link.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -804,8 +804,22 @@ async function withCodes(read: Read, cook: CookRow): Promise<CookRow> {
   return { ...cook, body: { ...cook.body, ingredients }, credit: offCredit } as CookRow;
 }
 
-// A line's id may be a cook's words (a cook-written recipe's), so no message names one.
-const noLine = (lines: CookLine[]) => new ApiError(404, "not-found", `The cook has no line with that id. It has ${lines.length} lines; get_cook lists them.`);
+// A cook-written recipe's line ids are its author's words, so no message names one; sudo.food's own are listed.
+function noLine(cook: CookRow, lineId: string) {
+  const lines = cook.body.ingredients as CookLine[];
+  const detail = cook.recipe_written_by_cook
+    ? `The cook has no line with that id. It has ${lines.length} lines; get_cook lists them.`
+    : `The cook has no line '${clip(lineId)}'. Its lines: ${lines.map((one) => one.id).join(", ")}.`;
+  return new ApiError(404, "not-found", detail);
+}
+
+function noSwap(cook: CookRow, line: CookLine, n: number, swapId: string) {
+  const swaps = (line.swaps ?? []).map((one) => one.id);
+  if (cook.recipe_written_by_cook) {
+    return new ApiError(404, "not-found", swaps.length === 0 ? `Line ${n} has no swaps.` : `Line ${n} has no swap with that id. list_replacements lists its ${swaps.length}.`);
+  }
+  return new ApiError(404, "not-found", swaps.length === 0 ? `The line '${line.id}' has no swaps.` : `The line '${line.id}' has no swap '${clip(swapId)}'. Its swaps: ${swaps.join(", ")}.`);
+}
 
 const notReplacing = () => new ApiError(409, "cook-not-cooking", "A replacement is chosen while the cook is cooking.");
 
@@ -815,7 +829,7 @@ async function cookLine(c: Context<ApiEnv>, id: string, lineId: string) {
   if (!own) throw noCook(id);
   const lines = cook.body.ingredients as CookLine[];
   const line = lines.find((one) => one.id === lineId);
-  if (line === undefined) throw noLine(lines);
+  if (line === undefined) throw noLine(cook, lineId);
   return { read, cook, line, n: lines.indexOf(line) + 1 };
 }
 
@@ -1124,10 +1138,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       let replacement: Replacement;
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
-        const swaps = (line.swaps ?? []).map((one) => one.id);
-        if (swap === undefined) {
-          throw new ApiError(404, "not-found", swaps.length === 0 ? `Line ${n} has no swaps.` : `Line ${n} has no swap with that id. list_replacements lists its ${swaps.length}.`);
-        }
+        if (swap === undefined) throw noSwap(cook, line, n, sent.swap_id);
         replacement = swap;
       } else if (sent.ingredient_id !== undefined) {
         const [ingredients, [kitchen]] = await Promise.all([
@@ -1220,7 +1231,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
       }
       const line = lines.find((one) => one.id === line_id);
-      if (line === undefined) throw noLine(lines);
+      if (line === undefined) throw noLine(cook, line_id);
       if (line.replacement === undefined) throw new ApiError(409, "no-replacement", "This line has no replacement in the cook.");
       if (line.replacement.from === "swap" || (line.swaps ?? []).some((one) => one.id === line.replacement!.id)) {
         throw new ApiError(409, "already-a-swap", "That replacement is already a swap of the recipe.");

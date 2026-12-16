@@ -523,17 +523,30 @@ describe("the cook replaces an ingredient", () => {
     expect(done.body.detail).toBe("A replacement is chosen while the cook is cooking.");
   });
 
-  it("counts the lines when the line is unknown, and takes one choice at a time", async () => {
+  it("lists sudo.food's own lines when the line is unknown, and takes one choice at a time", async () => {
     const cook = await startedByX("carbonara");
     const unknown = await asX("PUT", replacement(cook.id, "bacon"), { ingredient_id: "pork" });
     expect(unknown.status).toBe(404);
-    expect(unknown.body.detail).toBe("The cook has no line with that id. It has 11 lines; get_cook lists them.");
+    expect(unknown.body.detail).toMatch(/^The cook has no line 'bacon'\. Its lines: tagliatelle, beef-sirloin, pancetta/);
     const two = await asX("PUT", replacement(cook.id), { ingredient_id: "pork", name: "pork" });
     expect(two.status).toBe(400);
     expect(two.body.detail).toBe("Name one of swap_id, ingredient_id or name.");
     const swapped = await asX("PUT", replacement(cook.id), { swap_id: "x", grams: 10 });
     expect(swapped.status).toBe(400);
     expect(swapped.body.detail).toBe("A swap brings its own tags, codes and grams.");
+  });
+
+  it("lists sudo.food's own swaps when the swap is unknown", async () => {
+    const cook = await startedByX("calamari");
+    const lines = cook.body.ingredients as { id: string; swaps?: { id: string }[] }[];
+    const swapped = lines.find((one) => (one.swaps ?? []).length > 0)!;
+    const unswapped = lines.find((one) => (one.swaps ?? []).length === 0)!;
+    const unknown = await asX("PUT", replacement(cook.id, swapped.id), { swap_id: "no-such-swap" });
+    expect(unknown.status).toBe(404);
+    expect(unknown.body.detail).toBe(`The line '${swapped.id}' has no swap 'no-such-swap'. Its swaps: ${swapped.swaps!.map((one) => one.id).join(", ")}.`);
+    const none = await asX("PUT", replacement(cook.id, unswapped.id), { swap_id: "no-such-swap" });
+    expect(none.status).toBe(404);
+    expect(none.body.detail).toBe(`The line '${unswapped.id}' has no swaps.`);
   });
 
   it("makes no link for a replacement it refuses", async () => {
