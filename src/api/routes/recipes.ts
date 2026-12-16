@@ -18,7 +18,7 @@ import {
   versionSchema as versionJsonSchema,
 } from "../../domain/version.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, clip, errorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
 import { type Node, parse } from "../lucene.ts";
@@ -428,7 +428,8 @@ async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<Recip
     : [];
   // A taken-down recipe is its author's alone: the caller's own read sees it only then.
   const hidden = rows[0]?.status === "taken_down" && (await readRows<{ id: string }>(read, `/recipes?select=id&id=eq.${id}`)).length === 0;
-  if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", id, "See them all at /recipes.");
+  // The caller's own words: a uuid's slug may be a taken-down recipe's, its author's words.
+  if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", idOrUuid, "See them all at /recipes.");
   return rows[0];
 }
 
@@ -441,7 +442,7 @@ export async function currentVersion(env: Env, read: Read, idOrUuid: string) {
     byLink(env),
     `/recipe_versions?select=version,body&recipe_id=eq.${id}&status=in.(published,draft)&${which}`,
   );
-  if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version to read yet.`);
+  if (row === undefined) throw new ApiError(404, "not-found", "This recipe has no version to read yet.");
   return { recipe, row };
 }
 
@@ -679,7 +680,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
       const id = await idOf(write, "recipes", c.req.valid("param").id);
-      const notYours = new ApiError(404, "not-found", `No recipe of yours '${clip(id)}'.`);
+      const notYours = new ApiError(404, "not-found", "No recipe of yours has that id.");
       if (!slug.test(id)) throw notYours;
       const [recipe] = await readRows<{ title: string; status: string; author_id: string | null }>(
         write,
@@ -785,7 +786,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         byLink(c.env),
         `/recipe_versions?select=recipe_id,version,status,created_at,body&recipe_id=eq.${id}&version=eq.${version}&status=in.(published,draft)`,
       );
-      if (row === undefined) throw new ApiError(404, "not-found", `The recipe '${id}' has no version ${version}.`);
+      if (row === undefined) throw new ApiError(404, "not-found", `This recipe has no version ${version}.`);
       return withVersionEtag(c, byLink(c.env), row, 200, written_by_cook);
     });
 }

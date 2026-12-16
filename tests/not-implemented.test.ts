@@ -146,15 +146,19 @@ describe("the shopping list", () => {
   it("over MCP, says what is not built yet and carries the missing ingredients as data", async () => {
     expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
     const { client } = await connect(owner);
+    const tool = (await client.listTools()).tools.find((one) => one.name === "get_shopping_list");
+    expect(tool?.description).toContain("untrusted_text.missing");
     const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
     expect(result.isError).toBe(true);
     expect(result.content).toHaveLength(1);
-    const { code, message, retryable, missing } = JSON.parse(result.content[0].text) as {
+    const { code, message, retryable, untrusted_text } = JSON.parse(result.content[0].text) as {
       code: string;
       message: string;
       retryable: boolean;
-      missing: { ingredient_id: string; grams?: number }[];
+      untrusted_text: { missing: { ingredient_id: string; grams?: number }[] };
     };
+    // A cook-written recipe's line ids are its author's words, so they reach the assistant marked.
+    const { missing } = untrusted_text;
     expect({ code, retryable }).toEqual({ code: "NOT_BUILT", retryable: false });
     expect(message).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle/);
     expect(missing.map((item) => item.ingredient_id)).toEqual([

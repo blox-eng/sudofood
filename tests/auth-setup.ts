@@ -105,6 +105,8 @@ export type AuthFixture = {
   voteCooks: string[];
   // Accounts of their own for tests/staircase.test.ts: an author, two voters, one at level 0, one limitless.
   staircaseCooks: string[];
+  // Accounts of their own for tests/author-words.test.ts: an author with hostile ids, and a cook of it with a kitchen of its own.
+  authorWordsCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -493,6 +495,16 @@ select current_setting('setup.id');`;
       });
       staircaseCooks.push(await forResource(firstParty));
     }
+    const authorWordsCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `words-${randomBytes(3).toString("hex")}` }),
+      });
+      authorWordsCooks.push(await forResource(firstParty));
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -577,6 +589,7 @@ select current_setting('setup.id');`;
       publishCooks,
       voteCooks,
       staircaseCooks,
+      authorWordsCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,

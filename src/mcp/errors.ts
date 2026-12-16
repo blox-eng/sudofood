@@ -31,7 +31,8 @@ function codeFor(status: number, problem: Problem | undefined): Code {
 }
 
 // A failed tool's answer: one JSON text block, { code, message, retryable }, and isError. A server error
-// says the down words, never the server's own. A 501 passes on what it knows is missing.
+// says the down words, never the server's own. A 501 passes on what it knows is missing, under
+// untrusted_text: on a cook-written recipe those are the author's line ids.
 // An answer outside the tool's own output schema is sudo.food's bug: the same call gets the same answer,
 // so a retry only repeats it, and a retried write makes a second draft.
 export const badShapeMessage = "sudo.food answered in a shape it does not promise. That is a bug on sudo.food's side; trying again gives the same answer.";
@@ -45,6 +46,6 @@ export function toolErrorFor(status: number, problem?: Problem, message?: string
   let words = message ?? problem?.detail ?? "";
   if (code === "SERVICE_ERROR") words = downMessage;
   if (code === "CHANGED") words = `${words} Read it again first, then make the change.`.trim();
-  const body = { code, message: words, retryable, ...(code === "NOT_BUILT" && problem?.missing !== undefined && { missing: problem.missing }) };
+  const body = { code, message: words, retryable, ...(code === "NOT_BUILT" && problem?.missing !== undefined && { untrusted_text: { missing: problem.missing } }) };
   return { isError: true, content: [{ type: "text", text: JSON.stringify(body) }] };
 }

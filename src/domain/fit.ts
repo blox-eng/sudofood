@@ -7,7 +7,7 @@ export type Kitchen = {
 };
 
 export type Catalog = {
-  recipes: { id: string; status: "published" | "draft"; body: Version }[];
+  recipes: { id: string; status: "published" | "draft"; written_by_cook?: boolean; body: Version }[];
   techniques: Technique[];
   equipment: Equipment[];
   capabilities: Capability[];
