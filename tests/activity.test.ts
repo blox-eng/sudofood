@@ -58,7 +58,7 @@ const handle = (async () => {
 async function activity(extra = "", ready: (rows: Row[]) => boolean = () => true): Promise<Row[]> {
   let rows: Row[] = [];
   await vi.waitFor(async () => {
-    const filter = `handle:"${await handle}"${extra === "" ? "" : ` AND ${extra}`}`;
+    const filter = `handle:"${await handle}"${extra === "" ? "" : ` AND (${extra})`}`;
     const res = await ownerGet(`http://api.localhost:8787/admin/activity?limit=100&filter=${encodeURIComponent(filter)}`);
     expect(res.status).toBe(200);
     rows = ((await res.json()) as { items: Row[] }).items;

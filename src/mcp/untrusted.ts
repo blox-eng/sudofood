@@ -77,8 +77,8 @@ const byOperation: Record<string, Marking> = {
   get_recipe: { written: (key, row) => key === "votes" || recipeWords(key, row), sometimes: (key) => key !== "votes" },
   get_recipe_version: { written: authorWords, when: byCook },
   create_recipe: { written: authorWords, when: byCook },
-  save_cook_as_recipe: { written: authorWords, when: byCook },
-  suggest_swap: { written: (key) => key === "swap" },
+  // A variation's title and note are its cook's words, and the recipe it came from may be a cook's too.
+  save_cook_as_recipe: { written: (key) => key === "title" || key === "note" || key === "based_on" },
   // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
   list_replacements: { written: (key) => !offerServerSet.has(key), page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
   list_recipes: { written: titleWords, page: true, when: byCook },

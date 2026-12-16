@@ -8,6 +8,9 @@ import { notFoundPage } from "../src/web/pages.ts";
 import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
 // After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
 import { contentUrl } from "../src/api/attachment.ts";
+import { variationFromCook } from "../src/domain/replace.ts";
+import type { Cook } from "../src/domain/resolve.ts";
+import type { Version } from "../src/domain/version.ts";
 
 const fixture = inject("auth");
 
@@ -113,6 +116,34 @@ async function withVotes<T>(run: (fixtureVotes: { slug: string; handle: string; 
   }
 }
 
+// A cook-written variation of a cook-written mother and of a library variation, published as their author's account:
+// the mother has no note, the variation a hostile one. The author's email is read from the auth admin API.
+const variationNote = "<script>alert(1)</script>";
+async function withCookWritten<T>(run: (fixtureWritten: { mother: string; child: string; library: string; handle: string; user: string; email: string }) => Promise<T>): Promise<T> {
+  const slugs = { mother: "cw-mother", child: "cw-child", library: "cw-library" };
+  const user = decodeJwt(fixture.cookO).sub!;
+  const handle = ((await (await service(`/profiles?user_id=eq.${user}&select=handle`, { method: "GET" })).json()) as { handle: string }[])[0]!.handle;
+  const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+  const publish = async (slug: string, title: string, more: object, body: object) => {
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title, ...more }) });
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...v1, title, ...body } }) });
+    expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+  };
+  try {
+    await publish(slugs.mother, "Cook mother", { author_id: user, written_by_cook: true }, {});
+    const parent = ((await (await service(`/recipes?id=eq.${slugs.mother}&select=uuid`, { method: "GET" })).json()) as { uuid: string }[])[0]!.uuid;
+    await publish(slugs.child, "Cook child", { author_id: user, written_by_cook: true, based_on_uuid: parent }, { note: variationNote });
+    await publish(slugs.library, "Library child", { based_on_uuid: parent }, {});
+    const account = (await (await fetch(`${fixture.issuer}/admin/users/${user}`, { headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` } })).json()) as { email: string };
+    return await run({ ...slugs, handle, user, email: account.email });
+  } finally {
+    for (const slug of [slugs.library, slugs.child, slugs.mother]) {
+      await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+      await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+    }
+  }
+}
+
 describe("readRecipePage", () => {
   it("gives a published recipe as the page shows it", async () => {
     const page = (await readRecipePage(env, "carbonara"))!;
@@ -125,6 +156,36 @@ describe("readRecipePage", () => {
     expect(page.rating.count).toBeGreaterThanOrEqual(0);
     expect(page.rating.average === null).toBe(page.rating.count === 0);
     expect(page.updatedAt).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  });
+
+  it("reads a cook-written recipe's handle and note, and never the author's email, user id or author id", async () => {
+    await withCookWritten(async ({ child, mother, library, handle, user, email }) => {
+      const page = (await readRecipePage(env, child))!;
+
+      expect(page).toMatchObject({ handle, note: variationNote });
+      expect(JSON.stringify(page)).not.toContain(email);
+      expect(JSON.stringify(page)).not.toContain(user);
+      expect(keysOf(page)).not.toContain("author_id");
+      expect(keysOf(page)).not.toContain("email");
+      expect(keysOf(page)).not.toContain("user_id");
+
+      const motherPage = (await readRecipePage(env, mother))!;
+      expect(motherPage).toMatchObject({ handle });
+      expect(motherPage).not.toHaveProperty("note");
+      expect(motherPage.variations).toEqual([
+        { slug: child, title: "Cook child", handle, rating: { count: 0, average: null } },
+        { slug: library, title: "Library child", rating: { count: 0, average: null } },
+      ]);
+      expect(JSON.stringify(motherPage)).not.toContain(email);
+      expect(JSON.stringify(motherPage)).not.toContain(user);
+    });
+  });
+
+  it("gives a library recipe no handle and no note", async () => {
+    const page = (await readRecipePage(env, "carbonara"))!;
+
+    expect(page).not.toHaveProperty("handle");
+    expect(page).not.toHaveProperty("note");
   });
 
   it("gives the moment the current version was published", async () => {
@@ -347,6 +408,79 @@ describe("recipeDocument", () => {
     expect(block).not.toContain("</script>");
     expect(ld.name).toBe(hostile.title);
     expect(ld.recipeInstructions[0].text).toBe("<img src=x onerror=alert(1)>");
+  });
+
+  describe("the cook's credit", () => {
+    it("shows a hostile note as text, never as markup", async () => {
+      const { markup, visible } = await draw({ ...carbonara, handle: "alice_cooks", note: variationNote });
+
+      expect(markup).not.toContain("<script>alert");
+      expect(visible).toContain("alice_cooks's note: <script>alert(1)</script>");
+    });
+
+    it("shows no by line and no note on a library recipe", async () => {
+      const { visible } = await draw(carbonara);
+
+      expect(visible).not.toContain(" by ");
+      expect(visible).not.toContain("note:");
+    });
+
+    it("never shows the author's email or ids on the live page, and escapes the note", async () => {
+      await withCookWritten(async ({ child, mother, library, handle, user, email }) => {
+        for (const slug of [child, mother, library]) {
+          const markup = await (await at(`${site}/recipes/${slug}`)).text();
+
+          for (const word of [email, user]) expect(markup).not.toContain(word);
+          expect(markup).not.toContain("<script>alert");
+        }
+        const visible = await visibleText(await (await at(`${site}/recipes/${library}`)).text());
+        expect(visible).not.toContain(` by ${handle}`);
+      });
+    });
+
+    it("keeps a note that closes a script out of the JSON-LD and the meta tags, and every script block whole", async () => {
+      const note = "</script><script>alert(1)</script>";
+      const plain = await draw(carbonara);
+      const { markup, block } = await draw({ ...carbonara, handle: "alice_cooks", note });
+      const scripts = (plain.markup.match(/<script\b/g) ?? []).length;
+
+      expect(scripts).toBeGreaterThan(0);
+      expect(block).not.toContain("alert(1)");
+      for (const tag of markup.match(/<meta\b[^>]*>/g) ?? []) expect(tag).not.toContain("alert(1)");
+      expect((markup.match(/<script\b/g) ?? []).length).toBe(scripts);
+      expect((markup.match(/<\/script>/g) ?? []).length).toBe(scripts);
+    });
+
+    it("draws by <handle> beside the based-on line, and the note under it", async () => {
+      const { markup, visible } = await draw({ ...carbonara, handle: "alice_cooks", note: "less salt", basedOn: { slug: "one", title: "Carbonara one" } });
+
+      expect(visible).toContain("based on Carbonara one · by alice_cooks");
+      expect(visible).toContain("alice_cooks's note: less salt");
+      expect(markup.indexOf("by alice_cooks")).toBeLessThan(markup.indexOf("alice_cooks's note"));
+    });
+
+    it("draws by <handle> alone with no parent, and no note line when there is no note", async () => {
+      const { visible } = await draw({ ...carbonara, handle: "alice_cooks" });
+
+      expect(visible).toContain("by alice_cooks");
+      expect(visible).not.toContain("note:");
+    });
+
+    it("lists a cook-written variation as <title> by <handle> and a library one by its title alone", async () => {
+      const { markup, visible } = await draw({
+        ...carbonara,
+        variations: [
+          { slug: "one", title: "Carbonara one", handle: "alice_cooks", rating: { count: 0, average: null } },
+          { slug: "two", title: "Carbonara two", rating: { count: 0, average: null } },
+          { slug: "three", title: "Carbonara three", handle: "<b>bob</b>", rating: { count: 0, average: null } },
+        ],
+      });
+
+      expect(visible).toContain("Carbonara one by alice_cooks");
+      expect(visible).toContain("Carbonara two");
+      expect(visible).not.toContain("Carbonara two by");
+      expect(markup).not.toContain("<b>bob</b>");
+    });
   });
 
   it("states the recipe as schema.org Recipe JSON-LD", async () => {
@@ -573,6 +707,23 @@ describe("recipeDocument", () => {
     });
   });
 
+  it("draws a step's own minutes and core target under its text and in its HowToStep, ≈ when unchecked", async () => {
+    const steps: RecipePage["steps"] = [
+      { ...carbonara.steps[0]!, minutes: { value: 4, estimated: false } },
+      { label: "Render", text: "Render the pancetta.", images: [], target: { core_c: 63, rest_minutes: 3, estimated: false } },
+      { label: "Sear", text: "Sear the chicken.", images: [], minutes: { value: 5, estimated: true }, target: { core_c: 74, rest_minutes: 0, estimated: true } },
+    ];
+    const { ld, visible } = await draw({ ...carbonara, steps });
+
+    expect(ld.recipeInstructions.map((step: { text: string }) => step.text)).toEqual([
+      "Boil the pasta in salted water for 4 minutes. 4 min",
+      "Render the pancetta. Core 63 °C, rest 3 min",
+      "Sear the chicken. ≈ 5 min · ≈ Core 74 °C",
+    ]);
+    for (const step of ld.recipeInstructions) expect(visible).toContain(step.text);
+    expect(visible).toContain("≈ estimate, not yet checked");
+  });
+
   it("shows an ingredient with no grams by its name alone", async () => {
     const { visible, ld } = await draw(carbonara);
 
@@ -774,6 +925,55 @@ describe("/recipes/<slug> on the site", () => {
     } finally {
       expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1`, { method: "DELETE" })).status).toBe(204);
       await service("/recipes?id=eq.page-fixture", { method: "DELETE" });
+    }
+  });
+});
+
+describe("a cook's variation on its page", () => {
+  // Built as a save builds it: a cook of carbonara with own chicken thigh for the asparagus and 3 minutes
+  // recorded at step 6, through variationFromCook, published as the cook's own recipe.
+  it("shows a variation's own minutes and core temperature in its steps", async () => {
+    const slug = "variation-figures";
+    const cookId = crypto.randomUUID();
+    // The API as the test stack runs it: a cook's token is checked against the local issuer.
+    const api = (path: string, method: string, body?: unknown) =>
+      worker.fetch(
+        new Request(`http://api.localhost:8787${path}`, { method, headers: { authorization: `Bearer ${fixture.cookO}`, "content-type": "application/json" }, ...(body !== undefined && { body: JSON.stringify(body) }) }),
+        env,
+        createExecutionContext(),
+      );
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: Version }[])[0]!.body;
+    try {
+      expect((await api(`/cooks/${cookId}`, "PUT", { recipe_id: "carbonara", servings: v1.base_servings })).status).toBe(201);
+      const swapped = await api(`/cooks/${cookId}/ingredients/asparagus/replacement`, "PUT", { name: "chicken thigh", tags: ["chicken"] });
+      expect(swapped.status, await swapped.clone().text()).toBe(200);
+      const cook = ((await (await service(`/cooks?id=eq.${cookId}&select=body`, { method: "GET" })).json()) as { body: Cook }[])[0]!.body;
+      const { body } = variationFromCook(v1, cook, [{ step: 6, actual: { minutes: 3 }, created_at: "2026-12-16T10:00:00Z" }], {});
+      expect(body.steps[5]!.minutes).toBe(3);
+      expect(body.steps[3]!.target!.core_c).toBe(74);
+
+      await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title: body.title, author_id: decodeJwt(fixture.cookO).sub, written_by_cook: true }) });
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body }) });
+      expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+      await caches.default.delete(`${site}/recipes/${slug}`);
+
+      const markup = await (await at(`${site}/recipes/${slug}`)).text();
+      const steps = [...markup.matchAll(/<li><strong>[^]*?<\/li>/g)].map(([item]) => item);
+      const ld = JSON.parse(/<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)![1]!);
+
+      expect(steps[5]).toContain("3 min");
+      expect(steps[3]).toContain("74 °C");
+      expect(ld.recipeInstructions[5].text).toContain("3 min");
+      expect(ld.recipeInstructions[3].text).toContain("74 °C");
+      expect(ld.recipeIngredient.some((line: string) => line.includes("chicken thigh"))).toBe(true);
+      expect(ld.recipeIngredient.some((line: string) => line.includes("asparagus"))).toBe(false);
+      const ingredients = /<span class="label">\[\d\] ingredients<\/span>([^]*?)<\/section>/.exec(markup)![1]!;
+      expect(ingredients).toContain("chicken thigh");
+    } finally {
+      await api(`/cooks/${cookId}`, "DELETE");
+      await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+      await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+      await caches.default.delete(`${site}/recipes/${slug}`);
     }
   });
 });

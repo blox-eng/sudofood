@@ -1,7 +1,7 @@
 import type { Catalog, Kitchen } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
-import { hottestFor } from "./standards.ts";
-import type { Ingredient, RecipeSwap, Version } from "./version.ts";
+import { hottestFor, type Standard } from "./standards.ts";
+import type { Ingredient, Version } from "./version.ts";
 
 const maxTitle = 200;
 
@@ -154,30 +154,111 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   };
 }
 
+type Observation = { step: number; actual: Record<string, number> | null; created_at: string };
+
+const kept = (core_c: number, step: number) => `Kept ${core_c} °C at step ${step}: sudo.food does not publish below the safe core temperature.`;
+
+const maxMinutes = 7 * 24 * 60;
+
+// Oldest first; a time that does not parse sorts last.
+const timeOf = (at: string) => {
+  const time = Date.parse(at);
+  return Number.isNaN(time) ? Number.POSITIVE_INFINITY : time;
+};
+
+function byTime(a: string, b: string): number {
+  const x = timeOf(a);
+  const y = timeOf(b);
+  return x === y ? 0 : x < y ? -1 : 1;
+}
+
+// The hottest standard of the lines a step holds, in the variation or in the recipe it came from.
+function hottestOf(lines: Version["ingredients"]): Standard | null {
+  let hottest: Standard | null = null;
+  for (const line of lines) {
+    const standard = hottestFor(line.tags, line.name);
+    if (standard !== null && (hottest === null || standard.core_c > hottest.core_c)) hottest = standard;
+  }
+  return hottest;
+}
+
+// A cook's own variation (spec §4.2): recipeFromCook's body with the cook's latest minutes, numeric
+// step parameters and core temperatures carried over. A core temperature never goes under the floor:
+// the recipe's own target when the recipe notes why and the step's lines are the recipe's, otherwise
+// the hottest standard of every food the step held. A target under it rises to it, read or not.
+export function variationFromCook(
+  version: Version,
+  cook: Cook,
+  observations: Observation[],
+  wanted: { title?: string; note?: string },
+): { body: Version; kept: string[] } {
+  const replaced = cook.ingredients.some((line) => line.replacement !== undefined);
+  const title = wanted.title ?? (replaced ? undefined : defaultTitle(`${version.title}, a cook's way`));
+  const { note: _, ...base } = recipeFromCook(version, cook, title);
+
+  const latest = new Map<number, Record<string, number>>();
+  for (const { step, actual } of [...observations].sort((a, b) => byTime(a.created_at, b.created_at))) {
+    if (actual === null || !Number.isInteger(step) || step < 1 || step > base.steps.length) continue;
+    latest.set(step, { ...latest.get(step), ...actual });
+  }
+
+  const verify = new Set(base.verify_fields);
+  const keptLines: string[] = [];
+  const steps = base.steps.map((step, n) => {
+    const read = latest.get(n + 1) ?? {};
+    const next = { ...step, ...(step.parameters !== undefined && { parameters: { ...step.parameters } }) };
+
+    const minutes = typeof read.minutes === "number" && Number.isFinite(read.minutes) ? Math.round(read.minutes) : Number.NaN;
+    if (minutes >= 1 && minutes <= maxMinutes && minutes !== step.minutes) {
+      next.minutes = minutes;
+      verify.add(`/steps/${n}/minutes`);
+    }
+
+    for (const [name, value] of Object.entries(read)) {
+      const own = step.parameters?.[name];
+      if (typeof own !== "number" || !inRange(name, value) || value === own) continue;
+      next.parameters![name] = value;
+      verify.add(`/steps/${n}/parameters/${name}`);
+    }
+
+    const target = step.target;
+    if (target === undefined) return next;
+    const recipeStep = version.steps[n]!;
+    const standard = hottestOf([
+      ...base.ingredients.filter((line) => step.ingredient_ids.includes(line.id)),
+      ...version.ingredients.filter((line) => recipeStep.ingredient_ids.includes(line.id)),
+    ]);
+    const unchanged = !cook.ingredients.some((line) => line.replacement !== undefined && recipeStep.ingredient_ids.includes(line.id));
+    const noted = recipeStep.target?.note !== undefined && unchanged;
+    const floor = noted ? recipeStep.target!.core_c : (standard?.core_c ?? Number.NEGATIVE_INFINITY);
+
+    const core = read.core_c;
+    const readable = typeof core === "number" && Number.isFinite(core) && core >= 0 && core <= 300 && core !== target.core_c;
+    if (readable && core >= floor) {
+      const { note, ...rest } = target;
+      const stillUnder = standard !== null && core < standard.core_c;
+      next.target = { ...rest, core_c: core, ...(note !== undefined && stillUnder && { note }) };
+      verify.add(`/steps/${n}/target`);
+    } else if (target.core_c < floor) {
+      // The recipe's note no longer speaks for the step's food, read or not: the target rises to the floor.
+      next.target = { core_c: floor, rest_minutes: target.rest_minutes };
+      verify.add(`/steps/${n}/target`);
+      keptLines.push(kept(floor, n + 1));
+    } else if (readable) {
+      keptLines.push(kept(target.core_c, n + 1));
+    }
+    return next;
+  });
+
+  return { body: { ...base, ...(wanted.note !== undefined && { note: wanted.note }), verify_fields: [...verify], steps }, kept: keptLines };
+}
+
+function inRange(name: string, value: number): boolean {
+  return Number.isFinite(value) && value >= 0 && (!name.endsWith("_c") || value <= 300);
+}
+
 function defaultTitle(title: string): string {
   if (title.length <= maxTitle) return title;
   const cut = title.slice(0, maxTitle + 1);
   return cut.slice(0, cut.lastIndexOf(" ")).trimEnd();
-}
-
-// A cook's replacement as a swap of the recipe (spec §5.2): at the recipe's base servings, its kind's
-// tags and grade, and no codes, which may be the cook's own.
-export function swapFrom(replacement: Replacement, version: Pick<Version, "base_servings">, cookServings: number): RecipeSwap {
-  return {
-    id: replacement.id,
-    name: replacement.name,
-    tags: replacement.tags,
-    ...(replacement.grade !== undefined && { grade: replacement.grade }),
-    grams: Math.round((replacement.grams * version.base_servings * 10) / cookServings) / 10,
-    note: "Suggested from a cook.",
-  };
-}
-
-// The version with the swap on its line; "no-line" when the version no longer has the line, and
-// "taken" when the line has a swap of that id already, which the suggestion must never replace.
-export function swapOnto(version: Version, lineId: string, swap: RecipeSwap): Version | "no-line" | "taken" {
-  const target = version.ingredients.find((line) => line.id === lineId);
-  if (target === undefined) return "no-line";
-  if ((target.swaps ?? []).some((one) => one.id === swap.id)) return "taken";
-  return { ...version, ingredients: version.ingredients.map((line) => (line === target ? { ...line, swaps: [...(line.swaps ?? []), swap] } : line)) };
 }

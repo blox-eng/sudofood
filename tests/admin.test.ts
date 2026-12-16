@@ -524,25 +524,16 @@ describe("reports reach the owner, who hides or deletes the cook", () => {
   });
 });
 
-describe("/admin lists a suggested swap", () => {
-  it("shows its sender and line, escaped, with a publish form under the recipe's id", async () => {
-    // Filed with the service key, past the draft pool, which this file's drafts spend for cook L.
-    const [carbonara] = (await (await rest("/recipes?select=uuid&id=eq.carbonara")).json()) as { uuid: string }[];
-    const filed = await rest("/swap_suggestions?select=id", {
-      method: "POST",
-      headers: { prefer: "return=representation" },
-      body: JSON.stringify({ recipe_uuid: carbonara!.uuid, line_id: "pancetta", swap: { id: "peas-and-beans", name: "Peas & beans", tags: ["peas"] }, author_id: authorId, base_version: 1 }),
-    });
-    expect(filed.ok, await filed.clone().text()).toBe(true);
-    const [suggestion] = (await filed.json()) as { id: string }[];
-
-    const page = await adminPage();
-    expect(page).toContain(`swap ${suggestion!.id}`);
-    expect(page).toContain("Peas &amp; beans");
-    expect(page).not.toContain("Peas & beans");
-    expect(page).toMatch(/cook-l-[0-9a-f]{4}/);
-    expect(formFor(page, "/admin/publish", suggestion!.id)).toMatchObject({ kind: "swap", id: suggestion!.id, slug: "carbonara" });
-    const rejected = await call("/admin/reject", await asOwnerForm(formFor(page, "/admin/reject", suggestion!.id)));
-    expect(rejected.status).toBe(303);
+describe("/admin has no suggested swaps", () => {
+  it("refuses a form of kind swap as not one of the page's, and publishes nothing", async () => {
+    const versions = async () => (await (await rest("/recipe_versions?select=version&recipe_id=eq.carbonara")).json()) as unknown[];
+    const before = await versions();
+    const form = { kind: "swap", id: crypto.randomUUID(), version: "", sha256: "0".repeat(64), slug: "carbonara" };
+    for (const path of ["/admin/publish", "/admin/reject"]) {
+      const res = await call(path, await asOwnerForm(form));
+      expect(res.status, path).toBe(400);
+      expect(await res.text(), path).toContain("That form is not one of this page&#39;s. Use the page&#39;s buttons.");
+    }
+    expect(await versions()).toEqual(before);
   });
 });

@@ -27,6 +27,7 @@ export const versionSchema: Schema = {
     level: { enum: ["easy", "medium", "hard"] },
     total_minutes: minutes,
     active_minutes: minutes,
+    note: text,
     // JSON pointers into this body to the figures nobody has cooked and checked yet.
     verify_fields: { type: "array", items: { type: "string", pattern: "^(/[a-z0-9_]+)+$" }, uniqueItems: true },
     ingredients: {
@@ -238,6 +239,7 @@ export type Version = {
   level: "easy" | "medium" | "hard";
   total_minutes: number;
   active_minutes?: number;
+  note?: string;
   verify_fields: string[];
   ingredients: {
     id: string;

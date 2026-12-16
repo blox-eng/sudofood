@@ -601,31 +601,16 @@ describe("the cook replaces an ingredient", () => {
   });
 });
 
-describe("a done cook becomes a recipe draft", () => {
-  const onlyDone = "Only a done cook with a replacement can become a recipe or a suggestion.";
-
-  it("refuses a cook in progress, and a done cook with no replacement", async () => {
+describe("a cook saved as a variation", () => {
+  // The live save, its pantry codes and its 429 are tests/variations.test.ts's, on recipes of its own:
+  // a variation of the library's carbonara would join the lists other files read.
+  it("refuses a cook in progress, and answers 404 for another cook's done cook", async () => {
     await kitchenX([]);
     const cooking = await startedByX("carbonara");
-    expect((await asX("PUT", `http://api.localhost:8787/cooks/${cooking.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
     const early = await asX("POST", `http://api.localhost:8787/cooks/${cooking.id}/recipe`, {});
     expect(early.status).toBe(409);
-    expect(early.body.detail).toBe(onlyDone);
-    const plain = await startedByX("carbonara");
-    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${plain.id}`, { status: "done", rating: 3 })).status).toBe(200);
-    expect((await asX("POST", `http://api.localhost:8787/cooks/${plain.id}/recipe`, {})).body.detail).toBe(onlyDone);
-  });
-
-  it("answers 404 for another cook's done cook, and carries no pantry code into the draft", async () => {
-    await kitchenX([]);
-    expect((await asX("PATCH", "http://api.localhost:8787/kitchens/me", { pantry: [{ ingredient_id: "pork", codes: ["3017620422003"] }] })).status).toBe(200);
-    const cook = await startedByX("carbonara");
-    expect((await asX("PUT", `http://api.localhost:8787/cooks/${cook.id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" })).status).toBe(200);
-    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
-    expect((await asB("POST", `http://api.localhost:8787/cooks/${cook.id}/recipe`, {})).status).toBe(404);
-    const draft = await asX("POST", `http://api.localhost:8787/cooks/${cook.id}/recipe`, {});
-    expect(draft.status, draft.text).toBe(201);
-    expect(draft.text).not.toContain("3017620422003");
-    expect(draft.body.body.ingredients.map((line: any) => line.id)).toContain("pork");
+    expect(early.body.detail).toBe("Finish the cook first, then save it.");
+    expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cooking.id}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asB("POST", `http://api.localhost:8787/cooks/${cooking.id}/recipe`, {})).status).toBe(404);
   });
 });

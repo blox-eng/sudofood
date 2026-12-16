@@ -68,7 +68,7 @@ describe("a kitchen is its cook's alone", () => {
     expect(await asB("PUT", { user_id: cookA, equipment_ids: ["mandoline"] })).toMatchObject({ status: 400 });
     expect((await asB("PUT", { equipment_ids: ["mandoline"] })).status).toBe(200);
     expect((await asB("PATCH", { user_id: cookA, equipment_ids: ["mandoline", "sieve"] })).status).toBe(400);
-    expect(await kitchenRows("equipment_ids=cs.{mandoline}")).toEqual([{ user_id: cookB, equipment_ids: ["mandoline"] }]);
+    expect(await kitchenRows(`user_id=in.(${cookA},${cookB})&equipment_ids=cs.{mandoline}`)).toEqual([{ user_id: cookB, equipment_ids: ["mandoline"] }]);
     await forgetB();
   });
 });

@@ -1,9 +1,10 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerCook } from "../../auth/verify.ts";
+import { readConfig } from "../../config.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { offCredit } from "../../domain/links.ts";
-import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, swapFrom, withReplacements } from "../../domain/replace.ts";
+import { pantryMatches, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../../domain/replace.ts";
 import { type Cook, type Refusal, resolve } from "../../domain/resolve.ts";
 import { check } from "../../domain/safety.ts";
 import { closest } from "../../domain/text.ts";
@@ -35,7 +36,7 @@ import {
   readRows,
   slug,
 } from "./catalog.ts";
-import { checkRecipeDraft, draftVersionResponse, swap, type VersionRow, versionColumns } from "./recipes.ts";
+import { checkRecipeDraft, freeSlug, publishError, swap } from "./recipes.ts";
 
 const cooks: FieldList = {
   noun: "cooks",
@@ -604,54 +605,28 @@ export const clearReplacement = createRoute({
   },
 });
 
+const variationAnswer = z
+  .object({
+    id: z.string().openapi({ description: "The variation's id, its address." }),
+    url: z.string().openapi({ description: "The variation's page: give it to the cook." }),
+    title: z.string(),
+    note: z.string().optional().openapi({ description: "The cook's note, in their words." }),
+    based_on: z.object({ id: z.string(), title: z.string() }).openapi({ description: "The recipe the cook cooked." }),
+    kept: z.array(z.string()).openapi({ description: "Where the recipe's core temperature stayed, as the cook's was below the safe one." }),
+  })
+  .openapi("Variation");
+
 export const saveCookAsRecipe = createRoute({
   ...draftWrite,
   method: "post",
   path: "/cooks/{id}/recipe",
   operationId: "save_cook_as_recipe",
-  summary: "Save a cook as a recipe",
+  summary: "Save a cook as your variation",
   description:
-    "Makes a recipe draft from your done cook with at least one replacement: the recipe it cooked, with each replaced ingredient written as its replacement " +
-    "and each raised target kept. It is based on the original recipe, which stays as it was. Without a title it is '<original title> with <replacement>'. " +
-    "A second call answers the same draft while it waits; once the owner publishes or rejects it, a call answers 409 with the recipe's id. Needs a sudo.food sign-in.",
-  request: {
-    params: z.object({ id: cookId }),
-    body: {
-      required: true,
-      content: { "application/json": { schema: z.strictObject({ title: z.string().min(1).max(200).regex(/^[^<>]*$/, "A title holds no < or >.").optional() }) } },
-    },
-  },
-  responses: {
-    200: draftVersionResponse("The draft this cook already became."),
-    201: draftVersionResponse("The new draft, version 1."),
-    400: errorResponse("The title is not plain text of up to 200 characters."),
-    404: errorResponse("No cook of yours has that id."),
-    409: errorResponse("The cook is not done, or has no replacement."),
-    ...draftResponses,
-  },
-});
-
-const suggestionSchema = z
-  .object({
-    id: z.uuid().openapi({ description: "The suggestion's id: list_drafts shows it to the owner under kind swap." }),
-    recipe_id: z.string(),
-    line_id: z.string(),
-    swap: z.looseObject({ id: z.string(), name: z.string() }).openapi({ description: "The swap as the owner would publish it, at the recipe's base servings." }),
-    base_version: z.int(),
-    status: z.enum(["draft", "published", "rejected"]),
-    created_at: z.string(),
-  })
-  .openapi("SwapSuggestion");
-
-export const suggestSwap = createRoute({
-  ...draftWrite,
-  method: "post",
-  path: "/cooks/{id}/suggestions",
-  operationId: "suggest_swap",
-  summary: "Suggest a swap",
-  description:
-    "Suggests one replacement of your done cook as a swap on the recipe's line, for every cook after you. The recipe stays as it is: " +
-    "the owner publishes the swap as its next version, or rejects it. The same suggestion twice answers the first. Needs a sudo.food sign-in.",
+    "Saves your done cook as your own variation of its recipe, live at once for everyone at its own address, credited to your handle: " +
+    "each replaced ingredient as its replacement, each time, temperature or number you recorded with put_observation, and your note. " +
+    "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
+    "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
     body: {
@@ -659,19 +634,21 @@ export const suggestSwap = createRoute({
       content: {
         "application/json": {
           schema: z.strictObject({
-            line_id: z.string().regex(slug, "line_id is an ingredient id of the cook, such as pancetta."),
-            note: z.string().min(1).max(4000).optional().openapi({ description: "Why it works, in the cook's words; else 'Suggested from a cook.'" }),
+            title: z.string().min(1).max(200).regex(/^[^<>]*$/, "A title holds no < or >.").optional(),
+            note: z.string().min(1).max(4000).optional(),
           }),
         },
       },
     },
   },
   responses: {
-    200: { description: "The suggestion this cook already sent.", content: { "application/json": { schema: suggestionSchema } } },
-    201: { description: "The suggestion, waiting for the owner.", content: { "application/json": { schema: suggestionSchema } } },
-    400: errorResponse("The body names no line."),
-    404: errorResponse("No cook of yours has that id, or it has no such ingredient."),
-    409: errorResponse("The cook is not done, the line has no replacement, or the replacement is already a swap of the recipe."),
+    200: { description: "The variation this cook already became.", content: { "application/json": { schema: variationAnswer } } },
+    201: { description: "The variation, live.", content: { "application/json": { schema: variationAnswer } } },
+    400: errorResponse("The title is not plain text of up to 200 characters, or the note is not 1 to 4000 characters."),
+    404: errorResponse("No cook of yours has that id."),
+    409: errorResponse(
+      "The cook is not done or is hidden, its recipe was taken down, the address was taken while saving, or it is already a variation and the title or note sent is new.",
+    ),
     ...draftResponses,
   },
 });
@@ -688,7 +665,6 @@ export const cookRoutes = [
   replaceIngredient,
   clearReplacement,
   saveCookAsRecipe,
-  suggestSwap,
   getPhotoLink,
   reportCook,
   getShoppingList,
@@ -766,8 +742,36 @@ function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missi
 
 // An anonymous read of a cook is kept at the edge for a minute (src/api/app.ts): a deleted or hidden
 // one leaves at once. apiUrl is any address on the API's host.
-// A taken-down recipe's text stays down: no copy or swap is built from a cook of it.
+// A taken-down recipe's text stays down: no variation is built from a cook of it.
 const parentTakenDown = () => new ApiError(409, "recipe-taken-down", "Its recipe was taken down, so nothing can be built on this cook.");
+
+// A variation goes live with exactly the version 1 body the Worker checks here: a write to the draft
+// after the check makes publish_own_recipe refuse it (0043). Another recipe may take the address while it
+// publishes: then the next free one, once. Undefined when the draft is no longer one, as another save of
+// the same cook published it first.
+async function publishVariation(env: Env, read: Read, author: string, draftId: string): Promise<{ id: string; body: Version } | undefined> {
+  const [row] = await readRows<{ body: Version }>(byLink(env), `/recipe_versions?select=body&recipe_id=eq.${draftId}&version=eq.1`);
+  if (row === undefined) return undefined;
+  await checkRecipeDraft(read, row.body);
+  const publish = async () =>
+    privileged(env, "/rpc/publish_own_recipe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ author, recipe_id: draftId, slug: await freeSlug(env, row.body.title), checked_body: row.body }),
+    });
+  let res = await publish();
+  if (!res.ok && (await addressTaken(res))) res = await publish();
+  if (!res.ok && (await databaseCode(res)) === "PT404") return undefined;
+  if (!res.ok) throw await publishError(res);
+  return { id: (await res.json()) as string, body: row.body };
+}
+
+const databaseCode = async (res: Response) => ((await res.clone().json().catch(() => ({}))) as { code?: string }).code;
+
+async function addressTaken(res: Response): Promise<boolean> {
+  const { code, message } = (await res.clone().json().catch(() => ({}))) as { code?: string; message?: string };
+  return code === "PT409" && message === "That address is taken. Pick another.";
+}
 
 export async function forgetAtEdge(apiUrl: string, id: string) {
   const paths = [`/cooks/${id}`, `/cooks/${id}/steps`, `/cooks/${id}/observations`];
@@ -1167,104 +1171,109 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(saveCookAsRecipe, async (c) => {
       const { id } = c.req.valid("param");
+      const { title, note } = c.req.valid("json");
       const { userId, token } = c.get("cook");
       const cook = await ownCook(c.env, id, userId);
       if (cook === undefined) throw noCook(id);
-      const lines = cook.body.ingredients as CookLine[];
-      if (cook.status !== "done" || !lines.some((line) => line.replacement)) {
-        throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
-      }
       const service = byLink(c.env);
-      // Before the copy it may already have made: nothing is built on a taken-down recipe.
-      const [parent] = await readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`);
+      const linkOf = async () => {
+        const [row] = await readRows<{ recipe_draft_id: string | null; hidden: boolean }>(service, `/cooks?select=recipe_draft_id,hidden&id=eq.${id}&user_id=eq.${userId}`);
+        if (row === undefined) throw noCook(id);
+        return row;
+      };
+      const made = await linkOf();
+      if (made.hidden) throw new ApiError(409, "cook-hidden", "sudo.food's owner hid this cook, so it cannot be saved.");
+      if (cook.status !== "done") throw new ApiError(409, "not-done", "Finish the cook first, then save it.");
+      // Before the variation it may already have made: nothing is built on a taken-down recipe.
+      const [parent] = await readRows<{ uuid: string; status: string; title: string }>(service, `/recipes?select=uuid,status,title&id=eq.${cook.recipe_id}`);
       if (parent?.status === "taken_down") throw parentTakenDown();
-      const [made] = await readRows<{ recipe_draft_id: string | null }>(service, `/cooks?select=recipe_draft_id&id=eq.${id}`);
-      if (made?.recipe_draft_id) {
-        const [row] = await readRows<VersionRow>(service, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${made.recipe_draft_id}&version=eq.1`);
-        if (row?.status === "draft") {
-          c.header("etag", await etagOf(row));
-          return c.json(row, 200);
-        }
-        if (row !== undefined) throw new ApiError(409, "already-a-recipe", "This cook became a recipe already.");
-      }
-      const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
-      if (version === undefined || parent === undefined) throw unavailable();
-      const body = recipeFromCook(version.body, cook.body as unknown as Cook, c.req.valid("json").title);
-      // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
+      if (parent === undefined) throw unavailable();
+      const [current] = await readRows<{ title: string }>(service, `/recipes_current?select=title&id=eq.${cook.recipe_id}`);
+      const origin = readConfig(c.env).publicOrigin;
+      const variation = (recipeId: string, body: Version, kept: string[]) => ({
+        id: recipeId,
+        url: `${origin}/recipes/${recipeId}`,
+        title: body.title,
+        ...(body.note !== undefined && { note: body.note }),
+        based_on: { id: cook.recipe_id, title: current?.title ?? parent.title },
+        kept,
+      });
       const write = db(c.env, token);
-      await checkRecipeDraft(write, body);
-      const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids: [], body }) });
+      const patch = (path: string, body: unknown, prefer?: string) =>
+        privileged(c.env, path, { method: "PATCH", headers: { "content-type": "application/json", ...(prefer && { prefer }) }, body: JSON.stringify(body) });
+      const credit = { based_on_uuid: parent.uuid, based_on_version: cook.version };
+
+      const liveBody = async (recipeId: string) => {
+        const [row] = await readRows<{ body: Version }>(service, `/recipes_current?select=body&id=eq.${recipeId}`);
+        if (row === undefined) throw unavailable();
+        return row.body;
+      };
+      const live = async (recipeId: string, kept: string[] = []) => c.json(variation(recipeId, await liveBody(recipeId), kept), 200);
+      const goLive = async (draftId: string, kept: string[]) => {
+        const published = await publishVariation(c.env, write, userId, draftId);
+        if (published !== undefined) return c.json(variation(published.id, published.body, kept), 201);
+        // Another save of this cook published it first: answer that one. The cook links one draft only,
+        // so after this save linked its own the one published is this save's body, and its kept holds.
+        const { recipe_draft_id: now } = await linkOf();
+        const [recipe] = now ? await readRows<{ status: string }>(service, `/recipes?select=status&id=eq.${now}`) : [];
+        if (now === null || recipe?.status !== "published") throw unavailable();
+        return live(now, kept);
+      };
+      // The variation an earlier save of this cook made: answered as it is, or published now. A new
+      // title or note is refused, never dropped: a save does not change a live variation.
+      const resave = async (draftId: string) => {
+        const [recipe] = await readRows<{ status: string; based_on_uuid: string | null }>(service, `/recipes?select=status,based_on_uuid&id=eq.${draftId}`);
+        if (recipe?.status === "published") {
+          const body = await liveBody(draftId);
+          if ((title !== undefined && title !== body.title) || (note !== undefined && note !== body.note)) {
+            throw new ApiError(409, "already-a-variation", `This cook is already the variation '${draftId}'. Change its title or note with update_recipe.`);
+          }
+          return c.json(variation(draftId, body, []), 200);
+        }
+        if (recipe?.status === "taken_down") throw new ApiError(409, "variation-taken-down", `Your variation '${draftId}' was taken down by sudo.food's owner.`);
+        if (recipe?.status === "rejected") throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${draftId}' already.`);
+        if (recipe?.status !== "draft") throw unavailable();
+        // A waiting draft goes live only crediting the recipe it came from.
+        if (recipe.based_on_uuid === null && !(await patch(`/recipes?id=eq.${draftId}&author_id=eq.${userId}&based_on_uuid=is.null`, credit)).ok) throw unavailable();
+        return goLive(draftId, []);
+      };
+
+      if (made.recipe_draft_id) return resave(made.recipe_draft_id);
+
+      const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
+      if (version === undefined) throw unavailable();
+      const observations = await readRows<Parameters<typeof variationFromCook>[2][number]>(
+        write,
+        `/observations?select=step,actual,created_at&cook_id=eq.${id}&actual=not.is.null&order=created_at`,
+      );
+      const { body: built, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note });
+      // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
+      await checkRecipeDraft(write, built);
+      const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: built.title, attachment_ids: [], body: built }) });
       if (!res.ok) throw await draftError(res, "a recipe draft");
       const draftId = (await res.json()) as string;
-      // Only the Worker writes where a draft came from (0030).
-      const credited = await privileged(c.env, `/recipes?id=eq.${draftId}`, {
-        method: "PATCH",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ based_on_uuid: parent.uuid, based_on_version: cook.version }),
-      });
+      const reject = () => patch(`/recipes?id=eq.${draftId}`, { status: "rejected" });
+      // Only the Worker writes where a draft came from (0030). The link holds only while the cook has
+      // none, so two saves at once link one draft.
+      const credited = await patch(`/recipes?id=eq.${draftId}`, credit);
       const linked = credited.ok
-        ? await privileged(c.env, `/cooks?id=eq.${id}&user_id=eq.${userId}`, {
-            method: "PATCH",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ recipe_draft_id: draftId }),
-          })
+        ? await patch(`/cooks?id=eq.${id}&user_id=eq.${userId}&recipe_draft_id=is.null&select=id`, { recipe_draft_id: draftId }, "return=representation")
         : credited;
       if (!linked.ok) {
-        // A draft without its credit must not wait for the owner: reject it, and say to try again.
+        // A draft without its credit must never go live: reject it, and say to try again.
         console.error("cooks: a recipe from a cook lost its credit", linked.status, await linked.text());
-        await privileged(c.env, `/recipes?id=eq.${draftId}`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ status: "rejected" }) });
+        await reject();
         throw unavailable();
       }
-      const [row] = await readRows<VersionRow>(service, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${draftId}&version=eq.1`);
-      if (row === undefined) throw unavailable();
-      c.header("etag", await etagOf(row));
-      return c.json(row, 201);
-    })
-    .openapi(suggestSwap, async (c) => {
-      const { id } = c.req.valid("param");
-      const { line_id, note } = c.req.valid("json");
-      const { userId, token } = c.get("cook");
-      const cook = await ownCook(c.env, id, userId);
-      if (cook === undefined) throw noCook(id);
-      const lines = cook.body.ingredients as CookLine[];
-      if (cook.status !== "done" || !lines.some((line) => line.replacement)) {
-        throw new ApiError(409, "not-done", "Only a done cook with a replacement can become a recipe or a suggestion.");
+      if (((await linked.json()) as unknown[]).length === 0) {
+        // Another save of this cook linked its draft first: this one never goes live, and the answer is that one's.
+        await reject();
+        const { recipe_draft_id: winner } = await linkOf();
+        if (winner === null) throw unavailable();
+        return resave(winner);
       }
-      const line = lines.find((one) => one.id === line_id);
-      if (line === undefined) throw noLine(cook, line_id);
-      if (line.replacement === undefined) throw new ApiError(409, "no-replacement", "This line has no replacement in the cook.");
-      if (line.replacement.from === "swap" || (line.swaps ?? []).some((one) => one.id === line.replacement!.id)) {
-        throw new ApiError(409, "already-a-swap", "That replacement is already a swap of the recipe.");
-      }
-      const service = byLink(c.env);
-      const [[version], [parent]] = await Promise.all([
-        readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`),
-        readRows<{ uuid: string; status: string }>(service, `/recipes?select=uuid,status&id=eq.${cook.recipe_id}`),
-      ]);
-      if (version === undefined || parent === undefined) throw unavailable();
-      if (parent.status === "taken_down") throw parentTakenDown();
-      const swap = { ...swapFrom(line.replacement, version.body, cook.servings), ...(note !== undefined && { note }) };
-      const answer = (row: Omit<z.infer<typeof suggestionSchema>, "recipe_id">) => ({ ...row, recipe_id: cook.recipe_id });
-      const suggestionColumns = "id,line_id,swap,base_version,status,created_at";
-      // The cook's own token files it, so row-level security and the draft limit hold (0030).
-      const write = db(c.env, token);
-      const res = await write(`/swap_suggestions?select=${suggestionColumns}`, {
-        method: "POST",
-        headers: { prefer: "return=representation" },
-        body: JSON.stringify({ recipe_uuid: parent.uuid, line_id, swap, cook_id: id, base_version: cook.version }),
-      });
-      if (!res.ok) {
-        if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code !== "23505") throw await draftError(res, "a suggestion");
-        const [first] = await readRows<Omit<z.infer<typeof suggestionSchema>, "recipe_id">>(
-          write,
-          `/swap_suggestions?select=${suggestionColumns}&recipe_uuid=eq.${parent.uuid}&line_id=eq.${line_id}&swap->>id=eq.${encodeURIComponent(swap.id)}&status=eq.draft`,
-        );
-        if (first === undefined) throw unavailable();
-        return c.json(answer(first), 200);
-      }
-      const [row] = (await res.json()) as Omit<z.infer<typeof suggestionSchema>, "recipe_id">[];
-      if (row === undefined) throw unavailable();
-      return c.json(answer(row), 201);
+      // A draft that fails to go live stays linked: the cook's next save publishes it.
+      return goLive(draftId, kept);
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");

@@ -326,11 +326,9 @@ describe("the owner takes a recipe down", () => {
     // A third cook, neither the recipe's author (cookB) nor the cook's (cookA).
     expect((await send(fixture.cookA, "GET", `/cooks/${cookId}`)).status).toBe(404);
     expect((await send(cookA, "GET", `/cooks/${cookId}`)).status).toBe(200);
-    for (const [path, body] of [[`/cooks/${cookId}/recipe`, {}], [`/cooks/${cookId}/suggestions`, { line_id: line[0]!.id }]] as const) {
-      const refused = await send(cookA, "POST", path, body);
-      expect(refused.status, path).toBe(409);
-      expect(refused.body.detail, path).toBe("Its recipe was taken down, so nothing can be built on this cook.");
-    }
+    const refused = await send(cookA, "POST", `/cooks/${cookId}/recipe`, {});
+    expect(refused.status).toBe(409);
+    expect(refused.body.detail).toBe("Its recipe was taken down, so nothing can be built on this cook.");
   });
 
   it("puts it back on restore", async () => {

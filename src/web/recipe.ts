@@ -20,13 +20,21 @@ export type RecipePage = {
   totalMinutes: number;
   servings: number;
   ingredients: { name: string; grams?: number; estimated: boolean }[];
-  steps: { label: string; text: string; images: string[] }[];
+  steps: {
+    label: string;
+    text: string;
+    images: string[];
+    minutes?: { value: number; estimated: boolean };
+    target?: { core_c: number; rest_minutes: number; estimated: boolean };
+  }[];
   rating: { count: number; average: number | null };
   votes: { up: number; down: number; comments: { handle: string; comment: string; vote: "up" | "down" }[] };
   cookPhotos: { image: string; stepLabel?: string }[];
   basedOn?: Parent;
+  handle?: string;
+  note?: string;
   family?: { slug: string; title: string };
-  variations: { slug: string; title: string; basedOn?: Parent; rating: RecipePage["rating"] }[];
+  variations: { slug: string; title: string; handle?: string; basedOn?: Parent; rating: RecipePage["rating"] }[];
   image?: string;
   updatedAt: string;
   publishedAt?: string;
@@ -45,7 +53,7 @@ type Row = {
   published_at: string | null;
 };
 
-type Mother = { id: string; title: string; parent_id: string | null; parent_title: string | null; parent_published: boolean | null } | null;
+type Mother = { id: string; title: string; parent_id: string | null; parent_title: string | null; parent_published: boolean | null; handle: string | null } | null;
 type FamilyRow = Omit<NonNullable<Mother>, "parent_published"> & { parent_published: boolean; rating_count: number; rating_average: number | null };
 
 const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at,published_at";
@@ -76,15 +84,24 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     totalMinutes: row.total_minutes,
     servings: row.body.base_servings,
     ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
-    steps: row.body.steps.map(({ label, text, attachment_ids = [] }) => ({ label, text, images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [] })),
+    steps: row.body.steps.map(({ label, text, attachment_ids = [], minutes, target }, n) => ({
+      label,
+      text,
+      images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [],
+      ...(minutes !== undefined && { minutes: { value: minutes, estimated: unchecked.has(`/steps/${n}/minutes`) } }),
+      ...(target !== undefined && { target: { core_c: target.core_c, rest_minutes: target.rest_minutes, estimated: unchecked.has(`/steps/${n}/target`) } }),
+    })),
     rating,
     votes,
     cookPhotos: cookPhotos.map(({ attachment_id, step_label }) => ({ image: contentUrl(env, attachment_id), ...(step_label && { stepLabel: step_label }) })),
+    ...(mother?.handle && { handle: mother.handle }),
+    ...(mother?.handle && row.body.note && { note: row.body.note }),
     ...(mother?.parent_published != null && { basedOn: parentOf(mother.parent_published, mother.parent_id, mother.parent_title) }),
     ...(mother && mother.id !== slug && mother.id !== mother.parent_id && { family: { slug: mother.id, title: mother.title } }),
     variations: family.map((variation) => ({
       slug: variation.id,
       title: variation.title,
+      ...(variation.handle && { handle: variation.handle }),
       ...(variation.parent_id !== slug && { basedOn: parentOf(variation.parent_published, variation.parent_id, variation.parent_title) }),
       rating: { count: variation.rating_count, average: variation.rating_average },
     })),
@@ -112,6 +129,13 @@ const ratingLine = ({ count, average }: RecipePage["rating"]) => `${average}/5 f
 const thumb = (vote: "up" | "down") => (vote === "up" ? "👍" : "👎");
 const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
 const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
+// A step's own time and core target, the same words on the page and in the JSON-LD.
+function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
+  const time = minutes && `${approximately(minutes.estimated)}${minutes.value} min`;
+  const core = target && `${approximately(target.estimated)}Core ${target.core_c} °C${target.rest_minutes > 0 ? `, rest ${target.rest_minutes} min` : ""}`;
+  return [time, core].filter(Boolean).join(" · ");
+}
+const stepText = (step: RecipePage["steps"][number]) => [step.text, stepFigures(step)].filter(Boolean).join(" ");
 const pageSeconds = 300;
 const day = (timestamp: string) => timestamp.slice(0, 10);
 
@@ -128,7 +152,11 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
   const { site, api, mcp } = readHosts(c.env);
   const { title, rating, votes, image, estimatedServings, estimatedTotalMinutes } = page;
   const canonical = `${site}/recipes/${page.slug}`;
-  const estimates = estimatedServings || estimatedTotalMinutes || page.ingredients.some((ingredient) => ingredient.estimated);
+  const estimates =
+    estimatedServings ||
+    estimatedTotalMinutes ||
+    page.ingredients.some((ingredient) => ingredient.estimated) ||
+    page.steps.some(({ minutes, target }) => minutes?.estimated || target?.estimated);
   const images = [...new Set([...(image ? [image] : []), ...page.steps.flatMap((step) => step.images)])];
   const jsonLd = {
     "@context": "https://schema.org",
@@ -141,7 +169,7 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
     recipeYield: plural(page.servings, "serving"),
     totalTime: `PT${page.totalMinutes}M`,
     recipeIngredient: page.ingredients.map(ingredientLine),
-    recipeInstructions: page.steps.map(({ label, text, images }) => ({ "@type": "HowToStep", name: label, text, ...(images.length > 0 && { image: images }) })),
+    recipeInstructions: page.steps.map((step) => ({ "@type": "HowToStep", name: step.label, text: stepText(step), ...(step.images.length > 0 && { image: step.images }) })),
     ...(rating.count > 0 && {
       aggregateRating: { "@type": "AggregateRating", ratingValue: rating.average, ratingCount: rating.count, bestRating: 5, worstRating: 1 },
     }),
@@ -155,15 +183,16 @@ ${image && html`<img src="${image}" alt="${title}">`}
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
 ${votes.up + votes.down > 0 && html`<p>👍 ${votes.up} · 👎 ${votes.down}</p>`}
 ${votes.comments.length > 0 && html`<ul class="plain">${votes.comments.map(({ handle, comment, vote }) => html`<li>${thumb(vote)} ${handle}: ${comment}</li>`)}</ul>`}
-${(page.basedOn || page.family) && html`<p>${page.basedOn && basedOnLine(page.basedOn)}${page.basedOn && page.family && " · "}${page.family && html`family: <a href="/recipes/${page.family.slug}">${page.family.title}</a>`}</p>`}
+${(page.basedOn || page.family || page.handle) && html`<p>${page.basedOn && basedOnLine(page.basedOn)}${page.basedOn && page.handle && " · "}${page.handle && html`by ${page.handle}`}${(page.basedOn || page.handle) && page.family && " · "}${page.family && html`family: <a href="/recipes/${page.family.slug}">${page.family.title}</a>`}</p>`}
+${page.handle && page.note && html`<p>${page.handle}'s note: ${page.note}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
     ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`],
     [
       "steps",
       html`<ol>${page.steps.map(
-        ({ label, text, images }) =>
-          html`<li><strong>${label}</strong> ${text}${images.map((src) => html`<img src="${src}" alt="${`${title}, ${label}`}" loading="lazy">`)}</li>`,
+        (step) =>
+          html`<li><strong>${step.label}</strong> ${step.text}${stepFigures(step) && html`<br><span class="dim">${stepFigures(step)}</span>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
       )}</ol>`,
     ],
     ...(page.cookPhotos.length > 0
@@ -182,8 +211,8 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
           [
             "variations",
             html`<ul class="plain">${page.variations.map(
-              ({ slug, title: name, basedOn, rating: lines }) =>
-                html`<li><a href="/recipes/${slug}">${name}</a>${lines.count > 0 && html` · ${ratingLine(lines)}`}${basedOn && html` · ${basedOnLine(basedOn)}`}</li>`,
+              ({ slug, title: name, handle, basedOn, rating: lines }) =>
+                html`<li><a href="/recipes/${slug}">${name}</a>${handle && html` by ${handle}`}${lines.count > 0 && html` · ${ratingLine(lines)}`}${basedOn && html` · ${basedOnLine(basedOn)}`}</li>`,
             )}</ul>`,
           ] as [string, Markup],
         ]

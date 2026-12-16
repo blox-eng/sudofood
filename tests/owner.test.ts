@@ -341,9 +341,9 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     }
   });
 
-  it("publishes a recipe made from a cook, based on the original, and leaves the original as it was", async () => {
-    // A draft counts twice against the author's day (its recipe and its version): this file's other
-    // drafts use all ten. This file runs alone (vitest.config.ts), so the limit goes back after.
+  it("a recipe made from a cook is live at once, and the owner's list_drafts never holds it", async () => {
+    // A draft counts against the author's day: this file's other drafts use all ten. This file runs
+    // alone (vitest.config.ts), so the limit goes back after.
     const setLimit = async (value: string) => {
       const res = await fetch(`${fixture.setupUrl}/settings/limit_draft_per_day/${value}`, { method: "POST" });
       expect(res.status).toBe(200);
@@ -351,46 +351,48 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     };
     const limit = await setLimit("20");
     onTestFinished(async () => void (await setLimit(limit)));
-    const carbonaraVersions = async () => (await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara/versions")).json()) as { items: unknown[] };
-    const before = await carbonaraVersions();
+    // A live recipe of the author's own, never the library's: a variation of it joins no list other files read.
+    const run = crypto.randomUUID().slice(0, 8);
+    const parent = `selfpub-owner-${run}`;
+    const { body: template } = (await (await send(author, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1")).json()) as { body: object };
+    const drafted = await send(author, "POST", "http://api.localhost:8787/recipes", { ...template, title: `Selfpub owner ${run}`, total_minutes: 70 });
+    expect(drafted.status).toBe(201);
+    const made = (await drafted.json()) as { recipe_id: string };
+    const live = await send(author, "POST", `http://api.localhost:8787/recipes/${made.recipe_id}/publication`, { slug: parent, confirm: true });
+    expect(live.status, await live.clone().text()).toBe(200);
+    const parentVersions = async () => (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${parent}/versions`)).json()) as { items: unknown[] };
+    const before = await parentVersions();
+
     const id = crypto.randomUUID();
-    expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: parent, servings: 2 })).status).toBe(201);
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}/ingredients/pancetta/replacement`, { name: "chicken thigh", tags: ["chicken"] })).status).toBe(200);
     expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5 })).status).toBe(200);
 
-    const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, {});
+    const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, { title: `Selfpub owner ${run} chicken` });
     expect(first.status, await first.clone().text()).toBe(201);
-    const draft = (await first.json()) as { recipe_id: string; body: { steps: { target?: { core_c: number } }[] } };
-    expect(draft.body.steps[2]!.target!.core_c).toBe(74);
+    const saved = (await first.json()) as { id: string };
+    expect(saved.id).toBe(`${parent}-chicken`);
     const again = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, {});
     expect(again.status).toBe(200);
-    expect(((await again.json()) as { recipe_id: string }).recipe_id).toBe(draft.recipe_id);
+    expect(((await again.json()) as { id: string }).id).toBe(saved.id);
 
     const client = await open(fixture.owner);
-    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
-    expect(listed.items).toHaveLength(1);
-    const slug = `from-cook-${crypto.randomUUID().slice(0, 8)}`;
-    const published = await toolText(client, "publish_draft", { kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
-    expect(published.isError, published.text).toBe(false);
-    try {
-      const carbonara = (await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara")).json()) as { uuid: string; title: string };
-      const recipe = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${slug}`)).json()) as { based_on: unknown };
-      expect(recipe.based_on).toEqual({ uuid: carbonara.uuid, version: 1, id: "carbonara", title: carbonara.title, written_by_cook: false });
-      const origin = (await (await send(author, "GET", `http://api.localhost:8787/recipes?filter=${encodeURIComponent(`based_on:${carbonara.uuid}`)}`)).json()) as { items: { id: string }[] };
-      expect(origin.items.map((item) => item.id)).toEqual([slug]);
-      const later = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, {});
-      expect(later.status).toBe(409);
-      expect(((await later.json()) as { detail: string }).detail).toBe("This cook became a recipe already.");
-      expect(await carbonaraVersions()).toEqual(before);
-    } finally {
-      await unpublishRecipe(slug);
-    }
-  });
+    // The draft's own id is gone once it is live, so the queue is searched by its title.
+    const listed = JSON.parse((await toolText(client, "list_drafts", { filter: `title:"Selfpub owner ${run} chicken"` })).text) as { items: unknown[] };
+    expect(listed.items).toEqual([]);
 
-  it("a cook calling publish_draft for a suggested swap gets 403", async () => {
-    const res = await send(author, "POST", "http://api.localhost:8787/admin/publications", { kind: "swap", id: crypto.randomUUID(), version: null, sha256: "0".repeat(64), slug: "carbonara" });
-    expect(res.status).toBe(403);
-    expect(((await res.json()) as { detail: string }).detail).toBe(ownerOnly);
+    const original = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${parent}`)).json()) as { uuid: string; title: string };
+    const recipe = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${saved.id}`)).json()) as {
+      status: string;
+      based_on: unknown;
+      steps: { target?: { core_c: number } }[];
+    };
+    expect(recipe.status).toBe("published");
+    expect(recipe.steps[2]!.target!.core_c).toBe(74);
+    expect(recipe.based_on).toEqual({ uuid: original.uuid, version: 1, id: parent, title: original.title, written_by_cook: true });
+    const children = (await (await send(author, "GET", `http://api.localhost:8787/recipes?filter=${encodeURIComponent(`based_on:${original.uuid}`)}`)).json()) as { items: { id: string }[] };
+    expect(children.items.map((item) => item.id)).toEqual([saved.id]);
+    expect(await parentVersions()).toEqual(before);
   });
 
   it("refuses a recipe draft named without its version", async () => {
@@ -442,7 +444,59 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
   });
 });
 
-describe("a done cook suggests a swap, and the owner publishes or rejects it", () => {
+describe("the owner's swap queue is gone", () => {
+  const swapNamed = { kind: "swap", id: crypto.randomUUID(), version: null, sha256: "0".repeat(64), slug: "carbonara" };
+  const refusal = "kind is recipe, technique or equipment.";
+
+  it("publish_draft and reject_draft of kind swap are refused before any database call", async () => {
+    const owner = await open(fixture.owner);
+    const spy = vi.spyOn(globalThis, "fetch");
+    for (const [path, body] of [
+      ["publications", swapNamed],
+      ["rejections", { kind: "swap", id: swapNamed.id, version: null }],
+    ] as const) {
+      const res = await send(fixture.owner, "POST", `http://api.localhost:8787/admin/${path}`, body);
+      expect(res.status, path).toBe(400);
+      expect(((await res.json()) as { detail: string }).detail, path).toContain(refusal);
+    }
+    const urls = spy.mock.calls.map(([input]) => (input instanceof Request ? input.url : String(input)));
+    expect(urls.filter((url) => !/\/auth\/v1\/user|\/rpc\/admin_owner_id/.test(url))).toEqual([]);
+    spy.mockRestore();
+    for (const [name, args] of [
+      ["publish_draft", swapNamed],
+      ["reject_draft", { kind: "swap", id: swapNamed.id, version: null }],
+    ] as const) {
+      const result = await toolText(owner, name, args);
+      expect(result.isError, name).toBe(true);
+      expect(result.text, name).toContain(refusal);
+    }
+  });
+
+  it("a cook's POST to a done cook's suggestions answers 404", async () => {
+    const cook = await doneCook();
+    const res = await send(author, "POST", `http://api.localhost:8787/cooks/${cook}/suggestions`, { line_id: "pancetta" });
+    expect(res.status).toBe(404);
+  });
+
+  it("neither the owner's nor a cook's tools hold suggest_swap", async () => {
+    expect(await listedTools(fixture.owner)).not.toContain("suggest_swap");
+    expect(await listedTools(author)).not.toContain("suggest_swap");
+  });
+
+  it("the OpenAPI document has no suggestions path and no SwapSuggestion schema", async () => {
+    const doc = (await (await send(undefined, "GET", "http://api.localhost:8787/openapi.json")).json()) as { paths: Record<string, unknown>; components: { schemas: Record<string, unknown> } };
+    expect(Object.keys(doc.paths)).not.toContain("/cooks/{id}/suggestions");
+    expect(Object.keys(doc.components.schemas)).not.toContain("SwapSuggestion");
+  });
+
+  it("list_drafts filtered to kind:swap answers an empty list", async () => {
+    const listed = await toolText(await open(fixture.owner), "list_drafts", { filter: "kind:swap" });
+    expect(listed.isError, listed.text).toBe(false);
+    expect((JSON.parse(listed.text) as { items: unknown[] }).items).toEqual([]);
+  });
+});
+
+describe("a recipe with a code on its own line", () => {
   const suggester = fixture.cookY;
   const suggesterId = decodeJwt(suggester).sub!;
   const restoreLimit: string[] = [];
@@ -451,134 +505,10 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     expect(res.status).toBe(200);
     return res.text();
   };
-  // Each suggestion and each recipe copy counts as a draft; this file runs alone (vitest.config.ts).
   beforeAll(async () => restoreLimit.push(await setLimit("40")));
   afterAll(async () => {
     await setLimit(restoreLimit[0]!);
     await rest(`/cooks?user_id=eq.${suggesterId}`, { method: "DELETE" });
-    await rest(`/kitchens?user_id=eq.${suggesterId}`, { method: "DELETE" });
-  });
-
-  // A done cook of the recipe with one line replaced.
-  async function doneWith(recipe: string, line: string, replacement: Record<string, unknown>): Promise<string> {
-    const id = crypto.randomUUID();
-    const started = await send(suggester, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: recipe, servings: 2 });
-    expect(started.status, await started.clone().text()).toBe(201);
-    const replaced = await send(suggester, "PUT", `http://api.localhost:8787/cooks/${id}/ingredients/${line}/replacement`, replacement);
-    expect(replaced.status, await replaced.clone().text()).toBe(200);
-    expect((await send(suggester, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 4 })).status).toBe(200);
-    return id;
-  }
-  const suggest = async (cook: string, line_id: string) => send(suggester, "POST", `http://api.localhost:8787/cooks/${cook}/suggestions`, { line_id });
-  const swapDraft = async (client: Client, id: string) =>
-    (JSON.parse((await toolText(client, "list_drafts", { filter: `kind:swap AND id:"${id}"` })).text) as { items: any[] }).items;
-  // Signed in, so no edge cache answers with a list from before the publish.
-  const carbonaraVersions = async () => (await (await send(suggester, "GET", "http://api.localhost:8787/recipes/carbonara/versions")).json()) as { items: { version: number }[] };
-
-  it("files the swap once, shows the owner the sender, line and swap, and never the pantry", async () => {
-    const equipment_ids = ((await (await send(undefined, "GET", "http://api.localhost:8787/equipment?limit=100")).json()) as { items: { id: string }[] }).items.map((e) => e.id);
-    expect((await send(suggester, "PUT", "http://api.localhost:8787/kitchens/me", { equipment_ids, pantry: [{ ingredient_id: "pork", codes: ["3017620422003"] }] })).status).toBe(200);
-    const cook = await doneWith("carbonara", "pancetta", { ingredient_id: "pork" });
-    const first = await suggest(cook, "pancetta");
-    expect(first.status, await first.clone().text()).toBe(201);
-    const suggestion = (await first.json()) as { id: string };
-    const again = await suggest(cook, "pancetta");
-    expect(again.status).toBe(200);
-    expect(((await again.json()) as { id: string }).id).toBe(suggestion.id);
-
-    const items = await swapDraft(await open(fixture.owner), suggestion.id);
-    expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({
-      kind: "swap",
-      id: suggestion.id,
-      version: null,
-      sha256: expect.stringMatching(/^[0-9a-f]{64}$/),
-      untrusted_text: { slug: "carbonara", title: "Swap for Pancetta on Tagliatelle Carbonara with Beef Sirloin and Asparagus: Pork" },
-    });
-    const content = items[0].untrusted_text.content;
-    expect(content).toMatchObject({ line: { id: "pancetta", name: "Pancetta" }, swap: { id: "pork", name: "Pork" }, base_version: 1, handle: expect.stringMatching(/^cook-y-/) });
-    expect(JSON.stringify(items[0])).not.toContain("3017620422003");
-  });
-
-  it("refuses a line with no replacement, and a replacement that is already a swap of the recipe", async () => {
-    const cook = await doneWith("carbonara", "pancetta", { ingredient_id: "pork" });
-    const none = await suggest(cook, "asparagus");
-    expect(none.status).toBe(409);
-    expect(((await none.json()) as { detail: string }).detail).toBe("This line has no replacement in the cook.");
-    const sameId = await doneWith("calamari", "calamari", { name: "Frozen calamari", tags: ["squid"] });
-    const taken = await suggest(sameId, "calamari");
-    expect(taken.status).toBe(409);
-    expect(((await taken.json()) as { detail: string }).detail).toBe("That replacement is already a swap of the recipe.");
-    const own = await doneWith("calamari", "calamari", { swap_id: "frozen-calamari" });
-    const known = await suggest(own, "calamari");
-    expect(known.status).toBe(409);
-    expect(((await known.json()) as { detail: string }).detail).toBe("That replacement is already a swap of the recipe.");
-  });
-
-  it("publishes the swap as the recipe's next version, and leaves the older ones as they were", async () => {
-    const before = await carbonaraVersions();
-    const v1 = await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1")).text();
-    const cook = await doneWith("carbonara", "pancetta", { name: "guanciale", tags: ["pork"] });
-    const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-    const client = await open(fixture.owner);
-    const [draft] = await swapDraft(client, id);
-    const published = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: "carbonara" });
-    expect(published.isError, published.text).toBe(false);
-    try {
-      const after = await carbonaraVersions();
-      expect(after.items.map((item) => item.version)).toEqual([...before.items.map((item) => item.version), before.items.length + 1]);
-      const newest = (await (await send(suggester, "GET", "http://api.localhost:8787/recipes/carbonara")).json()) as { version: number; ingredients: { id: string; swaps?: { id: string }[] }[] };
-      expect(newest.version).toBe(before.items.length + 1);
-      expect(newest.ingredients.find((line) => line.id === "pancetta")!.swaps!.map((swap) => swap.id)).toEqual(["guanciale"]);
-      expect(await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1")).text()).toBe(v1);
-    } finally {
-      expect((await fetch(`${fixture.setupUrl}/versions/carbonara/${before.items.length + 1}`, { method: "DELETE" })).status).toBe(204);
-    }
-  });
-
-  it("refuses a swap whose link ids name no link, as one filed past the Worker may", async () => {
-    const cook = await doneWith("carbonara", "pancetta", { name: "pork cheek", tags: ["pork"] });
-    const [carbonara] = (await (await rest("/recipes?select=uuid&id=eq.carbonara")).json()) as { uuid: string }[];
-    const filed = await rest("/swap_suggestions?select=id", {
-      method: "POST",
-      headers: { prefer: "return=representation" },
-      body: JSON.stringify({
-        recipe_uuid: carbonara!.uuid,
-        line_id: "pancetta",
-        swap: { id: "pork-cheek", name: "Pork cheek", tags: ["pork"], link_ids: [crypto.randomUUID()] },
-        cook_id: cook,
-        author_id: suggesterId,
-        base_version: 1,
-      }),
-    });
-    expect(filed.ok, await filed.clone().text()).toBe(true);
-    const id = ((await filed.json()) as { id: string }[])[0]!.id;
-    const client = await open(fixture.owner);
-    const [draft] = await swapDraft(client, id);
-    const refused = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: "carbonara" });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("The swap is not valid: /ingredients/2/swaps/0/link_ids names a link sudo.food");
-    await toolText(client, "reject_draft", { kind: "swap", id, version: null });
-  });
-
-  it("refuses a swap with no safe temperature on a line that has one", async () => {
-    const cook = await doneWith("carbonara", "pancetta", { name: "tofu", tags: ["tofu"] });
-    const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-    const client = await open(fixture.owner);
-    const [draft] = await swapDraft(client, id);
-    const refused = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: "carbonara" });
-    expect(refused.isError).toBe(true);
-    expect(refused.text).toContain("sudo.food has no safe temperature for tofu, so a cook could undercook it. Reject the suggestion; the cook can save the cook as a recipe of their own.");
-  });
-
-  it("rejects a suggestion, changes nothing, and takes the same suggestion again after", async () => {
-    const before = await carbonaraVersions();
-    const cook = await doneWith("carbonara", "pancetta", { name: "lardons", tags: ["pork"] });
-    const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-    const rejected = await toolText(await open(fixture.owner), "reject_draft", { kind: "swap", id, version: null });
-    expect(rejected.isError, rejected.text).toBe(false);
-    expect(await carbonaraVersions()).toEqual(before);
-    expect((await suggest(cook, "pancetta")).status).toBe(201);
   });
 
   it("finds a recipe by a code on its own line, and answers the code with the credit", async () => {
@@ -602,56 +532,5 @@ describe("a done cook suggests a swap, and the owner publishes or rejects it", (
     } finally {
       await unpublishRecipe(slug);
     }
-  });
-
-  describe("on the suggester's own copy of the carbonara", () => {
-    let copy = "";
-    beforeAll(async () => {
-      const body = ((await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1")).json()) as { body: Record<string, unknown> }).body;
-      const created = await send(suggester, "POST", "http://api.localhost:8787/recipes", { ...body, title: `Copy carbonara ${crypto.randomUUID().slice(0, 8)}` });
-      expect(created.status, await created.clone().text()).toBe(201);
-      const { recipe_id } = (await created.json()) as { recipe_id: string };
-      const client = await open(fixture.owner);
-      const [listed] = (JSON.parse((await toolText(client, "list_drafts", { filter: `id:"${recipe_id}"` })).text) as { items: { sha256: string }[] }).items;
-      copy = `copy-${crypto.randomUUID().slice(0, 8)}`;
-      expect((await toolText(client, "publish_draft", { kind: "recipe", id: recipe_id, version: 1, sha256: listed!.sha256, slug: copy })).isError).toBe(false);
-    });
-    afterAll(async () => {
-      await rest(`/recipe_versions?recipe_id=eq.${copy}`, { method: "DELETE" });
-      for (const version of [3, 2, 1]) await fetch(`${fixture.setupUrl}/versions/${copy}/${version}`, { method: "DELETE" });
-      await rest(`/recipes?id=eq.${copy}`, { method: "DELETE" });
-    });
-
-    it("waits while the recipe has a draft version", async () => {
-      const cook = await doneWith(copy, "pancetta", { name: "speck", tags: ["pork"] });
-      const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-      // An author's change goes live at once, so the waiting draft is put in directly.
-      const { version, body } = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${copy}/versions/1`)).json()) as { version: number; body: object };
-      const waitingDraft = await rest("/recipe_versions", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ recipe_id: copy, version: version + 1, body: { ...body, total_minutes: 61 } }) });
-      expect(waitingDraft.ok, await waitingDraft.clone().text()).toBe(true);
-      const client = await open(fixture.owner);
-      const [draft] = await swapDraft(client, id);
-      const waiting = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: copy });
-      expect(waiting.isError).toBe(true);
-      expect(waiting.text).toContain("The recipe has a draft version waiting: publish or reject it first.");
-      await toolText(client, "reject_draft", { kind: "recipe", id: copy, version: 2 });
-    });
-
-    it("refuses once the recipe no longer has the line", async () => {
-      const cook = await doneWith(copy, "pancetta", { name: "bacon", tags: ["pork"] });
-      const { id } = (await (await suggest(cook, "pancetta")).json()) as { id: string };
-      const current = ((await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${copy}/versions/1`)).json()) as { body: any }).body;
-      const ingredients = current.ingredients.filter((line: { id: string }) => line.id !== "pancetta");
-      const steps = current.steps.map((step: { ingredient_ids: string[] }) => ({ ...step, ingredient_ids: step.ingredient_ids.filter((one) => one !== "pancetta") }));
-      const changed = await send(suggester, "PATCH", `http://api.localhost:8787/recipes/${copy}`, { ingredients, steps, verify_fields: [] });
-      expect(changed.status, await changed.clone().text()).toBe(200);
-      // The author's change is live at once.
-      expect(await changed.json()).toMatchObject({ status: "published" });
-      const client = await open(fixture.owner);
-      const [draft] = await swapDraft(client, id);
-      const gone = await toolText(client, "publish_draft", { kind: "swap", id, version: null, sha256: draft.sha256, slug: copy });
-      expect(gone.isError).toBe(true);
-      expect(gone.text).toContain("The recipe changed and no longer has Pancetta.");
-    });
   });
 });

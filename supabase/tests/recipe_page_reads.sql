@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(32);
+select plan(41);
 
 set local client_min_messages = warning;
 truncate auth.users, public.recipes, public.cooks, public.attachments cascade;
@@ -104,13 +104,13 @@ select is((select jsonb_agg(e ->> 'id') from jsonb_array_elements(public.recipe_
 select is(public.recipe_family('echo'), '[]'::jsonb, 'a recipe with nothing below it has an empty family');
 select is(public.recipe_family('pgtap-nothing'), '[]'::jsonb, 'an unknown recipe has an empty family');
 select is(public.recipe_mother('echo'),
-  '{"id": "porchetta", "title": "Porchetta", "parent_id": "delta", "parent_title": "Delta", "parent_published": true}'::jsonb,
+  '{"id": "porchetta", "title": "Porchetta", "handle": null, "parent_id": "delta", "parent_title": "Delta", "parent_published": true}'::jsonb,
   'the mother of a deep variation is the top of the chain, with the recipe''s own parent');
 select is(public.recipe_mother('charlie'),
-  '{"id": "porchetta", "title": "Porchetta", "parent_id": null, "parent_title": null, "parent_published": false}'::jsonb,
+  '{"id": "porchetta", "title": "Porchetta", "handle": null, "parent_id": null, "parent_title": null, "parent_published": false}'::jsonb,
   'the walk passes a rejected parent, which is named by neither id nor title');
 select is(public.recipe_mother('porchetta'),
-  '{"id": "porchetta", "title": "Porchetta", "parent_id": null, "parent_title": null, "parent_published": null}'::jsonb,
+  '{"id": "porchetta", "title": "Porchetta", "handle": null, "parent_id": null, "parent_title": null, "parent_published": null}'::jsonb,
   'a mother is its own mother and has no parent');
 select ok(public.recipe_mother('charlie')::text !~* 'bravo|Secret rejected title', 'the rejected recipe''s id and title appear nowhere in the mother');
 select is(public.recipe_mother('bravo'), null, 'a rejected recipe has no mother to show');
@@ -135,6 +135,31 @@ select ok(not has_function_privilege('public', 'public.recipe_cook_photos(text, 
   and not has_function_privilege('public', 'public.recipe_family(text)', 'execute'), 'public cannot run either');
 select ok(not has_function_privilege('service_role', 'public.recipe_cook_photos(text, integer)', 'execute')
   and not has_function_privilege('service_role', 'public.recipe_family(text)', 'execute'), 'service_role cannot run either');
+
+-- 0047: the handle of a cook-written recipe, and nothing else about its author.
+reset role;
+insert into public.recipes (id, title, author_id, written_by_cook) values
+  ('cw-mine', 'Pgtap cook mine', 'a0000000-0000-4000-8000-00000000000a', true),
+  ('cw-lost', 'Pgtap cook lost', null, true),
+  ('lib-owned', 'Pgtap library owned', 'a0000000-0000-4000-8000-00000000000a', false);
+insert into public.recipe_versions (recipe_id, version, status, body)
+  select r, 1, 'published', ('{"title": "' || r || '", "base_servings": 2, "main": "pasta", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}')::jsonb
+  from (values ('cw-mine'), ('cw-lost'), ('lib-owned')) v (r);
+update public.recipes set based_on_uuid = (select uuid from public.recipes where id = 'echo') where id in ('cw-mine', 'cw-lost', 'lib-owned');
+set local role anon;
+
+select is((select jsonb_agg(jsonb_build_array(e ->> 'id', e ->> 'handle') order by e ->> 'id') from jsonb_array_elements(public.recipe_family('porchetta')) e where e ->> 'id' like any (array['cw-%', 'lib-%', 'alpha'])),
+  jsonb_build_array(jsonb_build_array('alpha', null), jsonb_build_array('cw-lost', null), jsonb_build_array('cw-mine', 'pgtap_reads_a'), jsonb_build_array('lib-owned', null)),
+  'family: a cook-written row carries its author''s handle; a library row, even one with an author, and a row whose author is gone carry null');
+select is((select array_agg(k order by k) from (select distinct jsonb_object_keys(e) k from jsonb_array_elements(public.recipe_family('porchetta')) e) s),
+  array['handle', 'id', 'parent_id', 'parent_published', 'parent_title', 'rating_average', 'rating_count', 'title'], 'a family row holds only these keys: no author_id, no email');
+select ok(public.recipe_family('porchetta')::text !~* 'a0000000-0000-4000-8000-00000000000a|author|pgtap-reads-a@example.test', 'no author id or email in the family');
+select is(public.recipe_mother('cw-mine') ->> 'handle', 'pgtap_reads_a', 'mother: a cook-written recipe carries its own handle');
+select is(public.recipe_mother('cw-lost') ->> 'handle', null, 'mother: a cook-written recipe whose author is gone has a null handle');
+select is(public.recipe_mother('lib-owned') ->> 'handle', null, 'mother: a library recipe has a null handle');
+select ok(public.recipe_mother('porchetta') ? 'handle' and public.recipe_mother('porchetta') ->> 'handle' is null, 'mother: the key is there and null for the library mother');
+select ok(public.recipe_mother('cw-mine')::text !~* 'a0000000-0000-4000-8000-00000000000a|author|pgtap-reads-a@example.test', 'no author id or email in the mother');
+select is((select jsonb_agg(e ->> 'handle') from jsonb_array_elements(public.recipe_family('porchetta')) e where e ->> 'id' = 'cw-mine'), '["pgtap_reads_a"]'::jsonb, 'family: the handle is the author''s current profile handle');
 
 select * from finish();
 rollback;
