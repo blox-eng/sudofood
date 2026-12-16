@@ -43,19 +43,27 @@ afterEach(() => vi.restoreAllMocks());
 
 describe("/sitemap.xml", () => {
   it("lists the built pages and every published recipe with its update time, cacheable for a minute", async () => {
-    const res = await at(`${site}/sitemap.xml`);
-    const xml = await res.text();
+    // Other test files publish recipes at the same time, so a recipe can appear between the sitemap and
+    // the read of the recipes. Compare the two again until they come from one moment.
+    await vi.waitFor(
+      async () => {
+        await caches.default.delete(`${site}/sitemap.xml`);
+        const res = await at(`${site}/sitemap.xml`);
+        const xml = await res.text();
 
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("application/xml");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
-    for (const path of builtPaths) expect(locs(xml), path).toContain(`${site}${path}`);
-    const published = (await (await service("/recipes?status=eq.published&select=id,updated_at", { method: "GET" })).json()) as { id: string; updated_at: string }[];
-    expect(published.length).toBeGreaterThan(0);
-    for (const { id, updated_at } of published) {
-      expect(xml, id).toMatch(new RegExp(`<loc>${site}/recipes/${id}</loc>\\s*<lastmod>${updated_at.slice(0, 10)}`));
-    }
-    expect(locs(xml)).toHaveLength(builtPaths.length + published.length);
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toContain("application/xml");
+        expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+        for (const path of builtPaths) expect(locs(xml), path).toContain(`${site}${path}`);
+        const published = (await (await service("/recipes?status=eq.published&select=id,updated_at", { method: "GET" })).json()) as { id: string; updated_at: string }[];
+        expect(published.length).toBeGreaterThan(0);
+        for (const { id, updated_at } of published) {
+          expect(xml, id).toMatch(new RegExp(`<loc>${site}/recipes/${id}</loc>\\s*<lastmod>${updated_at.slice(0, 10)}`));
+        }
+        expect(locs(xml)).toHaveLength(builtPaths.length + published.length);
+      },
+      { timeout: 15_000, interval: 250 },
+    );
   });
 
   it("lists no draft and no rejected recipe", async () => {
