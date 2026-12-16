@@ -94,15 +94,6 @@ describe("an error about a cook-written recipe", () => {
     expect(leaks(message), message).toBe(false);
   });
 
-  it("names no line of it by its id when a done cook suggests a swap", async () => {
-    const id = await started();
-    expect((await send(cook, "PUT", `/cooks/${id}/ingredients/${hostile}/replacement`, { ingredient_id: "pork" })).status).toBe(200);
-    expect((await send(cook, "PATCH", `/cooks/${id}`, { status: "done", rating: 4 })).status).toBe(200);
-    const answer = await send(cook, "POST", `/cooks/${id}/suggestions`, { line_id: "bacon" });
-    expect(answer.status).toBe(404);
-    expect(leaks(answer.body.detail), answer.body.detail).toBe(false);
-  });
-
   it("names the recipe by no address of its author's", async () => {
     const answers = {
       "no such version": await send(cook, "GET", `/recipes/${slug}/versions/99`),

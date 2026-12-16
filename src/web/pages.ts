@@ -49,7 +49,7 @@ const fromSite = (c: Context<{ Bindings: Env }>) => c.req.header("origin") === r
 
 webPages.post("/admin/*", async (c, next) => (fromSite(c) ? next() : notice(c, 403, "admin", "Send this from sudo.food's own /admin page.")));
 
-const kinds = ["recipe", "technique", "equipment", "swap"] as const;
+const kinds = ["recipe", "technique", "equipment"] as const;
 const slugForm = /^[a-z0-9]+(-[a-z0-9]+)*$/;
 const uuidForm = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
