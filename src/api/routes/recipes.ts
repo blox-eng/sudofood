@@ -390,7 +390,7 @@ export function slugFromTitle(title: string): string {
 }
 
 // The title's address, or its next free one: -2, -3, … within 63 characters.
-async function freeSlug(env: Env, title: string): Promise<string> {
+export async function freeSlug(env: Env, title: string): Promise<string> {
   // No address starts with draft-: a title "Draft …" offers the rest.
   const fromTitle = slugFromTitle(title).replace(/^(draft(-|$))+/, "");
   const base = fromTitle.length >= 2 ? fromTitle : "recipe";
@@ -399,7 +399,7 @@ async function freeSlug(env: Env, title: string): Promise<string> {
   return tries.find((one) => !taken.has(one)) ?? `${base.slice(0, 54)}-${crypto.randomUUID().slice(0, 8)}`;
 }
 
-async function publishError(res: Response): Promise<ApiError> {
+export async function publishError(res: Response): Promise<ApiError> {
   const { code, message } = (await res.clone().json().catch(() => ({}))) as { code?: string; message?: string };
   const status = ({ PT404: 404, PT409: 409, PT422: 422 } as const)[code ?? ""];
   if (status !== undefined && message) return new ApiError(status, status === 404 ? "not-found" : status === 409 ? "conflict" : "unprocessable", message);

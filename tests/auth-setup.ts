@@ -103,6 +103,9 @@ export type AuthFixture = {
   publishCooks: string[];
   // Accounts of their own for the vote: one writes a recipe, the other cooks and votes on it.
   voteCooks: string[];
+  // Accounts of their own for tests/variations.test.ts: A cooks and saves, B reads and cooks A's variation,
+  // C fills its day's drafts, so A's day stays its own.
+  variationCooks: string[];
   // Accounts of their own for tests/staircase.test.ts: an author, two voters, one at level 0, one limitless.
   staircaseCooks: string[];
   // Accounts of their own for tests/author-words.test.ts: an author with hostile ids, and a cook of it with a kitchen of its own.
@@ -485,6 +488,16 @@ select current_setting('setup.id');`;
       });
       voteCooks.push(await forResource(firstParty));
     }
+    const variationCooks: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `variation-${randomBytes(3).toString("hex")}` }),
+      });
+      variationCooks.push(await forResource(firstParty));
+    }
     const staircaseCooks: string[] = [];
     for (let i = 0; i < 5; i++) {
       const firstParty = await signIn(await newCook());
@@ -588,6 +601,7 @@ select current_setting('setup.id');`;
       grantCooks,
       publishCooks,
       voteCooks,
+      variationCooks,
       staircaseCooks,
       authorWordsCooks,
       limits,
