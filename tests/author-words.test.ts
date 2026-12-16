@@ -154,6 +154,9 @@ describe("an error about a cook-written recipe", () => {
     }
     try {
       expect((await send(cook, "PUT", "/kitchens/me", { equipment_ids: [], pantry: [], avoided_technique_ids: [] })).status).toBeLessThan(300);
+      // api-cooks.test.ts publishes a malformed calamari v2 for a moment, and then no sudo.food recipe fits:
+      // wait until calamari's live version is its first again.
+      await expect.poll(async () => (await send(cook, "GET", "/recipes/calamari")).body.version, { timeout: 30_000, interval: 250 }).toBe(1);
       const answer = await send(cook, "PUT", `/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
       expect(answer.status).toBe(422);
       expect(answer.body.detail).not.toContain("No other recipe fits");
