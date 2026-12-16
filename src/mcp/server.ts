@@ -613,6 +613,13 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           console.error(`mcp: ${route.operationId} threw`);
           answer = failed(500, downMessage);
         }
+        // The SDK checks the answer against the output schema after this handler returns, and would
+        // send its own words for a mismatch: the same check runs here, so the row and the answer agree.
+        const structured = (answer.result as CallToolResult).structuredContent;
+        if (answer.outcome === "ok" && output !== undefined && (structured === undefined || (await output["~standard"].validate(structured)).issues !== undefined)) {
+          console.error(`mcp: ${route.operationId} answered outside its output schema`);
+          answer = failed(500, downMessage);
+        }
         record(ctx, route.operationId, started, answer.outcome, answer.code);
         return answer.result;
       },

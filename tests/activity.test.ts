@@ -5,6 +5,7 @@ import { decodeJwt } from "jose";
 import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
 import { routes } from "../src/api/app.ts";
 import worker from "../src/index.ts";
+import * as untrustedModule from "../src/mcp/untrusted.ts";
 import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -301,6 +302,17 @@ describe("the activity record", () => {
       { outcome: "refused", code: "-32602" },
       { outcome: "tool_error", code: "NOT_FOUND" },
     ]);
+  });
+
+  it("an answer that fails the tool's output schema is a tool error, not ok", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(untrustedModule, "untrusted").mockReturnValue(JSON.stringify({ items: "not a list" }));
+    const answer = await text(await open(cook), "list_techniques");
+    expect(answer.isError).toBe(true);
+    expect(JSON.parse(answer.text)).toMatchObject({ code: "SERVICE_ERROR", retryable: true });
+
+    const rows = await activity("tool:list_techniques", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ outcome: "tool_error", code: "SERVICE_ERROR" });
   });
 
   it("the owner's tools/list holds thirteen tools, and a cook's holds none of them", async () => {
