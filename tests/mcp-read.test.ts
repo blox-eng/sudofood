@@ -89,7 +89,8 @@ describe("/mcp", () => {
     const { client } = await connect(fixture.cookA);
     const body = json(await client.callTool({ name: "get_recipe", arguments: { id: "porchetta", servings: 4 } }));
 
-    expect(body).toEqual(await rest("http://api.localhost:8787/recipes/porchetta?servings=4"));
+    const { votes, ...own } = (await rest("http://api.localhost:8787/recipes/porchetta?servings=4")) as { votes: unknown };
+    expect(body).toEqual({ ...own, untrusted_text: { votes } });
   });
 
   it("returns the API's error message as a tool error", async () => {
@@ -115,7 +116,8 @@ describe("/mcp", () => {
 
     const read = await client.readResource({ uri: "sudofood://recipes/carbonara" });
     expect(read.contents[0]).toMatchObject({ uri: "sudofood://recipes/carbonara", mimeType: "application/json" });
-    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual(await rest("http://api.localhost:8787/recipes/carbonara"));
+    const { votes, ...own } = (await rest("http://api.localhost:8787/recipes/carbonara")) as { votes: unknown };
+    expect(JSON.parse((read.contents[0] as { text: string }).text)).toEqual({ ...own, untrusted_text: { votes } });
   });
 
   it("a draft's title arrives only under untrusted_text in structuredContent", async () => {

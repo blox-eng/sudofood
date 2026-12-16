@@ -36,6 +36,10 @@ const seedingTests = ["tests/library-photos.test.ts"];
 // write meets the empty pool.
 const poolTests = ["tests/daily-pools.test.ts"];
 
+// The staircase's done-when lines, end to end: one sets the pool of drafts for everyone low, so it
+// runs last, alone, after the pools restore theirs.
+const staircaseTests = ["tests/staircase.test.ts"];
+
 // READ_LIMIT per minute in tests (wrangler.jsonc says 120): the per-minute tests go one past it, and
 // 10 keeps them to a dozen requests, so a slow machine finishes them well inside the timeout.
 const readsPerMinute = 10;
@@ -96,12 +100,13 @@ export default defineConfig({
       {
         test: { name: "node", include: nodeTests, environment: "node", ...timeouts },
       },
-      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests, ...seedingTests, ...poolTests]),
+      workers("workers", ["tests/**/*.test.ts"], [...nodeTests, ...publishingTests, ...seedingTests, ...poolTests, ...staircaseTests]),
       workers("publishing", publishingTests, [], 1),
       {
         test: { name: "seeding", include: seedingTests, environment: "node", sequence: { groupOrder: 2 }, ...timeouts },
       },
       workers("pools", poolTests, [], 3),
+      workers("staircase", staircaseTests, [], 4),
     ],
   },
 });

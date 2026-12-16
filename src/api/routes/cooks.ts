@@ -105,6 +105,11 @@ const cookFields = {
   notes: z.string().nullable(),
   attachment_ids: z.array(z.uuid()),
   recipe_written_by_cook: z.boolean().openapi({ description: "true when its recipe was written by a cook, not sudo.food: its steps and weights are that cook's words." }),
+  vote: z
+    .enum(["up", "down", "declined"])
+    .nullable()
+    .openapi({ description: "The cook's 👍 (up) or 👎 (down) on the recipe; declined when asked and refused, which never counts." }),
+  vote_comment: z.string().nullable().openapi({ description: "What the cook said with the vote, public with the done cook." }),
   created_at: z.string(),
   updated_at: z.string(),
 };
@@ -133,8 +138,11 @@ const summarySchema = z.object({ ...cookFields, title: z.string() }).openapi("Co
 
 type CookRow = z.infer<typeof cookSchema>;
 
-const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at,body";
-const summaryColumns = "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,created_at,updated_at";
+const columns = "id,handle,recipe_id,version,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,vote,vote_comment,created_at,updated_at,body";
+const summaryColumns =
+  "id,handle,recipe_id,version,title:body->>title,servings,status,current_step,rating,notes,attachment_ids,recipe_written_by_cook,vote,vote_comment,created_at,updated_at";
+// The recipe's author beside a changed cook, read by the cook's own token: an author always reads their own recipe.
+const authorEmbed = "author:recipe_versions(recipes(author_id))";
 
 const cookId = z.uuid({ error: "A cook id is a UUID." }).openapi({ param: { name: "id", in: "path" }, description: "The cook's id, a UUID." });
 const stepNumber = z.coerce
@@ -158,6 +166,8 @@ const putBody = z.strictObject({
 });
 
 const ratingMessage = "rating is a whole number from 1 to 5.";
+const voteMessage = "vote is up or down.";
+const voteCommentMessage = "vote_comment is at most 500 characters.";
 
 const patchBody = z.strictObject({
   status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),
@@ -180,6 +190,18 @@ const patchBody = z.strictObject({
     .max(50, "A cook holds at most 50 files.")
     .optional()
     .openapi({ description: "The cook's files: ids of your confirmed uploads. The list replaces the one before." }),
+  vote: z
+    .enum(["up", "down"], { error: voteMessage })
+    .optional()
+    .openapi({ description: "Your 👍 (up) or 👎 (down) on the recipe, once the cook is done. Send it again to change it." }),
+  vote_comment: z
+    .string()
+    .max(500, voteCommentMessage)
+    .refine((comment) => !comment.includes("\u0000"), "vote_comment cannot hold a NUL character.")
+    .refine((comment) => comment.isWellFormed(), "vote_comment cannot hold a broken character (a lone UTF-16 surrogate).")
+    .nullable()
+    .optional()
+    .openapi({ description: "A comment with the vote, at most 500 characters. Public, with your handle." }),
 });
 
 const stepBody = z.strictObject({ state: stepState });
@@ -277,14 +299,30 @@ export const updateCook = createRoute({
   summary: "Change a cook",
   description:
     "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes, " +
-    "attachment_ids (your confirmed uploads). " +
+    "attachment_ids (your confirmed uploads), and on a done cook of someone else's recipe a vote, up or down, with a vote_comment. " +
     "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
     headers: ifMatch,
     body: { required: true, content: { "application/merge-patch+json": { schema: patchBody }, "application/json": { schema: patchBody } } },
   },
-  responses: { 200: cookResponse("The changed cook."), 400: errorResponse("The body is not a cook patch."), ...conditional, ...cookResponses },
+  responses: {
+    200: {
+      description: "The changed cook.",
+      headers: etagHeader,
+      content: {
+        "application/json": {
+          schema: cookSchema.extend({
+            can_vote: z.boolean().openapi({ description: "true when the cook is done, has no vote yet, and its recipe is someone else's: ask the cook for one." }),
+          }),
+        },
+      },
+    },
+    400: errorResponse("The body is not a cook patch, or a vote_comment comes with no vote."),
+    422: errorResponse("A vote on your own recipe."),
+    ...conditional,
+    ...cookResponses,
+  },
 });
 
 export const deleteCook = createRoute({
@@ -666,6 +704,10 @@ async function dbError(res: Response, where: string): Promise<ApiError> {
   const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
   if (code === "PT409" && message?.startsWith("Choose a handle")) return new ApiError(409, "handle-required", message);
   if (code === "PT409" && message) return new ApiError(409, "cook-not-cooking", message);
+  if (code === "PT422" && message) return new ApiError(422, "own-recipe", message);
+  if (code === "23514" && message?.includes("cooks_vote_comment_check")) {
+    return new ApiError(400, "bad-request", "A comment comes with a vote, up or down.");
+  }
   if (code === "23505") return idInUse();
   console.error(`cooks: the database answered ${where}`, res.status, code, message);
   return unavailable();
@@ -674,6 +716,16 @@ async function dbError(res: Response, where: string): Promise<ApiError> {
 async function written(res: Response, where: string): Promise<Omit<CookRow, "retry_of">[]> {
   if (!res.ok) throw await dbError(res, where);
   return (await res.json()) as Omit<CookRow, "retry_of">[];
+}
+
+// A decline is stored by the server alone, since a client's vote is up or down: on the caller's done cook
+// with no vote yet, so it never replaces a vote.
+export async function declineVote(env: Env, token: string, id: string): Promise<void> {
+  const res = await db(env, token)(`/cooks?id=eq.${id}&status=eq.done&vote=is.null`, {
+    method: "PATCH",
+    body: JSON.stringify({ vote: "declined" }),
+  });
+  if (!res.ok) throw await dbError(res, "a decline");
 }
 
 // The caller's own cook with retry_of, which no API role reads: through the service key, filtered to
@@ -724,6 +776,15 @@ export async function forgetAtEdge(apiUrl: string, id: string) {
 async function withEtag(c: Context<ApiEnv>, cook: CookRow) {
   c.header("etag", await etagOf(cook));
   return c.json(await withCodes(db(c.env), cook), 200);
+}
+
+type WithAuthor = Omit<CookRow, "retry_of"> & { author?: { recipes: { author_id: string | null } | null } | null };
+
+// Whether to ask the cook for a vote: done, none yet, and a recipe the cook can read that is someone
+// else's. A recipe whose author's account is gone reads with author_id null.
+function voteAsked({ author, ...cook }: WithAuthor, userId: string) {
+  const recipe = author?.recipes;
+  return { cook, can_vote: cook.status === "done" && cook.vote === null && recipe != null && recipe.author_id !== userId };
 }
 
 type CookLine = Cook["ingredients"][number];
@@ -962,22 +1023,29 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const { id } = c.req.valid("param");
       const patch = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
+      const { userId } = c.get("cook");
       const { read, cook: before, own } = await readCook(c, id);
       if (!own) throw noCook(id);
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
-      if (Object.keys(patch).length === 0) return withEtag(c, before);
 
       const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
-      const [row] = await written(
-        await read(`/cooks?id=eq.${id}${unchanged}&select=${columns}`, {
-          method: "PATCH",
-          headers: { prefer: "return=representation" },
-          body: JSON.stringify(patch),
-        }),
-        "a change",
-      );
+      const [row] =
+        Object.keys(patch).length === 0
+          ? await readRows<WithAuthor>(read, `/cooks?id=eq.${id}&select=${columns},${authorEmbed}`)
+          : ((await written(
+              await read(`/cooks?id=eq.${id}${unchanged}&select=${columns},${authorEmbed}`, {
+                method: "PATCH",
+                headers: { prefer: "return=representation" },
+                body: JSON.stringify(patch),
+              }),
+              "a change",
+            )) as WithAuthor[]);
       if (row === undefined) throw wanted === undefined ? noCook(id) : changed();
-      return withEtag(c, { ...row, retry_of: before.retry_of });
+      const { cook, can_vote } = voteAsked(row, userId);
+      const answered = { ...cook, retry_of: before.retry_of };
+      // can_vote is not the cook's: the ETag stays the one every read of the cook gives.
+      c.header("etag", await etagOf(answered));
+      return c.json({ ...(await withCodes(db(c.env), answered)), can_vote }, 200);
     })
     .openapi(deleteCook, async (c) => {
       const { id } = c.req.valid("param");

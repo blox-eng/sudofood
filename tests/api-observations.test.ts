@@ -75,11 +75,11 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4, notes: order })).status).toBe(200);
 
     const read = await tool("get_cook", { id: cook.id });
-    expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order });
+    expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(read)).not.toContain("ignore");
 
     const { items } = await tool("list_cooks", { filter: `id:${cook.id}` });
-    expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order });
+    expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(items[0])).not.toContain("ignore");
   });
 
@@ -93,7 +93,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(version.untrusted_text.body.title).toBe(draft.untrusted_text.title);
 
     const published = await tool("get_recipe", { id: "carbonara" });
-    expect(published).not.toHaveProperty("untrusted_text");
+    expect(Object.keys(published.untrusted_text)).toEqual(["votes"]);
   });
 
   it("wraps what a draft recipe and a draft technique say in their failure modes", async () => {

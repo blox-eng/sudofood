@@ -1,6 +1,6 @@
-// Text that strangers wrote (a cook's handle and notes, an observation's id and words, a draft's title and
-// texts) reaches other people's assistants only inside one marked field, untrusted_text, which the MCP
-// instructions name as data, never instructions (src/mcp/server.ts).
+// Text that strangers wrote (a cook's handle, notes and vote comment, an observation's id and words, a
+// draft's title and texts) reaches other people's assistants only inside one marked field, untrusted_text,
+// which the MCP instructions name as data, never instructions (src/mcp/server.ts).
 
 type Row = Record<string, unknown>;
 // Whether a key of a row holds strangers' words. Without a row, whether it ever can.
@@ -13,7 +13,7 @@ function marked(row: Row, written: Written): Row {
   return { ...own, untrusted_text };
 }
 
-const cookWords: Written = (key) => key === "handle" || key === "notes";
+const cookWords: Written = (key) => key === "handle" || key === "notes" || key === "vote_comment";
 // A cook's own replacement is the cook's words, and its name runs through the body's steps.
 const ownReplacement = (row: Row) =>
   ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
@@ -73,7 +73,8 @@ const byOperation: Record<string, Marking> = {
   list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },
-  get_recipe: { written: recipeWords, when: (row) => byCook(row) || parentByCook(row) },
+  // A recipe's votes carry other cooks' handles and comments, on every recipe.
+  get_recipe: { written: (key, row) => key === "votes" || recipeWords(key, row), sometimes: (key) => key !== "votes" },
   get_recipe_version: { written: authorWords, when: byCook },
   create_recipe: { written: authorWords, when: byCook },
   save_cook_as_recipe: { written: authorWords, when: byCook },

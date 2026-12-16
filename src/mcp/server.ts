@@ -17,6 +17,7 @@ import {
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
+import { declineVote } from "../api/routes/cooks.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
@@ -284,15 +285,16 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
 }
 
 type CheckpointState = { kind: "checkpoint"; cookId: string; step: number };
-// A signed state is a checkpoint's question or a tool's confirm form (src/mcp/confirm.ts).
-type State = CheckpointState | ConfirmState;
+type VoteState = { kind: "vote"; cookId: string };
+// A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
+type State = CheckpointState | VoteState | ConfirmState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
-function subjectOf(ctx: ServerContext): string {
+function signedIn(ctx: ServerContext): McpCaller {
   const caller = ctx.http?.authInfo?.extra?.caller as McpCaller | undefined;
   if (caller === undefined) throw new Error("no caller");
-  return caller.cookId;
+  return caller;
 }
 
 // The state's key, derived once per isolate and again when AUTH_SECRET changes.
@@ -303,7 +305,7 @@ let stateKey: { secret: string; key: Promise<Uint8Array> } | undefined;
 async function stateCodec(env: Env) {
   if (stateKey?.secret !== env.AUTH_SECRET) stateKey = { secret: env.AUTH_SECRET, key: deriveKey(env, "sudofood mcp requestState v1") };
   const key = await stateKey.key;
-  return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${subjectOf(ctx)}` });
+  return createRequestStateCodec<State>({ key, ttlSeconds: 600, bind: (ctx) => `${ctx.mcpReq.method}\0${signedIn(ctx).cookId}` });
 }
 
 // A checkpoint of a cook-written recipe is that cook's words: its question, answers and fix go inside untrusted_text.
@@ -374,6 +376,60 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
   const words = { question: checkpoint.question, answer, ...(answer !== "yes" && { fix: checkpoint.fix }) };
   const answered = { step, observation_id: observationId, ...(read.recipe_written_by_cook ? { untrusted_text: words } : words) };
   return done([...cook, { type: "text", text: JSON.stringify({ checkpoint: answered }) }]);
+}
+
+const voteText = {
+  type: "text" as const,
+  text: JSON.stringify({
+    vote: { message: "Ask the cook for a 👍 or 👎 on this recipe, and a comment if they like, and send them with update_cook as vote and vote_comment." },
+  }),
+};
+
+// update_cook's MCP layer, when the route says can_vote and the call sent no vote. A 2026-07-28 client
+// that shows forms gets a form naming the recipe, with a signed state to echo (answerVote); any other
+// client gets the ask as text, on the call that marks the cook done. A cook-written recipe's title is
+// that cook's words, so its form does not name it.
+async function askForVote(
+  env: Env,
+  ctx: ServerContext,
+  era: McpRequestContext["era"],
+  args: Record<string, unknown>,
+  read: { body: { title: string }; recipe_written_by_cook: boolean },
+  cook: CallToolResult["content"],
+): Promise<Answer> {
+  if (era !== "modern" || !offersForms(ctx)) return done(args.status === "done" ? [...cook, voteText] : cook);
+  const requestState = await (await stateCodec(env)).mint({ kind: "vote", cookId: String(args.id) }, ctx);
+  const recipe = read.recipe_written_by_cook ? "this recipe" : clip(read.body.title);
+  const vote = confirmRequest({
+    message: `How was ${recipe}? 👍 or 👎, and a comment if you like. It shows with your handle on the recipe.`,
+    properties: {
+      vote: { type: "string", title: "👍 up or 👎 down", enum: ["up", "down"] },
+      comment: { type: "string", title: "Comment", maxLength: 500 },
+    },
+    required: ["vote"],
+  });
+  return { result: inputRequired({ inputRequests: { vote }, requestState }), outcome: "input_required" };
+}
+
+// The retry of a vote form: the state must name this call's cook. Accept stores the vote and comment;
+// decline stores declined, so the cook is never asked again; cancel stores nothing, so the next
+// update_cook asks again. The call's own arguments already ran: the cook is answered as it stands.
+async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Record<string, unknown>, state: VoteState): Promise<Answer> {
+  if (state.cookId !== String(args.id)) return refused("This answer is for another cook. Call update_cook again to be asked.");
+  const route = toolRoute("update_cook");
+  const reply = inputResponse(ctx.mcpReq.inputResponses, "vote");
+  let change: Record<string, unknown> = {};
+  if (reply.kind === "elicit" && reply.action === "accept") {
+    const { vote, comment } = (reply.content ?? {}) as Record<string, unknown>;
+    if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call update_cook again to be asked.");
+    change = { vote, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) };
+  } else if (reply.kind === "elicit" && reply.action === "decline") {
+    // Straight to the database: the route refuses declined, since only the server may store it.
+    await declineVote(env, signedIn(ctx).authorization.replace(/^Bearer /, ""), state.cookId);
+  }
+  const res = await callRoute(route, { id: state.cookId, ...change }, env, caller);
+  if (!res.ok) return errorResult(res);
+  return done([{ type: "text", text: untrusted("update_cook", await res.text()) }]);
 }
 
 // The tools that act only after a confirm (their routes take confirm: true). Without it a route
@@ -455,6 +511,7 @@ async function answerTool(
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
   const state = ctx.mcpReq.requestState<State>();
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
+  if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
     return refused("This answer is for another call. Call the tool again.");
   }
@@ -471,6 +528,10 @@ async function answerTool(
     const read = JSON.parse(text) as { body: CookBody; recipe_written_by_cook: boolean };
     const checkpoint = read.body.steps[step - 1]?.checkpoint;
     if (checkpoint) return askAtCheckpoint(env, ctx, era, caller, String(parsed.data.id), step, checkpoint, content, read.recipe_written_by_cook);
+  }
+  if (route.operationId === "update_cook" && parsed.data.vote === undefined) {
+    const read = JSON.parse(text) as { can_vote: boolean; body: { title: string }; recipe_written_by_cook: boolean };
+    if (read.can_vote) return askForVote(env, ctx, era, parsed.data, read, content);
   }
   return done(content);
 }

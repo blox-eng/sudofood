@@ -9,7 +9,7 @@ export const me = createRoute({
   operationId: "me",
   summary: "Who is signed in",
   description:
-    "Returns the signed-in cook's handle, the name others see on their cooks, or null when they have not chosen one yet; " +
+    "Returns the signed-in cook's own account id (account_id for the owner's grant tools), their handle, the name others see on their cooks, or null when they have not chosen one yet; " +
     "their level, score and what the next level takes, and whether the owner made them limitless. " +
     "The score counts each of their published recipes that other people's finished cooks gave a 👍 (and not more 👎 than 👍), plus each of those 👍. " +
     "Levels start at scores 3, 10 and 30 and raise the daily and hourly caps on recipes, cooks, observations and files 2.5, 6 and 15 times, but a daily cap never past a quarter of that kind's daily pool for everyone. " +
@@ -23,6 +23,7 @@ export const me = createRoute({
         "application/json": {
           schema: z
             .object({
+              id: z.uuid().openapi({ description: "Your own account id." }),
               handle: z.string().nullable(),
               level: z.int().openapi({ description: "0 to 3." }),
               score: z.int(),
@@ -31,7 +32,7 @@ export const me = createRoute({
               limitless: z.boolean().openapi({ description: "The owner made this account skip its own caps." }),
             })
             .openapi("Me"),
-          example: { handle: "pasta_cook", level: 0, score: 2, next_score: 3, next: "1 more 👍 to level 1", limitless: false },
+          example: { id: "3f2b6c1e-8a4d-4e7b-9c2a-5d1f0e6b7a93", handle: "pasta_cook", level: 0, score: 2, next_score: 3, next: "1 more 👍 to level 1", limitless: false },
         },
       },
     },
@@ -56,6 +57,6 @@ export function addMeRoutes(app: OpenAPIHono<ApiEnv>) {
     const rows = (await profile.json()) as { handle: string }[];
     const mine = (await level.json()) as { level: number; score: number; next_score: number | null; limitless: boolean };
     const next = mine.next_score === null ? null : `${mine.next_score - mine.score} more 👍 to level ${mine.level + 1}`;
-    return c.json({ handle: rows[0]?.handle ?? null, ...mine, next }, 200);
+    return c.json({ id: c.get("cook").userId, handle: rows[0]?.handle ?? null, ...mine, next }, 200);
   });
 }

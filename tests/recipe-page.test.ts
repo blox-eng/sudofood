@@ -88,6 +88,31 @@ async function withFamily<T>(run: () => Promise<T>): Promise<T> {
   }
 }
 
+// A published recipe with one account's three done cooks: a 👍 with a hostile comment, a hidden later
+// 👎 with a comment of its own, and a cook with no vote.
+const hostileComment = "<script>alert(1)</script>";
+async function withVotes<T>(run: (fixtureVotes: { slug: string; handle: string; user: string; email: string }) => Promise<T>): Promise<T> {
+  const slug = "vote-fixture";
+  const user = decodeJwt(fixture.cookO).sub!;
+  const ids = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  try {
+    await publishVariation(slug, "Vote fixture");
+    const v1 = ((await (await service(`/recipe_versions?recipe_id=eq.${slug}&version=eq.1&select=body`, { method: "GET" })).json()) as { body: object }[])[0]!.body;
+    const cook = (id: string, more: object) =>
+      service("/cooks", { method: "POST", body: JSON.stringify({ id, user_id: user, recipe_id: slug, version: 1, servings: 2, body: v1, status: "done", ...more }) });
+    const [first] = (await (await cook(ids[0]!, { vote: "up", vote_comment: hostileComment })).json()) as { handle: string }[];
+    await cook(ids[1]!, { vote: "down", vote_comment: "a hidden comment" });
+    await cook(ids[2]!, {});
+    await service(`/cooks?id=eq.${ids[1]}`, { method: "PATCH", body: JSON.stringify({ hidden: true }) });
+    const account = (await (await fetch(`${fixture.issuer}/admin/users/${user}`, { headers: { apikey: fixture.secretKey, authorization: `Bearer ${fixture.secretKey}` } })).json()) as { email: string };
+    return await run({ slug, handle: first!.handle, user, email: account.email });
+  } finally {
+    await service(`/cooks?id=in.(${ids.join(",")})`, { method: "DELETE" });
+    expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" })).status).toBe(204);
+    await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+  }
+}
+
 describe("readRecipePage", () => {
   it("gives a published recipe as the page shows it", async () => {
     const page = (await readRecipePage(env, "carbonara"))!;
@@ -168,7 +193,7 @@ describe("readRecipePage", () => {
       const spy = vi.spyOn(globalThis, "fetch");
       const page = (await readRecipePage(env, "fam-mother"))!;
 
-      expect(databaseCalls(spy)).toBe(5);
+      expect(databaseCalls(spy)).toBe(6);
       expect(page.variations).toEqual([
         { slug: "fam-one", title: "Family one", rating: { count: 1, average: 4 } },
         { slug: "fam-orphan", title: "Family orphan", basedOn: "removed", rating: { count: 0, average: null } },
@@ -236,11 +261,25 @@ describe("readRecipePage", () => {
     }
   });
 
-  it("carries no cook's notes, handle or observations, at any depth", async () => {
+  it("carries no cook's notes or observations at any depth, and a handle only beside a vote's comment", async () => {
     for (const slug of ["carbonara", "calamari", "salmon"]) {
-      const keys = keysOf(await readRecipePage(env, slug));
+      const { votes, ...rest } = (await readRecipePage(env, slug))!;
+      const keys = keysOf(rest);
       for (const forbidden of ["notes", "handle", "observations"]) expect(keys, `${slug} ${forbidden}`).not.toContain(forbidden);
+      for (const comment of votes.comments) expect(Object.keys(comment).sort()).toEqual(["comment", "handle", "vote"]);
     }
+  });
+
+  it("reads each account's latest vote from a done, non-hidden cook, and its comment with the handle, never an email or a user id", async () => {
+    await withVotes(async ({ slug, handle, user, email }) => {
+      const page = (await readRecipePage(env, slug))!;
+
+      expect(page.votes).toEqual({ up: 1, down: 0, comments: [{ handle, comment: hostileComment, vote: "up" }] });
+      const text = JSON.stringify(page);
+      expect(text).not.toContain("a hidden comment");
+      expect(text).not.toContain(user);
+      expect(text).not.toContain(email);
+    });
   });
 });
 
@@ -263,6 +302,7 @@ const carbonara: RecipePage = {
     { label: "Toss it", text: "Toss the pasta with the eggs off the heat.", images: [] },
   ],
   rating: { count: 0, average: null },
+  votes: { up: 0, down: 0, comments: [] },
   cookPhotos: [],
   variations: [],
   updatedAt: "2026-12-14T00:00:00+00:00",
@@ -361,6 +401,33 @@ describe("recipeDocument", () => {
 
     expect(ld).not.toHaveProperty("aggregateRating");
     expect(visible).not.toContain("done cook");
+  });
+
+  describe("the votes", () => {
+    const voted = { ...carbonara, rating: { count: 1, average: 5 }, votes: { up: 1, down: 0, comments: [{ handle: "cook-one", comment: "Silky.", vote: "up" as const }] } };
+
+    it("shows the 👍 and 👎 counts under the rating, then each comment with its handle", async () => {
+      const { markup, visible } = await draw(voted);
+
+      expect(visible).toContain("👍 1 · 👎 0");
+      expect(visible).toContain("👍 cook-one: Silky.");
+      expect(markup.indexOf("5/5 from 1 done cook")).toBeLessThan(markup.indexOf("👍 1 · 👎 0"));
+    });
+
+    it("keeps a stranger's comment and handle as text", async () => {
+      const { markup, visible } = await draw({ ...voted, votes: { up: 0, down: 1, comments: [{ handle: "<b>x</b>", comment: hostileComment, vote: "down" }] } });
+
+      expect(markup).not.toContain("<script>alert");
+      expect(markup).not.toContain("<b>x</b>");
+      expect(visible).toContain(`👎 <b>x</b>: ${hostileComment}`);
+    });
+
+    it("draws no vote line with no votes", async () => {
+      const { visible } = await draw(carbonara);
+
+      expect(visible).not.toContain("👍");
+      expect(visible).not.toContain("👎");
+    });
   });
 
   it("has no image and no img tag with no photo, and both with one", async () => {
@@ -571,7 +638,7 @@ describe("renderPage without the recipe page's options", () => {
 });
 
 const apiHost = "https://api.sudo.food";
-const cached = ["carbonara", "calamari", "page-fixture", "cook-photo-fixture"];
+const cached = ["carbonara", "calamari", "page-fixture", "cook-photo-fixture", "vote-fixture"];
 
 // Waits for the edge cache's write too, so the next test starts from an empty cache.
 async function at(url: string, init?: RequestInit): Promise<Response> {
@@ -653,6 +720,18 @@ describe("/recipes/<slug> on the site", () => {
       expect(gone).not.toContain(photos[0]);
       expect(gone).not.toContain(photos[1]);
       expect(gone).not.toContain("from the cooks");
+    });
+  });
+
+  it("shows the votes and the comment with its handle, as text, and no hidden cook's comment", async () => {
+    await withVotes(async ({ slug, handle, user, email }) => {
+      const markup = await (await at(`${site}/recipes/${slug}`)).text();
+      const visible = await visibleText(markup);
+
+      expect(visible).toContain("👍 1 · 👎 0");
+      expect(visible).toContain(`👍 ${handle}: ${hostileComment}`);
+      expect(markup).not.toContain("<script>alert");
+      for (const word of ["a hidden comment", user, email]) expect(markup).not.toContain(word);
     });
   });
 

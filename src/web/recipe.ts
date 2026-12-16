@@ -22,6 +22,7 @@ export type RecipePage = {
   ingredients: { name: string; grams?: number; estimated: boolean }[];
   steps: { label: string; text: string; images: string[] }[];
   rating: { count: number; average: number | null };
+  votes: { up: number; down: number; comments: { handle: string; comment: string; vote: "up" | "down" }[] };
   cookPhotos: { image: string; stepLabel?: string }[];
   basedOn?: Parent;
   family?: { slug: string; title: string };
@@ -53,9 +54,10 @@ const columns = "id,title,level,total_minutes,body,attachment_ids,updated_at,pub
 export async function readRecipePage(env: Env, slug: string): Promise<RecipePage | undefined> {
   const read = db(env);
   const photos = photosReady(env);
-  const [rows, rating, cookPhotos, mother, family] = await Promise.all([
+  const [rows, rating, votes, cookPhotos, mother, family] = await Promise.all([
     readRows<Row>(read, `/recipes_current?select=${columns}&id=eq.${encodeURIComponent(slug)}&status=eq.published`),
     rpc<RecipePage["rating"]>(read, "recipe_rating", { recipe: slug }),
+    rpc<RecipePage["votes"]>(read, "recipe_votes", { recipe: slug }),
     photos ? rpc<{ attachment_id: string; step_label: string | null }[]>(read, "recipe_cook_photos", { recipe: slug, max: 12 }) : [],
     rpc<Mother>(read, "recipe_mother", { recipe: slug }),
     rpc<FamilyRow[]>(read, "recipe_family", { recipe: slug }),
@@ -76,6 +78,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
     steps: row.body.steps.map(({ label, text, attachment_ids = [] }) => ({ label, text, images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [] })),
     rating,
+    votes,
     cookPhotos: cookPhotos.map(({ attachment_id, step_label }) => ({ image: contentUrl(env, attachment_id), ...(step_label && { stepLabel: step_label }) })),
     ...(mother?.parent_published != null && { basedOn: parentOf(mother.parent_published, mother.parent_id, mother.parent_title) }),
     ...(mother && mother.id !== slug && mother.id !== mother.parent_id && { family: { slug: mother.id, title: mother.title } }),
@@ -106,6 +109,7 @@ async function rpc<T>(read: ReturnType<typeof db>, name: string, args: object): 
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const ratingLine = ({ count, average }: RecipePage["rating"]) => `${average}/5 from ${plural(count, "done cook")}`;
+const thumb = (vote: "up" | "down") => (vote === "up" ? "👍" : "👎");
 const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
 const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
 const pageSeconds = 300;
@@ -122,7 +126,7 @@ const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a remo
 
 export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage): Response {
   const { site, api, mcp } = readHosts(c.env);
-  const { title, rating, image, estimatedServings, estimatedTotalMinutes } = page;
+  const { title, rating, votes, image, estimatedServings, estimatedTotalMinutes } = page;
   const canonical = `${site}/recipes/${page.slug}`;
   const estimates = estimatedServings || estimatedTotalMinutes || page.ingredients.some((ingredient) => ingredient.estimated);
   const images = [...new Set([...(image ? [image] : []), ...page.steps.flatMap((step) => step.images)])];
@@ -149,6 +153,8 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
 ${image && html`<img src="${image}" alt="${title}">`}
 <p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
+${votes.up + votes.down > 0 && html`<p>👍 ${votes.up} · 👎 ${votes.down}</p>`}
+${votes.comments.length > 0 && html`<ul class="plain">${votes.comments.map(({ handle, comment, vote }) => html`<li>${thumb(vote)} ${handle}: ${comment}</li>`)}</ul>`}
 ${(page.basedOn || page.family) && html`<p>${page.basedOn && basedOnLine(page.basedOn)}${page.basedOn && page.family && " · "}${page.family && html`family: <a href="/recipes/${page.family.slug}">${page.family.title}</a>`}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
