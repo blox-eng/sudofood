@@ -612,7 +612,7 @@ describe("the workflow guard refuses", () => {
     expect(releaseProblems(goodRelease.replace(url, ""))).toContain(message);
     expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_ACCOUNT_ID:", `${url}          CLOUDFLARE_ACCOUNT_ID:`))).toContain(message);
     expect(releaseProblems(goodRelease.replace("          CLOUDFLARE_API_TOKEN:", `${url}          CLOUDFLARE_API_TOKEN:`))).toContain(message);
-    expect(releaseProblems(goodRelease.replace(url, `${url}          SUPABASE_SECRET_KEY: \${{ secrets.SUPABASE_SECRET_KEY }}\n`))).toContain(message);
+    expect(releaseProblems(goodRelease.replace("          SUPABASE_DB_URL:", "          SUPABASE_SECRET_KEY: ${{ secrets.SUPABASE_SECRET_KEY }}\n          SUPABASE_DB_URL:"))).toContain(message);
   });
 
   it("a site build or a Worker deploy that does not select production", () => {
