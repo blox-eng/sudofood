@@ -73,6 +73,7 @@ linkPages.post("/auth/link", async (c) => {
     // The token is spent; the session Supabase made for the link's account is ended, not kept.
     const ended = await auth(c.env, "/logout?scope=local", { method: "POST", token: tokens.access_token }).catch(() => undefined);
     await ended?.body?.cancel();
+    if (!ended?.ok) console.error(`link: ending the mismatched link's session failed: ${ended?.status ?? "no answer"}`);
     return elsewherePage(c, words.notYours, 403);
   }
   startSession(c, tokens);
