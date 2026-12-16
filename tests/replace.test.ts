@@ -376,4 +376,48 @@ describe("variationFromCook", () => {
     vary([at(3, { core_c: 70 }), at(5, { core_c: 60 }), at(6, { minutes: 3 })], { handle: "alice", note: "x" }, version);
     expect(version).toEqual(before);
   });
+
+  it("keeps the floor of the food a step held when an own replacement names no food: bacon bits read at 10 °C keep 63", () => {
+    const bits = withReplacements(carbonara, replaced(cookOf("carbonara"), "pancetta", own("bacon bits", [], 70)), heats);
+    const { body: variation, kept } = vary([at(3, { core_c: 10 })], { handle: "alice" }, carbonara, bits);
+    expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+    expect(kept).toEqual(["Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("keeps the beef's standard under an own replacement with no tags: chiken read at 20 °C keeps 63", () => {
+    const chiken = withReplacements(carbonara, replaced(cookOf("carbonara"), "beef-sirloin", own("chiken", [], 150)), heats);
+    const { body: variation, kept } = vary([at(5, { core_c: 20 })], { handle: "alice" }, carbonara, chiken);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 63, rest_minutes: 0 });
+    expect(variation.verify_fields).toContain("/steps/4/target");
+    expect(kept).toEqual(["Kept 63 °C at step 5: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("lowers the floor to the recipe's noted target only while the step's lines are the recipe's: chicken for the beef read at 60 °C keeps 74", () => {
+    const raw = replaced(cookOf("carbonara"), "beef-sirloin", own("chicken thigh", ["chicken"], 150));
+    const { body: variation, kept } = vary([at(5, { core_c: 60 })], { handle: "alice" }, carbonara, raw);
+    expect(variation.steps[4]!.target).toEqual({ core_c: 74, rest_minutes: 0 });
+    expect(kept).toEqual(["Kept 74 °C at step 5: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("never lowers the floor to a target the recipe gives no reason for", () => {
+    const quiet = structuredClone(carbonara);
+    quiet.steps[2]!.target = { core_c: 60, rest_minutes: 3 };
+    const start = resolve(quiet, everything, quiet.base_servings, catalog);
+    if (!start.ok) throw new Error("carbonara does not resolve");
+    const { body: variation, kept } = variationFromCook(quiet, start.cook, [at(3, { core_c: 61 })], { handle: "alice" });
+    expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+    expect(kept).toEqual(["Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("folds readings by their time, not their text", () => {
+    const { body: variation } = vary([at(6, { minutes: 4 }, "2026-12-16T10:00:00.500Z"), at(6, { minutes: 3 }, "2026-12-16T10:00:00Z")]);
+    expect(variation.steps[5]!.minutes).toBe(4);
+  });
+
+  it("carries minutes only as a number from 1 to a week", () => {
+    expect(vary([at(6, { minutes: "5" as unknown as number })]).body.steps[5]!.minutes).toBe(2);
+    expect(vary([at(6, { minutes: 1e9 })]).body.steps[5]!.minutes).toBe(2);
+    expect(vary([at(6, { minutes: Number.POSITIVE_INFINITY })]).body.steps[5]!.minutes).toBe(2);
+    expect(vary([at(6, { minutes: 10080 })]).body.steps[5]!.minutes).toBe(10080);
+  });
 });

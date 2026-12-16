@@ -1,6 +1,6 @@
 import type { Catalog, Kitchen } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
-import { hottestFor } from "./standards.ts";
+import { hottestFor, type Standard } from "./standards.ts";
 import type { Ingredient, Version } from "./version.ts";
 
 const maxTitle = 200;
@@ -158,9 +158,22 @@ type Observation = { step: number; actual: Record<string, number> | null; create
 
 const kept = (core_c: number, step: number) => `Kept ${core_c} °C at step ${step}: sudo.food does not publish below the safe core temperature.`;
 
+const maxMinutes = 7 * 24 * 60;
+
+// The hottest standard of the lines a step holds, in the variation or in the recipe it came from.
+function hottestOf(lines: Version["ingredients"]): Standard | null {
+  let hottest: Standard | null = null;
+  for (const line of lines) {
+    const standard = hottestFor(line.tags, line.name);
+    if (standard !== null && (hottest === null || standard.core_c > hottest.core_c)) hottest = standard;
+  }
+  return hottest;
+}
+
 // A cook's own variation (spec §4.2): recipeFromCook's body with the cook's latest minutes, numeric
 // step parameters and core temperatures carried over. A core temperature never goes under the floor:
-// the hottest standard of the step's lines, or the step's own lower target that the recipe notes.
+// the hottest standard of every food the step held, lowered to the recipe's own target only when the
+// recipe notes why and the step's lines are the recipe's.
 export function variationFromCook(
   version: Version,
   cook: Cook,
@@ -172,7 +185,7 @@ export function variationFromCook(
   const { note: _, ...base } = recipeFromCook(version, cook, title);
 
   const latest = new Map<number, Record<string, number>>();
-  for (const { step, actual } of [...observations].sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+  for (const { step, actual } of [...observations].sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))) {
     if (actual === null || !Number.isInteger(step) || step < 1 || step > base.steps.length) continue;
     latest.set(step, { ...latest.get(step), ...actual });
   }
@@ -184,8 +197,8 @@ export function variationFromCook(
     if (read === undefined) return step;
     const next = { ...step, ...(step.parameters !== undefined && { parameters: { ...step.parameters } }) };
 
-    const minutes = Math.round(read.minutes ?? Number.NaN);
-    if (Number.isFinite(minutes) && minutes >= 1 && minutes !== step.minutes) {
+    const minutes = typeof read.minutes === "number" && Number.isFinite(read.minutes) ? Math.round(read.minutes) : Number.NaN;
+    if (minutes >= 1 && minutes <= maxMinutes && minutes !== step.minutes) {
       next.minutes = minutes;
       verify.add(`/steps/${n}/minutes`);
     }
@@ -200,11 +213,21 @@ export function variationFromCook(
     const core = read.core_c;
     const target = step.target;
     if (target !== undefined && core !== undefined && Number.isFinite(core) && core >= 0 && core <= 300 && core !== target.core_c) {
-      const lines = base.ingredients.filter((line) => step.ingredient_ids.includes(line.id));
-      const standard = lines.map((line) => hottestFor(line.tags, line.name)).reduce((hottest, one) => (one !== null && (hottest === null || one.core_c > hottest.core_c) ? one : hottest), null);
-      const floor = standard === null ? null : Math.min(standard.core_c, target.core_c);
+      const recipeStep = version.steps[n]!;
+      const standard = hottestOf([
+        ...base.ingredients.filter((line) => step.ingredient_ids.includes(line.id)),
+        ...version.ingredients.filter((line) => recipeStep.ingredient_ids.includes(line.id)),
+      ]);
+      const unchanged = !cook.ingredients.some((line) => line.replacement !== undefined && recipeStep.ingredient_ids.includes(line.id));
+      const noted = recipeStep.target?.note !== undefined && unchanged ? recipeStep.target.core_c : Number.POSITIVE_INFINITY;
+      const floor = standard === null ? null : Math.min(standard.core_c, noted);
       if (floor !== null && core < floor) {
-        keptLines.push(kept(target.core_c, n + 1));
+        // A target already under the floor (the recipe's note no longer speaks for the step's food) rises to it.
+        if (target.core_c < floor) {
+          next.target = { core_c: floor, rest_minutes: target.rest_minutes };
+          verify.add(`/steps/${n}/target`);
+        }
+        keptLines.push(kept(Math.max(target.core_c, floor), n + 1));
       } else {
         const { note, ...rest } = target;
         const stillUnder = standard !== null && core < standard.core_c;
