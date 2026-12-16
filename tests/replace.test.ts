@@ -156,6 +156,27 @@ describe("withReplacements", () => {
   });
 });
 
+describe("a version body's note", () => {
+  const carbonara = body("carbonara");
+  // The validator also reports the object that holds the bad property, at "/".
+  const atNote = (found: string[]) => found.filter((one) => one.startsWith("/note:"));
+
+  it("takes a note of 1 to 4000 characters", () => {
+    expect(problems(versionSchema, { ...carbonara, note: "Seared a minute longer; gouda melts better." })).toEqual([]);
+  });
+
+  it.each([
+    ["an empty note", "", "/note: String is too short (0 < 1)."],
+    ["a note of 4001 characters", "a".repeat(4001), "/note: String is too long (4001 > 4000)."],
+  ])("refuses %s at /note", (_, note, problem) => {
+    expect(atNote(problems(versionSchema, { ...carbonara, note }))).toEqual([problem]);
+  });
+
+  it("refuses a note that is not text", () => {
+    expect(atNote(problems(versionSchema, { ...carbonara, note: 5 }))).toEqual(['/note: Instance type "number" is invalid. Expected "string".']);
+  });
+});
+
 describe("recipeFromCook", () => {
   const carbonara = body("carbonara");
   const chicken = (cook = cookOf("carbonara"), grams = 70) => withReplacements(carbonara, replaced(cook, "pancetta", own("chicken thigh", ["chicken"], grams)), heats);
