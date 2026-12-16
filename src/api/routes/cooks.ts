@@ -626,7 +626,7 @@ export const saveCookAsRecipe = createRoute({
     "Saves your done cook as your own variation of its recipe, live at once for everyone at its own address, credited to your handle: " +
     "each replaced ingredient as its replacement, each time, temperature or number you recorded with put_observation, and your note. " +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
-    "Saving the same cook again answers the same variation. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
+    "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
     body: {
@@ -646,7 +646,9 @@ export const saveCookAsRecipe = createRoute({
     201: { description: "The variation, live.", content: { "application/json": { schema: variationAnswer } } },
     400: errorResponse("The title is not plain text of up to 200 characters, or the note is not 1 to 4000 characters."),
     404: errorResponse("No cook of yours has that id."),
-    409: errorResponse("The cook is not done or is hidden, its recipe was taken down, or the address was taken while saving."),
+    409: errorResponse(
+      "The cook is not done or is hidden, its recipe was taken down, the address was taken while saving, or it is already a variation and the title or note sent is new.",
+    ),
     ...draftResponses,
   },
 });
@@ -1201,11 +1203,12 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         privileged(c.env, path, { method: "PATCH", headers: { "content-type": "application/json", ...(prefer && { prefer }) }, body: JSON.stringify(body) });
       const credit = { based_on_uuid: parent.uuid, based_on_version: cook.version };
 
-      const live = async (recipeId: string, kept: string[] = []) => {
+      const liveBody = async (recipeId: string) => {
         const [row] = await readRows<{ body: Version }>(service, `/recipes_current?select=body&id=eq.${recipeId}`);
         if (row === undefined) throw unavailable();
-        return c.json(variation(recipeId, row.body, kept), 200);
+        return row.body;
       };
+      const live = async (recipeId: string, kept: string[] = []) => c.json(variation(recipeId, await liveBody(recipeId), kept), 200);
       const goLive = async (draftId: string, kept: string[]) => {
         const published = await publishVariation(c.env, write, userId, draftId);
         if (published !== undefined) return c.json(variation(published.id, published.body, kept), 201);
@@ -1216,10 +1219,17 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (now === null || recipe?.status !== "published") throw unavailable();
         return live(now, kept);
       };
-      // The variation an earlier save of this cook made: answered as it is, or published now.
+      // The variation an earlier save of this cook made: answered as it is, or published now. A new
+      // title or note is refused, never dropped: a save does not change a live variation.
       const resave = async (draftId: string) => {
         const [recipe] = await readRows<{ status: string; based_on_uuid: string | null }>(service, `/recipes?select=status,based_on_uuid&id=eq.${draftId}`);
-        if (recipe?.status === "published") return live(draftId);
+        if (recipe?.status === "published") {
+          const body = await liveBody(draftId);
+          if ((title !== undefined && title !== body.title) || (note !== undefined && note !== body.note)) {
+            throw new ApiError(409, "already-a-variation", `This cook is already the variation '${draftId}'. Change its title or note with update_recipe.`);
+          }
+          return c.json(variation(draftId, body, []), 200);
+        }
         if (recipe?.status === "taken_down") throw new ApiError(409, "variation-taken-down", `Your variation '${draftId}' was taken down by sudo.food's owner.`);
         if (recipe?.status === "rejected") throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${draftId}' already.`);
         if (recipe?.status !== "draft") throw unavailable();
@@ -1236,7 +1246,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         write,
         `/observations?select=step,actual,created_at&cook_id=eq.${id}&actual=not.is.null&order=created_at`,
       );
-      const { body: built, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note, handle: cook.handle });
+      const { body: built, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note });
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: built.title, attachment_ids: [], body: built }) });

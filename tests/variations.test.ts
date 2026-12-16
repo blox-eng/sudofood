@@ -273,6 +273,22 @@ describe("saving a variation", () => {
     expect(await writesToday(cookA)).toBe(before);
   });
 
+  it("a second save with a new note says where to change it", async () => {
+    const before = (await send(undefined, "GET", `/recipes/${plain}/versions`)).body;
+    const refused = `This cook is already the variation '${plain}'. Change its title or note with update_recipe.`;
+    const noted = await save(cookA, plainCook, { note: "The gouda must be aged." });
+    expect(noted.status, noted.text).toBe(409);
+    expect(noted.body.detail).toBe(refused);
+    const retitled = await save(cookA, plainCook, { title: `Selfpub var ${run} renamed` });
+    expect(retitled.status, retitled.text).toBe(409);
+    expect(retitled.body.detail).toBe(refused);
+
+    expect((await save(cookA, plainCook, {})).status).toBe(200);
+    expect((await save(cookA, plainCook, { title: `Selfpub var ${run} plain` })).status).toBe(200);
+    expect((await send(undefined, "GET", `/recipes/${plain}/versions`)).body).toEqual(before);
+    expect((await send(undefined, "GET", `/recipes/${plain}`)).body).not.toHaveProperty("note");
+  });
+
   it("takes the next free address when the title's is taken", async () => {
     const saved = await save(cookA, await doneCook(cookA), { title: `Selfpub var ${run} plain` });
     expect(saved.status, saved.text).toBe(201);
@@ -443,14 +459,15 @@ describe("a save goes live once, and only as the Worker checked it", () => {
     expect((await send(undefined, "GET", `/recipes/${parent}-uncredited`)).body.based_on).toMatchObject({ id: parent, uuid: parentUuid });
   });
 
-  it("keeps the default title, with the cook's handle, inside untrusted_text", async () => {
+  it("keeps the default title inside untrusted_text, and the cook's handle out of it", async () => {
     const id = await doneCook(cookA);
     const { handle } = (await send(cookA, "GET", `/cooks/${id}`)).body as { handle: string };
-    const title = `Selfpub var ${run}, ${handle}'s way`;
+    const title = `Selfpub var ${run}, a cook's way`;
     const reply = await modernTool(cookA, "save_cook_as_recipe", { id }, {}, noForms);
     expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
     const answer = answerOf(reply);
     expect(answer.untrusted_text.title).toBe(title);
+    expect(answer.untrusted_text.title).not.toContain(handle);
     const { untrusted_text: _, ...top } = answer;
     expect(JSON.stringify(top)).not.toContain(title);
 

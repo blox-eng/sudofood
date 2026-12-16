@@ -190,10 +190,10 @@ export function variationFromCook(
   version: Version,
   cook: Cook,
   observations: Observation[],
-  wanted: { title?: string; note?: string; handle: string },
+  wanted: { title?: string; note?: string },
 ): { body: Version; kept: string[] } {
   const replaced = cook.ingredients.some((line) => line.replacement !== undefined);
-  const title = wanted.title ?? (replaced ? undefined : defaultTitle(`${version.title}, ${wanted.handle}'s way`));
+  const title = wanted.title ?? (replaced ? undefined : defaultTitle(`${version.title}, a cook's way`));
   const { note: _, ...base } = recipeFromCook(version, cook, title);
 
   const latest = new Map<number, Record<string, number>>();

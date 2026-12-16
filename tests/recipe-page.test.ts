@@ -8,6 +8,9 @@ import { notFoundPage } from "../src/web/pages.ts";
 import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
 // After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
 import { contentUrl } from "../src/api/attachment.ts";
+import { variationFromCook } from "../src/domain/replace.ts";
+import type { Cook } from "../src/domain/resolve.ts";
+import type { Version } from "../src/domain/version.ts";
 
 const fixture = inject("auth");
 
@@ -704,6 +707,23 @@ describe("recipeDocument", () => {
     });
   });
 
+  it("draws a step's own minutes and core target under its text and in its HowToStep, ≈ when unchecked", async () => {
+    const steps: RecipePage["steps"] = [
+      { ...carbonara.steps[0]!, minutes: { value: 4, estimated: false } },
+      { label: "Render", text: "Render the pancetta.", images: [], target: { core_c: 63, rest_minutes: 3, estimated: false } },
+      { label: "Sear", text: "Sear the chicken.", images: [], minutes: { value: 5, estimated: true }, target: { core_c: 74, rest_minutes: 0, estimated: true } },
+    ];
+    const { ld, visible } = await draw({ ...carbonara, steps });
+
+    expect(ld.recipeInstructions.map((step: { text: string }) => step.text)).toEqual([
+      "Boil the pasta in salted water for 4 minutes. 4 min",
+      "Render the pancetta. Core 63 °C, rest 3 min",
+      "Sear the chicken. ≈ 5 min · ≈ Core 74 °C",
+    ]);
+    for (const step of ld.recipeInstructions) expect(visible).toContain(step.text);
+    expect(visible).toContain("≈ estimate, not yet checked");
+  });
+
   it("shows an ingredient with no grams by its name alone", async () => {
     const { visible, ld } = await draw(carbonara);
 
@@ -905,6 +925,55 @@ describe("/recipes/<slug> on the site", () => {
     } finally {
       expect((await fetch(`${fixture.setupUrl}/versions/page-fixture/1`, { method: "DELETE" })).status).toBe(204);
       await service("/recipes?id=eq.page-fixture", { method: "DELETE" });
+    }
+  });
+});
+
+describe("a cook's variation on its page", () => {
+  // Built as a save builds it: a cook of carbonara with own chicken thigh for the asparagus and 3 minutes
+  // recorded at step 6, through variationFromCook, published as the cook's own recipe.
+  it("shows a variation's own minutes and core temperature in its steps", async () => {
+    const slug = "variation-figures";
+    const cookId = crypto.randomUUID();
+    // The API as the test stack runs it: a cook's token is checked against the local issuer.
+    const api = (path: string, method: string, body?: unknown) =>
+      worker.fetch(
+        new Request(`http://api.localhost:8787${path}`, { method, headers: { authorization: `Bearer ${fixture.cookO}`, "content-type": "application/json" }, ...(body !== undefined && { body: JSON.stringify(body) }) }),
+        env,
+        createExecutionContext(),
+      );
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: Version }[])[0]!.body;
+    try {
+      expect((await api(`/cooks/${cookId}`, "PUT", { recipe_id: "carbonara", servings: v1.base_servings })).status).toBe(201);
+      const swapped = await api(`/cooks/${cookId}/ingredients/asparagus/replacement`, "PUT", { name: "chicken thigh", tags: ["chicken"] });
+      expect(swapped.status, await swapped.clone().text()).toBe(200);
+      const cook = ((await (await service(`/cooks?id=eq.${cookId}&select=body`, { method: "GET" })).json()) as { body: Cook }[])[0]!.body;
+      const { body } = variationFromCook(v1, cook, [{ step: 6, actual: { minutes: 3 }, created_at: "2026-12-16T10:00:00Z" }], {});
+      expect(body.steps[5]!.minutes).toBe(3);
+      expect(body.steps[3]!.target!.core_c).toBe(74);
+
+      await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title: body.title, author_id: decodeJwt(fixture.cookO).sub, written_by_cook: true }) });
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body }) });
+      expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+      await caches.default.delete(`${site}/recipes/${slug}`);
+
+      const markup = await (await at(`${site}/recipes/${slug}`)).text();
+      const steps = [...markup.matchAll(/<li><strong>[^]*?<\/li>/g)].map(([item]) => item);
+      const ld = JSON.parse(/<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)![1]!);
+
+      expect(steps[5]).toContain("3 min");
+      expect(steps[3]).toContain("74 °C");
+      expect(ld.recipeInstructions[5].text).toContain("3 min");
+      expect(ld.recipeInstructions[3].text).toContain("74 °C");
+      expect(ld.recipeIngredient.some((line: string) => line.includes("chicken thigh"))).toBe(true);
+      expect(ld.recipeIngredient.some((line: string) => line.includes("asparagus"))).toBe(false);
+      const ingredients = /<span class="label">\[\d\] ingredients<\/span>([^]*?)<\/section>/.exec(markup)![1]!;
+      expect(ingredients).toContain("chicken thigh");
+    } finally {
+      await api(`/cooks/${cookId}`, "DELETE");
+      await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+      await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+      await caches.default.delete(`${site}/recipes/${slug}`);
     }
   });
 });
