@@ -18,7 +18,7 @@ import {
   versionSchema as versionJsonSchema,
 } from "../../domain/version.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, clip, errorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listQuery, listSchema } from "../list.ts";
 import { type Node, parse } from "../lucene.ts";
@@ -680,7 +680,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
       const id = await idOf(write, "recipes", c.req.valid("param").id);
-      const notYours = new ApiError(404, "not-found", `No recipe of yours '${clip(id)}'.`);
+      const notYours = new ApiError(404, "not-found", "No recipe of yours has that id.");
       if (!slug.test(id)) throw notYours;
       const [recipe] = await readRows<{ title: string; status: string; author_id: string | null }>(
         write,
