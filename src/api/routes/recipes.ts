@@ -644,7 +644,6 @@ export type PublishedRow = {
   main: string;
   total_minutes: number;
   created_at: string;
-  body: Version;
   attachment_ids: string[];
   photos: number;
   cooked: number;
@@ -653,9 +652,16 @@ export type PublishedRow = {
   technique_ids: string[];
   equipment_ids: string[];
   ingredient_tags: string[];
+  step1: string | null;
+  step_photos: string[][];
+  step_count: number;
+  ingredient_count: number;
+  base_servings: number;
 };
 
-const publishedColumns = "id,title,level,main,total_minutes,created_at,body,attachment_ids,photos,cooked,author_handle,written_by_cook,technique_ids,equipment_ids,ingredient_tags";
+// No body: at 500 recipes it is megabytes to read and parse, so the view (0048) gives what the page shows of it.
+const publishedColumns =
+  "id,title,level,main,total_minutes,created_at,attachment_ids,photos,cooked,author_handle,written_by_cook,technique_ids,equipment_ids,ingredient_tags,step1,step_photos,step_count,ingredient_count,base_servings";
 const newestFirst = "-created_at";
 const published = { status: "eq.published" };
 
@@ -711,7 +717,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       ]);
       const api = photosReady(c.env) ? readHosts(c.env).api : null;
       const items = page.items.map(({ body, attachment_ids, author_handle, ...row }) => {
-        const [cover] = photosOf({ attachment_ids }, body, row.title, api);
+        const [cover] = photosOf({ attachment_ids }, body.steps.map((step) => step.attachment_ids ?? []), row.title, api);
         return {
           ...row,
           base_servings: body.base_servings,
@@ -741,7 +747,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         servings,
         ingredients,
         attachment_ids: recipe.attachment_ids,
-        photos: photosOf(recipe, row.body, row.body.title, photosReady(c.env) ? readHosts(c.env).api : null).map(({ url, alt, step }) => ({ url, alt, step })),
+        photos: photosOf(recipe, row.body.steps.map((step) => step.attachment_ids ?? []), row.body.title, photosReady(c.env) ? readHosts(c.env).api : null).map(({ url, alt, step }) => ({ url, alt, step })),
         based_on: await basedOn(c.env, recipe),
         votes: await votesOf(read, id),
       };

@@ -24,8 +24,8 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
   const [total, rows] = await Promise.all([countPublished(env, filter), listPublished(env, filter, cap)]);
   const api = photosReady(env) ? readHosts(env).api : null;
   // The page's preview of any row: its photos and step 1's first lines.
-  const items = rows.map(({ body, attachment_ids, author_handle, ingredient_tags, ...row }) => {
-    const strip = photosOf({ attachment_ids }, body, row.title, api).map(({ url, alt, step }) => ({ url, alt, step }));
+  const items = rows.map(({ attachment_ids, step_photos, author_handle, ingredient_tags, ...row }) => {
+    const strip = photosOf({ attachment_ids }, step_photos, row.title, api).map(({ url, alt, step }) => ({ url, alt, step }));
     const [cover] = strip;
     return {
       id: row.id,
@@ -41,10 +41,10 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
       equipment_ids: row.equipment_ids,
       tags: ingredient_tags,
       created_at: row.created_at,
-      steps: body.steps.length,
-      ingredients: body.ingredients.length,
-      servings: body.base_servings,
-      step1: firstLines(body.steps[0]?.text ?? ""),
+      steps: row.step_count,
+      ingredients: row.ingredient_count,
+      servings: row.base_servings,
+      step1: firstLines(row.step1 ?? ""),
       strip,
     };
   });
@@ -204,7 +204,7 @@ const thumb = ({ photos: [cover] }: Entry) =>
 
 // A recipe with no photo yet: never a grey box, never a stock image.
 const tile = ({ row }: Entry) =>
-  html`<div class="tile" role="img" aria-label="${row.title}, no photo yet"><span class="c">$ sudo cook ${row.id}</span><span class="k">✓ ${plural(row.body.steps.length, "step")}, ${plural(row.body.ingredients.length, "ingredient")}</span><span class="u">▌</span></div>`;
+  html`<div class="tile" role="img" aria-label="${row.title}, no photo yet"><span class="c">$ sudo cook ${row.id}</span><span class="k">✓ ${plural(row.step_count, "step")}, ${plural(row.ingredient_count, "ingredient")}</span><span class="u">▌</span></div>`;
 
 const picture = (entry: Entry) => {
   const [cover] = entry.photos;
@@ -219,11 +219,10 @@ const listEntry = (entry: Entry, at: number) =>
 function preview(entry: Entry | undefined): Markup {
   if (!entry) return html`<p class="facts">No recipe matches. Change the search with <kbd>⌘F</kbd> or <kbd>/</kbd>.</p>`;
   const { row, photos } = entry;
-  const [first] = row.body.steps;
   return html`<div class="pv">${picture(entry)}
 ${photos.length > 1 && html`<div class="strip">${photos.map((photo) => html`<span><img src="${photo.url}" alt="${photo.alt}" loading="lazy"><small>${photo.step === null ? "cover" : `step ${photo.step}`}</small></span>`)}</div>`}
-<h2>${row.title}</h2><p class="facts">${duration(row.total_minutes)} · ${row.level} · ${row.main} · ${plural(row.body.base_servings, "serving")}${byLine(row)}</p>
-${first && html`<p class="lead">${firstLines(first.text)}</p>`}
+<h2>${row.title}</h2><p class="facts">${duration(row.total_minutes)} · ${row.level} · ${row.main} · ${plural(row.base_servings, "serving")}${byLine(row)}</p>
+${row.step1 !== null && html`<p class="lead">${firstLines(row.step1)}</p>`}
 <a class="go" href="/recipes/${row.id}">↵ open the recipe</a></div>`;
 }
 
@@ -244,7 +243,7 @@ const columns = [
 ];
 
 export function recipesMarkup({ rows, matched, total, filter, view, page, api }: Listing, size = pageSize): Markup {
-  const entry = (row: PublishedRow, why?: Slot): Entry => ({ row, why, photos: photosOf(row, row.body, row.title, api) });
+  const entry = (row: PublishedRow, why?: Slot): Entry => ({ row, why, photos: photosOf(row, row.step_photos, row.title, api) });
   // Featured with no search only, first and not repeated; the rest stay in the API's order.
   const top = filter ? [] : featured(rows);
   const picked = new Set(top.map(({ row }) => row.id));

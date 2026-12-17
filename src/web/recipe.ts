@@ -81,7 +81,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   const row = rows[0];
   if (!row) return undefined;
   const unchecked = new Set(row.body.verify_fields);
-  const strip = photosOf(row, row.body, row.title, photos ? readHosts(env).api : null).map(({ url, step }) => ({ image: url, step }));
+  const strip = photosOf(row, row.body.steps.map((step) => step.attachment_ids ?? []), row.title, photos ? readHosts(env).api : null).map(({ url, step }) => ({ image: url, step }));
   return {
     slug: row.id,
     title: row.title,

@@ -987,7 +987,7 @@ describe("the photo strip, servings and checkpoints", () => {
 
   it("reads porchetta's photos in the photo rule's order, each with the step that first holds it, and each step's checkpoint question", async () => {
     const row = await current("porchetta");
-    const want = photosOf(row, row.body, row.title, readHosts(env).api);
+    const want = photosOf(row, row.body.steps.map((step) => step.attachment_ids ?? []), row.title, readHosts(env).api);
     expect(want.length).toBeGreaterThan(1);
     expect(want.some((photo) => photo.step !== null)).toBe(true);
 

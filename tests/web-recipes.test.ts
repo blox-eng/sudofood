@@ -151,6 +151,21 @@ describe("/recipes/index.json", () => {
     expect(await countPublished(split, `${own} AND level:easy`)).toBe(2);
   });
 
+  it("reads no recipe body for the list, only the columns the page shows", async () => {
+    const spy = vi.spyOn(globalThis, "fetch");
+    try {
+      await listPublished(split, own, 100);
+      const selects = spy.mock.calls
+        .map(([input]) => new URL(input instanceof Request ? input.url : String(input)))
+        .filter((url) => url.pathname.endsWith("/recipes_current"))
+        .map((url) => url.searchParams.get("select")!.split(","));
+      expect(selects.length).toBeGreaterThan(0);
+      for (const select of selects) expect(select).not.toContain("body");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("answers a filter that does not parse with the API's 400 and the parser's message", async () => {
     const filter = "total_minutes:[* TO 45";
     const res = await at(`${site}/recipes/index.json?filter=${encodeURIComponent(filter)}`);
@@ -228,7 +243,7 @@ describe("the JSON route's rate limit", () => {
 });
 
 // A published row as listPublished reads it, with only what the page draws.
-function row(id: string, over: Partial<Omit<PublishedRow, "body">> & { steps?: { label: string; text: string; attachment_ids?: string[] }[] } = {}): PublishedRow {
+function row(id: string, over: Partial<PublishedRow> & { steps?: { label: string; text: string; attachment_ids?: string[] }[] } = {}): PublishedRow {
   const { steps = [{ label: "Sear", text: "Pat the pork dry and sear it in a hot pan." }], ...rest } = over;
   return {
     id,
@@ -237,7 +252,6 @@ function row(id: string, over: Partial<Omit<PublishedRow, "body">> & { steps?: {
     main: "pork",
     total_minutes: 35,
     created_at: "2026-12-01T00:00:00.000000+00:00",
-    body: { base_servings: 4, steps, ingredients: [{ name: "pork" }, { name: "salt" }] } as unknown as PublishedRow["body"],
     attachment_ids: [],
     photos: 0,
     cooked: 0,
@@ -246,6 +260,11 @@ function row(id: string, over: Partial<Omit<PublishedRow, "body">> & { steps?: {
     technique_ids: [],
     equipment_ids: [],
     ingredient_tags: [],
+    step1: steps[0]?.text.slice(0, 181) ?? null,
+    step_photos: steps.map((step) => step.attachment_ids ?? []),
+    step_count: steps.length,
+    ingredient_count: 2,
+    base_servings: 4,
     ...rest,
   };
 }

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(15);
+select plan(16);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a4000000-0000-4000-8000-0000000000a4', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-list-a@example.test'),
@@ -31,6 +31,9 @@ insert into public.recipe_versions (recipe_id, version, status, body) values
 select is((select photos from public.recipes_current where id = 'pgtap-list'), 3,
   'photos counts each id once, from the recipe and from every step');
 select is((select photos from public.recipes_current where id = 'pgtap-list-own'), 0, 'a recipe with no photo holds 0');
+select row_eq($$ select step1, step_photos, step_count, ingredient_count, base_servings from public.recipes_current where id = 'pgtap-list' $$,
+  row(null::text, '[[], ["a4100000-0000-4000-8000-00000000000b", "a4100000-0000-4000-8000-00000000000c"]]'::jsonb, 2, 0, '2'::jsonb),
+  'the list reads what the page shows of a body, a step with no photo list as none');
 
 -- d1: done. d2: done and hidden. d3: still cooking.
 insert into public.cooks (id, user_id, recipe_id, version, servings, body, status, hidden) values

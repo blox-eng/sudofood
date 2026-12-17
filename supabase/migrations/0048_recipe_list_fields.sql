@@ -60,7 +60,9 @@ revoke all on function public.recipe_author_handle(text) from public, anon, auth
 grant execute on function public.recipe_author_handle(text) to anon, authenticated, service_role;
 
 -- 0043's columns in 0043's order, then photos (each id once in any case, from the recipe and from every step of the
--- current version), cooked and author_handle.
+-- current version), cooked and author_handle. Then what the recipes page shows of a body, so its list of
+-- 500 reads no body: step 1's first 181 characters (one past the preview's 180, so it knows to cut),
+-- each step's photo ids, the step and ingredient counts and the base servings.
 create or replace view public.recipes_current with (security_invoker = true) as
   select r.id, r.status, r.author_id, r.current_version, r.attachment_ids, r.created_at, r.updated_at,
     v.body ->> 'title' as title, v.version, v.body, v.total_minutes, v.level, v.main, v.ingredient_tags,
@@ -74,6 +76,13 @@ create or replace view public.recipes_current with (security_invoker = true) as
       where jsonb_typeof(s -> 'attachment_ids') = 'array'
     ) ids) as photos,
     r.cooked,
-    public.recipe_author_handle(r.id) as author_handle
+    public.recipe_author_handle(r.id) as author_handle,
+    left(v.body -> 'steps' -> 0 ->> 'text', 181) as step1,
+    (select coalesce(jsonb_agg(case jsonb_typeof(s -> 'attachment_ids') when 'array' then s -> 'attachment_ids' else '[]' end order by n), '[]')
+      from jsonb_array_elements(case jsonb_typeof(v.body -> 'steps') when 'array' then v.body -> 'steps' else '[]' end) with ordinality x(s, n)
+    ) as step_photos,
+    case jsonb_typeof(v.body -> 'steps') when 'array' then jsonb_array_length(v.body -> 'steps') else 0 end as step_count,
+    case jsonb_typeof(v.body -> 'ingredients') when 'array' then jsonb_array_length(v.body -> 'ingredients') else 0 end as ingredient_count,
+    v.body -> 'base_servings' as base_servings
   from public.recipes r
   join public.recipe_versions v on v.recipe_id = r.id and v.version = r.current_version;
