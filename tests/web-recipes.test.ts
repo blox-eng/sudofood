@@ -1,6 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { featured } from "../src/web/featured.ts";
 import { indexCap, recipeIndex, recipesMarkup } from "../src/web/recipes.ts";
@@ -375,32 +375,40 @@ describe("the recipes page's markup", () => {
 });
 
 describe("/recipes", () => {
+  // The publishing files run beside this one, so a recipe can go live between the page and the read
+  // it is checked against. Compare the two again until they come from one moment.
+  const oneMoment = { timeout: 15_000, interval: 250 };
+
   it("opens in the split view, featured first and not repeated, then the newest", async () => {
-    const res = await at(`${site}/recipes`);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("content-type")).toContain("text/html");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
-    const page = await res.text();
-    expect(page).toContain('class="split"');
-    const rows = await listPublished(split, undefined, indexCap);
-    const top = featured(rows).map(({ row: { id } }) => id);
-    const expected = [...top, ...rows.map(({ id }) => id).filter((id) => !top.includes(id))].slice(0, 60);
-    const ids = listed(page);
-    expect(ids).toEqual(expected);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(page.match(/▲/g) ?? []).toHaveLength(top.length);
+    await vi.waitFor(async () => {
+      const res = await at(`${site}/recipes`);
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("text/html");
+      expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+      const page = await res.text();
+      expect(page).toContain('class="split"');
+      const rows = await listPublished(split, undefined, indexCap);
+      const top = featured(rows).map(({ row: { id } }) => id);
+      const expected = [...top, ...rows.map(({ id }) => id).filter((id) => !top.includes(id))].slice(0, 60);
+      const ids = listed(page);
+      expect(ids).toEqual(expected);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect(page.match(/▲/g) ?? []).toHaveLength(top.length);
+    }, oneMoment);
   });
 
   it("with a filter, lists exactly the index's answer, features nothing and offers clear", async () => {
-    const res = await at(`${site}/recipes?filter=${encodeURIComponent(own)}`);
-    expect(res.status).toBe(200);
-    const page = await res.text();
-    expect(listed(page)).toEqual((await index(own)).items.map(({ id }) => id));
-    expect(page).not.toContain("▲");
-    expect(page).toContain(`<span>${own}</span>`);
-    expect(page).toMatch(/<a class="clear" href="\/recipes">clear<\/a>/);
-    expect(page).toContain(`recipes ─ 4 of ${await countPublished(split, undefined)}`);
-    expect(page).toContain(`<h2>Index fixture ${listed(page)[0]}</h2>`);
+    await vi.waitFor(async () => {
+      const res = await at(`${site}/recipes?filter=${encodeURIComponent(own)}`);
+      expect(res.status).toBe(200);
+      const page = await res.text();
+      expect(listed(page)).toEqual((await index(own)).items.map(({ id }) => id));
+      expect(page).not.toContain("▲");
+      expect(page).toContain(`<span>${own}</span>`);
+      expect(page).toMatch(/<a class="clear" href="\/recipes">clear<\/a>/);
+      expect(page).toContain(`recipes ─ 4 of ${await countPublished(split, undefined)}`);
+      expect(page).toContain(`<h2>Index fixture ${listed(page)[0]}</h2>`);
+    }, oneMoment);
   });
 
   it("draws the gallery and the table, and page 2 repeats no featured recipe", async () => {
