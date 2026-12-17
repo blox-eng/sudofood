@@ -6,7 +6,7 @@ import { linkPages } from "./auth/link.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { photosReady, readHosts } from "./config.ts";
-import { assetAllowed, formAllowed, readAllowed } from "./limits.ts";
+import { assetAllowed, formAllowed, publicReadRefusal, readAllowed } from "./limits.ts";
 import { mcpFetch } from "./mcp/http.ts";
 import { photoPages } from "./photos/link.ts";
 import { privileged } from "./store/privileged.ts";
@@ -31,11 +31,17 @@ const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Resp
   "/recipes/index.json": recipeIndexResponse,
 };
 
-// Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
-// ASSET_LIMIT, anything else (pages, redirects, the 404 page, the recipes page's data) against READ_LIMIT.
+// Every GET that REST and MCP do not count themselves counts here, per minute: the recipes page's data
+// as a REST read (with no sign-in, ANON_READ_LIMIT and the day's pool), a page's files against
+// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
-  const file = !sitePage.test(path) && !Object.hasOwn(recipeData, path);
+  if (Object.hasOwn(recipeData, path)) {
+    const refusal = await publicReadRefusal(c, cookId);
+    if (!refusal) return undefined;
+    return refusal.status === 429 ? limitPage(c, cookId) : onError(refusal, c);
+  }
+  const file = !sitePage.test(path);
   const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);
   return allowed ? undefined : limitPage(c, cookId);
 }

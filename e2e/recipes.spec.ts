@@ -9,6 +9,12 @@ declare const PerformanceObserver: new (callback: (list: { getEntries(): { durat
 
 const index = (filter = "") => call(`${local.site}/recipes/index.json?filter=${encodeURIComponent(filter)}`) as Promise<{ total: number; items: { id: string }[] }>;
 
+// A network address of each test's own: a search with no sign-in counts against the anonymous read
+// limit (30 a minute per address), and every test here searches from the same machine.
+test.beforeEach(async ({ page }) => {
+  await page.setExtraHTTPHeaders({ "cf-connecting-ip": `198.51.100.${1 + Math.floor(Math.random() * 250)}` });
+});
+
 const panel = (page: Page) => page.getByRole("dialog", { name: "Search recipes" });
 const prompt = (page: Page) => panel(page).getByRole("combobox");
 const suggestion = (page: Page, label: string) => panel(page).getByRole("option").filter({ has: page.locator(".v", { hasText: new RegExp(`^${label.replace(/[[\]*.]/g, "\\$&")}$`) }) });

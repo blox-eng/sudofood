@@ -51,6 +51,30 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
   return { total, items };
 }
 
+// An answer the same for every visitor, kept at the edge for a minute by its full URL: only a 200,
+// never a refusal. Tests may run without the edge cache or a context.
+async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>): Promise<Response> {
+  const cache = typeof caches === "undefined" ? undefined : caches.default;
+  const head = c.req.method === "HEAD";
+  const hit = await cache?.match(c.req.url);
+  if (hit) {
+    // A copy: the cache's own answer has headers that later middleware cannot set.
+    const copy = new Response(head ? null : hit.body, hit);
+    copy.headers.set("x-cache", "hit");
+    return copy;
+  }
+  const res = await make();
+  if (cache && res.status === 200) {
+    const stored = cache.put(c.req.url, res.clone());
+    try {
+      c.executionCtx.waitUntil(stored);
+    } catch {
+      await stored;
+    }
+  }
+  return head ? new Response(null, res) : res;
+}
+
 // A refusal or a failure in the REST API's own words and shape, the parser's message included.
 async function answer(c: Context<{ Bindings: Env }>, read: () => Promise<unknown>): Promise<Response> {
   try {
@@ -72,7 +96,7 @@ async function countOrNull(env: Env, query: string): Promise<number | null> {
 // One read per pause in typing: the query's matches, and an exact count for each suggestion's `q`.
 // A `q` that does not parse counts null; a filter that does not parse keeps the counts beside its message.
 export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) =>
-  answer(c, async () => {
+  keptAMinute(c, () => answer(c, async () => {
     const queries = c.req.queries("q") ?? [];
     if (queries.length > maxCounts) throw new ApiError(400, "bad-request", `Give at most ${maxCounts} q.`);
     const [found, counts] = await Promise.allSettled([recipeIndex(c.env, c.req.query("filter")), Promise.all(queries.map((q) => countOrNull(c.env, q)))]);
@@ -81,7 +105,7 @@ export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) =>
     const err = found.reason;
     if (err instanceof ApiError && queries.length > 0) throw new ApiError(err.status, err.slug, err.message, { ...err.extra, counts: counts.value }, err.headers);
     throw err;
-  });
+  }));
 
 // --- /recipes: the page, drawn on the server so it works with no script ---
 
@@ -273,7 +297,9 @@ export function recipesMarkup({ rows, matched, total, filter, view, page, api }:
 }
 
 // The page at /recipes, kept by browsers and the edge for a minute, as its data is.
-export async function recipesResponse(c: Context<{ Bindings: Env }>): Promise<Response> {
+export const recipesResponse = (c: Context<{ Bindings: Env }>) => keptAMinute(c, () => recipesPage(c));
+
+async function recipesPage(c: Context<{ Bindings: Env }>): Promise<Response> {
   const filter = filterOf(c.req.query("filter"));
   const asked = c.req.query("view");
   const view = views.find((name) => name === asked) ?? "split";

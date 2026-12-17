@@ -3,7 +3,7 @@
 // turns into answers.
 // Reads, pages, their files, web forms and a cook's MCP tool calls: per minute with Cloudflare's
 // rate-limit bindings (wrangler.jsonc), keyed by the cook with a checked sign-in, else by the network address.
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 import { ApiError } from "./api/errors.ts";
 import { authenticate } from "./auth/verify.ts";
 import { privileged } from "./store/privileged.ts";
@@ -127,19 +127,25 @@ export const formAllowed = (env: Env, request: Request) => allowed(env, env.FORM
 // higher limit of their own.
 export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env, env.ASSET_LIMIT, request, cookId, 1);
 
+// A public read's refusal, if any: the minute's reads of the cook, or with no sign-in of the address
+// under the anonymous limit, then the day's pool. A read from inside the Worker (no CF-Connecting-IP)
+// was counted where it came in and has no execution context of its own, so it never reaches the pool.
+export async function publicReadRefusal(c: Context<{ Bindings: Env }>, cookId: string | undefined): Promise<ApiError | undefined> {
+  const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
+  if (!within) return new ApiError(429, "rate-limited", readLimitMessage(cookId));
+  const outside = c.req.header("cf-connecting-ip") !== undefined;
+  if (cookId === undefined && outside && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
+    return new ApiError(503, "daily-limit", breatherMessage);
+  }
+  return undefined;
+}
+
 // Public REST reads. A token, when sent, only decides whose count this is; a bad one counts as none.
-// A read from inside the Worker (no CF-Connecting-IP) was counted where it came in and has no
-// execution context of its own, so it never reaches the day's pool.
 export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
-  const cookId = access && "cook" in access ? access.cook.userId : undefined;
-  const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
-  if (!within) throw new ApiError(429, "rate-limited", readLimitMessage(cookId));
-  const outside = c.req.header("cf-connecting-ip") !== undefined;
-  if (cookId === undefined && outside && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
-    throw new ApiError(503, "daily-limit", breatherMessage);
-  }
+  const refusal = await publicReadRefusal(c, access && "cook" in access ? access.cook.userId : undefined);
+  if (refusal) throw refusal;
   return next();
 };
 

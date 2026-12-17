@@ -8,7 +8,7 @@ import { indexCap, recipeIndex, recipesMarkup } from "../src/web/recipes.ts";
 import { countPublished, listPublished, type PublishedRow } from "../src/api/routes/recipes.ts";
 
 const fixture = inject("auth");
-const readsPerMinute = inject("readsPerMinute");
+const anonReadsPerMinute = inject("anonReadsPerMinute");
 
 const site = "https://sudo.food";
 const apiHost = "https://api.sudo.food";
@@ -230,16 +230,42 @@ describe("/recipes/index.json with suggestion queries", () => {
 });
 
 describe("the JSON route's rate limit", () => {
-  it("counts against the read bucket, not the assets'", async () => {
+  it("counts a read with no sign-in against the anonymous API's limit", async () => {
     const address = `203.0.113.${1 + Math.floor(Math.random() * 250)}`;
     const headers = { "cf-connecting-ip": address };
-    for (let i = 0; i < readsPerMinute; i++) {
+    for (let i = 0; i < anonReadsPerMinute; i++) {
       const res = await at(`${site}/recipes/index.json?filter=id:carbonara&q=id:carbonara`, { headers });
       expect(res.status).toBe(200);
       await res.body?.cancel();
     }
     expect((await at(`${site}/recipes/index.json`, { headers })).status).toBe(429);
   });
+});
+
+describe("the edge cache of the recipes page and its data", () => {
+  const supabase = (spy: { mock: { calls: Parameters<typeof fetch>[] } }) =>
+    spy.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).startsWith(env.SUPABASE_URL)).length;
+
+  for (const path of ["/recipes/index.json?filter=level:easy&q=level:medium", "/recipes?filter=level:easy&view=table"]) {
+    it(`answers the second ${path.split("?")[0]} from the edge, by its full URL, with no database read`, async () => {
+      const first = await at(`${site}${path}`);
+      expect(first.status).toBe(200);
+      const body = await first.text();
+      const spy = vi.spyOn(globalThis, "fetch");
+      try {
+        const second = await at(`${site}${path}`);
+        expect(second.status).toBe(200);
+        expect(second.headers.get("x-cache")).toBe("hit");
+        expect(await second.text()).toBe(body);
+        expect(supabase(spy)).toBe(0);
+        const other = await at(`${site}${path}x`);
+        expect(other.headers.get("x-cache")).toBeNull();
+        await other.body?.cancel();
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  }
 });
 
 // A published row as listPublished reads it, with only what the page draws.
@@ -420,7 +446,8 @@ describe("/recipes", () => {
 
   it("opens in the split view, featured first and not repeated, then the newest", async () => {
     await vi.waitFor(async () => {
-      const res = await at(`${site}/recipes`);
+      // A URL of each try's own: the edge keeps /recipes for a minute, and other files publish meanwhile.
+      const res = await at(`${site}/recipes?try=${crypto.randomUUID()}`);
       expect(res.status).toBe(200);
       expect(res.headers.get("content-type")).toContain("text/html");
       expect(res.headers.get("cache-control")).toBe("public, max-age=60");
