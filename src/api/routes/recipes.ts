@@ -25,7 +25,7 @@ import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { recipes } from "../fields.ts";
-import { coverOf } from "../photos.ts";
+import { coverOf, photosOf } from "../photos.ts";
 import {
   byLink,
   checkDraft,
@@ -114,6 +114,9 @@ const recipeSchema = z
     servings: z.int(),
     attachment_ids: z.array(z.uuid()).openapi({ description: "The recipe's photos; expand=attachments adds them with download addresses." }),
     attachments: z.array(attachmentSchema).optional(),
+    photos: z
+      .array(z.object({ url: z.string(), alt: z.string(), step: z.int().nullable() }))
+      .openapi({ description: "Every photo, the cover first: its address, its alt text, and the step it shows (null for the recipe's own). Empty while photos are not switched on." }),
     credit: z.string().optional().openapi({ description: `When an ingredient shows a code, "${offCredit}": show it wherever you show a code.` }),
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
@@ -654,6 +657,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         servings,
         ingredients,
         attachment_ids: recipe.attachment_ids,
+        photos: photosOf(recipe, row.body, row.body.title, photosReady(c.env) ? readHosts(c.env).api : null).map(({ url, alt, step }) => ({ url, alt, step })),
         based_on: await basedOn(c.env, recipe),
         votes: await votesOf(read, id),
       };

@@ -387,3 +387,57 @@ describe("list_recipes cover, author, photos and cooks", () => {
     expect(carbonara.cover === null || Object.keys(carbonara.cover).sort().join() === "alt,url").toBe(true);
   });
 });
+
+describe("get_recipe photos", () => {
+  const run = crypto.randomUUID().slice(0, 8);
+  // A live recipe of cook A's own with a cover and a photo on each of steps 2 and 3, and one with none.
+  const pictured = `selfpub-photos-${run}-a`;
+  const plain = `selfpub-photos-${run}-b`;
+  const [cover, second, third] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const url = (id: string) => `http://api.localhost:8787/attachments/${id}/content`;
+
+  // The test setup removes selfpub- recipes at the end.
+  beforeAll(async () => {
+    const { body: carbonara } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
+    await service("/attachments", {
+      method: "POST",
+      body: JSON.stringify([cover, second, third].map((id) => ({ id, user_id: cookA, status: "uploaded", content_type: "image/webp" }))),
+    });
+    const photos: Record<number, string> = { 1: second, 2: third };
+    for (const [id, steps] of [
+      [pictured, carbonara.body.steps.map((step: object, i: number) => (photos[i] ? { ...step, attachment_ids: [photos[i]] } : step))],
+      [plain, carbonara.body.steps],
+    ] as const) {
+      await service("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: cookA }) });
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70, steps } }) });
+      const published = await exports.default.fetch(
+        new Request(`http://api.localhost:8787/recipes/${id}/publication`, {
+          method: "POST",
+          headers: { ...bearer(fixture.cookA), "content-type": "application/json" },
+          body: JSON.stringify({ confirm: true }),
+        }),
+      );
+      expect(published.status, await published.clone().text()).toBe(200);
+    }
+    await service(`/recipes?id=eq.${pictured}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [cover, second, third] }) });
+  });
+  afterAll(async () => {
+    await service(`/attachments?id=in.(${cover},${second},${third})`, { method: "DELETE" });
+  });
+
+  it("answers every photo, the cover first, each with its step", async () => {
+    const { status, body } = await get(`http://api.localhost:8787/recipes/${pictured}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.photos).toEqual([
+      { url: url(cover), alt: pictured, step: null },
+      { url: url(second), alt: `${pictured}, step 2`, step: 2 },
+      { url: url(third), alt: `${pictured}, step 3`, step: 3 },
+    ]);
+  });
+
+  it("answers no photos for a recipe without any", async () => {
+    const { status, body } = await get(`http://api.localhost:8787/recipes/${plain}`);
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.photos).toEqual([]);
+  });
+});
