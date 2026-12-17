@@ -155,11 +155,12 @@ describe("a checkpoint's echoed state", () => {
   it("an expired requestState is refused", async () => {
     const client = await open();
     const { id, reply } = await asked(client);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 601_000);
+    // Past the state's 10 minutes on the clock the state reads, Date.now. The sign-in's check reads new Date():
+    // faked too, it would refuse this file's token once that is a minute old, as on a slow run.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
 
     const answer = await modernStep(fixture.cookP, { id, n: 7, state: "done" }, { requestState: reply.result.requestState, inputResponses: accepted("yes") });
-    vi.useRealTimers();
+    clock.mockRestore();
     expect(answer.error?.code, JSON.stringify(answer)).toBe(-32602);
     expect(await checkpointRecorded(client, id)).toEqual([]);
   });

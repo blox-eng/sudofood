@@ -239,10 +239,11 @@ describe("the activity record of a checkpoint question", () => {
 
     const tampered = `${requestState.slice(0, 10)}${requestState[10] === "A" ? "B" : "A"}${requestState.slice(11)}`;
     expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(tampered)))).toBe(-32602);
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(Date.now() + 601_000);
+    // Past the state's 10 minutes on the clock the state reads, Date.now. The sign-in's check reads new Date():
+    // faked too, it would refuse this file's token once that is a minute old, as on a slow run.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
     const expired = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(requestState));
-    vi.useRealTimers();
+    clock.mockRestore();
     expect(await refusedCode(expired)).toBe(-32602);
 
     const refused = (await activity("tool:update_cook_step AND outcome:refused", (found) => found.filter((row) => row.client === "asker").length === 2)).filter(
