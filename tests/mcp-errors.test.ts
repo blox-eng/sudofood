@@ -86,15 +86,22 @@ describe("MCP errors", () => {
   it("takes a filter as the REST API does", async () => {
     const { client } = await connect(fixture.cookA);
     const filter = "total_minutes:[* TO 40] AND ingredients.tags:egg";
-    const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
-    // The same cook on both sides: another test file may save this cook a kitchen meanwhile, and a kitchen changes the answer.
-    const rest = await (
-      await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`, {
-        headers: { authorization: `Bearer ${fixture.cookA}` },
-      })
-    ).json();
+    // Other test files finish cooks of the carbonara meanwhile, and its cooked count moves between the
+    // two reads. Compare them again until they come from one moment.
+    await vi.waitFor(
+      async () => {
+        const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
+        // The same cook on both sides: another test file may save this cook a kitchen meanwhile, and a kitchen changes the answer.
+        const rest = await (
+          await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`, {
+            headers: { authorization: `Bearer ${fixture.cookA}` },
+          })
+        ).json();
 
-    expect(JSON.parse(result.content[0].text)).toEqual(rest);
+        expect(JSON.parse(result.content[0].text)).toEqual(rest);
+      },
+      { timeout: 15_000, interval: 250 },
+    );
   });
 
   it("answers resource errors in plain words", async () => {
