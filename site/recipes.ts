@@ -61,6 +61,17 @@ const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math
 
 // --- data: one read per query typed, which also counts the suggestions shown; both kept per string ---
 
+// A 429: the read limit is spent for now. The seconds come from Retry-After, or a minute without it.
+class RateLimited extends Error {
+  constructor(readonly seconds: number) {
+    super(`Too many searches. Try again in ${seconds} s.`);
+  }
+}
+const retryAfter = (res: Response) => {
+  const seconds = Number(res.headers.get("retry-after"));
+  return Number.isInteger(seconds) && seconds > 0 ? seconds : 60;
+};
+
 const answers = new Map<string, Promise<Answer>>();
 const counts = new Map<string, number | null>();
 function lookup(query: string, wanted: string[] = []): Promise<Answer> {
@@ -70,6 +81,7 @@ function lookup(query: string, wanted: string[] = []): Promise<Answer> {
   const params = new URLSearchParams({ filter: query });
   for (const q of missing) params.append("q", q);
   const asked = fetch(`/recipes/index.json?${params}`).then(async (res) => {
+    if (res.status === 429) throw new RateLimited(retryAfter(res));
     const body = (await res.json()) as Answer & { counts?: (number | null)[] };
     if (!res.ok && !("detail" in body)) throw new Error(`index ${res.status}`);
     if (body.counts) missing.forEach((q, i) => counts.set(q, body.counts![i] ?? null));
@@ -269,15 +281,20 @@ function update() {
 async function ask(text: string, typed: string) {
   const mine = ++turn;
   const wanted = shown.filter(complete).map((s) => s.query);
-  const [answer] = await Promise.allSettled([lookup(text.trim(), wanted)]);
+  let answer: Answer | RateLimited | undefined;
+  try {
+    answer = await lookup(text.trim(), wanted);
+  } catch (err) {
+    if (err instanceof RateLimited) answer = err;
+  }
   if (mine !== turn) return;
-  if (answer.status === "fulfilled") {
-    if ("detail" in answer.value) error.textContent = `✗ ${answer.value.detail}`;
-    else {
-      error.textContent = "";
-      learn(answer.value.items);
-      drawMatches(answer.value);
-    }
+  // The last good matches stay while the error line says what went wrong.
+  if (answer instanceof RateLimited) error.textContent = answer.message;
+  else if (answer && "detail" in answer) error.textContent = `✗ ${answer.detail}`;
+  else if (answer) {
+    error.textContent = "";
+    learn(answer.items);
+    drawMatches(answer);
   }
   drawSuggestions(typed);
 }
@@ -298,7 +315,15 @@ function take(at: number) {
 async function apply(text: string) {
   const query = text.trim();
   if (query) {
-    const answer = await lookup(query).catch(() => undefined);
+    let answer: Answer | undefined;
+    try {
+      answer = await lookup(query);
+    } catch (err) {
+      if (err instanceof RateLimited) {
+        error.textContent = err.message;
+        return;
+      }
+    }
     if (answer && "detail" in answer) {
       error.textContent = `✗ ${answer.detail}`;
       return;

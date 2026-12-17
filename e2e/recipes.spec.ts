@@ -80,6 +80,21 @@ test.describe("at 1280 px", () => {
     await expect(panel(page).locator(".res .row").first()).toBeVisible();
   });
 
+  test("a rate-limited search says when to try again and keeps the last matches", async ({ page }) => {
+    await page.keyboard.press("Control+f");
+    const rows = panel(page).locator(".res .row");
+    await expect(rows.first()).toBeVisible();
+    await page.route("**/recipes/index.json?*", (route) => route.fulfill({ status: 429, headers: { "retry-after": "12" }, contentType: "text/html", body: "<p>slow down</p>" }));
+    await page.keyboard.type("level:easy");
+    await expect(panel(page).locator(".err")).toHaveText("Too many searches. Try again in 12 s.");
+    await expect(rows.first()).toBeVisible();
+    await page.unroute("**/recipes/index.json?*");
+    await page.route("**/recipes/index.json?*", (route) => route.fulfill({ status: 429, contentType: "text/html", body: "<p>slow down</p>" }));
+    await page.keyboard.type(" AND main:pork");
+    await expect(panel(page).locator(".err")).toHaveText("Too many searches. Try again in 60 s.");
+    await expect(rows.first()).toBeVisible();
+  });
+
   test("a second Ctrl+F closes the panel and lets the browser's own find run", async ({ page }) => {
     await page.keyboard.press("Control+f");
     await expect(panel(page)).toBeVisible();
