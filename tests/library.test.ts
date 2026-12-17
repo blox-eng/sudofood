@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import standardsData from "../data/standards.json";
+import { fit, type Kitchen } from "../src/domain/fit.ts";
 import { genLibrarySync, libraryMigrationProblems, loadLibrary, mainMigrations, writeLibraryMigration } from "../scripts/gen-library.ts";
 import { belowStandard, targetProblems } from "../src/domain/standards.ts";
 import {
@@ -255,6 +256,38 @@ describe("a technique parameter", () => {
     expect(found[0]).toContain("time");
     expect(parameterRangeProblems(withParameter({ unit: "h", min: 2, max: 3 }))).toEqual([]);
     expect(parameterRangeProblems(sear)).toEqual([]);
+  });
+});
+
+describe("a sous-vide step asks for a way to hold a water bath", () => {
+  const catalog = { ...library, recipes: [] };
+  const version = (() => {
+    const body = structuredClone(recipe("carbonara").body) as Version;
+    const step = { ...body.steps[0]!, technique: "sous-vide", parameters: {}, equipment_ids: ["immersion-circulator", "pot"] };
+    delete step.target;
+    return { ...body, steps: [step] } as Version;
+  })();
+  const kitchen = (...equipment_ids: string[]): Kitchen => ({ equipment_ids, pantry: [], avoided_technique_ids: [] });
+
+  it("sous-vide needs a held water bath", () => {
+    expect(technique("sous-vide")?.needs).toEqual(["water-bath"]);
+  });
+
+  it("a kitchen of basic equipment and a frying pan lacks it", () => {
+    expect(fit(version, kitchen("frying-pan"), catalog)).toEqual({
+      fit: "missing",
+      missing: [{ capability: "water-bath", ask: "an immersion circulator, or a pot and a meat thermometer" }],
+    });
+  });
+
+  it("a meat thermometer holds it by hand", () => {
+    const result = fit(version, kitchen("frying-pan", "meat-thermometer"), catalog);
+    expect(result).toMatchObject({ fit: "swaps" });
+    expect(result.fit === "swaps" && result.swaps[0]?.reason).toBe("Sous vide needs water-bath, and the meat thermometer gives it.");
+  });
+
+  it("a circulator holds it", () => {
+    expect(fit(version, kitchen("frying-pan", "immersion-circulator"), catalog)).toEqual({ fit: "fits" });
   });
 });
 

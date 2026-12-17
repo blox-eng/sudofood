@@ -2,7 +2,8 @@
   "id": "meat-thermometer",
   "name": "Meat thermometer",
   "capability_ids": [
-    "core-reading"
+    "core-reading",
+    "water-bath"
   ],
   "basic": false,
   "verify": true

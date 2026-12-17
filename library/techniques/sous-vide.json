@@ -1,0 +1,50 @@
+{
+  "id": "sous-vide",
+  "name": "Sous vide",
+  "principle": "Food sealed in a bag sits in water held at the exact temperature it should reach, so it can never cook past that point. Holding it there long enough also pasteurizes it at temperatures well below boiling.",
+  "parameters": {
+    "bath_c": {
+      "unit": "°C",
+      "min": 40,
+      "max": 84,
+      "description": "The water bath temperature."
+    }
+  },
+  "needs": [
+    "water-bath"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "floating",
+      "symptoms": [
+        "uneven",
+        "undercooked",
+        "raw spots"
+      ],
+      "cause": "Air left in the bag made it float, so part of the food sat out of the water.",
+      "fix": "Press the air out by lowering the open bag into water before sealing, and clip or weigh it down."
+    },
+    {
+      "id": "short-hold",
+      "symptoms": [
+        "runny",
+        "thin",
+        "underdone"
+      ],
+      "cause": "The food came out before its core reached the bath temperature or was held long enough.",
+      "fix": "Keep it in for the full time the recipe gives for that thickness."
+    },
+    {
+      "id": "bath-drift",
+      "symptoms": [
+        "uneven",
+        "underdone"
+      ],
+      "cause": "A bath held by hand cooled below the temperature the recipe gives.",
+      "fix": "Check the water every 10 minutes and add hot water to bring it back."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

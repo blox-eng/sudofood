@@ -34,5 +34,11 @@
     "name": "Holds oil deep enough to cover food at about 180 °C",
     "ask": "a deep pan or a fryer",
     "verify": true
+  },
+  {
+    "id": "water-bath",
+    "name": "Holds water at an exact temperature",
+    "ask": "an immersion circulator, or a pot and a meat thermometer",
+    "verify": true
   }
 ]

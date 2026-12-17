@@ -1,0 +1,9 @@
+{
+  "id": "immersion-circulator",
+  "name": "Immersion circulator",
+  "capability_ids": [
+    "water-bath"
+  ],
+  "basic": false,
+  "verify": true
+}
