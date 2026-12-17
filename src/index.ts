@@ -41,7 +41,8 @@ async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Re
   if (Object.hasOwn(recipeData, path)) {
     const refusal = await publicReadRefusal(c, cookId);
     if (!refusal) return undefined;
-    return refusal.status === 429 ? limitPage(c, cookId) : onError(refusal, c);
+    if (refusal.status === 429) return limitPage(c, cookId);
+    return path.endsWith(".json") ? onError(refusal, c) : pageError(refusal, c);
   }
   const file = !sitePage.test(path);
   const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);

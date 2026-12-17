@@ -264,6 +264,7 @@ Local data: the test database seeds the 5 library recipes in `library/recipes/` 
   - The page and its script share `src/web/recipe-text.ts` (views, address, plural, duration): the script had copies.
   - Round 2: update_recipe publishes a live recipe's change and sets its photo list in one transaction (`publish_own_change`, 0049), keeping the new version's step photos: a step photo replaced and dropped in one change had stayed public, and a refused list after publishing left a partial write.
   - Round 2: `/recipes`, with any query or none, counts as index.json does (ANON_READ_LIMIT and the day's pool without a sign-in, 429 with Retry-After: 60): each distinct filter missed the edge cache under READ_LIMIT only (review S1).
+  - Round 2: `/recipes` past the day's pool answers the site's 503 page with the breather and a Retry-After until the next UTC midnight; index.json stays JSON.
 
 ## Cold read
 

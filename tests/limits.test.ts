@@ -307,6 +307,23 @@ describe("anonymous reads", () => {
     await cook.body?.cancel();
   });
 
+  it("answer the recipes page past the daily pool with the site's 503 page, and its data with JSON", async () => {
+    poolAnswers(false);
+    await readFresh(50);
+    await vi.waitFor(async () => expect((await read(newAddress())).status).toBe(503));
+
+    const page = await call("/recipes?filter=level:easy", {}, newAddress());
+    expect(page.status).toBe(503);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const wait = Number(page.headers.get("retry-after"));
+    expect(Number.isInteger(wait) && wait > 0 && wait <= 86_400, String(wait)).toBe(true);
+    expect(await page.text()).toContain(words.breather);
+
+    const data = await call("/recipes/index.json", {}, newAddress());
+    expect(data.status).toBe(503);
+    expect(await data.json()).toEqual(problem(503, "daily-limit", words.breather));
+  });
+
   it("count the pool in batches, not read by read", async () => {
     const { batches } = poolAnswers(true);
     await readFresh(120);
