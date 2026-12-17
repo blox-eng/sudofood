@@ -559,3 +559,47 @@ describe("update_recipe photos of a live recipe", () => {
     ]);
   });
 });
+
+describe("update_recipe of a live recipe at the account's last draft write of the day", () => {
+  const run = crypto.randomUUID().slice(0, 8);
+  const live = `selfpub-own-last-${run}`;
+  const [cover, added] = [crypto.randomUUID(), crypto.randomUUID()];
+  const cookZ = decodeJwt(fixture.cookZ).sub!;
+
+  beforeAll(async () => {
+    const { body: carbonara } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
+    await service("/attachments", { method: "POST", body: JSON.stringify([cover, added].map((id) => ({ id, user_id: cookZ, status: "uploaded" }))) });
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: live, title: live, author_id: cookZ, attachment_ids: [cover] }) });
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: live, version: 1, body: { ...carbonara.body, title: live, total_minutes: 70 } }) });
+    const published = await exports.default.fetch(
+      new Request(`http://api.localhost:8787/recipes/${live}/publication`, {
+        method: "POST",
+        headers: { ...bearer(fixture.cookZ), "content-type": "application/json" },
+        body: JSON.stringify({ confirm: true }),
+      }),
+    );
+    expect(published.status, await published.clone().text()).toBe(200);
+  });
+  afterAll(async () => {
+    await service(`/attachments?id=in.(${cover},${added})`, { method: "DELETE" });
+  });
+
+  it("puts nothing live when the photo list is refused after the step change", async () => {
+    const today = Number(await (await fetch(`${fixture.setupUrl}/ledger/${cookZ}/draft`)).text());
+    const left = fixture.limits.limit_draft_per_day! - today;
+    expect(left).toBeGreaterThan(1);
+    // One write left: the step change takes it, so the photo list is refused.
+    expect((await fetch(`${fixture.setupUrl}/ledger/${cookZ}/draft/${left - 1}`, { method: "POST" })).status).toBe(204);
+    const res = await exports.default.fetch(
+      new Request(`http://api.localhost:8787/recipes/${live}`, {
+        method: "PATCH",
+        headers: { ...bearer(fixture.cookZ), "content-type": "application/json" },
+        body: JSON.stringify({ total_minutes: 80, attachment_ids: [added, cover] }),
+      }),
+    );
+    expect(res.status, await res.clone().text()).toBe(429);
+    const { status, body } = await get(`http://api.localhost:8787/recipes/${live}`, bearer(fixture.cookZ));
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body).toMatchObject({ version: 1, total_minutes: 70, attachment_ids: [cover] });
+  });
+});

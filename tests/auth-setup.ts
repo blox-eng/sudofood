@@ -88,6 +88,8 @@ export type AuthFixture = {
   cookX: string;
   // A cook with a handle that only tests/owner.test.ts suggests swaps and writes recipe copies as.
   cookY: string;
+  // A cook with a handle that only tests/api-recipes.test.ts writes a live recipe as, up to its daily drafts.
+  cookZ: string;
   // The owner: an account whose email is access.ownerEmail, the Worker's OWNER_EMAIL, and its token
   // for the MCP resource (tests/owner.test.ts).
   owner: string;
@@ -570,6 +572,7 @@ select current_setting('setup.id');`;
     const cookW = await withHandle(`cook-w-${randomBytes(2).toString("hex")}`);
     const cookX = await withHandle(`cook-x-${randomBytes(2).toString("hex")}`);
     const cookY = await withHandle(`cook-y-${randomBytes(2).toString("hex")}`);
+    const cookZ = await withHandle(`cook-z-${randomBytes(2).toString("hex")}`);
     // Each project's setup makes its own owner, so the address differs per setup.
     const ownerEmail = `owner-${randomBytes(4).toString("hex")}@example.test`;
     const owner = await forResource(await signIn(await newCook(ownerEmail)));
@@ -615,6 +618,7 @@ select current_setting('setup.id');`;
       cookW,
       cookX,
       cookY,
+      cookZ,
       owner,
       limitCooks,
       grantCooks,

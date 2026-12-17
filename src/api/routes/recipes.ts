@@ -818,6 +818,9 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (written === undefined) throw draftChanged();
       // Codes become links while the version is still a draft: a published version never changes.
       let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
+      // The photo list before the change goes live, so a refused list (the daily write limit too) puts
+      // nothing live; publishing then adds the new version's step photos after it.
+      if (livePhotos) await setOwnPhotos(c, id, attachment_ids);
       // The author's change to their live recipe goes live at once; the body was checked above.
       if (recipe.status === "published" && row.status === "draft") {
         const published = await privileged(c.env, "/rpc/publish_own_recipe", {
@@ -828,8 +831,6 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         if (!published.ok) throw await publishError(published);
         row = { ...row, status: "published" };
       }
-      // After publishing, which adds the new version's step photos: the list sent is the recipe's.
-      if (livePhotos) await setOwnPhotos(c, id, attachment_ids);
 
       const title = body.title as string;
       const recipePatch = recipe.status === "draft" ? { ...(title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) } : {};
