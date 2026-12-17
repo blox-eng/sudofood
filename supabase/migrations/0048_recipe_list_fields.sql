@@ -14,6 +14,9 @@ as $$
 declare
   recipe text := case tg_op when 'DELETE' then old.recipe_id else new.recipe_id end;
 begin
+  -- The recipe row first: a cook finished at the same moment waits here, then counts what this one
+  -- committed. Counting first, each would miss the other's cook.
+  perform 1 from public.recipes r where r.id = recipe for update;
   -- Only when the count moves: an update that keeps cooked is a change to the recipe for the touch trigger.
   update public.recipes r
     set cooked = n.cooked
