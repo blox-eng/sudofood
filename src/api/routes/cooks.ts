@@ -1274,8 +1274,20 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       };
       // The variation an earlier save of this cook made: answered as it is, or published now. A new
       // title or note is refused, never dropped: a save does not change a live variation.
-      const resave = async (draftId: string) => {
-        const [recipe] = await readRows<{ status: string; based_on_uuid: string | null }>(service, `/recipes?select=status,based_on_uuid&id=eq.${draftId}`);
+      const resave = async (linked: string) => {
+        const recipeAt = async (recipeId: string) =>
+          (await readRows<{ status: string; based_on_uuid: string | null }>(service, `/recipes?select=status,based_on_uuid&id=eq.${recipeId}`))[0];
+        let draftId = linked;
+        let recipe = await recipeAt(draftId);
+        // Publishing moves a draft to its address, and the cook's link moves with it: another save may
+        // have published it since this one read the link.
+        if (recipe === undefined) {
+          const { recipe_draft_id: moved } = await linkOf();
+          if (moved !== null && moved !== draftId) {
+            draftId = moved;
+            recipe = await recipeAt(draftId);
+          }
+        }
         if (recipe?.status === "published") {
           const body = await liveBody(draftId);
           if ((title !== undefined && title !== body.title) || (note !== undefined && note !== body.note)) {

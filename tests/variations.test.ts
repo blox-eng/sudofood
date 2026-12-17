@@ -8,9 +8,10 @@ import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
 
 // A cook saves their own variation of a recipe, live at once (docs/specs/2026-12-16-cook-variations.md).
 // A cooks and saves; B reads, and cooks A's variation; C fills its own day of drafts; D saves the drafts
-// a race or a late write leaves; E cooks the done-when lines, on a day of drafts A has not spent.
+// a race or a late write leaves; E cooks the done-when lines, on a day of drafts A has not spent; F races
+// a save against the other save's publish.
 const fixture = inject("auth");
-const [cookA, cookB, cookC, cookD, cookE] = fixture.variationCooks as [string, string, string, string, string];
+const [cookA, cookB, cookC, cookD, cookE, cookF] = fixture.variationCooks as [string, string, string, string, string, string];
 const idOf = (token: string) => decodeJwt(token).sub as string;
 const api = "http://api.localhost:8787";
 const site = "http://localhost:8787";
@@ -406,6 +407,42 @@ describe("a save goes live once, and only as the Worker checked it", () => {
     expect(first.body.id).toBe(`${parent}-twice`);
     expect(second.body.id).toBe(first.body.id);
     expect((await liveFrom(cookD)).map((row) => row.id)).toEqual([`${parent}-twice`]);
+  });
+
+  it("answers the variation when the other save publishes it between this save's read of the link and of the draft", async () => {
+    const id = await doneCook(cookF);
+    const title = `Selfpub var ${run} renamed`;
+    const real = globalThis.fetch;
+    let drafts = 0;
+    let linkReads = 0;
+    let held = false;
+    const { promise: bothDrafted, resolve: draftsMade } = Promise.withResolvers<void>();
+    const { promise: loserReadLink, resolve: linkRead } = Promise.withResolvers<void>();
+    const { promise: winnerPublished, resolve: published } = Promise.withResolvers<void>();
+    // The first save's link waits until the second has made its draft, so the second links first. The
+    // second's publish waits until the first has read the link, the draft's id then; the first's read of
+    // that id waits until the publish, which moves the draft to its address, is done.
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const sent = typeof init?.body === "string" ? init.body : "";
+      if (!held && init?.method === "PATCH" && url.includes(`/cooks?id=eq.${id}`) && sent.includes("recipe_draft_id")) {
+        held = true;
+        await bothDrafted;
+      }
+      if (url.includes("/rpc/publish_own_recipe")) await loserReadLink;
+      if (url.includes("/recipes?select=status,based_on_uuid&id=eq.draft-")) await winnerPublished;
+      const res = await real(input, init);
+      if (url.includes("/rpc/create_recipe_draft") && ++drafts === 2) draftsMade();
+      if (url.includes(`/cooks?select=recipe_draft_id,hidden&id=eq.${id}`) && ++linkReads === 3) linkRead();
+      if (url.includes("/rpc/publish_own_recipe")) published();
+      return res;
+    });
+    const [first, second] = await Promise.all([saveInWorker(cookF, id, { title }), saveInWorker(cookF, id, { title })]);
+    vi.restoreAllMocks();
+    expect([first.status, second.status].sort(), `${first.text} ${second.text}`).toEqual([200, 201]);
+    expect(first.body.id).toBe(`${parent}-renamed`);
+    expect(second.body.id).toBe(first.body.id);
+    expect((await liveFrom(cookF)).map((row) => row.id)).toEqual([`${parent}-renamed`]);
   });
 
   it("keeps the kept lines in the answer of the save whose draft the other save published first", async () => {

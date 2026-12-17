@@ -508,7 +508,7 @@ select current_setting('setup.id');`;
       voteCooks.push(await forResource(firstParty));
     }
     const variationCooks: string[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
