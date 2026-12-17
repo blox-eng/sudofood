@@ -449,6 +449,10 @@ describe("update_recipe photos of a live recipe", () => {
   const live = `selfpub-own-photos-${run}`;
   const library = `selfpub-own-library-${run}`;
   const [first, second, stepPhoto, unconfirmed, stranger] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const [replacement, another] = [crypto.randomUUID(), crypto.randomUUID()];
+  // Photos the recipe holds, as a library's do: no upload of cook A's is needed to hold them.
+  const held = Array.from({ length: 47 }, () => crypto.randomUUID());
+  let steps: object[] = [];
   const url = (id: string) => `http://api.localhost:8787/attachments/${id}/content`;
   const send = (token: string, recipe: string, body: unknown) =>
     exports.default.fetch(
@@ -472,15 +476,15 @@ describe("update_recipe photos of a live recipe", () => {
     await service("/attachments", {
       method: "POST",
       body: JSON.stringify([
-        ...[first, second, stepPhoto].map((id) => ({ id, user_id: cookA, status: "uploaded" })),
+        ...[first, second, stepPhoto, replacement, another].map((id) => ({ id, user_id: cookA, status: "uploaded" })),
         { id: unconfirmed, user_id: cookA, status: "pending" },
         { id: stranger, user_id: decodeJwt(fixture.cookB).sub, status: "uploaded" },
       ]),
     });
-    const steps = carbonara.body.steps.map((step: object, i: number) => (i === 0 ? { ...step, attachment_ids: [stepPhoto] } : step));
+    steps = carbonara.body.steps.map((step: object, i: number) => (i === 0 ? { ...step, attachment_ids: [stepPhoto] } : step));
     for (const id of [live, library]) {
       await service("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: cookA }) });
-      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70, steps } }) });
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70, steps: id === live ? steps : carbonara.body.steps } }) });
       const published = await exports.default.fetch(
         new Request(`http://api.localhost:8787/recipes/${id}/publication`, {
           method: "POST",
@@ -495,8 +499,10 @@ describe("update_recipe photos of a live recipe", () => {
     await service(`/recipes?id=eq.${library}`, { method: "PATCH", body: JSON.stringify({ written_by_cook: false }) });
   });
   afterAll(async () => {
-    await service(`/attachments?id=in.(${first},${second},${stepPhoto},${unconfirmed},${stranger})`, { method: "DELETE" });
+    await service(`/attachments?id=in.(${[first, second, stepPhoto, unconfirmed, stranger, replacement, another].join(",")})`, { method: "DELETE" });
   });
+  const stepOne = (ids: string[]) => steps.map((step, i) => (i === 0 ? { ...step, attachment_ids: ids } : step));
+  const drafts = async () => (await (await service(`/recipe_versions?select=version&recipe_id=eq.${live}&status=eq.draft`, { method: "GET" })).json()) as unknown[];
 
   it("answers another cook 404, as for any recipe not theirs", async () => {
     const res = await send(fixture.cookB, live, { attachment_ids: [second, first, stepPhoto] });
@@ -557,6 +563,32 @@ describe("update_recipe photos of a live recipe", () => {
       { url: url(first), alt: live, step: null },
       { url: url(stepPhoto), alt: `${live}, step 1`, step: 1 },
     ]);
+  });
+
+  it("a step photo replaced and dropped in one change leaves the recipe", async () => {
+    const res = await send(fixture.cookA, live, { steps: stepOne([replacement]), attachment_ids: [first] });
+    const answer = (await res.json()) as any;
+    expect(res.status, JSON.stringify(answer)).toBe(200);
+    expect(answer).toMatchObject({ version: 3, status: "published" });
+    const recipe = await current();
+    expect(recipe).toMatchObject({ version: 3, attachment_ids: [first, replacement] });
+    expect(recipe.photos).toEqual([
+      { url: url(first), alt: live, step: null },
+      { url: url(replacement), alt: `${live}, step 1`, step: 1 },
+    ]);
+    expect(await drafts()).toEqual([]);
+    expect((await get(`http://api.localhost:8787/attachments/${first}`)).status).toBe(200);
+    expect((await get(`http://api.localhost:8787/attachments/${stepPhoto}`)).status).toBe(404);
+  });
+
+  it("puts nothing live when the photo list, set with the new step photos, passes 50", async () => {
+    const before = [first, replacement, ...held];
+    await service(`/recipes?id=eq.${live}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: before }) });
+    // 50 photos sent, the step's old one among them, and a new step photo: 51 once the change is live.
+    const res = await send(fixture.cookA, live, { steps: stepOne([another]), attachment_ids: [...before, second] });
+    expect(res.status, await res.clone().text()).toBe(422);
+    expect(await res.json()).toMatchObject({ detail: "This recipe holds 50 photos." });
+    expect(await current()).toMatchObject({ version: 3, attachment_ids: before });
   });
 });
 

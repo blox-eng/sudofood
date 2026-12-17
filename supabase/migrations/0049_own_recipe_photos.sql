@@ -67,3 +67,23 @@ end $$;
 
 revoke all on function public.set_own_recipe_photos(text, uuid[]) from public, anon;
 grant execute on function public.set_own_recipe_photos(text, uuid[]) to authenticated;
+
+-- update_recipe's change to a live recipe with its photo list: publishing the newest draft and setting
+-- the list are one transaction, so a refusal of either leaves the recipe as it was, and the step photos
+-- kept are the new version's. Only the Worker calls it, after it checked checked_body, as for
+-- publish_own_recipe. The list is then set as the author, so it is checked and counted as their own
+-- set_own_recipe_photos would be.
+create or replace function public.publish_own_change(author uuid, recipe_id text, checked_body jsonb, ids uuid[])
+returns uuid[]
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  perform public.publish_own_recipe(author, recipe_id, recipe_id, checked_body);
+  perform set_config('request.jwt.claims', jsonb_build_object('sub', author, 'role', 'authenticated')::text, true);
+  return public.set_own_recipe_photos(recipe_id, ids);
+end $$;
+
+revoke all on function public.publish_own_change(uuid, text, jsonb, uuid[]) from public, anon, authenticated;
+grant execute on function public.publish_own_change(uuid, text, jsonb, uuid[]) to service_role;

@@ -824,17 +824,16 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (written === undefined) throw draftChanged();
       // Codes become links while the version is still a draft: a published version never changes.
       let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
-      // The photo list before the change goes live, so a refused list (the daily write limit too) puts
-      // nothing live; publishing then adds the new version's step photos after it.
-      if (livePhotos) await setOwnPhotos(c, id, attachment_ids);
-      // The author's change to their live recipe goes live at once; the body was checked above.
+      // The author's change to their live recipe goes live at once; the body was checked above. With a
+      // photo list, publish_own_change sets it in the same transaction, so a refusal puts nothing live.
       if (recipe.status === "published" && row.status === "draft") {
-        const published = await privileged(c.env, "/rpc/publish_own_recipe", {
+        const change = { author: c.get("cook").userId, recipe_id: id, checked_body: row.body };
+        const published = await privileged(c.env, livePhotos ? "/rpc/publish_own_change" : "/rpc/publish_own_recipe", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ author: c.get("cook").userId, recipe_id: id, slug: id, checked_body: row.body }),
+          body: JSON.stringify(livePhotos ? { ...change, ids: attachment_ids } : { ...change, slug: id }),
         });
-        if (!published.ok) throw await publishError(published);
+        if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
         row = { ...row, status: "published" };
       }
 

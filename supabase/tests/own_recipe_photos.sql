@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(21);
+select plan(34);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a4900000-0000-4000-8000-0000000000a4', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-photos-a@example.test'),
@@ -21,6 +21,8 @@ insert into public.attachments (id, user_id, status) values
   ('a4900000-0000-4000-8000-000000000003', 'a4900000-0000-4000-8000-0000000000a4', 'pending'),
   ('a4900000-0000-4000-8000-000000000004', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
   ('a4900000-0000-4000-8000-000000000005', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
+  ('a4900000-0000-4000-8000-000000000006', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
+  ('a4900000-0000-4000-8000-000000000007', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
   ('b4900000-0000-4000-8000-000000000001', 'b4900000-0000-4000-8000-0000000000b4', 'uploaded');
 
 -- Four recipes of A's, each published as its cook publishes: a live one, a library one (the owner's
@@ -110,6 +112,62 @@ select is((select count(*)::integer from public.attachments where id in ('a49000
   'anyone still reads the photos the steps of a live recipe show');
 reset role;
 select is((select photos from public.recipes_current where id = 'pgtap-photos-steps'), 3, 'photos counts each photo once');
+
+-- A change to a live recipe with its photo list (update_recipe): publish and the list are one call, and
+-- the step photos kept are the new version's. Step 1 holds photo 6; the change puts photo 7 there and
+-- sends a list of photo 1 only.
+select ok(not has_function_privilege('anon', 'public.publish_own_change(uuid, text, jsonb, uuid[])', 'execute')
+  and not has_function_privilege('authenticated', 'public.publish_own_change(uuid, text, jsonb, uuid[])', 'execute'),
+  'only the Worker publishes a change with its photos');
+create function pg_temp.with_step_photo(id text) returns jsonb language sql as $$
+  select pg_temp.body('swap') || jsonb_build_object('steps', jsonb_build_array(
+    jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array(id))))
+$$;
+insert into public.recipes (id, title, author_id, attachment_ids)
+  values ('draft-pgtap-photos-swap', 'swap', 'a4900000-0000-4000-8000-0000000000a4', '{a4900000-0000-4000-8000-000000000001}');
+insert into public.recipe_versions (recipe_id, version, body)
+  values ('draft-pgtap-photos-swap', 1, pg_temp.with_step_photo('a4900000-0000-4000-8000-000000000006'));
+select public.publish_own_recipe('a4900000-0000-4000-8000-0000000000a4', v.recipe_id, 'pgtap-photos-swap', v.body)
+  from public.recipe_versions v where v.recipe_id = 'draft-pgtap-photos-swap';
+insert into public.recipe_versions (recipe_id, version, body)
+  values ('pgtap-photos-swap', 2, pg_temp.with_step_photo('a4900000-0000-4000-8000-000000000007'));
+
+select throws_ok($$ select public.publish_own_change('b4900000-0000-4000-8000-0000000000b4', 'pgtap-photos-swap',
+    (select body from public.recipe_versions where recipe_id = 'pgtap-photos-swap' and version = 2), '{}') $$,
+  'PT404', 'No draft of yours has that id.', 'B cannot publish A''s change');
+select throws_ok($$ select public.publish_own_change('a4900000-0000-4000-8000-0000000000a4', 'pgtap-photos-swap', pg_temp.body('other'), '{}') $$,
+  'PT409', 'The draft changed while publishing. Try again.', 'a refused publish sets no photos');
+select is((select attachment_ids from public.recipes where id = 'pgtap-photos-swap'),
+  '{a4900000-0000-4000-8000-000000000001,a4900000-0000-4000-8000-000000000006}'::uuid[], 'the list is as it was');
+
+select is(public.publish_own_change('a4900000-0000-4000-8000-0000000000a4', 'pgtap-photos-swap',
+    (select body from public.recipe_versions where recipe_id = 'pgtap-photos-swap' and version = 2), '{a4900000-0000-4000-8000-000000000001}'),
+  '{a4900000-0000-4000-8000-000000000001,a4900000-0000-4000-8000-000000000007}'::uuid[],
+  'the list keeps the new version''s step photo, not the one it replaced');
+select is((select (current_version, attachment_ids)::text from public.recipes where id = 'pgtap-photos-swap'),
+  '(2,"{a4900000-0000-4000-8000-000000000001,a4900000-0000-4000-8000-000000000007}")', 'the change is live with that list');
+select is((select count(*)::integer from public.recipe_versions where recipe_id = 'pgtap-photos-swap' and status = 'draft'), 0, 'no draft is left');
+set local role anon;
+set local request.jwt.claims = '{"role": "anon"}';
+select is((select array_agg(id order by id)::text from public.attachments
+    where id in ('a4900000-0000-4000-8000-000000000006', 'a4900000-0000-4000-8000-000000000007')),
+  '{a4900000-0000-4000-8000-000000000007}', 'anyone reads the new step photo, and no one the replaced one');
+reset role;
+select is((select photos from public.recipes_current where id = 'pgtap-photos-swap'), 2, 'photos counts the two');
+
+-- 49 held, and 50 sent with the step's photo among them: the new step photo makes 51, so nothing goes live.
+update public.recipes set attachment_ids = attachment_ids || array(select gen_random_uuid() from generate_series(1, 47))
+  where id = 'pgtap-photos-swap';
+insert into public.recipe_versions (recipe_id, version, body)
+  values ('pgtap-photos-swap', 3, pg_temp.with_step_photo('a4900000-0000-4000-8000-000000000002'));
+create temp table held as select attachment_ids from public.recipes where id = 'pgtap-photos-swap';
+select throws_ok($$ select public.publish_own_change('a4900000-0000-4000-8000-0000000000a4', 'pgtap-photos-swap',
+    (select body from public.recipe_versions where recipe_id = 'pgtap-photos-swap' and version = 3),
+    (select attachment_ids || 'a4900000-0000-4000-8000-000000000004'::uuid from held)) $$,
+  'PT422', 'This recipe holds 50 photos.', 'a list past 50 with the new step photos is refused');
+select is((select attachment_ids from public.recipes where id = 'pgtap-photos-swap'), (select attachment_ids from held), 'the list is as it was');
+select is((select current_version from public.recipes where id = 'pgtap-photos-swap'), 2, 'the change is not live');
+select is((select status from public.recipe_versions where recipe_id = 'pgtap-photos-swap' and version = 3), 'draft', 'its version stays a draft');
 
 select * from finish();
 rollback;

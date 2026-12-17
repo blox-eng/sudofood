@@ -262,6 +262,7 @@ Local data: the test database seeds the 5 library recipes in `library/recipes/` 
   - `recipes_current` gives `step1`, `step_photos`, `step_count`, `ingredient_count` and `base_servings`, and the list reads no `body`: 500 bodies were 3.4 MB to parse per request.
   - `/recipes` and `/recipes/index.json` are kept at the edge for a minute by full URL, and index.json without a sign-in counts against ANON_READ_LIMIT and the day's pool, as a REST read does (review S1). The recipes e2e tests each search from an address of their own.
   - The page and its script share `src/web/recipe-text.ts` (views, address, plural, duration): the script had copies.
+  - Round 2: update_recipe publishes a live recipe's change and sets its photo list in one transaction (`publish_own_change`, 0049), keeping the new version's step photos: a step photo replaced and dropped in one change had stayed public, and a refused list after publishing left a partial write.
 
 ## Cold read
 
