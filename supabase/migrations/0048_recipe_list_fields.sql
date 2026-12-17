@@ -14,9 +14,11 @@ as $$
 declare
   recipe text := case tg_op when 'DELETE' then old.recipe_id else new.recipe_id end;
 begin
+  -- Only when the count moves: an update that keeps cooked is a change to the recipe for the touch trigger.
   update public.recipes r
-    set cooked = (select count(*) from public.cooks c where c.recipe_id = recipe and c.status = 'done' and not c.hidden)
-    where r.id = recipe;
+    set cooked = n.cooked
+    from (select count(*)::integer as cooked from public.cooks c where c.recipe_id = recipe and c.status = 'done' and not c.hidden) n
+    where r.id = recipe and r.cooked <> n.cooked;
   return null;
 end $$;
 revoke all on function private.count_recipe_cooks() from public, anon, authenticated;

@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(14);
+select plan(15);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a4000000-0000-4000-8000-0000000000a4', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-list-a@example.test'),
@@ -43,6 +43,10 @@ select is((select cooked from public.recipes_current where id = 'pgtap-list'), 1
 alter table public.recipes disable trigger touch;
 update public.recipes set updated_at = '2026-01-01T00:00:00Z' where id = 'pgtap-list';
 alter table public.recipes enable trigger touch;
+insert into public.cooks (id, user_id, recipe_id, version, servings, body, status) values
+  ('d4000000-0000-4000-8000-000000000004', 'b4000000-0000-4000-8000-0000000000b4', 'pgtap-list', 1, 2, '{"steps": [{"technique": "sear"}]}', 'cooking');
+select is((select updated_at from public.recipes where id = 'pgtap-list'), '2026-01-01T00:00:00Z'::timestamptz,
+  'starting a cook, which leaves cooked as it was, changes no recipe''s updated_at');
 update public.cooks set hidden = false where id = 'd4000000-0000-4000-8000-000000000002';
 select is((select cooked from public.recipes_current where id = 'pgtap-list'), 2, 'un-hiding a done cook counts it');
 select is((select updated_at from public.recipes where id = 'pgtap-list'), '2026-01-01T00:00:00Z'::timestamptz,
