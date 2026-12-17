@@ -25,7 +25,7 @@ import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { recipes } from "../fields.ts";
-import { coverOf, photosOf } from "../photos.ts";
+import { photosOf } from "../photos.ts";
 import {
   byLink,
   checkDraft,
@@ -711,11 +711,11 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       ]);
       const api = photosReady(c.env) ? readHosts(c.env).api : null;
       const items = page.items.map(({ body, attachment_ids, author_handle, ...row }) => {
-        const cover = coverOf({ attachment_ids }, body, row.title, api);
+        const [cover] = photosOf({ attachment_ids }, body, row.title, api);
         return {
           ...row,
           base_servings: body.base_servings,
-          cover: cover && { url: cover.url, alt: cover.alt },
+          cover: cover ? { url: cover.url, alt: cover.alt } : null,
           by: author_handle,
           ...fitOf(body),
         };

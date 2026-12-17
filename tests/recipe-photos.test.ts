@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { coverOf, photosOf } from "../src/api/photos.ts";
+import { photosOf } from "../src/api/photos.ts";
 
 const recipe = { attachment_ids: ["a", "b"] };
 const body = { steps: [{ attachment_ids: [] }, { attachment_ids: ["b", "c"] }] };
@@ -20,21 +20,9 @@ it("numbers a step photo by the first step that holds it", () => {
   ]);
 });
 
-it("takes the cover from the first photo", () => {
-  expect(coverOf(recipe, body, "Porchetta", "https://api.x")?.id).toBe("a");
-});
-
-it("has no photos and no cover when there are none or photos are off", () => {
+it("has no photos when there are none or photos are off", () => {
   expect(photosOf({ attachment_ids: [] }, { steps: [] }, "T", "https://api.x")).toEqual([]);
-  expect(coverOf({ attachment_ids: [] }, { steps: [] }, "T", "https://api.x")).toBeNull();
   expect(photosOf(recipe, body, "T", null)).toEqual([]);
-  expect(coverOf(recipe, body, "T", null)).toBeNull();
-});
-
-it("adds a content type when one is known", () => {
-  const [a, b] = photosOf(recipe, body, "T", "https://api.x", { a: "image/jpeg" });
-  expect(a?.content_type).toBe("image/jpeg");
-  expect(b).not.toHaveProperty("content_type");
 });
 
 it("reads a step with no photo list, as older versions store it", () => {

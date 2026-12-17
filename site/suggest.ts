@@ -96,12 +96,11 @@ export function suggest(text: string, cursor: number, index: IndexRow[]): Sugges
   const body = word.text.slice(lead.length, word.text.length - tail.length);
   const typed = word.text.slice(lead.length, Math.max(lead.length, cursor - word.start));
   // Only a field carries its meaning: a value, range or operator under it would repeat it.
-  const take = (insert: string, label: string, meaning = "", open?: string): Suggestion => ({
+  const take = (insert: string, label: string, meaning = ""): Suggestion => ({
     label,
     meaning,
     insert,
     query: text.slice(0, word.start) + lead + insert + tail + text.slice(word.end),
-    ...(open ? { open } : {}),
   });
 
   const colon = body.indexOf(":");
@@ -153,5 +152,5 @@ function readySearches(index: IndexRow[]): Suggestion[] {
     ...(technique ? [ready(`technique_ids:${technique}`, meanings.technique_ids ?? "")] : []),
     ready("photos:[1 TO *]", meanings.photos ?? ""),
     ready("cooked:[1 TO *]", meanings.cooked ?? ""),
-  ].slice(0, 5);
+  ];
 }
