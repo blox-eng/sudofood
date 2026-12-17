@@ -14,7 +14,7 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
-import { recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
+import { keptAtEdge, recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
 import { robots, sitemap } from "./web/sitemap.ts";
 import { siteStats } from "./web/stats.ts";
 
@@ -35,10 +35,12 @@ const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Resp
 
 // Every GET that REST and MCP do not count themselves counts here, per minute: the recipes page and its
 // data as a REST read (with no sign-in, ANON_READ_LIMIT and the day's pool), a page's files against
-// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
+// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT. A recipes page the
+// edge keeps reads no database, so it is a page view, and people behind one address still browse.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
-  if (Object.hasOwn(recipeData, path)) {
+  const pageView = path === "/recipes" && (await keptAtEdge(c));
+  if (Object.hasOwn(recipeData, path) && !pageView) {
     const refusal = await publicReadRefusal(c, cookId);
     if (!refusal) return undefined;
     if (refusal.status === 429) return limitPage(c, cookId);

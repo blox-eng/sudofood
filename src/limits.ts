@@ -69,8 +69,9 @@ export const readAllowed = (env: Env, request: Request, cookId: string | undefin
 // activity row, so they need a limit, and cooking and reading never spend each other's.
 export const cookCallsAllowed = (env: Env, request: Request, cookId: string, calls: number) => allowed(env, env.COOK_LIMIT, request, cookId, calls);
 
-// REST reads with no sign-in have a lower limit of their own, per address. Pages and /mcp keep
-// readAllowed's, so people behind one address still load the site.
+// REST reads with no sign-in have a lower limit of their own, per address, and so do the recipes page
+// and its data when the edge keeps no answer for them. Other pages, a recipes page the edge keeps, and
+// /mcp keep readAllowed's, so people behind one address still load the site.
 const anonymousReadAllowed = (env: Env, request: Request) => allowed(env, env.ANON_READ_LIMIT, request, undefined, 1);
 
 // Anonymous reads share a pool for the day, so they cannot use up the Free plan's 100,000 requests

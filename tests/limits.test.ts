@@ -312,7 +312,8 @@ describe("anonymous reads", () => {
     await readFresh(50);
     await vi.waitFor(async () => expect((await read(newAddress())).status).toBe(503));
 
-    const page = await call("/recipes?filter=level:easy", {}, newAddress());
+    // A URL of its own, so the edge holds no page for it.
+    const page = await call(`/recipes?filter=level:easy&try=${crypto.randomUUID()}`, {}, newAddress());
     expect(page.status).toBe(503);
     expect(page.headers.get("content-type")).toContain("text/html");
     const wait = Number(page.headers.get("retry-after"));

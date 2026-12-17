@@ -9,6 +9,7 @@ import { countPublished, listPublished, type PublishedRow } from "../src/api/rou
 
 const fixture = inject("auth");
 const anonReadsPerMinute = inject("anonReadsPerMinute");
+const readsPerMinute = inject("readsPerMinute");
 
 const site = "https://sudo.food";
 const apiHost = "https://api.sudo.food";
@@ -250,6 +251,25 @@ describe("the anonymous limit on the recipes page and its data", () => {
       await res.body?.cancel();
     }
     const refused = await at(`${site}/recipes?x=1`, { headers });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("60");
+    await refused.body?.cancel();
+  });
+
+  it("counts a recipes page the edge keeps as a page view, past the anonymous limit up to READ_LIMIT", async () => {
+    const address = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
+    const headers = { "cf-connecting-ip": address };
+    const url = `${site}/recipes?view=table&try=${crypto.randomUUID()}`;
+    const first = await at(url, { headers });
+    expect(first.status).toBe(200);
+    expect(first.headers.get("x-cache")).toBeNull();
+    await first.body?.cancel();
+    for (let i = 0; i < readsPerMinute; i++) {
+      const res = await at(url, { headers });
+      expect([res.status, res.headers.get("x-cache")], `request ${i + 2}`).toEqual([200, "hit"]);
+      await res.body?.cancel();
+    }
+    const refused = await at(url, { headers });
     expect(refused.status).toBe(429);
     expect(refused.headers.get("retry-after")).toBe("60");
     await refused.body?.cancel();

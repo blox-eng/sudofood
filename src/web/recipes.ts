@@ -76,6 +76,13 @@ async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Re
   return head ? new Response(null, res) : res;
 }
 
+// Whether the edge keeps keptAMinute's answer for this URL.
+export async function keptAtEdge(c: Context<{ Bindings: Env }>): Promise<boolean> {
+  const hit = typeof caches === "undefined" ? undefined : await caches.default.match(c.req.url);
+  await hit?.body?.cancel();
+  return hit !== undefined;
+}
+
 async function countOrNull(env: Env, query: string): Promise<number | null> {
   try {
     return await countPublished(env, filterOf(query));

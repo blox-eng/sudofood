@@ -266,6 +266,7 @@ Local data: the test database seeds the 5 library recipes in `library/recipes/` 
   - Round 2: `/recipes`, with any query or none, counts as index.json does (ANON_READ_LIMIT and the day's pool without a sign-in, 429 with Retry-After: 60): each distinct filter missed the edge cache under READ_LIMIT only (review S1).
   - Round 2: `/recipes` past the day's pool answers the site's 503 page with the breather and a Retry-After until the next UTC midnight; index.json stays JSON.
   - Round 2 test fixes: the filtered /recipes test reads a URL of each try's own (the edge kept a page with an older total); api-observations writes its drafts as its own cook G, not cook A, whose 10 drafts a day other files use up; the keys e2e test waits for the page's script after a navigation the keys make.
+  - Round 3: a `/recipes` page the edge keeps counts as a page view (READ_LIMIT); only a miss meets ANON_READ_LIMIT and the day's pool, so people behind one address still browse it.
 
 ## Cold read
 
