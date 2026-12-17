@@ -45,8 +45,10 @@ export type AuthFixture = {
   handleD: string;
   cookE: string;
   cookF: string;
-  // A cook with a handle that only tests/api-observations.test.ts starts cooks as.
+  // A cook with a handle that only tests/api-observations.test.ts starts cooks as, and its first-party
+  // token for that file's own writes straight to the database, so they draw on no other file's daily drafts.
   cookG: string;
+  cookGFirstParty: string;
   // A cook with a handle that only tests/reference.test.ts starts cooks as.
   cookH: string;
   // A cook with a handle that only tests/api-attachments.test.ts uploads as, and its first-party
@@ -553,7 +555,7 @@ select current_setting('setup.id');`;
     const cookD = await withHandle(handleD);
     const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
     const cookF = await withHandle(`cook-f-${randomBytes(2).toString("hex")}`);
-    const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
+    const cookGFirstParty = await firstPartyWithHandle(`cook-g-${randomBytes(2).toString("hex")}`);
     const cookH = await withHandle(`cook-h-${randomBytes(2).toString("hex")}`);
     const cookIFirstParty = await firstPartyWithHandle(`cook-i-${randomBytes(2).toString("hex")}`);
     const cookJ = await withHandle(`cook-j-${randomBytes(2).toString("hex")}`);
@@ -597,7 +599,8 @@ select current_setting('setup.id');`;
       handleD,
       cookE,
       cookF,
-      cookG,
+      cookG: await forResource(cookGFirstParty),
+      cookGFirstParty,
       cookH,
       cookI: await forResource(cookIFirstParty),
       cookIFirstParty,

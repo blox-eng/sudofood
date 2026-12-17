@@ -150,6 +150,8 @@ test.describe("at 1280 px", () => {
     await expect(page.locator("table")).toBeVisible();
     await page.keyboard.press("2");
     await expect(page.locator(".split")).toBeVisible();
+    // The list is drawn on the server, before the script that hears the keys has run.
+    await page.waitForLoadState("load");
 
     const ids = await listIds(page);
     await page.keyboard.press("j");
@@ -162,6 +164,7 @@ test.describe("at 1280 px", () => {
     await page.waitForLoadState("load");
     await page.keyboard.press("Escape");
     await expect(page).toHaveURL(/\/recipes$/);
+    await page.waitForLoadState("load");
 
     await page.keyboard.press("?");
     await expect(page.getByRole("dialog", { name: "Keys" })).toBeVisible();

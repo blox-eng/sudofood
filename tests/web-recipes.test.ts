@@ -479,7 +479,7 @@ describe("/recipes", () => {
 
   it("with a filter, lists exactly the index's answer, features nothing and offers clear", async () => {
     await vi.waitFor(async () => {
-      const res = await at(`${site}/recipes?filter=${encodeURIComponent(own)}`);
+      const res = await at(`${site}/recipes?filter=${encodeURIComponent(own)}&try=${crypto.randomUUID()}`);
       expect(res.status).toBe(200);
       const page = await res.text();
       expect(listed(page)).toEqual((await index(own)).items.map(({ id }) => id));

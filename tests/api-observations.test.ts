@@ -97,7 +97,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
   });
 
   it("wraps what a draft recipe and a draft technique say in their failure modes", async () => {
-    const author = { apikey: fixture.publishableKey, authorization: `Bearer ${fixture.cookAFirstParty}` };
+    const author = { apikey: fixture.publishableKey, authorization: `Bearer ${fixture.cookGFirstParty}` };
     const insert = async (table: string, row: unknown) => {
       const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}`, {
         method: "POST",
@@ -145,7 +145,7 @@ describe("a failure mode holds only its known fields", () => {
   it("is refused by the database with any other key", async () => {
     const res = await fetch(`${env.SUPABASE_URL}/rest/v1/techniques`, {
       method: "POST",
-      headers: { apikey: fixture.publishableKey, authorization: `Bearer ${fixture.cookAFirstParty}`, "content-type": "application/json" },
+      headers: { apikey: fixture.publishableKey, authorization: `Bearer ${fixture.cookGFirstParty}`, "content-type": "application/json" },
       body: JSON.stringify({ name: "Smuggler", principle: "p", failure_modes: [extra] }),
     });
     expect(res.status).toBe(400);
