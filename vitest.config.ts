@@ -4,6 +4,7 @@ import { defineConfig } from "vitest/config";
 const nodeTests = [
   "tests/no-legacy.test.ts",
   "tests/photos-metadata.test.ts",
+  "tests/recipe-photos.test.ts",
   "tests/privileged-guard.test.ts",
   "tests/free-plan.test.ts",
   "tests/scale.test.ts",
