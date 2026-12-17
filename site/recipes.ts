@@ -1,6 +1,7 @@
 // The /recipes page's keys and search panel, over the page src/web/recipes.ts draws. Bundled by
 // scripts/build-site.ts into assets/recipes.js. The page works without it: links and the views control.
 
+import { address, duration, plural, type View, views } from "../src/web/recipe-text.ts";
 import { type IndexRow, type Suggestion, suggest, unfinished, wordAt } from "./suggest.ts";
 
 type Photo = { url: string; alt: string; step: number | null };
@@ -8,8 +9,6 @@ type Item = IndexRow & { by: string | null; cover: { url: string; alt: string } 
 type Index = { total: number; items: Item[] };
 type Answer = Index | { detail: string };
 
-const views = ["gallery", "split", "table"] as const;
-type View = (typeof views)[number];
 const storageKey = "sudofood:view";
 const operators = new Set(["AND", "OR", "NOT"]);
 const shownMatches = 8;
@@ -39,15 +38,6 @@ function remember(name: View) {
   }
 }
 
-// The same address the server draws its links with.
-function address(next: { filter?: string; view: View }): string {
-  const query = new URLSearchParams();
-  if (next.filter) query.set("filter", next.filter);
-  if (next.view !== "split") query.set("view", next.view);
-  const text = query.toString();
-  return text ? `/recipes?${text}` : "/recipes";
-}
-
 type Child = Node | string | null | undefined | false;
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
   const el = document.createElement(tag);
@@ -56,8 +46,6 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
   return el;
 }
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60}` : ""}`);
 
 // --- data: one read per query typed, which also counts the suggestions shown; both kept per string ---
 

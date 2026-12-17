@@ -7,6 +7,7 @@ import { photosReady, readHosts } from "../config.ts";
 import { featured, type Slot } from "./featured.ts";
 import { html, type Markup, panel, renderPage } from "./layout.ts";
 import { pageError } from "./pages.ts";
+import { address, duration, plural, type View, views } from "./recipe-text.ts";
 
 // The page asks again on each key, so one read answers it: past this many, only the total grows.
 export const indexCap = 500;
@@ -75,15 +76,6 @@ async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Re
   return head ? new Response(null, res) : res;
 }
 
-// A refusal or a failure in the REST API's own words and shape, the parser's message included.
-async function answer(c: Context<{ Bindings: Env }>, read: () => Promise<unknown>): Promise<Response> {
-  try {
-    return c.json(await read(), 200, cached);
-  } catch (err) {
-    return onError(err as Error, c);
-  }
-}
-
 async function countOrNull(env: Env, query: string): Promise<number | null> {
   try {
     return await countPublished(env, filterOf(query));
@@ -95,26 +87,30 @@ async function countOrNull(env: Env, query: string): Promise<number | null> {
 
 // One read per pause in typing: the query's matches, and an exact count for each suggestion's `q`.
 // A `q` that does not parse counts null; a filter that does not parse keeps the counts beside its message.
-export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) =>
-  keptAMinute(c, () => answer(c, async () => {
+// A refusal or a failure is in the REST API's own words and shape, the parser's message included.
+async function recipeIndexAnswer(c: Context<{ Bindings: Env }>): Promise<Response> {
+  try {
     const queries = c.req.queries("q") ?? [];
     if (queries.length > maxCounts) throw new ApiError(400, "bad-request", `Give at most ${maxCounts} q.`);
     const [found, counts] = await Promise.allSettled([recipeIndex(c.env, c.req.query("filter")), Promise.all(queries.map((q) => countOrNull(c.env, q)))]);
     if (counts.status === "rejected") throw counts.reason;
-    if (found.status === "fulfilled") return { ...found.value, counts: counts.value };
+    if (found.status === "fulfilled") return c.json({ ...found.value, counts: counts.value }, 200, cached);
     const err = found.reason;
     if (err instanceof ApiError && queries.length > 0) throw new ApiError(err.status, err.slug, err.message, { ...err.extra, counts: counts.value }, err.headers);
     throw err;
-  }));
+  } catch (err) {
+    return onError(err as Error, c);
+  }
+}
+
+export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) => keptAMinute(c, () => recipeIndexAnswer(c));
 
 // --- /recipes: the page, drawn on the server so it works with no script ---
 
-export const pageSize = 60;
-const views = ["gallery", "split", "table"] as const;
-export type View = (typeof views)[number];
+const pageSize = 60;
 
 // rows: every recipe the filter matches, in the API's order; matched counts them past the cap, total counts all.
-export type Listing = { rows: PublishedRow[]; matched: number; total: number; filter?: string; view: View; page: number; api: string | null };
+type Listing = { rows: PublishedRow[]; matched: number; total: number; filter?: string; view: View; page: number; api: string | null };
 type Entry = { row: PublishedRow; why?: Slot; photos: RecipePhoto[] };
 
 const css = `
@@ -210,18 +206,7 @@ body.js{padding-bottom:56px}body.js .views{display:none}
 }
 `;
 
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
-export const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60}` : ""}`);
 const byLine = (row: PublishedRow) => row.author_handle && html` · by ${row.author_handle}`;
-
-function address({ filter, view, page }: { filter?: string; view: View; page: number }): string {
-  const query = new URLSearchParams();
-  if (filter) query.set("filter", filter);
-  if (view !== "split") query.set("view", view);
-  if (page > 1) query.set("page", String(page));
-  const text = query.toString();
-  return text ? `/recipes?${text}` : "/recipes";
-}
 
 const thumb = ({ photos: [cover] }: Entry) =>
   cover ? html`<img class="th" src="${cover.url}" alt="" loading="lazy">` : html`<span class="nt" aria-hidden="true">--</span>`;
