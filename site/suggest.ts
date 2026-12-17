@@ -46,7 +46,7 @@ function words(text: string): Word[] {
   let quoted = false;
   let depth = 0;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text.charAt(i);
     const space = /\s/.test(ch) && !quoted && depth === 0;
     if (space) {
       if (start >= 0) found.push({ text: text.slice(start, i), start, end: i });
