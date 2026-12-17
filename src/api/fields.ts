@@ -1,4 +1,4 @@
-import type { FieldList } from "./filter.ts";
+import type { FieldList } from "./field-types.ts";
 
 // The recipe list's fields, apart from routes/recipes.ts so the browser bundle can read them without hono or zod.
 export const recipes: FieldList = {
