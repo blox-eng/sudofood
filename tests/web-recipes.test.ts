@@ -44,19 +44,23 @@ const run = crypto.randomUUID().replaceAll("-", "").slice(0, 10);
 const tag = `wr${run}`;
 const own = `ingredients.tags:${tag}`;
 const slugs = ["a", "b", "c", "d"].map((letter) => `wr${run}${letter}`);
+// The last fixture holds a recipe photo and a photo on step 1, so its preview has a strip.
+const [ownPhoto, stepPhoto] = [crypto.randomUUID(), crypto.randomUUID()];
 
 beforeAll(async () => {
   const [row] = (await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as {
     body: { ingredients: { tags?: string[] }[] };
   }[];
-  const body = row!.body;
+  const body = row!.body as NonNullable<typeof row>["body"] & { steps: { attachment_ids?: string[] }[] };
   for (const [at, slug] of slugs.entries()) {
     const ingredients = body.ingredients.map((line, i) => (i === 0 ? { ...line, tags: [...(line.tags ?? []), tag] } : line));
     const title = `Index fixture ${slug}`;
-    await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title }) });
+    const photographed = at === 3;
+    const steps = photographed ? body.steps.map((step, i) => (i === 0 ? { ...step, attachment_ids: [stepPhoto] } : step)) : body.steps;
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title, ...(photographed && { attachment_ids: [ownPhoto] }) }) });
     await service("/recipe_versions", {
       method: "POST",
-      body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...body, title, ingredients, level: at < 2 ? "easy" : "medium" } }),
+      body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...body, title, ingredients, steps, level: at < 2 ? "easy" : "medium" } }),
     });
     expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
   }
@@ -91,13 +95,47 @@ describe("/recipes/index.json", () => {
   it("gives each item the fields the page shows, steps and ingredients as counts", async () => {
     const [item] = (await index(`${own} AND id:${slugs[0]}`)).items;
     expect(Object.keys(item!).sort()).toEqual(
-      ["by", "cooked", "cover", "created_at", "equipment_ids", "id", "ingredients", "level", "main", "photos", "steps", "tags", "technique_ids", "title", "total_minutes"].sort(),
+      [
+        "by",
+        "cooked",
+        "cover",
+        "created_at",
+        "equipment_ids",
+        "id",
+        "ingredients",
+        "level",
+        "main",
+        "photos",
+        "servings",
+        "step1",
+        "steps",
+        "strip",
+        "tags",
+        "technique_ids",
+        "title",
+        "total_minutes",
+      ].sort(),
     );
-    expect(item).toMatchObject({ id: slugs[0], level: "easy", main: "tagliatelle", by: null, cover: null, photos: 0, cooked: 0 });
+    expect(item).toMatchObject({ id: slugs[0], level: "easy", main: "tagliatelle", by: null, cover: null, photos: 0, cooked: 0, strip: [] });
     expect(item!.tags).toContain(tag);
     expect(item!.technique_ids).toContain("sear");
     expect(typeof item!.steps).toBe("number");
     expect(item!.ingredients).toBeGreaterThan(1);
+  });
+
+  it("gives every item what the preview shows: the photo strip in the page's order and step 1's first lines", async () => {
+    const [item] = (await index(`${own} AND id:${slugs[3]}`)).items as (Item & { step1: string; servings: number; strip: unknown[]; cover: unknown })[];
+    const title = `Index fixture ${slugs[3]}`;
+    expect(item!.strip).toEqual([
+      { url: `${apiHost}/attachments/${ownPhoto}/content`, alt: title, step: null },
+      { url: `${apiHost}/attachments/${stepPhoto}/content`, alt: `${title}, step 1`, step: 1 },
+    ]);
+    expect(item!.cover).toEqual({ url: `${apiHost}/attachments/${ownPhoto}/content`, alt: title });
+    expect(item!.servings).toBeGreaterThan(0);
+    expect(item!.step1.length).toBeGreaterThan(0);
+    expect(item!.step1.length).toBeLessThanOrEqual(181);
+    const [api] = ((await (await at(`${apiHost}/recipes/${slugs[3]}`)).json()) as { steps: { text: string }[] }).steps;
+    expect(api!.text.startsWith(item!.step1.replace(/…$/, ""))).toBe(true);
   });
 
   it("stops the items at the cap and keeps the total exact", async () => {
@@ -362,7 +400,7 @@ describe("/recipes", () => {
     expect(page).toContain(`<span>${own}</span>`);
     expect(page).toMatch(/<a class="clear" href="\/recipes">clear<\/a>/);
     expect(page).toContain(`recipes ─ 4 of ${await countPublished(split, undefined)}`);
-    expect(page).toContain(`$ sudo cook ${listed(page)[0]}`);
+    expect(page).toContain(`<h2>Index fixture ${listed(page)[0]}</h2>`);
   });
 
   it("draws the gallery and the table, and page 2 repeats no featured recipe", async () => {

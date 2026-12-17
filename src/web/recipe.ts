@@ -225,7 +225,7 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
   ];
   const body = html`${panels.map(([name, content], i) => panel(`[${i + 1}] ${name}`, content))}`;
-  return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
+  return renderPage(c, { title, body, scriptSrc: "/assets/recipe.js", description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }
 
 // The page at /recipes/<slug>, kept at the edge for five minutes. Only a page is kept, never a 404, so a

@@ -77,11 +77,13 @@ ul.plain{list-style:none;padding:0}
 // formAction: where a form may send the browser besides sudo.food itself (the consent's redirect).
 // For a page a search engine reads: description, canonical, image (for Open Graph) and jsonLd (a schema.org object).
 // imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
+// scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce.
 export type Page = {
   title: string;
   body: Markup;
   status?: number;
   scripts?: Markup;
+  scriptSrc?: string;
   turnstile?: boolean;
   formAction?: string;
   description?: string;
@@ -110,7 +112,7 @@ const header = (path: string) =>
 // Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.
 export function renderPage(
   c: Context,
-  { title, body, status = 200, scripts, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds, wide, css = "" }: Page,
+  { title, body, status = 200, scripts, scriptSrc, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds, wide, css = "" }: Page,
 ): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const challenges = turnstile ? " https://challenges.cloudflare.com" : "";
@@ -146,7 +148,7 @@ ${header(c.req.path)}
 ${body}
 <footer><span><b>sudo.food</b> recipes in grams that scale</span><a href="${repoUrl}">source</a></footer>
 </main>
-${scripts ? html`<script nonce="${nonce}">${scripts}</script>` : ""}
+${scripts ? html`<script nonce="${nonce}">${scripts}</script>` : ""}${scriptSrc ? html`<script nonce="${nonce}" src="${scriptSrc}" defer></script>` : ""}
 </body>
 </html>`;
   c.header("content-security-policy", csp);

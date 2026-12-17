@@ -44,8 +44,8 @@ async function noSideScroll(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 }
 
-test("sudo.food serves no cookbook list, cook page or unknown recipe: the 404 page leads home and to the API docs", async ({ page }) => {
-  for (const path of ["/recipes/", "/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"]) {
+test("sudo.food serves no cook page or unknown recipe: the 404 page leads home and to the API docs", async ({ page }) => {
+  for (const path of ["/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"]) {
     const res = await open(page, path);
     expect(res.status(), path).toBe(404);
   }
@@ -190,6 +190,8 @@ test("every internal link and src on every built page and Worker page answers 20
   }
   expect(broken).toEqual([]);
   // The crawl reached the pages and scripts the links name, so the links above were followed.
-  for (const path of ["/docs/", "/docs/filters/", "/auth/account", "/assets/hero.js"]) expect(seenPaths, path).toContain(path);
-  expect([...seenPaths].filter((path) => /^\/(recipes|cooks|photos)\//.test(path))).toEqual([]);
+  for (const path of ["/docs/", "/docs/filters/", "/auth/account", "/assets/hero.js", "/recipes", "/assets/recipes.js", "/assets/recipe.js"]) {
+    expect(seenPaths, path).toContain(path);
+  }
+  expect([...seenPaths].filter((path) => /^\/(cooks|photos)\//.test(path))).toEqual([]);
 });

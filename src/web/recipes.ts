@@ -1,7 +1,7 @@
 // The recipes page, and its data on the site's own host: every recipe a query matches, and exact counts.
 import type { Context } from "hono";
 import { ApiError, onError } from "../api/errors.ts";
-import { coverOf, photosOf, type RecipePhoto } from "../api/photos.ts";
+import { photosOf, type RecipePhoto } from "../api/photos.ts";
 import { countPublished, listPublished, type PublishedRow } from "../api/routes/recipes.ts";
 import { photosReady, readHosts } from "../config.ts";
 import { featured, type Slot } from "./featured.ts";
@@ -16,12 +16,17 @@ const cached = { "cache-control": "public, max-age=60" };
 // An empty query, as the page sends before anything is typed, matches everything.
 const filterOf = (text: string | undefined) => (text?.trim() ? text : undefined);
 
+// Step 1's first lines: a whole word at the end, so the preview never cuts one.
+const firstLines = (text: string, room = 180) => (text.length <= room ? text : `${text.slice(0, text.lastIndexOf(" ", room)).trimEnd()}…`);
+
 export async function recipeIndex(env: Env, text: string | undefined, cap = indexCap) {
   const filter = filterOf(text);
   const [total, rows] = await Promise.all([countPublished(env, filter), listPublished(env, filter, cap)]);
   const api = photosReady(env) ? readHosts(env).api : null;
+  // The page's preview of any row: its photos and step 1's first lines.
   const items = rows.map(({ body, attachment_ids, author_handle, ingredient_tags, ...row }) => {
-    const cover = coverOf({ attachment_ids }, body, row.title, api);
+    const strip = photosOf({ attachment_ids }, body, row.title, api).map(({ url, alt, step }) => ({ url, alt, step }));
+    const [cover] = strip;
     return {
       id: row.id,
       title: row.title,
@@ -29,7 +34,7 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
       main: row.main,
       total_minutes: row.total_minutes,
       by: author_handle,
-      cover: cover && { url: cover.url, alt: cover.alt },
+      cover: cover ? { url: cover.url, alt: cover.alt } : null,
       photos: row.photos,
       cooked: row.cooked,
       technique_ids: row.technique_ids,
@@ -38,6 +43,9 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
       created_at: row.created_at,
       steps: body.steps.length,
       ingredients: body.ingredients.length,
+      servings: body.base_servings,
+      step1: firstLines(body.steps[0]?.text ?? ""),
+      strip,
     };
   });
   return { total, items };
@@ -118,6 +126,44 @@ table{width:100%;border-collapse:collapse}
 th{background:#9ccf6e;color:#0f1110;text-align:left;font-size:12px;padding:6px 10px}
 td{padding:5px 10px;border-bottom:1px solid #1a1f1a;font-size:13px}
 td a{color:inherit}
+kbd{font:inherit;font-size:12px;border:1px solid #3b4a3b;padding:0 4px;color:#d9d4c7}
+.card.sel{outline:1px solid #9ccf6e;outline-offset:6px}tr.sel td{background:#1c2a1a}
+body.js{padding-bottom:48px}
+.sbtn{margin-left:auto;min-height:44px;display:inline-flex;align-items:center;gap:8px;background:none;border:1px solid #3b4a3b;color:#959083;font-weight:400;padding:0 10px}
+.keys{position:fixed;left:0;right:0;bottom:0;display:flex;justify-content:center;flex-wrap:wrap;gap:4px 14px;background:#0f1110;border-top:1px solid #232b23;padding:4px 12px;z-index:4}
+.keys button{background:none;color:#959083;font-weight:400;padding:0;min-height:32px}.keys kbd{margin-right:4px;color:#9ccf6e}
+.phone{display:none}
+.ov{position:fixed;inset:0;background:rgb(8 9 8/.8);display:flex;justify-content:center;align-items:flex-start;padding:64px 16px 16px;z-index:5}
+.pal{width:min(920px,100%);box-sizing:border-box;background:#0f1110;border:1px solid #9ccf6e;padding:22px 16px 12px;position:relative;max-height:100%;display:flex;flex-direction:column}
+.pal>.lg{color:#9ccf6e}
+.inp{display:flex;align-items:center;gap:10px;border-bottom:1px solid #232b23;padding-bottom:10px}
+.inp b{color:#9ccf6e;font-size:18px}
+.inp input{flex:1;min-width:0;margin:0;background:none;border:0;outline:0;font-size:17px;height:40px;padding:0}
+.inp .x{background:none;border:1px solid #3b4a3b;color:#959083;font-weight:400;min-height:44px}
+.err{color:#e8845a;font-size:12px;min-height:18px;margin:6px 0 0}
+.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px;overflow:auto;margin-top:6px}
+.sug{list-style:none;margin:0;padding:0}
+.sug li{display:grid;grid-template-columns:minmax(0,auto) minmax(0,1fr) auto;gap:12px;align-items:center;padding:7px 8px;min-height:36px;box-sizing:border-box;cursor:pointer}
+.sug li:hover,.sug li.hi{background:#1c2a1a}.sug li.none{color:#959083;cursor:default}
+.sug .v{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sug .v em{font-style:normal;color:#9ccf6e}
+.sug .h{color:#959083;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sug .n{color:#e6c06a;font-size:12px}
+.res .row{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:4px 8px;color:inherit;text-decoration:none}
+.res .row:hover{background:#151a15}
+.hint{color:#959083;font-size:12px;margin:10px 0 0;display:flex;gap:14px;flex-wrap:wrap}
+.help{columns:2;font-size:13px;margin:0;padding:0;list-style:none}.help li{padding:4px 0}
+@media (max-width:700px){
+body>header{flex-wrap:nowrap}body>header nav a:not([href="/recipes"]){display:none}
+.sbtn{width:44px;justify-content:center;padding:0}.sbtn .t,.sbtn kbd{display:none}
+.sbtn::before{content:"⌕";font-size:18px;color:#9ccf6e}
+body.js{padding-bottom:56px}body.js .views{display:none}
+.keys{display:none}
+.phone{display:grid;grid-template-columns:1fr 1fr;position:fixed;left:0;right:0;bottom:0;background:#0f1110;border-top:1px solid #232b23;z-index:4}
+.phone button{background:none;color:#959083;font-weight:400;min-height:52px}
+.ov{padding:0}.pal{height:100%;border:0}.cols{grid-template-columns:minmax(0,1fr)}.res{display:none}
+.sug li{grid-template-columns:minmax(0,1fr) auto}.sug .h{display:none}
+.help{columns:1}
+}
 @container (max-width:700px){
 .split{grid-template-columns:minmax(0,1fr)}.pvbox{display:none}
 .feat{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px}.feat .side{display:contents}.feat .card{flex:0 0 85%;scroll-snap-align:start}
@@ -129,8 +175,6 @@ td a{color:inherit}
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 export const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60}` : ""}`);
 const byLine = (row: PublishedRow) => row.author_handle && html` · by ${row.author_handle}`;
-// Step 1's first lines: a whole word at the end, so the preview never cuts one.
-const firstLines = (text: string, room = 180) => (text.length <= room ? text : `${text.slice(0, text.lastIndexOf(" ", room)).trimEnd()}…`);
 
 function address({ filter, view, page }: { filter?: string; view: View; page: number }): string {
   const query = new URLSearchParams();
@@ -159,7 +203,7 @@ const listEntry = (entry: Entry, at: number) =>
   html`<a class="entry${at === 0 ? " sel" : ""}" href="/recipes/${entry.row.id}">${thumb(entry)}<span class="rt"><b>${mark(entry)}${entry.row.title}</b><small>${entry.row.level} · ${entry.row.main}${byLine(entry.row)}</small></span><span class="tm">${duration(entry.row.total_minutes)}</span></a>`;
 
 function preview(entry: Entry | undefined): Markup {
-  if (!entry) return html`<p class="facts">No recipe matches.</p>`;
+  if (!entry) return html`<p class="facts">No recipe matches. Change the search with <kbd>⌘F</kbd> or <kbd>/</kbd>.</p>`;
   const { row, photos } = entry;
   const [first] = row.body.steps;
   return html`<div class="pv">${picture(entry)}
@@ -222,7 +266,7 @@ export async function recipesResponse(c: Context<{ Bindings: Env }>): Promise<Re
   const view = views.find((name) => name === asked) ?? "split";
   const page = Math.max(1, Number.parseInt(c.req.query("page") ?? "", 10) || 1);
   const api = photosReady(c.env) ? readHosts(c.env).api : null;
-  const frame = { title: "recipes", wide: true, css, imgOrigin: api ?? undefined, cacheSeconds: 60 };
+  const frame = { title: "recipes", wide: true, css, scriptSrc: "/assets/recipes.js", imgOrigin: api ?? undefined, cacheSeconds: 60 };
   try {
     const [rows, total, matched] = await Promise.all([
       listPublished(c.env, filter, indexCap),
