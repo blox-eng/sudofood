@@ -26,13 +26,15 @@ const sitePage = /(^|\/)[^./]*$|\.html$/;
 // A recipe's page, with the slash a visitor may add. Any other path under /recipes/ is the 404 page.
 const recipePath = /^\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/?)$/;
 
-// The recipes page's data: each answer is a database read, as an API list is.
+// The recipes page and its data, whatever the query: each answer is several database reads, as an API
+// list is.
 const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Response>> = {
+  "/recipes": recipesResponse,
   "/recipes/index.json": recipeIndexResponse,
 };
 
-// Every GET that REST and MCP do not count themselves counts here, per minute: the recipes page's data
-// as a REST read (with no sign-in, ANON_READ_LIMIT and the day's pool), a page's files against
+// Every GET that REST and MCP do not count themselves counts here, per minute: the recipes page and its
+// data as a REST read (with no sign-in, ANON_READ_LIMIT and the day's pool), a page's files against
 // ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
@@ -95,7 +97,6 @@ app.use(async (c, next) => {
   // nothing at /recipes or under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {
     if (path === "/recipes/") return c.redirect(`/recipes${new URL(c.req.url).search}`, 308);
-    if (path === "/recipes") return recipesResponse(c);
     const recipe = recipePath.exec(path);
     if (recipe?.[2]) return c.redirect(`/recipes/${recipe[1]}`, 308);
     const asset = await c.env.ASSETS.fetch(c.req.raw);

@@ -229,7 +229,7 @@ describe("/recipes/index.json with suggestion queries", () => {
   });
 });
 
-describe("the JSON route's rate limit", () => {
+describe("the anonymous limit on the recipes page and its data", () => {
   it("counts a read with no sign-in against the anonymous API's limit", async () => {
     const address = `203.0.113.${1 + Math.floor(Math.random() * 250)}`;
     const headers = { "cf-connecting-ip": address };
@@ -239,6 +239,20 @@ describe("the JSON route's rate limit", () => {
       await res.body?.cancel();
     }
     expect((await at(`${site}/recipes/index.json`, { headers })).status).toBe(429);
+  });
+
+  it("counts the recipes page with no sign-in, whatever its query, against the same limit", async () => {
+    const address = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
+    const headers = { "cf-connecting-ip": address };
+    for (let i = 0; i < anonReadsPerMinute; i++) {
+      const res = await at(`${site}/recipes?filter=${encodeURIComponent(`title:b${i}`)}`, { headers });
+      expect(res.status).toBe(200);
+      await res.body?.cancel();
+    }
+    const refused = await at(`${site}/recipes?x=1`, { headers });
+    expect(refused.status).toBe(429);
+    expect(refused.headers.get("retry-after")).toBe("60");
+    await refused.body?.cancel();
   });
 });
 
