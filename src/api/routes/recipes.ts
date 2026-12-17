@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
-import { readConfig } from "../../config.ts";
+import { photosReady, readConfig, readHosts } from "../../config.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
@@ -24,6 +24,8 @@ import { listQuery, listSchema } from "../list.ts";
 import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
+import { recipes } from "../fields.ts";
+import { coverOf } from "../photos.ts";
 import {
   byLink,
   checkDraft,
@@ -47,26 +49,6 @@ import {
   slug,
   uuidField,
 } from "./catalog.ts";
-
-const recipes: FieldList = {
-  noun: "recipes",
-  search: "search",
-  fields: {
-    id: { column: "id", type: "enum" },
-    title: { column: "title", type: "text", sort: true },
-    status: { column: "status", type: "enum" },
-    level: { column: "level", type: "enum" },
-    main: { column: "main", type: "enum" },
-    total_minutes: { column: "total_minutes", type: "integer", sort: true },
-    version: { column: "version", type: "integer" },
-    "ingredients.tags": { column: "ingredient_tags", type: "array" },
-    based_on: { column: "based_on_uuid", type: "uuid" },
-    technique_ids: { column: "technique_ids", type: "array" },
-    equipment_ids: { column: "equipment_ids", type: "array" },
-    created_at: { column: "created_at", type: "date", sort: true },
-    updated_at: { column: "updated_at", type: "date", sort: true },
-  },
-};
 
 const versions: FieldList = {
   noun: "versions",
@@ -102,6 +84,13 @@ const summarySchema = z
     main: z.string().openapi({ description: "The main ingredient's id." }),
     total_minutes: z.int().openapi({ description: "Minutes from the first step to the plate, waiting included." }),
     base_servings: z.int(),
+    photos: z.int().openapi({ description: "How many photos the recipe holds, its own and its steps'." }),
+    cooked: z.int().openapi({ description: "How many cooks of it were finished and are not hidden." }),
+    cover: z
+      .object({ url: z.string(), alt: z.string() })
+      .nullable()
+      .openapi({ description: "The recipe's first photo, its download address and a description; null with no photo, or while photos are not switched on." }),
+    by: z.string().nullable().openapi({ description: "The handle of the cook who wrote it; null for sudo.food's own recipes." }),
     created_at: z.string(),
     updated_at: z.string(),
     fit: z
@@ -613,14 +602,18 @@ async function withVersionEtag<Status extends 200 | 201>(c: Context<ApiEnv>, rea
   return c.json({ ...row, body, written_by_cook: writtenByCook, ...(credit && { credit }) }, status);
 }
 
-type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
+type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "cover" | "by" | "fit" | "swaps" | "missing" | "needs"> & {
+  body: Version;
+  attachment_ids: string[];
+  author_handle: string | null;
+};
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
     .openapi(listRecipes, async (c) => {
       const token = await readerToken(c);
       const read = db(c.env, token);
-      const select = "id,uuid,title,version,level,main,total_minutes,created_at,updated_at,body,written_by_cook";
+      const select = "id,uuid,title,version,level,main,total_minutes,created_at,updated_at,body,written_by_cook,attachment_ids,photos,cooked,author_handle";
       const query = c.req.valid("query");
       const taken = takeCodes(query.filter);
       const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
@@ -629,7 +622,17 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         readList<SummaryRow>(read, "recipes_current", query, recipes, { select, status: "eq.published" }, taken?.rest, more),
         matcher(read, token !== undefined),
       ]);
-      const items = page.items.map(({ body, ...row }) => ({ ...row, base_servings: body.base_servings, ...fitOf(body) }));
+      const api = photosReady(c.env) ? readHosts(c.env).api : null;
+      const items = page.items.map(({ body, attachment_ids, author_handle, ...row }) => {
+        const cover = coverOf({ attachment_ids }, body, row.title, api);
+        return {
+          ...row,
+          base_servings: body.base_servings,
+          cover: cover && { url: cover.url, alt: cover.alt },
+          by: author_handle,
+          ...fitOf(body),
+        };
+      });
       return c.json({ items, next: page.next }, 200);
     })
     .openapi(getRecipe, async (c) => {
