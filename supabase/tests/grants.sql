@@ -97,6 +97,8 @@ select is(private.account_cap('attachment', 2.5), 50, 'files: 20 × 2.5 = 50 is 
 select is((select count(*)::int from unnest(array['draft', 'cook', 'observation', 'attachment']) k
   where private.account_cap(k, 15) >= private.setting('limit_' || k || 's_per_day')), 0, 'no level''s cap reaches its pool');
 select pg_temp.clear('a2000000-0000-4000-8000-0000000000a2');
+-- Other accounts' files today would fill the 200 pool first, on a stack the Vitest suite ran on today.
+delete from private.write_ledger where kind = 'attachment' and user_id is distinct from 'a2000000-0000-4000-8000-0000000000a2';
 select pg_temp.wrote('a2000000-0000-4000-8000-0000000000a2', 'attachment', 50);
 select is((private.write_refusal('a2000000-0000-4000-8000-0000000000a2', 'attachment')).message,
   'You''ve reached today''s limit for your account. Try again tomorrow.', 'no level line where the next level raises nothing');

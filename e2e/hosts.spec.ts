@@ -68,7 +68,9 @@ test("the site host serves its pages, each with the site's CSP, and a published 
     expect(isPage(res, await res.text()), path).toBe(true);
     expect(res.headers.get("content-security-policy"), path).toContain(`connect-src 'self' ${new URL(hosts.api).origin};`);
   }
-  expect((await fetch(`${hosts.site}/recipes/`)).status).toBe(404);
+  const list = await fetch(`${hosts.site}/recipes/`, { redirect: "manual" });
+  expect(list.status).toBe(308);
+  expect(new URL(list.headers.get("location")!, hosts.site).pathname).toBe("/recipes");
   const slashed = await fetch(`${hosts.site}/recipes/carbonara/`, { redirect: "manual" });
   expect(slashed.status).toBe(308);
   expect(new URL(slashed.headers.get("location")!, hosts.site).pathname).toBe("/recipes/carbonara");

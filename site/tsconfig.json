@@ -4,5 +4,5 @@
     "lib": ["es2024", "dom", "dom.iterable"],
     "types": []
   },
-  "include": ["hero.ts"]
+  "include": ["hero.ts", "suggest.ts", "recipes.ts", "recipe.ts"]
 }

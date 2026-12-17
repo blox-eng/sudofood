@@ -6,7 +6,7 @@ import { linkPages } from "./auth/link.ts";
 import { metadataPaths, protectedResource } from "./auth/metadata.ts";
 import { authPages } from "./auth/pages.ts";
 import { photosReady, readHosts } from "./config.ts";
-import { assetAllowed, formAllowed, readAllowed } from "./limits.ts";
+import { assetAllowed, formAllowed, publicReadRefusal, readAllowed } from "./limits.ts";
 import { mcpFetch } from "./mcp/http.ts";
 import { photoPages } from "./photos/link.ts";
 import { privileged } from "./store/privileged.ts";
@@ -14,6 +14,7 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
+import { keptAtEdge, recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
 import { robots, sitemap } from "./web/sitemap.ts";
 import { siteStats } from "./web/stats.ts";
 
@@ -25,10 +26,26 @@ const sitePage = /(^|\/)[^./]*$|\.html$/;
 // A recipe's page, with the slash a visitor may add. Any other path under /recipes/ is the 404 page.
 const recipePath = /^\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/?)$/;
 
-// Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
-// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
+// The recipes page and its data, whatever the query: each answer is several database reads, as an API
+// list is.
+const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Response>> = {
+  "/recipes": recipesResponse,
+  "/recipes/index.json": recipeIndexResponse,
+};
+
+// Every GET that REST and MCP do not count themselves counts here, per minute: the recipes page and its
+// data as a REST read (with no sign-in, ANON_READ_LIMIT and the day's pool), a page's files against
+// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT. A recipes page the
+// edge keeps reads no database, so it is a page view, and people behind one address still browse.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
+  const pageView = path === "/recipes" && (await keptAtEdge(c));
+  if (Object.hasOwn(recipeData, path) && !pageView) {
+    const refusal = await publicReadRefusal(c, cookId);
+    if (!refusal) return undefined;
+    if (refusal.status === 429) return limitPage(c, cookId);
+    return path.endsWith(".json") ? onError(refusal, c) : pageError(refusal, c);
+  }
   const file = !sitePage.test(path);
   const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);
   return allowed ? undefined : limitPage(c, cookId);
@@ -78,9 +95,11 @@ app.use(async (c, next) => {
   // The search engines' two files, on the site only: the sitemap joins the built pages and the recipes.
   if (path === "/sitemap.xml" && (c.req.method === "GET" || c.req.method === "HEAD")) return sitemap(c);
   if (path === "/robots.txt" && (c.req.method === "GET" || c.req.method === "HEAD")) return robots(c);
+  if (Object.hasOwn(recipeData, path) && (c.req.method === "GET" || c.req.method === "HEAD")) return recipeData[path]!(c);
   // The site's built files come first, as they would with no Worker in front of them; the build makes
-  // nothing under /recipes/, whose pages come from the database.
+  // nothing at /recipes or under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {
+    if (path === "/recipes/") return c.redirect(`/recipes${new URL(c.req.url).search}`, 308);
     const recipe = recipePath.exec(path);
     if (recipe?.[2]) return c.redirect(`/recipes/${recipe[1]}`, 308);
     const asset = await c.env.ASSETS.fetch(c.req.raw);

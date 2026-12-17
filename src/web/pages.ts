@@ -28,15 +28,28 @@ export function notFoundPage(c: Context) {
 const notice = (c: Context, status: number, label: string, text: string) =>
   renderPage(c, { title: label, status, body: panel(label, html`<p class="message">${text}</p>`) });
 
-// The one error handler for pages: a database that does not answer reads as the down words with 503.
+// The one error handler for pages: a database that does not answer reads as the down words with 503,
+// and a spent day's pool of anonymous reads as its own words, until it opens at the next UTC midnight.
 export function pageError(err: Error, c: Context) {
+  if (err instanceof ApiError && err.slug === "daily-limit") {
+    const res = notice(c, 503, "resting", err.message);
+    const now = new Date();
+    const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() + 1);
+    res.headers.set("retry-after", String(Math.ceil((midnight - now.getTime()) / 1000)));
+    return res;
+  }
   if (err instanceof ApiError && err.status === 503) return notice(c, 503, "down", downMessage);
   console.error(err);
   return notice(c, 500, "error", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
 
-// Past a per-minute limit: the cook's own words when the count was theirs, else the network's.
-export const limitPage = (c: Context, cookId?: string) => notice(c, 429, "slow down", readLimitMessage(cookId));
+// Past a per-minute limit: the cook's own words when the count was theirs, else the network's. The
+// binding cannot tell when its window resets, so Retry-After is its whole period (wrangler.jsonc).
+export function limitPage(c: Context, cookId?: string) {
+  const res = notice(c, 429, "slow down", readLimitMessage(cookId));
+  res.headers.set("retry-after", "60");
+  return res;
+}
 
 export const webPages = new Hono<{ Bindings: Env }>();
 

@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { ApiError, unavailable } from "../api/errors.ts";
 import { readRows } from "../api/routes/catalog.ts";
 import { contentUrl } from "../api/attachment.ts";
+import { photosOf } from "../api/photos.ts";
 import { photosReady, readHosts } from "../config.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
@@ -24,12 +25,15 @@ export type RecipePage = {
     label: string;
     text: string;
     images: string[];
+    question?: string;
     minutes?: { value: number; estimated: boolean };
     target?: { core_c: number; rest_minutes: number; estimated: boolean };
   }[];
   rating: { count: number; average: number | null };
   votes: { up: number; down: number; comments: { handle: string; comment: string; vote: "up" | "down" }[] };
   cookPhotos: { image: string; stepLabel?: string }[];
+  // Every photo of the recipe once, cover first, by the photo rule of src/api/photos.ts; step is 1-based.
+  strip: { image: string; step: number | null }[];
   basedOn?: Parent;
   handle?: string;
   note?: string;
@@ -77,6 +81,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
   const row = rows[0];
   if (!row) return undefined;
   const unchecked = new Set(row.body.verify_fields);
+  const strip = photosOf(row, row.body.steps.map((step) => step.attachment_ids ?? []), row.title, photos ? readHosts(env).api : null).map(({ url, step }) => ({ image: url, step }));
   return {
     slug: row.id,
     title: row.title,
@@ -84,16 +89,18 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
     totalMinutes: row.total_minutes,
     servings: row.body.base_servings,
     ingredients: row.body.ingredients.map(({ name, grams }, i) => ({ name, ...(grams !== undefined && { grams }), estimated: unchecked.has(`/ingredients/${i}/grams`) })),
-    steps: row.body.steps.map(({ label, text, attachment_ids = [], minutes, target }, n) => ({
+    steps: row.body.steps.map(({ label, text, attachment_ids = [], checkpoint, minutes, target }, n) => ({
       label,
       text,
       images: photos ? attachment_ids.map((id) => contentUrl(env, id)) : [],
+      ...(checkpoint && { question: checkpoint.question }),
       ...(minutes !== undefined && { minutes: { value: minutes, estimated: unchecked.has(`/steps/${n}/minutes`) } }),
       ...(target !== undefined && { target: { core_c: target.core_c, rest_minutes: target.rest_minutes, estimated: unchecked.has(`/steps/${n}/target`) } }),
     })),
     rating,
     votes,
     cookPhotos: cookPhotos.map(({ attachment_id, step_label }) => ({ image: contentUrl(env, attachment_id), ...(step_label && { stepLabel: step_label }) })),
+    strip,
     ...(mother?.handle && { handle: mother.handle }),
     ...(mother?.handle && row.body.note && { note: row.body.note }),
     ...(mother?.parent_published != null && { basedOn: parentOf(mother.parent_published, mother.parent_id, mother.parent_title) }),
@@ -105,7 +112,7 @@ export async function readRecipePage(env: Env, slug: string): Promise<RecipePage
       ...(variation.parent_id !== slug && { basedOn: parentOf(variation.parent_published, variation.parent_id, variation.parent_title) }),
       rating: { count: variation.rating_count, average: variation.rating_average },
     })),
-    ...(photos && row.attachment_ids[0] && { image: contentUrl(env, row.attachment_ids[0]) }),
+    ...(strip[0] && { image: strip[0].image }),
     updatedAt: row.updated_at,
     ...(row.published_at && { publishedAt: row.published_at }),
     estimatedTotalMinutes: unchecked.has("/total_minutes"),
@@ -129,6 +136,8 @@ const ratingLine = ({ count, average }: RecipePage["rating"]) => `${average}/5 f
 const thumb = (vote: "up" | "down") => (vote === "up" ? "👍" : "👎");
 const approximately = (estimated: boolean) => (estimated ? "≈ " : "");
 const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? name : `${grams} g ${name}`);
+// The page's own line: site/recipe.ts rescales the number in data-grams.
+const ingredientMarkup = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? html`${name}` : html`<span data-grams="${grams}">${grams}</span> g ${name}`);
 // A step's own time and core target, the same words on the page and in the JSON-LD.
 function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
   const time = minutes && `${approximately(minutes.estimated)}${minutes.value} min`;
@@ -145,6 +154,28 @@ function describe({ title, servings, totalMinutes, level }: RecipePage): string 
   const room = 160 - facts.length - 2;
   return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
 }
+
+const servingsLine = (servings: number) =>
+  html`<button type="button" class="serve" data-add="-1" aria-label="Fewer servings" hidden>−</button><span class="servings" data-servings="${servings}" aria-live="polite">${plural(servings, "serving")}</span><button type="button" class="serve" data-add="1" aria-label="More servings" hidden>+</button>`;
+
+// The cover large, then every photo as a link to itself: site/recipe.ts shows a chosen one large, and h and l move.
+function photoStrip({ title, image, strip, steps }: RecipePage): Markup {
+  const alt = (step: number | null) => (step === null ? title : `${title}, ${steps[step - 1]?.label ?? `step ${step}`}`);
+  return html`${image && html`<div class="shown"><img src="${image}" alt="${title}"></div>`}
+${strip.length > 1 && html`<nav class="strip" aria-label="Photos">${strip.map(
+    ({ image: src, step }, i) =>
+      html`<a href="${src}"${i === 0 ? html` aria-current="true"` : ""}><img src="${src}" alt="${alt(step)}" loading="lazy"><small>${step === null ? "cover" : `step ${step}`}</small></a>`,
+  )}</nav>`}`;
+}
+
+const stripCss = `.shown img{width:100%;max-height:420px;object-fit:cover}
+.strip{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px;padding-bottom:4px}
+.strip a{flex:none;color:#959083;text-decoration:none;border:2px solid transparent}
+.strip a[aria-current="true"]{border-color:#9ccf6e;color:#9ccf6e}
+.strip img{width:96px;height:64px;object-fit:cover;margin:0}
+.strip small{display:block;font-size:11px;padding:0 2px}
+.serve{min-width:44px;min-height:44px;margin:0 6px;font-size:18px}
+.check{margin:6px 0;color:#9ccf6e}`;
 
 const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a removed recipe" : html`based on <a href="/recipes/${parent.slug}">${parent.title}</a>`);
 
@@ -178,8 +209,8 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
     [
       "recipe",
       html`<h1>${title}</h1>
-${image && html`<img src="${image}" alt="${title}">`}
-<p>${approximately(estimatedServings)}${plural(page.servings, "serving")} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
+${photoStrip(page)}
+<p>${approximately(estimatedServings)}${servingsLine(page.servings)} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
 ${votes.up + votes.down > 0 && html`<p>👍 ${votes.up} · 👎 ${votes.down}</p>`}
 ${votes.comments.length > 0 && html`<ul class="plain">${votes.comments.map(({ handle, comment, vote }) => html`<li>${thumb(vote)} ${handle}: ${comment}</li>`)}</ul>`}
@@ -187,12 +218,12 @@ ${(page.basedOn || page.family || page.handle) && html`<p>${page.basedOn && base
 ${page.handle && page.note && html`<p>${page.handle}'s note: ${page.note}</p>`}
 ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
-    ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientLine(ingredient)}</li>`)}</ul>`],
+    ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientMarkup(ingredient)}</li>`)}</ul>`],
     [
       "steps",
       html`<ol>${page.steps.map(
         (step) =>
-          html`<li><strong>${step.label}</strong> ${step.text}${stepFigures(step) && html`<br><span class="dim">${stepFigures(step)}</span>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
+          html`<li><strong>${step.label}</strong> ${step.text}${stepFigures(step) && html`<br><span class="dim">${stepFigures(step)}</span>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
       )}</ol>`,
     ],
     ...(page.cookPhotos.length > 0
@@ -225,7 +256,7 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
   ];
   const body = html`${panels.map(([name, content], i) => panel(`[${i + 1}] ${name}`, content))}`;
-  return renderPage(c, { title, body, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
+  return renderPage(c, { title, body, scriptSrc: "/assets/recipe.js", css: stripCss, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }
 
 // The page at /recipes/<slug>, kept at the edge for five minutes. Only a page is kept, never a 404, so a

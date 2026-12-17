@@ -45,8 +45,10 @@ export type AuthFixture = {
   handleD: string;
   cookE: string;
   cookF: string;
-  // A cook with a handle that only tests/api-observations.test.ts starts cooks as.
+  // A cook with a handle that only tests/api-observations.test.ts starts cooks as, and its first-party
+  // token for that file's own writes straight to the database, so they draw on no other file's daily drafts.
   cookG: string;
+  cookGFirstParty: string;
   // A cook with a handle that only tests/reference.test.ts starts cooks as.
   cookH: string;
   // A cook with a handle that only tests/api-attachments.test.ts uploads as, and its first-party
@@ -88,6 +90,8 @@ export type AuthFixture = {
   cookX: string;
   // A cook with a handle that only tests/owner.test.ts suggests swaps and writes recipe copies as.
   cookY: string;
+  // A cook with a handle that only tests/api-recipes.test.ts writes a live recipe as, up to its daily drafts.
+  cookZ: string;
   // The owner: an account whose email is access.ownerEmail, the Worker's OWNER_EMAIL, and its token
   // for the MCP resource (tests/owner.test.ts).
   owner: string;
@@ -263,6 +267,12 @@ select current_setting('setup.id');`;
     delete from public.recipe_versions where recipe_id like 'voted-%' or recipe_id like 'selfpub-%';
     delete from public.recipes where id like 'voted-%' or id like 'selfpub-%';
     commit;`;
+  // n confirmed uploads of one account, as history: its 20 files a day would stop a test of a recipe's 50 photos.
+  const confirmedUploads = `begin;
+    set local session_replication_role = replica;
+    insert into public.attachments (user_id, status, content_type, bytes)
+      select :'user'::uuid, 'uploaded', 'image/jpeg', 1 from generate_series(1, :n) returning id;
+    commit;`;
   // Today's writes of a kind for one account, as if it had made them (tests/staircase.test.ts).
   const addWrites = `insert into private.write_ledger (user_id, kind, at) select :'user'::uuid, :'kind', now() from generate_series(1, :n);`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
@@ -293,6 +303,18 @@ select current_setting('setup.id');`;
           stdio: ["pipe", "ignore", "inherit"],
         });
         return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const uploads = /^\/attachments\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
+    if (uploads && req.method === "POST") {
+      try {
+        const ids = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${uploads[1]}`, "-v", `n=${uploads[2]}`], {
+          input: confirmedUploads,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(ids.trim().split("\n").filter((id) => /^[0-9a-f-]{36}$/.test(id))));
       } catch {
         return res.writeHead(500).end();
       }
@@ -490,7 +512,7 @@ select current_setting('setup.id');`;
       voteCooks.push(await forResource(firstParty));
     }
     const variationCooks: string[] = [];
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 6; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
@@ -533,7 +555,7 @@ select current_setting('setup.id');`;
     const cookD = await withHandle(handleD);
     const cookE = await withHandle(`cook-e-${randomBytes(2).toString("hex")}`);
     const cookF = await withHandle(`cook-f-${randomBytes(2).toString("hex")}`);
-    const cookG = await withHandle(`cook-g-${randomBytes(2).toString("hex")}`);
+    const cookGFirstParty = await firstPartyWithHandle(`cook-g-${randomBytes(2).toString("hex")}`);
     const cookH = await withHandle(`cook-h-${randomBytes(2).toString("hex")}`);
     const cookIFirstParty = await firstPartyWithHandle(`cook-i-${randomBytes(2).toString("hex")}`);
     const cookJ = await withHandle(`cook-j-${randomBytes(2).toString("hex")}`);
@@ -552,6 +574,7 @@ select current_setting('setup.id');`;
     const cookW = await withHandle(`cook-w-${randomBytes(2).toString("hex")}`);
     const cookX = await withHandle(`cook-x-${randomBytes(2).toString("hex")}`);
     const cookY = await withHandle(`cook-y-${randomBytes(2).toString("hex")}`);
+    const cookZ = await withHandle(`cook-z-${randomBytes(2).toString("hex")}`);
     // Each project's setup makes its own owner, so the address differs per setup.
     const ownerEmail = `owner-${randomBytes(4).toString("hex")}@example.test`;
     const owner = await forResource(await signIn(await newCook(ownerEmail)));
@@ -576,7 +599,8 @@ select current_setting('setup.id');`;
       handleD,
       cookE,
       cookF,
-      cookG,
+      cookG: await forResource(cookGFirstParty),
+      cookGFirstParty,
       cookH,
       cookI: await forResource(cookIFirstParty),
       cookIFirstParty,
@@ -597,6 +621,7 @@ select current_setting('setup.id');`;
       cookW,
       cookX,
       cookY,
+      cookZ,
       owner,
       limitCooks,
       grantCooks,

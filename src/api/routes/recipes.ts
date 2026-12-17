@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
-import { readConfig } from "../../config.ts";
+import { photosReady, readConfig, readHosts } from "../../config.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { type Catalog, fit, type Kitchen, needs } from "../../domain/fit.ts";
@@ -20,10 +20,12 @@ import {
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
-import { listQuery, listSchema } from "../list.ts";
+import { listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
-import { attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
+import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
+import { recipes } from "../fields.ts";
+import { photosOf } from "../photos.ts";
 import {
   byLink,
   checkDraft,
@@ -47,26 +49,6 @@ import {
   slug,
   uuidField,
 } from "./catalog.ts";
-
-const recipes: FieldList = {
-  noun: "recipes",
-  search: "search",
-  fields: {
-    id: { column: "id", type: "enum" },
-    title: { column: "title", type: "text", sort: true },
-    status: { column: "status", type: "enum" },
-    level: { column: "level", type: "enum" },
-    main: { column: "main", type: "enum" },
-    total_minutes: { column: "total_minutes", type: "integer", sort: true },
-    version: { column: "version", type: "integer" },
-    "ingredients.tags": { column: "ingredient_tags", type: "array" },
-    based_on: { column: "based_on_uuid", type: "uuid" },
-    technique_ids: { column: "technique_ids", type: "array" },
-    equipment_ids: { column: "equipment_ids", type: "array" },
-    created_at: { column: "created_at", type: "date", sort: true },
-    updated_at: { column: "updated_at", type: "date", sort: true },
-  },
-};
 
 const versions: FieldList = {
   noun: "versions",
@@ -102,6 +84,13 @@ const summarySchema = z
     main: z.string().openapi({ description: "The main ingredient's id." }),
     total_minutes: z.int().openapi({ description: "Minutes from the first step to the plate, waiting included." }),
     base_servings: z.int(),
+    photos: z.int().openapi({ description: "How many photos the recipe holds, its own and its steps'." }),
+    cooked: z.int().openapi({ description: "How many cooks of it were finished and are not hidden." }),
+    cover: z
+      .object({ url: z.string(), alt: z.string() })
+      .nullable()
+      .openapi({ description: "The recipe's first photo, its download address and a description; null with no photo, or while photos are not switched on." }),
+    by: z.string().nullable().openapi({ description: "The handle of the cook who wrote it; null for sudo.food's own recipes." }),
     created_at: z.string(),
     updated_at: z.string(),
     fit: z
@@ -125,6 +114,9 @@ const recipeSchema = z
     servings: z.int(),
     attachment_ids: z.array(z.uuid()).openapi({ description: "The recipe's photos; expand=attachments adds them with download addresses." }),
     attachments: z.array(attachmentSchema).optional(),
+    photos: z
+      .array(z.object({ url: z.string(), alt: z.string(), step: z.int().nullable() }))
+      .openapi({ description: "Every photo, the cover first: its address, its alt text, and the step it shows (null for the recipe's own). Empty while photos are not switched on." }),
     credit: z.string().optional().openapi({ description: `When an ingredient shows a code, "${offCredit}": show it wherever you show a code.` }),
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
@@ -322,7 +314,8 @@ export const updateRecipe = createRoute({
   description:
     "Changes the fields it is sent of your recipe's newest version (a JSON Merge Patch at the top level: a field sent replaces the one before). " +
     "A draft version changes in place; a published recipe gets a new draft version, and its published versions never change. " +
-    "With If-Match, it changes only the version of that ETag. Needs a sudo.food sign-in.",
+    "Your live recipe's changes go live at once. attachment_ids sets the recipe's photos, the first the cover, also on your live recipe; " +
+    "sent alone, it writes no new version. With If-Match, it changes only the version of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: recipeId }),
     headers: ifMatch,
@@ -332,12 +325,37 @@ export const updateRecipe = createRoute({
     200: draftVersionResponse("The draft version, changed or new."),
     400: errorResponse("The body is not a recipe patch. The detail names the field."),
     404: errorResponse("No recipe of yours has that id."),
-    409: errorResponse("The owner rejected the recipe, or attachment_ids was sent for a published recipe, whose photos are the owner's to change."),
+    409: errorResponse("The owner rejected the recipe, or attachment_ids was sent for a library recipe, whose photos are the owner's to change."),
     412: errorResponse("The recipe changed since the ETag in If-Match. Read it again and send the change again."),
-    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed."),
+    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed, or more than 50."),
     ...draftResponses,
   },
 });
+
+// A live recipe's photos are each one it holds or the cook's own confirmed upload, 50 at most, as
+// set_own_recipe_photos (0049) holds. Checked before a step change goes live, so a refusal writes nothing.
+async function checkOwnPhotos(env: Env, userId: string, held: string[], ids: string[]) {
+  if (ids.length > 50) throw new ApiError(422, "attachment-limit", "This recipe holds 50 photos.");
+  const unique = new Set(ids.map((id) => id.toLowerCase()));
+  if (unique.size < ids.length) throw new ApiError(422, "unprocessable", "attachment_ids names a photo twice.");
+  const added = [...unique].filter((id) => !held.includes(id));
+  if (added.length === 0) return;
+  const own = await readRows<{ id: string; status: string }>(byLink(env), `/attachments?select=id,status&id=in.(${added.join(",")})&user_id=eq.${userId}`);
+  if (own.length < added.length) throw new ApiError(422, "attachment-not-yours", "Attach only files you uploaded.");
+  if (own.some((file) => file.status !== "uploaded")) {
+    throw new ApiError(422, "attachment-not-ready", "A file is attached once its upload is confirmed. Confirm it with confirm_attachment_upload first.");
+  }
+}
+
+// set_own_recipe_photos refuses as check_attachment_ids does, and with its own 404, 409 and 422.
+async function setOwnPhotos(c: Context<ApiEnv>, recipe: string, ids: string[]) {
+  const res = await db(c.env, c.get("cook").token)("/rpc/set_own_recipe_photos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ recipe, ids }),
+  });
+  if (!res.ok) throw (await attachmentRefusal(res)) ?? (await publishError(res));
+}
 
 const publicationBody = z.object({
   slug: z.string().optional().openapi({ description: "The address to publish a new recipe at; a live recipe keeps its own. Without it, one from the title." }),
@@ -613,14 +631,82 @@ async function withVersionEtag<Status extends 200 | 201>(c: Context<ApiEnv>, rea
   return c.json({ ...row, body, written_by_cook: writtenByCook, ...(credit && { credit }) }, status);
 }
 
-type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "fit" | "swaps" | "missing" | "needs"> & { body: Version };
+type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "cover" | "by" | "fit" | "swaps" | "missing" | "needs"> & {
+  body: Version;
+  attachment_ids: string[];
+  author_handle: string | null;
+};
+
+export type PublishedRow = {
+  id: string;
+  title: string;
+  level: string;
+  main: string;
+  total_minutes: number;
+  created_at: string;
+  attachment_ids: string[];
+  photos: number;
+  cooked: number;
+  author_handle: string | null;
+  written_by_cook: boolean;
+  technique_ids: string[];
+  equipment_ids: string[];
+  ingredient_tags: string[];
+  step1: string | null;
+  step_photos: string[][];
+  step_count: number;
+  ingredient_count: number;
+  base_servings: number;
+};
+
+// No body: at 500 recipes it is megabytes to read and parse, so the view (0048) gives what the page shows of it.
+const publishedColumns =
+  "id,title,level,main,total_minutes,created_at,attachment_ids,photos,cooked,author_handle,written_by_cook,technique_ids,equipment_ids,ingredient_tags,step1,step_photos,step_count,ingredient_count,base_servings";
+const newestFirst = "-created_at";
+const published = { status: "eq.published" };
+
+// The published recipes a filter matches, newest first as list_recipes sorts with sort=-created_at,
+// read as anyone: at most limit of them, in pages of 100.
+export async function listPublished(env: Env, filter: string | undefined, limit: number): Promise<PublishedRow[]> {
+  const read = db(env);
+  const taken = takeCodes(filter);
+  const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
+  if (more === null) return [];
+  const rows: PublishedRow[] = [];
+  let next: string | undefined;
+  do {
+    const query = { filter, sort: newestFirst, limit: Math.min(100, limit - rows.length), next };
+    const page = await readList<PublishedRow>(read, "recipes_current", query, recipes, { select: publishedColumns, ...published }, taken?.rest, more);
+    rows.push(...page.items);
+    next = page.next || undefined;
+  } while (next !== undefined && rows.length < limit);
+  return rows;
+}
+
+// How many published recipes a filter matches, counted by the database.
+export async function countPublished(env: Env, filter: string | undefined): Promise<number> {
+  const read = db(env);
+  const taken = takeCodes(filter);
+  const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
+  if (more === null) return 0;
+  const params = listParams({ filter, limit: 1 }, recipes, { select: "id", ...published }, taken?.rest, more);
+  params.set("limit", "0");
+  const res = await read(`/recipes_current?${params}`, { headers: { prefer: "count=exact" } });
+  await listRows(res);
+  const total = Number(res.headers.get("content-range")?.split("/")[1]);
+  if (!Number.isInteger(total)) {
+    console.error("recipes: the database sent no count", res.headers.get("content-range"));
+    throw unavailable();
+  }
+  return total;
+}
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
     .openapi(listRecipes, async (c) => {
       const token = await readerToken(c);
       const read = db(c.env, token);
-      const select = "id,uuid,title,version,level,main,total_minutes,created_at,updated_at,body,written_by_cook";
+      const select = "id,uuid,title,version,level,main,total_minutes,created_at,updated_at,body,written_by_cook,attachment_ids,photos,cooked,author_handle";
       const query = c.req.valid("query");
       const taken = takeCodes(query.filter);
       const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
@@ -629,7 +715,17 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         readList<SummaryRow>(read, "recipes_current", query, recipes, { select, status: "eq.published" }, taken?.rest, more),
         matcher(read, token !== undefined),
       ]);
-      const items = page.items.map(({ body, ...row }) => ({ ...row, base_servings: body.base_servings, ...fitOf(body) }));
+      const api = photosReady(c.env) ? readHosts(c.env).api : null;
+      const items = page.items.map(({ body, attachment_ids, author_handle, ...row }) => {
+        const [cover] = photosOf({ attachment_ids }, body.steps.map((step) => step.attachment_ids ?? []), row.title, api);
+        return {
+          ...row,
+          base_servings: body.base_servings,
+          cover: cover ? { url: cover.url, alt: cover.alt } : null,
+          by: author_handle,
+          ...fitOf(body),
+        };
+      });
       return c.json({ items, next: page.next }, 200);
     })
     .openapi(getRecipe, async (c) => {
@@ -651,6 +747,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
         servings,
         ingredients,
         attachment_ids: recipe.attachment_ids,
+        photos: photosOf(recipe, row.body.steps.map((step) => step.attachment_ids ?? []), row.body.title, photosReady(c.env) ? readHosts(c.env).api : null).map(({ url, alt, step }) => ({ url, alt, step })),
         based_on: await basedOn(c.env, recipe),
         votes: await votesOf(read, id),
       };
@@ -682,18 +779,26 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       const id = await idOf(write, "recipes", c.req.valid("param").id);
       const notYours = new ApiError(404, "not-found", "No recipe of yours has that id.");
       if (!slug.test(id)) throw notYours;
-      const [recipe] = await readRows<{ title: string; status: string; author_id: string | null }>(
+      const [recipe] = await readRows<{ title: string; status: string; author_id: string | null; written_by_cook: boolean; attachment_ids: string[] }>(
         write,
-        `/recipes?select=title,status,author_id&id=eq.${id}`,
+        `/recipes?select=title,status,author_id,written_by_cook,attachment_ids&id=eq.${id}`,
       );
       if (recipe === undefined || recipe.author_id !== c.get("cook").userId) throw notYours;
       if (recipe.status === "rejected") throw draftRejected();
-      if (attachment_ids !== undefined && recipe.status !== "draft") {
-        throw new ApiError(409, "published-recipe", "A published recipe's photos are the owner's to change.");
+      // A live recipe's photos are its cook's when its words are; a taken-down one is not live.
+      const livePhotos = attachment_ids !== undefined && recipe.status !== "draft";
+      if (livePhotos && recipe.status !== "published") throw notYours;
+      if (livePhotos && !recipe.written_by_cook) {
+        throw new ApiError(409, "published-recipe", "A library recipe's photos are the owner's to change.");
       }
       const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&order=version.desc&limit=1`);
       if (newest === undefined) throw unavailable();
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
+      if (livePhotos && Object.keys(sent).length === 0) {
+        await setOwnPhotos(c, id, attachment_ids);
+        return withVersionEtag(c, write, newest, 200, true);
+      }
+      if (livePhotos) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, attachment_ids);
       const body = merged(newest.body, patch);
       await checkRecipeDraft(write, body);
 
@@ -719,19 +824,21 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (written === undefined) throw draftChanged();
       // Codes become links while the version is still a draft: a published version never changes.
       let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
-      // The author's change to their live recipe goes live at once; the body was checked above.
+      // The author's change to their live recipe goes live at once; the body was checked above. With a
+      // photo list, publish_own_change sets it in the same transaction, so a refusal puts nothing live.
       if (recipe.status === "published" && row.status === "draft") {
-        const published = await privileged(c.env, "/rpc/publish_own_recipe", {
+        const change = { author: c.get("cook").userId, recipe_id: id, checked_body: row.body };
+        const published = await privileged(c.env, livePhotos ? "/rpc/publish_own_change" : "/rpc/publish_own_recipe", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ author: c.get("cook").userId, recipe_id: id, slug: id, checked_body: row.body }),
+          body: JSON.stringify(livePhotos ? { ...change, ids: attachment_ids } : { ...change, slug: id }),
         });
-        if (!published.ok) throw await publishError(published);
+        if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
         row = { ...row, status: "published" };
       }
 
       const title = body.title as string;
-      const recipePatch = { ...(recipe.status === "draft" && title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) };
+      const recipePatch = recipe.status === "draft" ? { ...(title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) } : {};
       if (Object.keys(recipePatch).length > 0) {
         const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
         if (!named.ok) throw await draftError(named, "a recipe's title or photos");

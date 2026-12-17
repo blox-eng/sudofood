@@ -81,7 +81,8 @@ const byOperation: Record<string, Marking> = {
   save_cook_as_recipe: { written: (key) => key === "title" || key === "note" || key === "based_on" },
   // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
   list_replacements: { written: (key) => !offerServerSet.has(key), page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
-  list_recipes: { written: titleWords, page: true, when: byCook },
+  // A cook-written recipe's author is its cook's handle, and its cover's alt is its title.
+  list_recipes: { written: (key) => key === "title" || key === "by" || key === "cover", page: true, when: byCook },
   list_recipe_versions: { written: titleWords, page: true, when: byCook },
   update_recipe: { written: authorWords, when: byCook },
   get_technique: { written: authorWords, when: isDraft },

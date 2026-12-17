@@ -284,6 +284,20 @@ async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknow
   return done([{ type: "text", text: JSON.stringify({ download_url }) }]);
 }
 
+type RecipeRead = { id: string; uuid: string; status: string; written_by_cook: boolean; photos: { url: string }[] };
+
+// A recipe's cover as a link the client may fetch, never its bytes, typed as the file was stored. A
+// cook's recipe takes its id from its title, so its link is named by its uuid.
+async function coverLink(env: Env, caller: Caller, recipe: RecipeRead): Promise<CallToolResult["content"]> {
+  const [cover] = recipe.photos;
+  if (cover === undefined) return [];
+  const fileId = /\/attachments\/([^/]+)\/content$/.exec(cover.url)?.[1];
+  const res = fileId === undefined ? undefined : await callRoute(toolRoute("get_attachment"), { id: fileId }, env, caller);
+  const { content_type } = res?.ok ? ((await res.json()) as { content_type: string | null }) : { content_type: null };
+  const byCook = recipe.written_by_cook || recipe.status === "draft";
+  return [{ type: "resource_link", uri: cover.url, name: `cover of ${byCook ? recipe.uuid : recipe.id}`, ...(content_type && { mimeType: content_type }) }];
+}
+
 type CheckpointState = { kind: "checkpoint"; cookId: string; step: number };
 type VoteState = { kind: "vote"; cookId: string };
 // A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
@@ -529,6 +543,7 @@ async function answerTool(
   if (!res.ok) return errorResult(res);
   const text = await res.text();
   const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
+  if (route.operationId === "get_recipe") content.push(...(await coverLink(env, caller, JSON.parse(text) as RecipeRead)));
   if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
     const step = Number(parsed.data.n);
     const read = JSON.parse(text) as { body: CookBody; recipe_written_by_cook: boolean };

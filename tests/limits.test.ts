@@ -234,6 +234,15 @@ describe("limits per minute on every other GET", () => {
     expect(res.status).toBe(429);
     expect(await res.text()).toContain(words.cookReads);
   });
+
+  it("say when to try again: the limiter's 60 s period, as the binding cannot tell when its window resets", async () => {
+    const address = newAddress();
+    await times(readsPerMinute, () => call("/", {}, address), 200);
+    const res = await call("/", {}, address);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    await res.body?.cancel();
+  });
 });
 
 describe("anonymous reads", () => {
@@ -296,6 +305,24 @@ describe("anonymous reads", () => {
     const cook = await read(newAddress(), cookE);
     expect(cook.status).toBe(200);
     await cook.body?.cancel();
+  });
+
+  it("answer the recipes page past the daily pool with the site's 503 page, and its data with JSON", async () => {
+    poolAnswers(false);
+    await readFresh(50);
+    await vi.waitFor(async () => expect((await read(newAddress())).status).toBe(503));
+
+    // A URL of its own, so the edge holds no page for it.
+    const page = await call(`/recipes?filter=level:easy&try=${crypto.randomUUID()}`, {}, newAddress());
+    expect(page.status).toBe(503);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    const wait = Number(page.headers.get("retry-after"));
+    expect(Number.isInteger(wait) && wait > 0 && wait <= 86_400, String(wait)).toBe(true);
+    expect(await page.text()).toContain(words.breather);
+
+    const data = await call("/recipes/index.json", {}, newAddress());
+    expect(data.status).toBe(503);
+    expect(await data.json()).toEqual(problem(503, "daily-limit", words.breather));
   });
 
   it("count the pool in batches, not read by read", async () => {

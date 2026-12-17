@@ -1,5 +1,5 @@
 // Builds the marketing site into dist/: writes site/docs/ (the landing page, the API docs from the
-// OpenAPI spec, the filter guide and the data licence), bundles the hero script, runs MkDocs Material in a venv of its
+// OpenAPI spec, the filter guide and the data licence), bundles the browser scripts (the hero, /recipes and a recipe page), runs MkDocs Material in a venv of its
 // own, then adds the static pages' headers.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -286,7 +286,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   writeFileSync(join(docs, "docs", "index.md"), apiDocs(instructions, join(cache, "openapi.json"), hosts));
 
   await build({
-    entryPoints: { hero: join(site, "hero.ts") },
+    entryPoints: { hero: join(site, "hero.ts"), recipes: join(site, "recipes.ts"), recipe: join(site, "recipe.ts") },
     bundle: true,
     format: "iife",
     target: "es2022",
