@@ -34,8 +34,15 @@ export function html(strings: TemplateStringsArray, ...values: Value[]): Markup 
 const style = `
 @font-face{font-family:'JetBrains Mono';font-weight:400;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Regular.woff2) format('woff2')}
 @font-face{font-family:'JetBrains Mono';font-weight:700;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Bold.woff2) format('woff2')}
-body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;place-items:center}
-main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px}
+body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
+main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px;align-self:center}
+main.wide{width:min(1200px,calc(100vw - 24px));align-self:start;container-type:inline-size}
+body>header{width:min(1200px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;border-bottom:1px solid #232b23;font-size:12px}
+body>header nav{display:flex;flex-wrap:wrap;gap:0 16px}
+body>header a{color:#d9d4c7;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;gap:7px}
+body>header a:hover,body>header a[aria-current]{color:#9ccf6e}
+body>header svg{color:#9ccf6e;flex:none}
+body>header b{background:#9ccf6e;color:#0f1110;padding:0 4px}
 section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
 .label{position:absolute;top:-11px;left:10px;background:#0f1110;padding:0 6px;color:#9ccf6e;font-weight:700}
 h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
@@ -83,13 +90,27 @@ export type Page = {
   jsonLd?: object;
   imgOrigin?: string;
   cacheSeconds?: number;
+  wide?: boolean;
+  css?: string;
 };
+
+// The docs' header, so a visitor moving between the docs and these pages sees one bar.
+const sections = [
+  ["/recipes", "[0] recipes"],
+  ["/docs/", "[1] api docs"],
+  ["/docs/filters/", "[2] filters"],
+  ["/auth/account", "[3] account"],
+];
+const header = (path: string) =>
+  html`<header><a href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><nav aria-label="Site">${sections.map(
+    ([href, label]) => html`<a href="${href}"${path === href ? html` aria-current="page"` : ""}>${label}</a>`,
+  )}</nav></header>`;
 
 // A new nonce per response: the page's own style and scripts run, nothing injected does.
 // Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.
 export function renderPage(
   c: Context,
-  { title, body, status = 200, scripts, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds }: Page,
+  { title, body, status = 200, scripts, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds, wide, css = "" }: Page,
 ): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const challenges = turnstile ? " https://challenges.cloudflare.com" : "";
@@ -116,11 +137,12 @@ export function renderPage(
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${title} · sudo.food</title>${search}
-<style nonce="${nonce}">${new Markup(style)}</style>
+<style nonce="${nonce}">${new Markup(style + css)}</style>
 ${turnstile ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
 </head>
 <body>
-<main>
+${header(c.req.path)}
+<main${wide ? html` class="wide"` : ""}>
 ${body}
 <footer><span><b>sudo.food</b> recipes in grams that scale</span><a href="${repoUrl}">source</a></footer>
 </main>

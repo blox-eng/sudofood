@@ -14,7 +14,7 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
-import { recipeCountsResponse, recipeIndexResponse } from "./web/recipes.ts";
+import { recipeCountsResponse, recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
 import { robots, sitemap } from "./web/sitemap.ts";
 import { siteStats } from "./web/stats.ts";
 
@@ -87,8 +87,10 @@ app.use(async (c, next) => {
   if (path === "/robots.txt" && (c.req.method === "GET" || c.req.method === "HEAD")) return robots(c);
   if (Object.hasOwn(recipeData, path) && (c.req.method === "GET" || c.req.method === "HEAD")) return recipeData[path]!(c);
   // The site's built files come first, as they would with no Worker in front of them; the build makes
-  // nothing under /recipes/, whose pages come from the database.
+  // nothing at /recipes or under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {
+    if (path === "/recipes/") return c.redirect(`/recipes${new URL(c.req.url).search}`, 308);
+    if (path === "/recipes") return recipesResponse(c);
     const recipe = recipePath.exec(path);
     if (recipe?.[2]) return c.redirect(`/recipes/${recipe[1]}`, 308);
     const asset = await c.env.ASSETS.fetch(c.req.raw);

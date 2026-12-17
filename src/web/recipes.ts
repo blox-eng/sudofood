@@ -1,9 +1,12 @@
-// The recipes page's data, on the site's own host: every recipe a query matches, and exact counts.
+// The recipes page, and its data on the site's own host: every recipe a query matches, and exact counts.
 import type { Context } from "hono";
 import { ApiError, onError } from "../api/errors.ts";
-import { coverOf } from "../api/photos.ts";
-import { countPublished, listPublished } from "../api/routes/recipes.ts";
+import { coverOf, photosOf, type RecipePhoto } from "../api/photos.ts";
+import { countPublished, listPublished, type PublishedRow } from "../api/routes/recipes.ts";
 import { photosReady, readHosts } from "../config.ts";
+import { featured, type Slot } from "./featured.ts";
+import { html, type Markup, panel, renderPage } from "./layout.ts";
+import { pageError } from "./pages.ts";
 
 // The page asks again on each key, so one read answers it: past this many, only the total grows.
 export const indexCap = 500;
@@ -57,3 +60,178 @@ export const recipeCountsResponse = (c: Context<{ Bindings: Env }>) =>
     if (queries.length > maxCounts) throw new ApiError(400, "bad-request", `Give at most ${maxCounts} q.`);
     return Promise.all(queries.map((q) => countPublished(c.env, filterOf(q))));
   });
+
+// --- /recipes: the page, drawn on the server so it works with no script ---
+
+export const pageSize = 60;
+const views = ["gallery", "split", "table"] as const;
+export type View = (typeof views)[number];
+
+// rows: every recipe the filter matches, in the API's order; matched counts them past the cap, total counts all.
+export type Listing = { rows: PublishedRow[]; matched: number; total: number; filter?: string; view: View; page: number; api: string | null };
+type Entry = { row: PublishedRow; why?: Slot; photos: RecipePhoto[] };
+
+const css = `
+.bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px}
+.qline{flex:1 1 260px;margin:0;color:#959083;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.qline b{color:#9ccf6e}.qline span{color:#d9d4c7}
+.views{display:flex}
+.views a,.clear,.more,.go{min-height:44px;display:inline-flex;align-items:center;padding:0 12px;border:1px solid #3b4a3b;color:#959083;text-decoration:none;box-sizing:border-box}
+.views a{margin-left:-1px}
+.views a[aria-current]{color:#9ccf6e;border-color:#9ccf6e;position:relative}
+.more{margin-top:12px}
+.box{position:relative;border:1px solid #232b23;padding:18px 14px 14px}
+.box.on{border-color:#9ccf6e}
+.lg{position:absolute;top:-11px;left:12px;background:#0f1110;padding:0 6px;color:#959083}
+.box.on>.lg{color:#9ccf6e}
+.split{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:20px;align-items:start}
+.list{display:flex;flex-direction:column}
+.entry{display:grid;grid-template-columns:56px minmax(0,1fr) auto;gap:12px;align-items:center;padding:6px 8px;min-height:52px;border-bottom:1px solid #1a1f1a;color:inherit;text-decoration:none}
+.entry:hover{background:#151a15}.entry.sel{background:#1c2a1a;box-shadow:inset 2px 0 #9ccf6e}
+.th{width:56px;height:42px;object-fit:cover;margin:0}
+.nt{width:56px;height:42px;border:1px solid #232b23;color:#3b4a3b;display:grid;place-items:center;font-size:12px;box-sizing:border-box}
+.rt{min-width:0}.rt b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rt small{display:block;font-size:12px;color:#959083}
+.tm{color:#9ccf6e;font-size:13px;white-space:nowrap}
+.pin{color:#e6c06a}
+.hero{width:100%;aspect-ratio:4/3;object-fit:cover;margin:0}
+.tile{aspect-ratio:4/3;border:1px solid #232b23;background:#141816;padding:18px;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;font-size:13px;box-sizing:border-box}
+.tile .c{color:#959083}.tile .k{color:#9ccf6e}.tile .u{color:#e6c06a}
+.pv h2{margin:14px 0 2px;font-size:24px;line-height:1.15}
+.facts{color:#959083;font-size:13px;margin:0}
+.lead{font-size:13px;margin:12px 0 0}
+.strip{display:flex;gap:8px;overflow-x:auto;margin-top:14px;padding-bottom:4px}
+.strip span{flex:none}.strip img{width:96px;height:64px;object-fit:cover;margin:0}
+.strip small{display:block;font-size:11px;color:#959083}
+.go{margin-top:14px;border-color:#9ccf6e;color:#9ccf6e}
+.lbl{color:#959083;font-size:12px;margin:0 0 12px}
+.feat{display:grid;grid-template-columns:2fr 1fr;gap:20px;margin-bottom:28px}
+.feat .side{display:flex;flex-direction:column;gap:20px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:28px 20px}
+.card{color:inherit;text-decoration:none;display:block}
+.card:hover b{text-decoration:underline;text-underline-offset:4px}
+.card .tag{display:block;margin-top:10px;font-size:12px;color:#e6c06a}
+.card b{display:block;margin-top:6px;font-size:15px}.card.big b{font-size:22px}.card b span{color:#9ccf6e}
+.card small{display:block;color:#959083;font-size:12px}
+.scroll{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th{background:#9ccf6e;color:#0f1110;text-align:left;font-size:12px;padding:6px 10px}
+td{padding:5px 10px;border-bottom:1px solid #1a1f1a;font-size:13px}
+td a{color:inherit}
+@container (max-width:700px){
+.split{grid-template-columns:minmax(0,1fr)}.pvbox{display:none}
+.feat{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;gap:16px}.feat .side{display:contents}.feat .card{flex:0 0 85%;scroll-snap-align:start}
+.grid{grid-template-columns:minmax(0,1fr)}
+.extra{display:none}
+}
+`;
+
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+export const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60}` : ""}`);
+const byLine = (row: PublishedRow) => row.author_handle && html` · by ${row.author_handle}`;
+// Step 1's first lines: a whole word at the end, so the preview never cuts one.
+const firstLines = (text: string, room = 180) => (text.length <= room ? text : `${text.slice(0, text.lastIndexOf(" ", room)).trimEnd()}…`);
+
+function address({ filter, view, page }: { filter?: string; view: View; page: number }): string {
+  const query = new URLSearchParams();
+  if (filter) query.set("filter", filter);
+  if (view !== "split") query.set("view", view);
+  if (page > 1) query.set("page", String(page));
+  const text = query.toString();
+  return text ? `/recipes?${text}` : "/recipes";
+}
+
+const thumb = ({ photos: [cover] }: Entry) =>
+  cover ? html`<img class="th" src="${cover.url}" alt="" loading="lazy">` : html`<span class="nt" aria-hidden="true">--</span>`;
+
+// A recipe with no photo yet: never a grey box, never a stock image.
+const tile = ({ row }: Entry) =>
+  html`<div class="tile" role="img" aria-label="${row.title}, no photo yet"><span class="c">$ sudo cook ${row.id}</span><span class="k">✓ ${plural(row.body.steps.length, "step")}, ${plural(row.body.ingredients.length, "ingredient")}</span><span class="u">▌</span></div>`;
+
+const picture = (entry: Entry) => {
+  const [cover] = entry.photos;
+  return cover ? html`<img class="hero" src="${cover.url}" alt="${cover.alt}" loading="lazy">` : tile(entry);
+};
+
+const mark = (entry: Entry) => entry.why && html`<span class="pin">▲ </span>`;
+
+const listEntry = (entry: Entry, at: number) =>
+  html`<a class="entry${at === 0 ? " sel" : ""}" href="/recipes/${entry.row.id}">${thumb(entry)}<span class="rt"><b>${mark(entry)}${entry.row.title}</b><small>${entry.row.level} · ${entry.row.main}${byLine(entry.row)}</small></span><span class="tm">${duration(entry.row.total_minutes)}</span></a>`;
+
+function preview(entry: Entry | undefined): Markup {
+  if (!entry) return html`<p class="facts">No recipe matches.</p>`;
+  const { row, photos } = entry;
+  const [first] = row.body.steps;
+  return html`<div class="pv">${picture(entry)}
+${photos.length > 1 && html`<div class="strip">${photos.map((photo) => html`<span><img src="${photo.url}" alt="${photo.alt}" loading="lazy"><small>${photo.step === null ? "cover" : `step ${photo.step}`}</small></span>`)}</div>`}
+<h2>${row.title}</h2><p class="facts">${duration(row.total_minutes)} · ${row.level} · ${row.main} · ${plural(row.body.base_servings, "serving")}${byLine(row)}</p>
+${first && html`<p class="lead">${firstLines(first.text)}</p>`}
+<a class="go" href="/recipes/${row.id}">↵ open the recipe</a></div>`;
+}
+
+const card = (entry: Entry, big = false) =>
+  html`<a class="card${big ? " big" : ""}" href="/recipes/${entry.row.id}">${picture(entry)}${entry.why && html`<span class="tag">▲ ${entry.why}</span>`}<b>${entry.row.title} <span>→</span></b><small>${duration(entry.row.total_minutes)} · ${entry.row.level}${byLine(entry.row)}</small></a>`;
+
+const tableRow = (entry: Entry) =>
+  html`<tr><td>${thumb(entry)}</td><td>${mark(entry)}<a href="/recipes/${entry.row.id}">${entry.row.title}</a></td><td class="tm">${duration(entry.row.total_minutes)}</td><td class="extra">${entry.row.level}</td><td class="extra">${entry.row.main}</td><td class="extra">${entry.row.author_handle ?? "sudo.food"}</td><td class="extra">${entry.row.photos}</td></tr>`;
+
+const columns = [
+  ["PHOTO", ""],
+  ["NAME", ""],
+  ["TIME", ""],
+  ["LEVEL", "extra"],
+  ["MAIN", "extra"],
+  ["BY", "extra"],
+  ["PHOTOS", "extra"],
+];
+
+export function recipesMarkup({ rows, matched, total, filter, view, page, api }: Listing, size = pageSize): Markup {
+  const entry = (row: PublishedRow, why?: Slot): Entry => ({ row, why, photos: photosOf(row, row.body, row.title, api) });
+  // Featured with no search only, first and not repeated; the rest stay in the API's order.
+  const top = filter ? [] : featured(rows);
+  const picked = new Set(top.map(({ row }) => row.id));
+  const ordered = [...top.map(({ row, why }) => entry(row, why)), ...rows.filter(({ id }) => !picked.has(id)).map((row) => entry(row))];
+  const shown = ordered.slice((page - 1) * size, page * size);
+  const count = `${matched} of ${total}`;
+  const more = ordered.length > page * size && html`<a class="more" href="${address({ filter, view, page: page + 1 })}">more</a>`;
+  const empty = shown.length === 0 && html`<p class="facts">${page > 1 ? "No recipe on this page." : "No recipe matches."}</p>`;
+  const bar = html`<div class="bar"><p class="qline"><b>&gt;</b> <span>${filter ?? `all recipes · ${total}`}</span></p>${
+    filter && html`<a class="clear" href="${address({ view, page: 1 })}">clear</a>`
+  }<nav class="views" aria-label="View">${views.map(
+    (name, i) => html`<a href="${address({ filter, view: name, page: 1 })}"${name === view ? html` aria-current="page"` : ""}>${i + 1} ${name}</a>`,
+  )}</nav></div>`;
+  if (view === "gallery") {
+    const pinned = shown.filter(({ why }) => why);
+    const [lead, ...side] = pinned;
+    return html`${bar}${
+      lead && html`<div><p class="lbl">── featured</p><div class="feat">${card(lead, true)}<div class="side">${side.map((one) => card(one))}</div></div></div>`
+    }<div><p class="lbl">── ${filter ? "matches" : "all recipes"} · ${count}</p>${empty}<div class="grid">${shown.filter(({ why }) => !why).map((one) => card(one))}</div>${more}</div>`;
+  }
+  if (view === "table") {
+    return html`${bar}<div class="box on"><span class="lg">recipes ─ ${count}</span>${empty}<div class="scroll"><table><thead><tr>${columns.map(
+      ([name, kind]) => html`<th scope="col"${kind ? html` class="${kind}"` : ""}>${name}</th>`,
+    )}</tr></thead><tbody>${shown.map(tableRow)}</tbody></table></div>${more}</div>`;
+  }
+  return html`${bar}<div class="split"><div class="box on"><span class="lg">recipes ─ ${count}</span><div class="list">${empty}${shown.map(listEntry)}</div>${more}</div><div class="box pvbox"><span class="lg">preview</span>${preview(shown[0])}</div></div>`;
+}
+
+// The page at /recipes, kept by browsers and the edge for a minute, as its data is.
+export async function recipesResponse(c: Context<{ Bindings: Env }>): Promise<Response> {
+  const filter = filterOf(c.req.query("filter"));
+  const asked = c.req.query("view");
+  const view = views.find((name) => name === asked) ?? "split";
+  const page = Math.max(1, Number.parseInt(c.req.query("page") ?? "", 10) || 1);
+  const api = photosReady(c.env) ? readHosts(c.env).api : null;
+  const frame = { title: "recipes", wide: true, css, imgOrigin: api ?? undefined, cacheSeconds: 60 };
+  try {
+    const [rows, total, matched] = await Promise.all([
+      listPublished(c.env, filter, indexCap),
+      countPublished(c.env, undefined),
+      filter ? countPublished(c.env, filter) : undefined,
+    ]);
+    return renderPage(c, { ...frame, body: recipesMarkup({ rows, matched: matched ?? total, total, filter, view, page, api }) });
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 400) return pageError(err as Error, c);
+    return renderPage(c, { ...frame, status: 400, cacheSeconds: undefined, body: panel("[?] search", html`<p class="message">${err.message}</p><p><a href="/recipes">all recipes</a></p>`) });
+  }
+}

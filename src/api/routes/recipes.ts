@@ -649,12 +649,13 @@ export type PublishedRow = {
   photos: number;
   cooked: number;
   author_handle: string | null;
+  written_by_cook: boolean;
   technique_ids: string[];
   equipment_ids: string[];
   ingredient_tags: string[];
 };
 
-const publishedColumns = "id,title,level,main,total_minutes,created_at,body,attachment_ids,photos,cooked,author_handle,technique_ids,equipment_ids,ingredient_tags";
+const publishedColumns = "id,title,level,main,total_minutes,created_at,body,attachment_ids,photos,cooked,author_handle,written_by_cook,technique_ids,equipment_ids,ingredient_tags";
 const newestFirst = "-created_at";
 const published = { status: "eq.published" };
 

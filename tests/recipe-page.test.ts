@@ -826,7 +826,7 @@ describe("/recipes/<slug> on the site", () => {
   });
 
   it("answers the 404 page, never cached, for a slug that is not a slug, a draft or an unknown recipe", async () => {
-    for (const path of ["/recipes/Carbonara", "/recipes/..%2fadmin", "/recipes/carbonara.json", "/recipes/smash-burger", "/recipes/no-such-recipe", "/recipes/"]) {
+    for (const path of ["/recipes/Carbonara", "/recipes/..%2fadmin", "/recipes/carbonara.json", "/recipes/smash-burger", "/recipes/no-such-recipe"]) {
       const res = await at(`${site}${path}`);
 
       expect(res.status, path).toBe(404);

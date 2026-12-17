@@ -111,6 +111,7 @@ describe("the built site", () => {
     const header = readFileSync(join(out, file), "utf8").match(/<header class="tui-bar"[\s\S]*?<\/header>/)![0];
     expect(header).toContain(`<path d="${MARK}"`);
     expect(header).toMatch(/<svg class="tui-mark" aria-hidden="true"[^>]*>[\s\S]*<\/svg>\s*<b>sudo\.food<\/b>/);
+    expect(header.match(/<nav[^>]*>\s*<a href="([^"]+)"[^>]*>([^<]+)<\/a>/)!.slice(1)).toEqual(["/recipes", "[0] recipes"]);
   });
 
   it("titles the landing page with the headline, and every other page with its own name first", () => {

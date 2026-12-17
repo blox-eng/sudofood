@@ -96,7 +96,14 @@ describe("the site host never handles REST or MCP", () => {
     expect(res.headers.get("location")).toBe(`${mcpHost}/`);
   });
 
-  it.each(["/recipes?limit=1", "/me", "/v1/recipes", "/v1"])("answers GET %s with its 404 page: REST answers only on its own host", async (path) => {
+  it("answers GET /recipes?limit=1 with the recipes page, not REST's list", async () => {
+    const res = await at(`${site}/recipes?limit=1`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("text/html");
+  });
+
+  it.each(["/me", "/v1/recipes", "/v1"])("answers GET %s with its 404 page: REST answers only on its own host", async (path) => {
     const res = await at(`${site}${path}`);
     const answered = res.status === 308 ? await at(new URL(res.headers.get("location")!, site).href) : res;
 
@@ -141,7 +148,7 @@ describe("the site host never handles REST or MCP", () => {
 });
 
 describe("the site is the marketing site", () => {
-  it.each(["/recipes/", "/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"])("serves no cookbook, cook page or unknown recipe at %s", async (path) => {
+  it.each(["/recipes/no-such-recipe", "/recipes/no-such-recipe/", "/cooks/"])("serves no cookbook, cook page or unknown recipe at %s", async (path) => {
     const res = await at(`${site}${path}`);
     const answered = res.status === 308 ? await at(new URL(res.headers.get("location")!, site).href) : res;
 
@@ -152,7 +159,10 @@ describe("the site is the marketing site", () => {
 
 describe("a host the Worker does not expect", () => {
   it("is never handled as REST or MCP", async () => {
-    expect((await at("https://evil.example/recipes")).status).toBe(404);
+    const page = await at("https://evil.example/recipes");
+    expect(page.status).toBe(200);
+    expect(page.headers.get("content-type")).toContain("text/html");
+    expect((await at("https://evil.example/v1/recipes")).status).toBe(404);
     expect((await at("https://evil.example/mcp")).status).toBe(308);
     const post = await rpc("https://evil.example/mcp");
     expect(post.status).toBe(308);
