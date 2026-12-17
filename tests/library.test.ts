@@ -1,8 +1,10 @@
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import standardsData from "../data/standards.json";
-import { genLibrary, loadLibrary } from "../scripts/gen-library.ts";
+import { genLibrarySync, libraryMigrationProblems, loadLibrary, mainMigrations, writeLibraryMigration } from "../scripts/gen-library.ts";
 import { belowStandard, targetProblems } from "../src/domain/standards.ts";
 import {
   capabilitySchema,
@@ -24,6 +26,25 @@ const recipe = (id: string) => {
   return found;
 };
 const technique = (id: string) => library.techniques.find((t) => t.id === id);
+
+const migrations = join(root, "supabase", "migrations");
+// A copy of library/ without its photos, for a test to change.
+const libraryCopy = () => {
+  const dir = mkdtempSync(join(tmpdir(), "library-"));
+  cpSync(join(root, "library"), dir, { recursive: true, filter: (src) => !src.includes("photos") });
+  return dir;
+};
+const changePrinciple = (dir: string, id: string, principle: string) => {
+  const path = join(dir, "techniques", `${id}.json`);
+  writeFileSync(path, `${JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), principle }, null, 2)}\n`);
+};
+const migrationsCopy = () => {
+  const dir = mkdtempSync(join(tmpdir(), "migrations-"));
+  cpSync(migrations, dir, { recursive: true });
+  return dir;
+};
+const newestLibraryMigration = (dir: string) => readdirSync(dir).filter((file) => file.includes("_library_")).sort().at(-1)!;
+const contents = (dir: string) => new Map(readdirSync(dir).map((file) => [file, readFileSync(join(dir, file), "utf8")]));
 
 
 describe("the starter library", () => {
@@ -238,15 +259,36 @@ describe("a technique parameter", () => {
 });
 
 describe("the library migration", () => {
-  it("is the generator's output, the same on every run", () => {
-    const sql = genLibrary(join(root, "library"));
-    expect(genLibrary(join(root, "library"))).toBe(sql);
-    expect(readFileSync(join(root, "supabase", "migrations", "0014_starter_library.sql"), "utf8")).toBe(sql);
+  it("an applied migration never changes", () => {
+    const dir = migrationsCopy();
+    const before = contents(dir);
+    expect([...before.keys()]).toContain("0014_starter_library.sql");
+    expect([...before.keys()].some((file) => /^\d{4}_library_[0-9a-f]{8}\.sql$/.test(file))).toBe(true);
+    const changed = libraryCopy();
+    changePrinciple(changed, "boil", "Water holds food at no more than 100 °C.");
+    for (const library of [join(root, "library"), changed]) {
+      writeLibraryMigration(library, dir, new Set(before.keys()));
+      const after = contents(dir);
+      for (const [file, sql] of before) expect(after.get(file), file).toBe(sql);
+    }
+  });
+
+  it("0014 is frozen", () => {
+    const sql = readFileSync(join(migrations, "0014_starter_library.sql"));
+    expect(createHash("sha256").update(sql).digest("hex")).toBe("3d84fe6a3f8558dc079aeb99f1a4849b0be6cf0f21dee4d8a4dc9627d992c693");
+  });
+
+  it("the newest library migration is the generator's output, the same on every run", () => {
+    const sql = genLibrarySync(join(root, "library"));
+    expect(genLibrarySync(join(root, "library"))).toBe(sql);
+    const hash = createHash("sha256").update(sql).digest("hex").slice(0, 8);
+    const newest = readdirSync(migrations).filter((file) => file.includes("_library_")).sort().at(-1);
+    expect(newest).toMatch(new RegExp(`^\\d{4}_library_${hash}\\.sql$`));
+    expect(readFileSync(join(migrations, newest!), "utf8")).toBe(sql);
   });
 
   it("inserts versions that never overwrite a stored one, the draft as a draft", () => {
-    const sql = genLibrary(join(root, "library"));
-    const lines = sql.split("\n");
+    const lines = genLibrarySync(join(root, "library")).split("\n");
     const versions = lines.filter((line) => line.startsWith("insert into public.recipe_versions"));
     expect(versions).toHaveLength(6);
     for (const line of versions) expect(line).toMatch(/on conflict do nothing;$/);
@@ -256,12 +298,87 @@ describe("the library migration", () => {
     expect(lines.find((line) => line.startsWith("insert into public.recipes ") && line.includes("'smash-burger'"))).toContain("'draft'");
   });
 
-  it("writes each verify flag", () => {
-    const lines = genLibrary(join(root, "library")).split("\n");
+  it("sets each library field of a stored row, and never its uuid, author, photos, creation time or status", () => {
+    const lines = genLibrarySync(join(root, "library")).split("\n");
+    const rows = (table: string) => lines.filter((line) => line.startsWith(`insert into public.${table} (`));
+    const sets = {
+      capabilities: "on conflict (id) do update set name = excluded.name, ask = excluded.ask, verify = excluded.verify;",
+      ingredients: "on conflict (id) do update set name = excluded.name, tags = excluded.tags, grade_scale = excluded.grade_scale;",
+      equipment:
+        "on conflict (id) do update set name = excluded.name, capability_ids = excluded.capability_ids, basic = excluded.basic, verify = excluded.verify;",
+      techniques:
+        "on conflict (id) do update set name = excluded.name, principle = excluded.principle, parameters = excluded.parameters, needs = excluded.needs, " +
+        "heats = excluded.heats, failure_modes = excluded.failure_modes, grade_hints = excluded.grade_hints, verify = excluded.verify;",
+    };
+    for (const [table, set] of Object.entries(sets)) {
+      expect(rows(table).length, table).toBeGreaterThan(0);
+      for (const line of rows(table)) {
+        expect(line.endsWith(set), line).toBe(true);
+        expect(line).not.toMatch(/\b(uuid|author_id|attachment_ids|created_at)\b/);
+      }
+    }
+  });
+
+  it("writes each verify flag, and publishes a new equipment or technique row", () => {
+    const lines = genLibrarySync(join(root, "library")).split("\n");
     const row = (table: string, id: string) => lines.find((line) => line.startsWith(`insert into public.${table} (`) && line.includes(`values ('${id}', `));
     for (const c of library.capabilities) expect(row("capabilities", c.id), c.id).toMatch(new RegExp(`^insert into public\\.capabilities \\(id, name, ask, verify\\) .*, ${c.verify}\\) on conflict`));
-    for (const e of library.equipment) expect(row("equipment", e.id), e.id).toMatch(new RegExp(`\\(id, name, capability_ids, basic, verify, status\\) .*, ${e.basic}, ${e.verify}, 'published'\\)`));
-    for (const t of library.techniques) expect(row("techniques", t.id), t.id).toMatch(new RegExp(`, verify, status\\) .*, ${t.verify}, 'published'\\)`));
+    for (const e of library.equipment) expect(row("equipment", e.id), e.id).toMatch(new RegExp(`\\(id, name, capability_ids, basic, verify, status\\) .*, ${e.basic}, ${e.verify}, 'published'\\) on conflict`));
+    for (const t of library.techniques) expect(row("techniques", t.id), t.id).toMatch(new RegExp(`, verify, status\\) .*, ${t.verify}, 'published'\\) on conflict`));
+  });
+
+  it("a changed library needs a new migration", () => {
+    expect(libraryMigrationProblems(join(root, "library"), migrations)).toEqual([]);
+    expect(libraryMigrationProblems(join(root, "library"), migrations, mainMigrations(root))).toEqual([]);
+    const changed = libraryCopy();
+    changePrinciple(changed, "boil", "Water holds food at no more than 100 °C.");
+    expect(libraryMigrationProblems(changed, migrations)).toEqual(["library/ changed: run pnpm gen:library, then commit the new migration"]);
+  });
+
+  it("a branch holds one library migration", () => {
+    const two = migrationsCopy();
+    const own = newestLibraryMigration(two);
+    const onMain = new Set([...contents(two).keys()].filter((file) => file !== own));
+    writeFileSync(join(two, "0099_library_0123abcd.sql"), "select 1;\n");
+    expect(libraryMigrationProblems(join(root, "library"), two, onMain)).toContain(
+      `this branch holds 2 library migrations (${own}, 0099_library_0123abcd.sql): keep one, then run pnpm gen:library`,
+    );
+
+    const shared = migrationsCopy();
+    writeFileSync(join(shared, "0014_more.sql"), "select 1;\n");
+    expect(libraryMigrationProblems(join(root, "library"), shared, new Set(contents(shared).keys()))).toEqual([
+      "0014_more.sql and 0014_starter_library.sql share the number 0014",
+    ]);
+  });
+
+  it("a second run on the branch replaces the branch's file", () => {
+    const changed = libraryCopy();
+    changePrinciple(changed, "boil", "Water holds food at no more than 100 °C.");
+    const sql = genLibrarySync(changed);
+    const hash = createHash("sha256").update(sql).digest("hex").slice(0, 8);
+
+    const branch = migrationsCopy();
+    const own = newestLibraryMigration(branch);
+    const before = contents(branch);
+    const onMain = new Set([...before.keys()].filter((file) => file !== own));
+    const written = writeLibraryMigration(changed, branch, onMain);
+    expect(written).toBe(`${own.slice(0, 4)}_library_${hash}.sql`);
+    expect(readFileSync(join(branch, written!), "utf8")).toBe(sql);
+    const after = contents(branch);
+    expect(after.has(own)).toBe(false);
+    for (const file of onMain) expect(after.get(file), file).toBe(before.get(file));
+    expect(writeLibraryMigration(changed, branch, onMain)).toBeUndefined();
+    expect(contents(branch)).toEqual(after);
+
+    const merged = migrationsCopy();
+    const all = new Set(contents(merged).keys());
+    const next = String(Math.max(...[...all].map((file) => Number(file.slice(0, 4)))) + 1).padStart(4, "0");
+    expect(writeLibraryMigration(changed, merged, all)).toBe(`${next}_library_${hash}.sql`);
+    expect(readFileSync(join(merged, own), "utf8")).toBe(before.get(own));
+
+    const unknown = migrationsCopy();
+    expect(() => writeLibraryMigration(changed, unknown, undefined)).toThrow(/neither main nor origin\/main/i);
+    expect(contents(unknown)).toEqual(before);
   });
 });
 
