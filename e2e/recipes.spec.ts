@@ -191,3 +191,61 @@ test.describe("at 390 px", () => {
     await expect(suggestion(page, "technique_ids:")).toBeVisible();
   });
 });
+
+test.describe("a recipe page", () => {
+  test.use({ viewport: { width: 1280, height: 800 } });
+
+  test("+ and − change the servings and every gram, and each button is at least 44 px", async ({ page }) => {
+    await page.goto("/recipes/carbonara");
+    const servings = page.locator(".servings");
+    const first = page.locator("li", { has: page.locator("[data-grams]") }).first();
+    await expect(servings).toHaveText("2 servings");
+    await expect(first).toContainText("200 g");
+
+    const more = page.getByRole("button", { name: "More servings" });
+    const fewer = page.getByRole("button", { name: "Fewer servings" });
+    for (const button of [more, fewer]) {
+      const box = (await button.boundingBox())!;
+      expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    }
+    await more.click();
+    await expect(servings).toHaveText("3 servings");
+    await expect(first).toContainText("300 g");
+    await fewer.click();
+    await fewer.click();
+    await expect(servings).toHaveText("1 serving");
+    await expect(first).toContainText("100 g");
+  });
+
+  // wrangler dev passes only the secrets wrangler.jsonc requires, so the local Worker has no Storage S3 key and
+  // draws no photo. The page here is the Worker's own, with the strip tests/recipe-page.test.ts pins added.
+  test("l shows the strip's next photo large and h the previous; a click shows it too", async ({ page }) => {
+    const photos = ["cover", "step 1", "step 2"].map((label, n) => ({ src: `/assets/strip-${n}.jpg`, alt: `Crispy Porchetta, ${label}`, label }));
+    const strip = `<div class="shown"><img src="${photos[0]!.src}" alt="Crispy Porchetta"></div><nav class="strip" aria-label="Photos">${photos
+      .map(({ src, alt, label }, n) => `<a href="${src}"${n === 0 ? ' aria-current="true"' : ""}><img src="${src}" alt="${alt}" loading="lazy"><small>${label}</small></a>`)
+      .join("")}</nav>`;
+    await page.route("**/recipes/porchetta", async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, body: (await res.text()).replace("</h1>", `</h1>\n${strip}`) });
+    });
+    await page.goto("/recipes/porchetta");
+    const shown = page.locator(".shown img");
+    const links = page.locator(".strip a");
+
+    await page.keyboard.press("l");
+    await expect(shown).toHaveAttribute("src", photos[1]!.src);
+    await expect(shown).toHaveAttribute("alt", photos[1]!.alt);
+    await expect(links.nth(1)).toHaveAttribute("aria-current", "true");
+    await expect(links.nth(0)).not.toHaveAttribute("aria-current", "true");
+    await page.keyboard.press("l");
+    await page.keyboard.press("l");
+    await expect(shown).toHaveAttribute("src", photos[2]!.src);
+    await page.keyboard.press("h");
+    await page.keyboard.press("h");
+    await page.keyboard.press("h");
+    await expect(shown).toHaveAttribute("src", photos[0]!.src);
+    await links.nth(2).click();
+    await expect(page).toHaveURL(/\/recipes\/porchetta$/);
+    await expect(shown).toHaveAttribute("src", photos[2]!.src);
+  });
+});

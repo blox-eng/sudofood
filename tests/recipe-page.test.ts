@@ -8,6 +8,8 @@ import { notFoundPage } from "../src/web/pages.ts";
 import { type RecipePage, readRecipePage, recipeDocument } from "../src/web/recipe.ts";
 // After the recipe module: the API's modules import each other in a ring that only loads from the web side first.
 import { contentUrl } from "../src/api/attachment.ts";
+import { photosOf } from "../src/api/photos.ts";
+import { readHosts } from "../src/config.ts";
 import { variationFromCook } from "../src/domain/replace.ts";
 import type { Cook } from "../src/domain/resolve.ts";
 import type { Version } from "../src/domain/version.ts";
@@ -365,6 +367,7 @@ const carbonara: RecipePage = {
   rating: { count: 0, average: null },
   votes: { up: 0, down: 0, comments: [] },
   cookPhotos: [],
+  strip: [],
   variations: [],
   updatedAt: "2026-12-14T00:00:00+00:00",
   estimatedTotalMinutes: false,
@@ -975,5 +978,68 @@ describe("a cook's variation on its page", () => {
       await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
       await caches.default.delete(`${site}/recipes/${slug}`);
     }
+  });
+});
+
+describe("the photo strip, servings and checkpoints", () => {
+  const current = async (slug: string) =>
+    ((await (await service(`/recipes_current?id=eq.${slug}&select=title,attachment_ids,body`, { method: "GET" })).json()) as { title: string; attachment_ids: string[]; body: Version }[])[0]!;
+
+  it("reads porchetta's photos in the photo rule's order, each with the step that first holds it, and each step's checkpoint question", async () => {
+    const row = await current("porchetta");
+    const want = photosOf(row, row.body, row.title, readHosts(env).api);
+    expect(want.length).toBeGreaterThan(1);
+    expect(want.some((photo) => photo.step !== null)).toBe(true);
+
+    const page = (await readRecipePage(env, "porchetta"))!;
+    expect(page.strip).toEqual(want.map(({ id, step }) => ({ image: contentUrl(env, id), step })));
+    expect(page.image).toBe(page.strip[0]!.image);
+    expect(page.steps.map((step) => step.question)).toEqual(row.body.steps.map((step) => step.checkpoint?.question));
+    expect((await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "porchetta"))!.strip).toEqual([]);
+  });
+
+  it("draws porchetta's strip as links, labelled cover or step <n>, each step photo inside its step and each question after its step text", async () => {
+    const row = await current("porchetta");
+    const page = (await readRecipePage(env, "porchetta"))!;
+    const { markup, visible } = await draw(page);
+
+    const strip = /<nav class="strip" aria-label="Photos">([^]*?)<\/nav>/.exec(markup)![1]!;
+    const links = [...strip.matchAll(/<a href="([^"]+)"[^>]*><img src="([^"]+)" alt="([^"]*)" loading="lazy"><small>([^<]+)<\/small><\/a>/g)];
+    expect(links.map(([, href, src]) => [href, src])).toEqual(page.strip.map(({ image }) => [image, image]));
+    expect(links.map(([, , , , label]) => label)).toEqual(page.strip.map(({ step }) => (step === null ? "cover" : `step ${step}`)));
+    expect(links.map(([, , , alt]) => alt)).toEqual(page.strip.map(({ step }) => (step === null ? row.title : `${row.title}, ${row.body.steps[step - 1]!.label}`)));
+    expect(strip.match(/aria-current="true"/g)).toHaveLength(1);
+    expect(markup).toContain(`<div class="shown"><img src="${page.strip[0]!.image}" alt="${row.title}"></div>`);
+
+    const steps = [...markup.matchAll(/<li><strong>[^]*?<\/li>/g)].map(([item]) => item);
+    expect(steps).toHaveLength(row.body.steps.length);
+    page.steps.forEach((step, i) => {
+      const item = steps[i]!;
+      for (const src of step.images) expect(item).toContain(`<img src="${src}"`);
+      if (step.question === undefined) return expect(item).not.toContain('class="check"');
+      const asked = item.indexOf(`<p class="check">checkpoint: ${step.question}</p>`);
+      expect(asked).toBeGreaterThan(item.indexOf("</strong>"));
+      if (step.images.length > 0) expect(item.indexOf("<img")).toBeGreaterThan(asked);
+    });
+    expect(page.steps.some((step) => step.question) && page.steps.some((step) => step.images.length > 0)).toBe(true);
+    expect(visible).toContain(`checkpoint: ${row.body.steps.find((step) => step.checkpoint)!.checkpoint!.question}`);
+  });
+
+  it("draws no strip for a single photo or none", async () => {
+    const photo = `${split.API_URL}/attachments/6f1c0e6e-0c1c-4d4b-9d3e-0a6d2d1f7a11/content`;
+    expect((await draw(carbonara)).markup).not.toContain('class="strip"');
+    expect((await draw({ ...carbonara, image: photo, strip: [{ image: photo, step: null }] })).markup).not.toContain('class="strip"');
+  });
+
+  it("draws the servings at the base with − and + for the script, and every gram ready to scale", async () => {
+    const { markup, visible } = await draw(carbonara);
+
+    expect(markup).toContain('<span class="servings" data-servings="2" aria-live="polite">2 servings</span>');
+    expect(markup).toMatch(/<button type="button" class="serve" data-add="-1" aria-label="Fewer servings" hidden>−<\/button>/);
+    expect(markup).toMatch(/<button type="button" class="serve" data-add="1" aria-label="More servings" hidden>\+<\/button>/);
+    expect(markup).toContain('<span data-grams="200">200</span> g Fresh tagliatelle (raw weight)');
+    expect(visible).toContain("200 g Fresh tagliatelle (raw weight)");
+    expect(markup).toContain('<script nonce="');
+    expect(markup).toContain('src="/assets/recipe.js"');
   });
 });
