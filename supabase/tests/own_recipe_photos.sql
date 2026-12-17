@@ -90,7 +90,7 @@ select is((select attachment_ids from public.recipes where id = 'pgtap-photos-li
 insert into public.recipes (id, title, author_id) values ('draft-pgtap-photos-steps', 'steps', 'a4900000-0000-4000-8000-0000000000a4');
 insert into public.recipe_versions (recipe_id, version, body) values ('draft-pgtap-photos-steps', 1,
   pg_temp.body('steps') || jsonb_build_object('steps', jsonb_build_array(
-    jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array('a4900000-0000-4000-8000-000000000005')),
+    jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array('A4900000-0000-4000-8000-000000000005')),
     jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array('a4900000-0000-4000-8000-000000000004')))));
 select public.publish_own_recipe('a4900000-0000-4000-8000-0000000000a4', v.recipe_id, 'pgtap-photos-steps', v.body)
   from public.recipe_versions v where v.recipe_id = 'draft-pgtap-photos-steps';

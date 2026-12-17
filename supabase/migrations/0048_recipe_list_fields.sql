@@ -56,7 +56,7 @@ $$;
 revoke all on function public.recipe_author_handle(text) from public, anon, authenticated, service_role;
 grant execute on function public.recipe_author_handle(text) to anon, authenticated, service_role;
 
--- 0043's columns in 0043's order, then photos (each id once, from the recipe and from every step of the
+-- 0043's columns in 0043's order, then photos (each id once in any case, from the recipe and from every step of the
 -- current version), cooked and author_handle.
 create or replace view public.recipes_current with (security_invoker = true) as
   select r.id, r.status, r.author_id, r.current_version, r.attachment_ids, r.created_at, r.updated_at,
@@ -66,7 +66,7 @@ create or replace view public.recipes_current with (security_invoker = true) as
     (select count(*)::integer from (
       select a::text from unnest(r.attachment_ids) a
       union
-      select jsonb_array_elements_text(s -> 'attachment_ids')
+      select lower(jsonb_array_elements_text(s -> 'attachment_ids'))
       from jsonb_array_elements(case jsonb_typeof(v.body -> 'steps') when 'array' then v.body -> 'steps' else '[]' end) s
       where jsonb_typeof(s -> 'attachment_ids') = 'array'
     ) ids) as photos,

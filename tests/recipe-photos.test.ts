@@ -29,3 +29,9 @@ it("reads a step with no photo list, as older versions store it", () => {
   const ids = photosOf({ attachment_ids: ["a"] }, { steps: [{}, { attachment_ids: ["c"] }] }, "T", "https://api.x").map((p) => p.id);
   expect(ids).toEqual(["a", "c"]);
 });
+
+it("counts one photo in two cases once, at the step that holds it", () => {
+  const id = "0aa00000-0000-4000-8000-00000000000a";
+  const photos = photosOf({ attachment_ids: [id] }, { steps: [{}, { attachment_ids: [id.toUpperCase()] }] }, "Soup", "https://api.x");
+  expect(photos).toEqual([{ id, step: 2, alt: "Soup, step 2", url: url(id) }]);
+});
