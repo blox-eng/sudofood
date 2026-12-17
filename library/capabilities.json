@@ -40,5 +40,17 @@
     "name": "Holds water at an exact temperature",
     "ask": "an immersion circulator, or a pot and a meat thermometer",
     "verify": true
+  },
+  {
+    "id": "steaming",
+    "name": "Holds food on a rack above boiling water under a lid",
+    "ask": "a steamer, or a pot with a lid and a heatproof colander that sits above the water",
+    "verify": true
+  },
+  {
+    "id": "weighing",
+    "name": "Weighs ingredients to the gram",
+    "ask": "a kitchen scale",
+    "verify": true
   }
 ]

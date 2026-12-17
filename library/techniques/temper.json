@@ -1,0 +1,49 @@
+{
+  "id": "temper",
+  "name": "Temper",
+  "principle": "Eggs whisked into hot liquid all at once set into lumps. Whisking a little hot liquid into the eggs first warms them slowly and spreads their proteins out, so the mixture thickens smoothly when it goes back on the heat. An egg sauce or custard is safe once it reaches 71 °C, and it curdles past about 82 °C.",
+  "parameters": {
+    "custard_c": {
+      "description": "The finished egg mixture: safe from 71 °C, coats a spoon at 79 to 82 °C, curdles above 82 °C.",
+      "unit": "°C",
+      "min": 71,
+      "max": 82
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "curdled",
+      "symptoms": [
+        "lumpy",
+        "grainy",
+        "scrambled",
+        "split"
+      ],
+      "cause": "The hot liquid went in too fast, or the mixture went past 82 °C.",
+      "fix": "Take it off the heat at once and push it through a fine sieve. Next time pour the hot liquid in a thin stream while whisking."
+    },
+    {
+      "id": "thin",
+      "symptoms": [
+        "thin",
+        "runny",
+        "does not coat the spoon"
+      ],
+      "cause": "It came off the heat before it reached about 77 °C.",
+      "fix": "Return it to low heat, stirring, until a finger drawn across the coated spoon leaves a clean line."
+    },
+    {
+      "id": "undercooked",
+      "symptoms": [
+        "raw egg taste",
+        "thin"
+      ],
+      "cause": "The mixture never reached 71 °C, so the eggs are not safe.",
+      "fix": "Heat it, stirring, until a thermometer reads 71 °C, or use pasteurized eggs."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

@@ -34,7 +34,7 @@ describe("techniques", () => {
     expect((await get(`http://api.localhost:8787/techniques?filter=symptom:${encodeURIComponent(`"${symptom}"`)}`)).body.items.length).toBeGreaterThan(0);
     const first = await get("http://api.localhost:8787/techniques?sort=name&limit=15");
     const rest = await get(`http://api.localhost:8787/techniques?sort=name&limit=15&next=${first.body.next}`);
-    expect([...idsOf(first.body), ...idsOf(rest.body)]).toHaveLength(21);
+    expect([...idsOf(first.body), ...idsOf(rest.body)]).toHaveLength(29);
     expect(rest.body.next).toBe("");
   });
 
@@ -147,7 +147,7 @@ describe("ingredients answer their Open Food Facts codes", () => {
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("http://api.localhost:8787/capabilities");
-    expect(body.items).toHaveLength(7);
+    expect(body.items).toHaveLength(9);
     expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
   });
 

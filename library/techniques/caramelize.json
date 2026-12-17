@@ -1,0 +1,51 @@
+{
+  "id": "caramelize",
+  "name": "Caramelize",
+  "principle": "Sugar melted past about 160 °C breaks down into new compounds that turn it amber and give it a deep, toasty, slightly bitter taste. Most caramels are done between 180 and 190 °C, and a few degrees more turn them burnt. Melted sugar is far hotter than boiling water and sticks to skin.",
+  "parameters": {
+    "sugar_c": {
+      "description": "The sugar: it starts to colour at 160 °C, and most caramels are taken off at 180 to 190 °C.",
+      "unit": "°C",
+      "min": 160,
+      "max": 190
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "crystallized",
+      "symptoms": [
+        "grainy",
+        "cloudy",
+        "seized",
+        "sandy"
+      ],
+      "cause": "Stirring after it boiled, or sugar crystals on the pan side, set the syrup crystallizing.",
+      "fix": "Once it boils, swirl the pan rather than stir, and brush the sides with a wet pastry brush. A little lemon juice or glucose syrup helps prevent it."
+    },
+    {
+      "id": "burnt",
+      "symptoms": [
+        "bitter",
+        "acrid",
+        "very dark",
+        "smoking"
+      ],
+      "cause": "It cooked too long or too hot, and it keeps cooking off the heat.",
+      "fix": "Take it off a shade lighter than you want, and stop it with the cream or butter, or by dipping the pan base in cold water. Burnt caramel cannot be saved."
+    },
+    {
+      "id": "spatter",
+      "symptoms": [
+        "bubbles up",
+        "spatters",
+        "steam burst"
+      ],
+      "cause": "Cold liquid hit the very hot sugar.",
+      "fix": "Use a pan with plenty of room, warm the cream first, pour it slowly at arm's length, and rinse any splash on skin under cold water."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

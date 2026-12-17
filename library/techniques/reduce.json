@@ -1,0 +1,50 @@
+{
+  "id": "reduce",
+  "name": "Reduce",
+  "principle": "Liquid simmers uncovered until part of its water boils off. What is left has the same salt and flavour in less volume, so it tastes stronger and thickens. Salt never boils away, so a sauce made from salty stock gets saltier as it reduces.",
+  "parameters": {
+    "amount": {
+      "description": "How far the liquid cooks down.",
+      "values": [
+        "by half",
+        "by two thirds",
+        "to a glaze"
+      ]
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "too-salty",
+      "symptoms": [
+        "too salty",
+        "harsh"
+      ],
+      "cause": "Salted stock or cooking wine was reduced, and the salt stayed.",
+      "fix": "Use unsalted or low-salt stock, and season only at the end. Thin an over-salted sauce with a little water or unsalted stock."
+    },
+    {
+      "id": "too-thin",
+      "symptoms": [
+        "thin",
+        "watery",
+        "runs off the spoon"
+      ],
+      "cause": "It came off the heat before enough water boiled away.",
+      "fix": "Keep simmering until it coats the back of a spoon."
+    },
+    {
+      "id": "too-thick",
+      "symptoms": [
+        "sticky",
+        "gluey",
+        "catches on the pan"
+      ],
+      "cause": "It reduced too far.",
+      "fix": "Whisk in a spoonful of water or stock at a time until it flows again."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

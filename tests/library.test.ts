@@ -534,3 +534,47 @@ describe("library sources", () => {
     }
   });
 });
+
+// A content group: each technique is in the library or left out with a reason, and each piece of equipment is in it.
+const libraryGroup = (group: string, techniqueIds: string[], equipmentIds: string[]) =>
+  describe(`the ${group} techniques and equipment are in the library`, () => {
+    const leftOut = (readFileSync(join(root, "library", "SOURCES.md"), "utf8").split(/^## Left out$/m)[1] ?? "").split("\n");
+    const reason = (id: string) => leftOut.find((l) => l.startsWith(`- ${id}: `))?.slice(`- ${id}: `.length).trim();
+    const given = new Set(library.equipment.flatMap((e) => e.capability_ids));
+
+    it("each technique has a principle, two failure modes, ranged numeric parameters and needs some equipment gives", () => {
+      for (const id of techniqueIds) {
+        const t = technique(id);
+        if (!t) {
+          expect(reason(id), `${id} is in the library or left out with a reason`).toBeTruthy();
+          continue;
+        }
+        expect(t.principle.length, id).toBeGreaterThan(0);
+        expect(t.failure_modes.length, id).toBeGreaterThanOrEqual(2);
+        for (const [name, p] of Object.entries(t.parameters)) {
+          if (p.values) {
+            expect(p.unit, `${id}.${name}`).toBeUndefined();
+            continue;
+          }
+          expect(p.unit, `${id}.${name}`).toBeDefined();
+          expect(typeof p.min === "number" && typeof p.max === "number" && p.min <= p.max, `${id}.${name} range`).toBe(true);
+        }
+        for (const need of t.needs) expect(given, `${id} needs ${need}`).toContain(need);
+      }
+    });
+
+    it("each piece of equipment gives a capability and is not basic", () => {
+      for (const id of equipmentIds) {
+        const e = library.equipment.find((e) => e.id === id);
+        expect(e, id).toBeDefined();
+        expect(e!.capability_ids.length, id).toBeGreaterThan(0);
+        expect(e!.basic, id).toBe(false);
+      }
+    });
+  });
+
+libraryGroup(
+  "moist heat and sauce",
+  ["braise", "poach", "blanch", "steam", "reduce", "deglaze", "caramelize", "temper"],
+  ["dutch-oven", "steamer", "kitchen-scale"],
+);

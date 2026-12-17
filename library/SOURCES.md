@@ -1,3 +1,11 @@
 - sous-vide: Douglas Baldwin, A Practical Guide to Sous Vide Cooking, https://www.douglasbaldwin.com/sous-vide.html; Anova Culinary, Sous Vide Vegetable Guide, https://anovaculinary.com/pages/sous-vide-vegetable-guide (safety)
+- braise: America's Test Kitchen, Low and Slow Braising, https://www.americastestkitchen.com/how-tos/5732-low-and-slow-braising; America's Test Kitchen, How to Braise Meat in the Oven, https://www.americastestkitchen.com/articles/7645-how-to-braise-meat-in-oven
+- poach: LibreTexts, Culinary Foundations: The Cooking Techniques - Poaching, https://workforce.libretexts.org/Bookshelves/Food_Production_Service_and_Culinary_Arts/Culinary_Foundations_(Cheramie_and_Thibodeaux)/07%3A_The_Menu_and_Poaching/7.02%3A_The_Cooking_Techniques_-_Poaching; America's Test Kitchen, Perfect Poached Eggs, https://www.americastestkitchen.com/cooksillustrated/articles/402-perfect-poached-eggs
+- blanch: National Center for Home Food Preservation, Blanching Vegetables, https://nchfp.uga.edu/how/freeze/freeze-general-information/blanching-vegetables
+- steam: Boston University Sargent Choice Nutrition Center, Cooking Basics: How to Steam Vegetables, https://www.bu.edu/scnc/2013/05/28/cooking-basics-how-to-steam-vegetables
+- reduce: America's Test Kitchen, Pan Sauces 101, https://www.americastestkitchen.com/how-tos/5551-pan-sauces-101; America's Test Kitchen, Red Wine Pan Sauce, https://www.americastestkitchen.com/recipes/7793-red-wine-pan-sauce
+- deglaze: America's Test Kitchen, Pan Sauces 101, https://www.americastestkitchen.com/how-tos/5551-pan-sauces-101; America's Test Kitchen, Pan Sauces, https://www.americastestkitchen.com/lessons/articles/1269-pan-sauces; Michelin Guide, How to Deglaze Your Pan, https://guide.michelin.com/en/article/dining-in/how-to-deglaze-your-pan
+- caramelize: King Arthur Baking, How to Make Caramel, https://www.kingarthurbaking.com/blog/2022/12/12/how-to-make-caramel; America's Test Kitchen, How to Make Caramel, https://www.americastestkitchen.com/articles/7246-how-to-make-caramel
+- temper: America's Test Kitchen, How to Temper Eggs, https://www.americastestkitchen.com/articles/7674-how-to-temper-eggs; Clemson Cooperative Extension, Safe Handling of Eggs, https://hgic.clemson.edu/factsheet/safe-handling-of-eggs/ (safety)
 
 ## Left out

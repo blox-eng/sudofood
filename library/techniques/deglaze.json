@@ -1,0 +1,50 @@
+{
+  "id": "deglaze",
+  "name": "Deglaze",
+  "principle": "Searing leaves brown, flavourful bits stuck to the pan. A splash of liquid in the hot pan loosens them as it boils, and they dissolve into the base of a sauce. A plain steel or cast-iron pan leaves far more of them than a nonstick one.",
+  "parameters": {
+    "liquid": {
+      "description": "What loosens the browned bits.",
+      "values": [
+        "wine",
+        "stock",
+        "water"
+      ]
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "bitter",
+      "symptoms": [
+        "bitter",
+        "burnt",
+        "acrid"
+      ],
+      "cause": "The browned bits had turned black and charred before the liquid went in.",
+      "fix": "Smell the pan first: if it smells burnt rather than nutty, wipe it out and start the sauce fresh."
+    },
+    {
+      "id": "greasy",
+      "symptoms": [
+        "greasy",
+        "oily",
+        "split"
+      ],
+      "cause": "Too much fat was left in the pan.",
+      "fix": "Pour off the fat, leaving about a tablespoon, before adding the liquid."
+    },
+    {
+      "id": "stuck",
+      "symptoms": [
+        "bits still stuck",
+        "pale sauce"
+      ],
+      "cause": "The bits were not scraped while the liquid boiled.",
+      "fix": "Scrape the pan bottom with a flat wooden spatula as the liquid bubbles."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}
