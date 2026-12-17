@@ -263,6 +263,12 @@ select current_setting('setup.id');`;
     delete from public.recipe_versions where recipe_id like 'voted-%' or recipe_id like 'selfpub-%';
     delete from public.recipes where id like 'voted-%' or id like 'selfpub-%';
     commit;`;
+  // n confirmed uploads of one account, as history: its 20 files a day would stop a test of a recipe's 50 photos.
+  const confirmedUploads = `begin;
+    set local session_replication_role = replica;
+    insert into public.attachments (user_id, status, content_type, bytes)
+      select :'user'::uuid, 'uploaded', 'image/jpeg', 1 from generate_series(1, :n) returning id;
+    commit;`;
   // Today's writes of a kind for one account, as if it had made them (tests/staircase.test.ts).
   const addWrites = `insert into private.write_ledger (user_id, kind, at) select :'user'::uuid, :'kind', now() from generate_series(1, :n);`;
   const fillLinks = `insert into private.write_ledger (user_id, kind, at)
@@ -293,6 +299,18 @@ select current_setting('setup.id');`;
           stdio: ["pipe", "ignore", "inherit"],
         });
         return res.writeHead(204).end();
+      } catch {
+        return res.writeHead(500).end();
+      }
+    }
+    const uploads = /^\/attachments\/([0-9a-f-]{36})\/([0-9]{1,2})$/.exec(req.url ?? "");
+    if (uploads && req.method === "POST") {
+      try {
+        const ids = execFileSync("psql", [DB_URL, "-v", "ON_ERROR_STOP=1", "-Atq", "-v", `user=${uploads[1]}`, "-v", `n=${uploads[2]}`], {
+          input: confirmedUploads,
+          encoding: "utf8",
+        });
+        return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(ids.trim().split("\n").filter((id) => /^[0-9a-f-]{36}$/.test(id))));
       } catch {
         return res.writeHead(500).end();
       }

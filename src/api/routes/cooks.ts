@@ -613,8 +613,59 @@ const variationAnswer = z
     note: z.string().optional().openapi({ description: "The cook's note, in their words." }),
     based_on: z.object({ id: z.string(), title: z.string() }).openapi({ description: "The recipe the cook cooked." }),
     kept: z.array(z.string()).openapi({ description: "Where the recipe's core temperature stayed, as the cook's was below the safe one." }),
+    photo_note: z.string().optional().openapi({ description: "How many of the cook's photos the variation kept, when it could not take them all." }),
   })
   .openapi("Variation");
+
+const recipeHolds = 50;
+const stepHolds = 10;
+
+// The cook's photos for its variation: each observation's onto its step (1-based), in the order recorded,
+// and the cook's own onto the recipe, the first the cover. Publishing adds the step photos after the
+// recipe's own, so with none of its own the first step photo is the cover. Own photos first, then the
+// steps in order, within the 50 a recipe holds and the 10 a step holds.
+function photosFromCook(
+  body: Version,
+  own: string[],
+  observations: { step: number; attachment_ids: string[] }[],
+): { body: Version; attachment_ids: string[]; note?: string } {
+  const kept = new Set<string>();
+  const offered = new Set<string>();
+  let recipeFull = false;
+  let stepFull = false;
+  const keep = (id: string) => {
+    offered.add(id);
+    if (kept.has(id)) return true;
+    if (kept.size >= recipeHolds) {
+      recipeFull = true;
+      return false;
+    }
+    kept.add(id);
+    return true;
+  };
+  const attachment_ids = [...new Set(own)].filter(keep);
+  const steps = body.steps.map(() => [] as string[]);
+  for (const { step, attachment_ids: ids } of [...observations].sort((a, b) => a.step - b.step)) {
+    const held = steps[step - 1];
+    if (held === undefined) continue;
+    for (const id of ids) {
+      if (held.includes(id)) continue;
+      if (held.length < stepHolds) {
+        if (keep(id)) held.push(id);
+      } else if (!kept.has(id)) {
+        offered.add(id);
+        stepFull = true;
+      }
+    }
+  }
+  const withPhotos = {
+    ...body,
+    steps: body.steps.map(({ attachment_ids: _, ...step }, n) => (steps[n]!.length > 0 ? { ...step, attachment_ids: steps[n]! } : step)),
+  };
+  if (kept.size === offered.size) return { body: withPhotos, attachment_ids };
+  const why = [...(stepFull ? [`a step holds ${stepHolds}`] : []), ...(recipeFull ? [`a recipe holds ${recipeHolds}`] : [])].join(" and ");
+  return { body: withPhotos, attachment_ids, note: `Kept ${kept.size} of ${offered.size} photos: ${why}.` };
+}
 
 export const saveCookAsRecipe = createRoute({
   ...draftWrite,
@@ -625,6 +676,7 @@ export const saveCookAsRecipe = createRoute({
   description:
     "Saves your done cook as your own variation of its recipe, live at once for everyone at its own address, credited to your handle: " +
     "each replaced ingredient as its replacement, each time, temperature or number you recorded with put_observation, and your note. " +
+    "Your photos come along: each one on an observation onto its step, and your cook's own onto the recipe, the first the cover; a recipe holds 50, and photo_note says when some stayed behind. " +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
     "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
@@ -1190,13 +1242,14 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (parent === undefined) throw unavailable();
       const [current] = await readRows<{ title: string }>(service, `/recipes_current?select=title&id=eq.${cook.recipe_id}`);
       const origin = readConfig(c.env).publicOrigin;
-      const variation = (recipeId: string, body: Version, kept: string[]) => ({
+      const variation = (recipeId: string, body: Version, kept: string[], photoNote?: string) => ({
         id: recipeId,
         url: `${origin}/recipes/${recipeId}`,
         title: body.title,
         ...(body.note !== undefined && { note: body.note }),
         based_on: { id: cook.recipe_id, title: current?.title ?? parent.title },
         kept,
+        ...(photoNote !== undefined && { photo_note: photoNote }),
       });
       const write = db(c.env, token);
       const patch = (path: string, body: unknown, prefer?: string) =>
@@ -1208,16 +1261,16 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row === undefined) throw unavailable();
         return row.body;
       };
-      const live = async (recipeId: string, kept: string[] = []) => c.json(variation(recipeId, await liveBody(recipeId), kept), 200);
-      const goLive = async (draftId: string, kept: string[]) => {
+      const live = async (recipeId: string, kept: string[] = [], photoNote?: string) => c.json(variation(recipeId, await liveBody(recipeId), kept, photoNote), 200);
+      const goLive = async (draftId: string, kept: string[], photoNote?: string) => {
         const published = await publishVariation(c.env, write, userId, draftId);
-        if (published !== undefined) return c.json(variation(published.id, published.body, kept), 201);
+        if (published !== undefined) return c.json(variation(published.id, published.body, kept, photoNote), 201);
         // Another save of this cook published it first: answer that one. The cook links one draft only,
-        // so after this save linked its own the one published is this save's body, and its kept holds.
+        // so after this save linked its own the one published is this save's body, and its kept and photo note hold.
         const { recipe_draft_id: now } = await linkOf();
         const [recipe] = now ? await readRows<{ status: string }>(service, `/recipes?select=status&id=eq.${now}`) : [];
         if (now === null || recipe?.status !== "published") throw unavailable();
-        return live(now, kept);
+        return live(now, kept, photoNote);
       };
       // The variation an earlier save of this cook made: answered as it is, or published now. A new
       // title or note is refused, never dropped: a save does not change a live variation.
@@ -1242,14 +1295,31 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
 
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
       if (version === undefined) throw unavailable();
-      const observations = await readRows<Parameters<typeof variationFromCook>[2][number]>(
+      // Every observation, a photo-only one too; in the order recorded, which orders a step's photos.
+      const observations = await readRows<Parameters<typeof variationFromCook>[2][number] & { attachment_ids: string[] }>(
         write,
-        `/observations?select=step,actual,created_at&cook_id=eq.${id}&actual=not.is.null&order=created_at`,
+        `/observations?select=step,actual,attachment_ids,created_at&cook_id=eq.${id}&order=created_at,id`,
       );
-      const { body: built, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note });
+      const { body: variant, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note });
+      // Only files still there: a deleted one stays listed on the cook, and would refuse the whole save.
+      const listed = [...new Set([...cook.attachment_ids, ...observations.flatMap((o) => o.attachment_ids)])];
+      const there = new Set(
+        listed.length === 0
+          ? []
+          : (await readRows<{ id: string }>(write, `/attachments?select=id&status=eq.uploaded&id=in.(${listed.join(",")})`)).map((file) => file.id),
+      );
+      const photos = photosFromCook(
+        variant,
+        cook.attachment_ids.filter((photo) => there.has(photo)),
+        observations.map((o) => ({ step: o.step, attachment_ids: o.attachment_ids.filter((photo) => there.has(photo)) })),
+      );
+      const built = photos.body;
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
-      const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: built.title, attachment_ids: [], body: built }) });
+      const res = await write("/rpc/create_recipe_draft", {
+        method: "POST",
+        body: JSON.stringify({ title: built.title, attachment_ids: photos.attachment_ids, body: built }),
+      });
       if (!res.ok) throw await draftError(res, "a recipe draft");
       const draftId = (await res.json()) as string;
       const reject = () => patch(`/recipes?id=eq.${draftId}`, { status: "rejected" });
@@ -1273,7 +1343,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         return resave(winner);
       }
       // A draft that fails to go live stays linked: the cook's next save publishes it.
-      return goLive(draftId, kept);
+      return goLive(draftId, kept, photos.note);
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");

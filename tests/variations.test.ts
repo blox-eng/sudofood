@@ -3,7 +3,7 @@ import { createExecutionContext } from "cloudflare:test";
 import { decodeJwt } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import { jpeg } from "./fixtures/images.ts";
+import { exifWithGps, fakeGps, intoJpeg, jpeg } from "./fixtures/images.ts";
 import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
 
 // A cook saves their own variation of a recipe, live at once (docs/specs/2026-12-16-cook-variations.md).
@@ -200,24 +200,18 @@ describe("saving a variation, hostile first", () => {
     expect(built).toEqual([]);
   });
 
-  it("carries none of the cook's notes, photos, pantry codes, email or account id", async () => {
+  it("carries none of the cook's notes, pantry codes, email or account id", async () => {
     const code = "3017620422003";
     // Every piece of equipment, so the pantry alone is new and A's later cooks still fit.
     const equipment_ids = (await send(undefined, "GET", "/equipment?limit=100")).body.items.map((item: { id: string }) => item.id);
     const kitchen = await send(cookA, "PUT", "/kitchens/me", { equipment_ids, pantry: [{ ingredient_id: "pork", codes: [code] }] });
     expect(kitchen.status, kitchen.text).toBe(200);
-    const prepared = await send(cookA, "POST", "/attachments", { content_type: "image/jpeg", bytes: jpeg.length });
-    expect(prepared.status, prepared.text).toBe(201);
-    expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg })).status).toBe(200);
-    const photo = prepared.body.id as string;
-    expect((await send(cookA, "PATCH", `/attachments/${photo}`, { status: "uploaded" })).status).toBe(200);
-
     const id = await startCook(cookA);
     const replaced = await send(cookA, "PUT", `/cooks/${id}/ingredients/pancetta/replacement`, { ingredient_id: "pork" });
     expect(replaced.status, replaced.text).toBe(200);
     const cookNote = `Private cook note ${run}`;
     const observationNote = `Private observation note ${run}`;
-    const seen = await send(cookA, "PUT", `/cooks/${id}/observations/seen-2`, { step: 2, note: observationNote, attachment_ids: [photo] });
+    const seen = await send(cookA, "PUT", `/cooks/${id}/observations/seen-2`, { step: 2, note: observationNote });
     expect(seen.status, seen.text).toBe(201);
     await finish(cookA, id, { notes: cookNote });
 
@@ -230,7 +224,7 @@ describe("saving a variation, hostile first", () => {
     const overMcp = await modernTool(cookB, "get_recipe", { id: saved.body.id }, {}, noForms);
     expect(overMcp.result.isError, JSON.stringify(overMcp)).toBeFalsy();
     for (const text of [recipe.text, shown.text, saved.text, overMcp.result.content[0].text]) {
-      for (const secret of [cookNote, observationNote, photo, code, "example.test", idOf(cookA)]) expect(text).not.toContain(secret);
+      for (const secret of [cookNote, observationNote, code, "example.test", idOf(cookA)]) expect(text).not.toContain(secret);
     }
   });
 
@@ -552,5 +546,146 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("leaves the original's versions and text as they were", async () => {
     expect(await versions()).toEqual(before);
+  });
+});
+
+describe("a saved variation brings the cook's photos (ruling 2026-12-17)", () => {
+  // Cook E, on drafts the done-when lines leave. A photo is a reference to the same stored file, never a copy.
+  const rows: string[] = [];
+  afterAll(async () => {
+    if (rows.length > 0) await rest(`/attachments?id=in.(${rows.join(",")})`, { method: "DELETE" });
+  });
+
+  async function upload(token: string, data: Uint8Array): Promise<string> {
+    const prepared = await send(token, "POST", "/attachments", { content_type: "image/jpeg", bytes: data.length });
+    expect(prepared.status, prepared.text).toBe(201);
+    expect((await fetch(prepared.body.upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: data })).status).toBe(200);
+    const confirmed = await send(token, "PATCH", `/attachments/${prepared.body.id}`, { status: "uploaded" });
+    expect(confirmed.status, confirmed.text).toBe(200);
+    return prepared.body.id;
+  }
+  // Confirmed uploads written by the test setup: an account uploads 20 files a day.
+  async function confirmedRows(token: string, n: number): Promise<string[]> {
+    const res = await fetch(`${fixture.setupUrl}/attachments/${idOf(token)}/${n}`, { method: "POST" });
+    expect(res.status).toBe(200);
+    const ids = (await res.json()) as string[];
+    expect(ids).toHaveLength(n);
+    rows.push(...ids);
+    return ids;
+  }
+  const observe = async (token: string, id: string, obsId: string, step: number, attachment_ids: string[]) => {
+    const res = await send(token, "PUT", `/cooks/${id}/observations/${obsId}`, { step, attachment_ids });
+    expect(res.status, res.text).toBe(201);
+  };
+  const recipeOf = async (id: string) => (await send(undefined, "GET", `/recipes/${id}`)).body as {
+    attachment_ids: string[];
+    steps: { attachment_ids?: string[] }[];
+    photos: { url: string; alt: string; step: number | null }[];
+  };
+  const idsOf = (photos: { url: string }[]) => photos.map((photo) => photo.url.split("/attachments/")[1]!.split("/")[0]);
+
+  it("serves the cook's photo from the new recipe without its GPS data, as the same file", async () => {
+    const gpsJpeg = intoJpeg(jpeg, exifWithGps());
+    expect(new TextDecoder("latin1").decode(gpsJpeg)).toContain(fakeGps);
+    const photo = await upload(cookE, gpsJpeg);
+    const id = await startCook(cookE);
+    await finish(cookE, id, { attachment_ids: [photo] });
+
+    const saved = await save(cookE, id, { title: `Selfpub var ${run} gps` });
+    expect(saved.status, saved.text).toBe(201);
+    const recipe = await recipeOf(saved.body.id);
+    expect(recipe.attachment_ids).toEqual([photo]);
+    expect(idsOf(recipe.photos)).toEqual([photo]);
+    const res = await worker.fetch(new Request(recipe.photos[0]!.url), env, createExecutionContext());
+    expect(res.status).toBe(200);
+    const served = new TextDecoder("latin1").decode(new Uint8Array(await res.arrayBuffer()));
+    expect(served.length).toBeGreaterThan(0);
+    expect(served).not.toContain(fakeGps);
+  });
+
+  let mixed = "";
+  let mixedCook = "";
+  let own = "";
+  let onStep = "";
+  let both = "";
+
+  it("puts an observation photo on step 1 on step 1, and the cook's own photo first, as the cover", async () => {
+    [own, onStep, both] = (await confirmedRows(cookE, 3)) as [string, string, string];
+    mixedCook = await startCook(cookE);
+    await observe(cookE, mixedCook, "seen-1", 1, [onStep, both]);
+    await finish(cookE, mixedCook, { attachment_ids: [own, both] });
+
+    const saved = await save(cookE, mixedCook, { title: `Selfpub var ${run} photos` });
+    expect(saved.status, saved.text).toBe(201);
+    expect(saved.body).not.toHaveProperty("photo_note");
+    mixed = saved.body.id;
+    const recipe = await recipeOf(mixed);
+    expect(recipe.steps[0]!.attachment_ids).toEqual([onStep, both]);
+    expect(recipe.photos[0]).toMatchObject({ step: null });
+    expect(idsOf(recipe.photos)[0]).toBe(own);
+    expect(recipe.photos.find((photo) => photo.url.includes(onStep))).toMatchObject({ step: 1 });
+  });
+
+  it("shows a photo both on the cook and on an observation once", async () => {
+    const recipe = await recipeOf(mixed);
+    expect(idsOf(recipe.photos).filter((id) => id === both)).toHaveLength(1);
+    expect(new Set(idsOf(recipe.photos))).toEqual(new Set([own, onStep, both]));
+  });
+
+  it("answers the same recipe with its photos unchanged when the same cook is saved again", async () => {
+    const before = await recipeOf(mixed);
+    const [later] = await confirmedRows(cookE, 1);
+    await observe(cookE, mixedCook, "seen-2", 2, [later!]);
+    const again = await save(cookE, mixedCook, {});
+    expect(again.status, again.text).toBe(200);
+    expect(again.body.id).toBe(mixed);
+    expect(again.body).not.toHaveProperty("photo_note");
+    expect(await recipeOf(mixed)).toEqual(before);
+  });
+
+  it("makes the first step photo the cover when the cook has no photo of its own", async () => {
+    const [late, early] = await confirmedRows(cookE, 2);
+    const id = await startCook(cookE);
+    await observe(cookE, id, "seen-3", 3, [late!]);
+    await observe(cookE, id, "seen-1", 1, [early!]);
+    await finish(cookE, id);
+
+    const saved = await save(cookE, id, { title: `Selfpub var ${run} steps` });
+    expect(saved.status, saved.text).toBe(201);
+    const recipe = await recipeOf(saved.body.id);
+    expect(recipe.attachment_ids[0]).toBe(early);
+    expect(idsOf(recipe.photos)).toEqual([early, late]);
+    expect(recipe.photos.map((photo) => photo.step)).toEqual([1, 3]);
+  });
+
+  it("keeps 50 of 30 own and 30 step photos, its own first, then the steps in order, and says so", async () => {
+    const owned = await confirmedRows(cookE, 30);
+    const stepped = await confirmedRows(cookE, 30);
+    const id = await startCook(cookE);
+    for (const [n, step] of [1, 2, 3].entries()) await observe(cookE, id, `many-${step}`, step, stepped.slice(n * 10, n * 10 + 10));
+    await finish(cookE, id, { attachment_ids: owned });
+
+    const saved = await save(cookE, id, { title: `Selfpub var ${run} many` });
+    expect(saved.status, saved.text).toBe(201);
+    expect(saved.body.photo_note).toBe("Kept 50 of 60 photos: a recipe holds 50.");
+    const recipe = await recipeOf(saved.body.id);
+    expect(idsOf(recipe.photos)).toEqual([...owned, ...stepped.slice(0, 20)]);
+    expect(recipe.steps[2]!.attachment_ids ?? []).toEqual([]);
+  });
+
+  it("leaves a variation saved before this change without photos when its cook is saved again", async () => {
+    const [photo] = await confirmedRows(cookE, 1);
+    const id = await startCook(cookE);
+    await observe(cookE, id, "seen-1", 1, [photo!]);
+    await finish(cookE, id, { attachment_ids: [photo] });
+    const title = `Selfpub var ${run} before`;
+    await waitingDraft(cookE, id, await recipeBody(title));
+
+    const saved = await save(cookE, id, {});
+    expect(saved.status, saved.text).toBe(201);
+    expect(saved.body).not.toHaveProperty("photo_note");
+    const recipe = await recipeOf(saved.body.id);
+    expect(recipe.attachment_ids).toEqual([]);
+    expect(recipe.photos).toEqual([]);
   });
 });
