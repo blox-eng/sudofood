@@ -95,7 +95,8 @@ export function suggest(text: string, cursor: number, index: IndexRow[]): Sugges
   const tail = /\)*$/.exec(word.text.slice(lead.length))?.[0] ?? "";
   const body = word.text.slice(lead.length, word.text.length - tail.length);
   const typed = word.text.slice(lead.length, Math.max(lead.length, cursor - word.start));
-  const take = (insert: string, label: string, meaning: string, open?: string): Suggestion => ({
+  // Only a field carries its meaning: a value, range or operator under it would repeat it.
+  const take = (insert: string, label: string, meaning = "", open?: string): Suggestion => ({
     label,
     meaning,
     insert,
@@ -111,7 +112,7 @@ export function suggest(text: string, cursor: number, index: IndexRow[]): Sugges
     const presets = ranges[field];
     if (presets) {
       const flat = (s: string) => s.replace(/\s+/g, " ").toLowerCase();
-      return presets.filter((p) => flat(p).startsWith(flat(value))).map((p) => take(`${field}:${p}`, `${field}:${p}`, meanings[field] ?? ""));
+      return presets.filter((p) => flat(p).startsWith(flat(value))).map((p) => take(`${field}:${p}`, `${field}:${p}`));
     }
     const key = valueKeys[field];
     if (!key) return [];
@@ -119,7 +120,7 @@ export function suggest(text: string, cursor: number, index: IndexRow[]): Sugges
     return valuesOf(index, key)
       .filter((v) => v.toLowerCase().startsWith(prefix))
       .slice(0, maxShown)
-      .map((v) => take(`${field}:${quote(v)}`, `${field}:${v}`, meanings[field] ?? ""));
+      .map((v) => take(`${field}:${quote(v)}`, `${field}:${v}`));
   }
 
   if (!text.trim()) return readySearches(index);
@@ -127,7 +128,7 @@ export function suggest(text: string, cursor: number, index: IndexRow[]): Sugges
   const prefix = typed.toLowerCase();
   const out: Suggestion[] = [];
   if (before && !operators.includes(before.text) && !before.text.endsWith(":")) {
-    for (const op of operators) if (op.toLowerCase().startsWith(prefix) && (op !== "NOT" || prefix !== "")) out.push(take(op, op, "joins two conditions"));
+    for (const op of operators) if (op.toLowerCase().startsWith(prefix) && (op !== "NOT" || prefix !== "")) out.push(take(op, op));
   }
   const fields = Object.keys(recipes.fields);
   const startsWith = fields.filter((f) => f.startsWith(prefix));

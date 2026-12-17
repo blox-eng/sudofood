@@ -104,6 +104,13 @@ describe("suggest", () => {
     expect(found.find((s) => s.open === "carbonara")).toMatchObject({ label: "Tagliatelle Carbonara with Beef Sirloin and Asparagus", query: "id:carbonara" });
   });
 
+  test("gives a field its meaning once: its values, ranges and the operators carry none", () => {
+    expect(suggest("mai", 3, index).find((s) => s.insert === "main:")?.meaning).not.toBe("");
+    const after = [...suggest("level:easy OR main:", 19, index), ...suggest("total_minutes:", 14, index), ...suggest("level:easy ", 11, index).filter((s) => ["AND", "OR", "NOT"].includes(s.insert))];
+    expect(after.length).toBeGreaterThan(0);
+    for (const s of after) expect(s.meaning, s.label).toBe("");
+  });
+
   test("offers nothing for an unknown field", () => {
     expect(suggest("colour:", 7, index)).toEqual([]);
   });
