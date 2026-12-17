@@ -254,6 +254,14 @@ Local data: the test database seeds the 5 library recipes in `library/recipes/` 
 - Live photo changes count toward the cook's daily write limit: the existing 0013 trigger counts them.
 - Index items gained `step1`, `strip`, `servings` and `written_by_cook`: the preview needs them for every row.
 - The full-suite runs needed test fixes (one moment for compared lists, the sitemap's publishing files, the expired requestState, the level-line check's own cap) and found two product bugs, both fixed: starting a cook touched its recipe's `updated_at`, and of two racing saves of one cook, the one that lost answered 503 when the winner published between its reads.
+- Review fixes:
+  - `set_own_recipe_photos` keeps each step photo of the current version after the list sent: the read rule reads only `recipes.attachment_ids`, so a dropped step photo was unreadable.
+  - The `photos` count and `photosOf` compare ids lowercased: a step id in upper case counted twice.
+  - The `cooked` trigger locks the recipe row before it counts: two cooks finished at once counted one. A dblink pgTAP test (`cooked_race.sql`) runs the two finishes.
+  - On a live recipe, update_recipe sets the photo list before it publishes the step change: a list refused by the daily write limit had left the change live.
+  - `recipes_current` gives `step1`, `step_photos`, `step_count`, `ingredient_count` and `base_servings`, and the list reads no `body`: 500 bodies were 3.4 MB to parse per request.
+  - `/recipes` and `/recipes/index.json` are kept at the edge for a minute by full URL, and index.json without a sign-in counts against ANON_READ_LIMIT and the day's pool, as a REST read does (review S1). The recipes e2e tests each search from an address of their own.
+  - The page and its script share `src/web/recipe-text.ts` (views, address, plural, duration): the script had copies.
 
 ## Cold read
 
