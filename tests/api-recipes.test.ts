@@ -441,3 +441,120 @@ describe("get_recipe photos", () => {
     expect(body.photos).toEqual([]);
   });
 });
+
+describe("update_recipe photos of a live recipe", () => {
+  const run = crypto.randomUUID().slice(0, 8);
+  // Cook A's live recipe with two photos of their own and a photo on step 1, and a library recipe
+  // cook A sent that the owner published: its words are not the cook's, so neither are its photos.
+  const live = `selfpub-own-photos-${run}`;
+  const library = `selfpub-own-library-${run}`;
+  const [first, second, stepPhoto, unconfirmed, stranger] = [crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID(), crypto.randomUUID()];
+  const url = (id: string) => `http://api.localhost:8787/attachments/${id}/content`;
+  const send = (token: string, recipe: string, body: unknown) =>
+    exports.default.fetch(
+      new Request(`http://api.localhost:8787/recipes/${recipe}`, {
+        method: "PATCH",
+        headers: { ...bearer(token), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  // Signed in, as the author reads it: a read without a sign-in is the edge's for a minute.
+  const current = async () => {
+    const { status, body } = await get(`http://api.localhost:8787/recipes/${live}`, bearer(fixture.cookA));
+    expect(status, JSON.stringify(body)).toBe(200);
+    return body;
+  };
+  const unchanged = async () => expect(await current()).toMatchObject({ version: 1, attachment_ids: [first, second, stepPhoto] });
+
+  // The test setup removes selfpub- recipes at the end.
+  beforeAll(async () => {
+    const { body: carbonara } = await get("http://api.localhost:8787/recipes/carbonara/versions/1");
+    await service("/attachments", {
+      method: "POST",
+      body: JSON.stringify([
+        ...[first, second, stepPhoto].map((id) => ({ id, user_id: cookA, status: "uploaded" })),
+        { id: unconfirmed, user_id: cookA, status: "pending" },
+        { id: stranger, user_id: decodeJwt(fixture.cookB).sub, status: "uploaded" },
+      ]),
+    });
+    const steps = carbonara.body.steps.map((step: object, i: number) => (i === 0 ? { ...step, attachment_ids: [stepPhoto] } : step));
+    for (const id of [live, library]) {
+      await service("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: cookA }) });
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70, steps } }) });
+      const published = await exports.default.fetch(
+        new Request(`http://api.localhost:8787/recipes/${id}/publication`, {
+          method: "POST",
+          headers: { ...bearer(fixture.cookA), "content-type": "application/json" },
+          body: JSON.stringify({ confirm: true }),
+        }),
+      );
+      expect(published.status, await published.clone().text()).toBe(200);
+    }
+    await service(`/recipes?id=eq.${live}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [first, second, stepPhoto] }) });
+    // As the owner's publishing leaves it: a library recipe, not the cook's words.
+    await service(`/recipes?id=eq.${library}`, { method: "PATCH", body: JSON.stringify({ written_by_cook: false }) });
+  });
+  afterAll(async () => {
+    await service(`/attachments?id=in.(${first},${second},${stepPhoto},${unconfirmed},${stranger})`, { method: "DELETE" });
+  });
+
+  it("answers another cook 404, as for any recipe not theirs", async () => {
+    const res = await send(fixture.cookB, live, { attachment_ids: [second, first, stepPhoto] });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ detail: "No recipe of yours has that id." });
+    await unchanged();
+  });
+
+  it("answers 422 for another cook's photo, and writes nothing, with or without a step change", async () => {
+    for (const patch of [{ attachment_ids: [first, stranger] }, { total_minutes: 72, attachment_ids: [first, stranger] }]) {
+      const res = await send(fixture.cookA, live, patch);
+      expect(res.status, JSON.stringify(patch)).toBe(422);
+      expect(await res.json()).toMatchObject({ detail: "Attach only files you uploaded." });
+      await unchanged();
+    }
+  });
+
+  it("answers 422 for a photo not yet confirmed, and writes nothing", async () => {
+    for (const patch of [{ attachment_ids: [unconfirmed] }, { total_minutes: 72, attachment_ids: [unconfirmed] }]) {
+      const res = await send(fixture.cookA, live, patch);
+      expect(res.status, JSON.stringify(patch)).toBe(422);
+      expect(((await res.json()) as { detail: string }).detail).toMatch(/^A file is attached once its upload is confirmed\./);
+      await unchanged();
+    }
+  });
+
+  it("answers 409 for a library recipe the cook sent", async () => {
+    const res = await send(fixture.cookA, library, { attachment_ids: [stepPhoto] });
+    expect(res.status).toBe(409);
+  });
+
+  it("answers 422 for 51 photos", async () => {
+    const res = await send(fixture.cookA, live, { attachment_ids: [first, second, stepPhoto, ...Array.from({ length: 48 }, () => crypto.randomUUID())] });
+    expect(res.status).toBe(422);
+    expect(await res.json()).toMatchObject({ detail: "This recipe holds 50 photos." });
+    await unchanged();
+  });
+
+  it("reorders the photos at once, the first the cover, with no new version", async () => {
+    const res = await send(fixture.cookA, live, { attachment_ids: [second, first, stepPhoto] });
+    const answer = (await res.json()) as any;
+    expect(res.status, JSON.stringify(answer)).toBe(200);
+    expect(answer).toMatchObject({ version: 1, status: "published" });
+    const recipe = await current();
+    expect(recipe).toMatchObject({ version: 1, attachment_ids: [second, first, stepPhoto] });
+    expect(recipe.photos[0]).toEqual({ url: url(second), alt: live, step: null });
+  });
+
+  it("puts a step change live with the photo list sent, and a photo a step holds stays on its step", async () => {
+    const res = await send(fixture.cookA, live, { total_minutes: 75, attachment_ids: [first] });
+    const answer = (await res.json()) as any;
+    expect(res.status, JSON.stringify(answer)).toBe(200);
+    expect(answer).toMatchObject({ version: 2, status: "published" });
+    const recipe = await current();
+    expect(recipe).toMatchObject({ version: 2, total_minutes: 75, attachment_ids: [first] });
+    expect(recipe.photos).toEqual([
+      { url: url(first), alt: live, step: null },
+      { url: url(stepPhoto), alt: `${live}, step 1`, step: 1 },
+    ]);
+  });
+});
