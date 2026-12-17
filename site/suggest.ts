@@ -45,9 +45,9 @@ function words(text: string): Word[] {
   let start = -1;
   let quoted = false;
   let depth = 0;
-  for (let i = 0; i <= text.length; i++) {
+  for (let i = 0; i < text.length; i++) {
     const ch = text[i];
-    const space = ch === undefined || (/\s/.test(ch) && !quoted && depth === 0);
+    const space = /\s/.test(ch) && !quoted && depth === 0;
     if (space) {
       if (start >= 0) found.push({ text: text.slice(start, i), start, end: i });
       start = -1;
@@ -58,6 +58,7 @@ function words(text: string): Word[] {
     else if (!quoted && (ch === "[" || ch === "{")) depth++;
     else if (!quoted && (ch === "]" || ch === "}") && depth > 0) depth--;
   }
+  if (start >= 0) found.push({ text: text.slice(start), start, end: text.length });
   return found;
 }
 

@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
 
 const panel = (page: Page) => page.getByRole("dialog", { name: "Search recipes" });
 const prompt = (page: Page) => panel(page).getByRole("combobox");
-const suggestion = (page: Page, label: string) => panel(page).getByRole("option").filter({ has: page.locator(".v", { hasText: new RegExp(`^${label.replace(/[[\]*.]/g, "\\$&")}$`) }) });
+const suggestion = (page: Page, label: string) => panel(page).getByRole("option").filter({ has: page.locator(".v", { hasText: new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 const listIds = (page: Page) => page.locator(".list .entry").evaluateAll((links) => links.map((a) => (a as unknown as { pathname: string }).pathname.split("/").pop()!));
 
 test.describe("at 1280 px", () => {
