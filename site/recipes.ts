@@ -1,7 +1,7 @@
 // The /recipes page's keys and search panel, over the page src/web/recipes.ts draws. Bundled by
 // scripts/build-site.ts into assets/recipes.js. The page works without it: links and the views control.
 
-import { type IndexRow, type Suggestion, suggest, wordAt } from "./suggest.ts";
+import { type IndexRow, type Suggestion, suggest, unfinished, wordAt } from "./suggest.ts";
 
 type Photo = { url: string; alt: string; step: number | null };
 type Item = IndexRow & { by: string | null; cover: { url: string; alt: string } | null; steps: number; ingredients: number; servings: number; step1: string; strip: Photo[] };
@@ -271,14 +271,16 @@ const typedWord = () => wordAt(prompt.value, prompt.selectionStart ?? prompt.val
 // Suggestions at once, from what is held; the matches and counts after the typing pauses.
 function update() {
   const text = prompt.value;
-  shown = suggest(text, prompt.selectionStart ?? text.length, all);
+  const cursor = prompt.selectionStart ?? text.length;
+  shown = suggest(text, cursor, all);
   const typed = typedWord();
   drawSuggestions(typed);
   clearTimeout(timer);
-  timer = setTimeout(() => void ask(text, typed), debounceMs);
+  timer = setTimeout(() => void ask(text, typed, unfinished(text, cursor)), debounceMs);
 }
 
-async function ask(text: string, typed: string) {
+// A word still being typed holds back the parser's error; Enter shows it (apply).
+async function ask(text: string, typed: string, halfTyped: boolean) {
   const mine = ++turn;
   const wanted = shown.filter(complete).map((s) => s.query);
   let answer: Answer | RateLimited | undefined;
@@ -290,7 +292,7 @@ async function ask(text: string, typed: string) {
   if (mine !== turn) return;
   // The last good matches stay while the error line says what went wrong.
   if (answer instanceof RateLimited) error.textContent = answer.message;
-  else if (answer && "detail" in answer) error.textContent = `✗ ${answer.detail}`;
+  else if (answer && "detail" in answer) error.textContent = halfTyped ? "" : `✗ ${answer.detail}`;
   else if (answer) {
     error.textContent = "";
     learn(answer.items);

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { type IndexRow, suggest, wordAt } from "../site/suggest.ts";
+import { type IndexRow, suggest, unfinished, wordAt } from "../site/suggest.ts";
 
 const row = (id: string, title: string, level: string, main: string, total_minutes: number, techniques: string[], equipment: string[], tags: string[]): IndexRow => ({
   id,
@@ -32,6 +32,20 @@ describe("wordAt", () => {
 
   test("keeps a range together across its spaces", () => {
     expect(wordAt("total_minutes:[* TO 45", 20)).toMatchObject({ text: "total_minutes:[* TO 45", start: 0 });
+  });
+});
+
+describe("unfinished", () => {
+  test("is a field with no value yet, an open range still being typed, or a trailing operator", () => {
+    for (const text of ["main:", "level:easy OR main:", "-(main:", "total_minutes:[* TO 45", "total_minutes:[* TO 45 ", "total_minutes:[10 T", "photos:{", "level:easy AND", "level:easy OR ", "NOT"]) {
+      expect(unfinished(text, text.length), text).toBe(true);
+    }
+  });
+
+  test("is not a finished term, a closed range, or an open range with more after it", () => {
+    for (const text of ["", "level:easy", "main:pork AND level:easy", "total_minutes:[* TO 45]", "total_minutes:[* TO 45 AND level:easy", "android"]) {
+      expect(unfinished(text, text.length), text).toBe(false);
+    }
   });
 });
 

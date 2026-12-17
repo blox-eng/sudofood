@@ -65,6 +65,19 @@ export function wordAt(text: string, cursor: number): Word {
   return words(text).find((w) => w.start <= cursor && cursor <= w.end) ?? { text: "", start: cursor, end: cursor };
 }
 
+// A range still being typed: `[`, a low end, `TO` (or its T) and a high end at most, with no `]` or `}` yet.
+const openRange = /^[[{]\s*[^\s\]}]*(\s+(T|TO(\s+[^\s\]}]*)?)?)?\s*$/;
+
+// The query cannot parse yet because a word is half typed: a field with no value, an open range,
+// or AND, OR or NOT at the end. The page holds back the parser's error until it is finished.
+export function unfinished(text: string, cursor: number): boolean {
+  if (operators.includes(words(text).at(-1)?.text ?? "")) return true;
+  const body = wordAt(text, cursor).text.replace(/^[-+(]*/, "");
+  if (body.endsWith(":")) return true;
+  const colon = body.indexOf(":");
+  return colon > 0 && openRange.test(body.slice(colon + 1));
+}
+
 const quote = (value: string) => (/^[\w.-]+$/.test(value) ? value : `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`);
 
 function valuesOf(index: IndexRow[], key: (typeof valueKeys)[string]): string[] {

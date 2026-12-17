@@ -73,11 +73,25 @@ test.describe("at 1280 px", () => {
     expect(sent.length, "a query already answered is not asked again").toBeLessThanOrEqual(2);
   });
 
-  test("a query that does not parse shows the parser's message and keeps the matches", async ({ page }) => {
+  test("a query that does not parse shows the parser's message once the word is finished, and keeps the matches", async ({ page }) => {
     await page.keyboard.press("Control+f");
     await page.keyboard.type("total_minutes:[* TO 45");
+    await page.waitForTimeout(700);
+    await expect(panel(page).locator(".err")).toHaveText("");
+    await page.keyboard.type(" AND level:easy");
     await expect(panel(page).locator(".err")).toContainText("missing `]`");
     await expect(panel(page).locator(".res .row").first()).toBeVisible();
+  });
+
+  test("a word still being typed shows no error until Enter", async ({ page }) => {
+    await page.keyboard.press("Control+f");
+    await page.keyboard.type("level:easy OR main:");
+    await expect(panel(page).getByRole("option").first()).toBeVisible();
+    await page.waitForTimeout(700);
+    await expect(panel(page).locator(".err")).toHaveText("");
+    await page.keyboard.press("Enter");
+    await expect(panel(page).locator(".err")).toContainText("✗");
+    await expect(page).toHaveURL(/\/recipes$/);
   });
 
   test("a rate-limited search says when to try again and keeps the last matches", async ({ page }) => {
