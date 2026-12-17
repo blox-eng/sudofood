@@ -14,6 +14,7 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
+import { recipeCountsResponse, recipeIndexResponse } from "./web/recipes.ts";
 import { robots, sitemap } from "./web/sitemap.ts";
 import { siteStats } from "./web/stats.ts";
 
@@ -25,11 +26,17 @@ const sitePage = /(^|\/)[^./]*$|\.html$/;
 // A recipe's page, with the slash a visitor may add. Any other path under /recipes/ is the 404 page.
 const recipePath = /^\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/?)$/;
 
+// The recipes page's data: each answer is a database read, as an API list is.
+const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Response>> = {
+  "/recipes/index.json": recipeIndexResponse,
+  "/recipes/counts.json": recipeCountsResponse,
+};
+
 // Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
-// ASSET_LIMIT, anything else (pages, redirects, the 404 page) against READ_LIMIT.
+// ASSET_LIMIT, anything else (pages, redirects, the 404 page, the recipes page's data) against READ_LIMIT.
 async function getLimit(c: Context<{ Bindings: Env }>, path: string): Promise<Response | undefined> {
   const cookId = await cookieCook(c);
-  const file = !sitePage.test(path);
+  const file = !sitePage.test(path) && !Object.hasOwn(recipeData, path);
   const allowed = file ? await assetAllowed(c.env, c.req.raw, cookId) : await readAllowed(c.env, c.req.raw, cookId);
   return allowed ? undefined : limitPage(c, cookId);
 }
@@ -78,6 +85,7 @@ app.use(async (c, next) => {
   // The search engines' two files, on the site only: the sitemap joins the built pages and the recipes.
   if (path === "/sitemap.xml" && (c.req.method === "GET" || c.req.method === "HEAD")) return sitemap(c);
   if (path === "/robots.txt" && (c.req.method === "GET" || c.req.method === "HEAD")) return robots(c);
+  if (Object.hasOwn(recipeData, path) && (c.req.method === "GET" || c.req.method === "HEAD")) return recipeData[path]!(c);
   // The site's built files come first, as they would with no Worker in front of them; the build makes
   // nothing under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {

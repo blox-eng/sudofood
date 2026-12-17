@@ -20,7 +20,7 @@ import {
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, errorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
-import { listQuery, listSchema } from "../list.ts";
+import { listParams, listQuery, listRows, listSchema } from "../list.ts";
 import { type Node, parse } from "../lucene.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -636,6 +636,63 @@ type SummaryRow = Omit<z.infer<typeof summarySchema>, "base_servings" | "cover" 
   attachment_ids: string[];
   author_handle: string | null;
 };
+
+export type PublishedRow = {
+  id: string;
+  title: string;
+  level: string;
+  main: string;
+  total_minutes: number;
+  created_at: string;
+  body: Version;
+  attachment_ids: string[];
+  photos: number;
+  cooked: number;
+  author_handle: string | null;
+  technique_ids: string[];
+  equipment_ids: string[];
+  ingredient_tags: string[];
+};
+
+const publishedColumns = "id,title,level,main,total_minutes,created_at,body,attachment_ids,photos,cooked,author_handle,technique_ids,equipment_ids,ingredient_tags";
+const newestFirst = "-created_at";
+const published = { status: "eq.published" };
+
+// The published recipes a filter matches, newest first as list_recipes sorts with sort=-created_at,
+// read as anyone: at most limit of them, in pages of 100.
+export async function listPublished(env: Env, filter: string | undefined, limit: number): Promise<PublishedRow[]> {
+  const read = db(env);
+  const taken = takeCodes(filter);
+  const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
+  if (more === null) return [];
+  const rows: PublishedRow[] = [];
+  let next: string | undefined;
+  do {
+    const query = { filter, sort: newestFirst, limit: Math.min(100, limit - rows.length), next };
+    const page = await readList<PublishedRow>(read, "recipes_current", query, recipes, { select: publishedColumns, ...published }, taken?.rest, more);
+    rows.push(...page.items);
+    next = page.next || undefined;
+  } while (next !== undefined && rows.length < limit);
+  return rows;
+}
+
+// How many published recipes a filter matches, counted by the database.
+export async function countPublished(env: Env, filter: string | undefined): Promise<number> {
+  const read = db(env);
+  const taken = takeCodes(filter);
+  const more = taken === undefined ? [] : await codeConditions(read, taken.codes);
+  if (more === null) return 0;
+  const params = listParams({ filter, limit: 1 }, recipes, { select: "id", ...published }, taken?.rest, more);
+  params.set("limit", "0");
+  const res = await read(`/recipes_current?${params}`, { headers: { prefer: "count=exact" } });
+  await listRows(res);
+  const total = Number(res.headers.get("content-range")?.split("/")[1]);
+  if (!Number.isInteger(total)) {
+    console.error("recipes: the database sent no count", res.headers.get("content-range"));
+    throw unavailable();
+  }
+  return total;
+}
 
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
