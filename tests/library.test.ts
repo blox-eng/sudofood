@@ -492,6 +492,11 @@ describe("library text speaks to the cook", () => {
     const given = new Set(library.equipment.flatMap((e) => e.capability_ids));
     for (const t of library.techniques) for (const need of t.needs) expect(given, `${t.id} needs ${need}`).toContain(need);
   });
+
+  it("every capability is needed by some technique", () => {
+    const needed = new Set(library.techniques.flatMap((t) => t.needs));
+    expect(library.capabilities.map((c) => c.id).filter((id) => !needed.has(id))).toEqual([]);
+  });
 });
 
 describe("library sources", () => {
@@ -563,11 +568,10 @@ const libraryGroup = (group: string, techniqueIds: string[], equipmentIds: strin
       }
     });
 
-    it("each piece of equipment gives a capability and is not basic", () => {
+    it("each piece of equipment is in the library and is not basic", () => {
       for (const id of equipmentIds) {
         const e = library.equipment.find((e) => e.id === id);
         expect(e, id).toBeDefined();
-        expect(e!.capability_ids.length, id).toBeGreaterThan(0);
         expect(e!.basic, id).toBe(false);
       }
     });

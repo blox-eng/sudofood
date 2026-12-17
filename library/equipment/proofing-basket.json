@@ -1,9 +1,7 @@
 {
   "id": "proofing-basket",
   "name": "Proofing basket",
-  "capability_ids": [
-    "shaped-proofing"
-  ],
+  "capability_ids": [],
   "basic": false,
   "verify": true
 }

@@ -1,9 +1,7 @@
 {
   "id": "baking-steel",
   "name": "Baking steel",
-  "capability_ids": [
-    "stored-bottom-heat"
-  ],
+  "capability_ids": [],
   "basic": false,
   "verify": true
 }
