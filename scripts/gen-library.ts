@@ -40,8 +40,21 @@ export function loadLibrary(dir: string): Catalog {
   };
 }
 
+const assistantAddressed = [
+  /\b(ignore|disregard|forget)\b.{0,40}\binstructions?\b/i,
+  /\bassistant\b/i,
+  /\bsystem prompt\b/i,
+  /\byou are an? (ai|assistant|language model)\b/i,
+  /https?:\/\//i,
+  /[<>]/,
+];
+
+export function textProblems(where: string, text: string): string[] {
+  return assistantAddressed.some((pattern) => pattern.test(text)) ? [`${where}: speaks to the assistant or links away`] : [];
+}
+
 // Why the library cannot be published: schema problems and ids that name nothing.
-function libraryProblems(library: Catalog): string[] {
+export function libraryProblems(library: Catalog): string[] {
   const found: string[] = [];
   const check = (where: string, schema: Schema, value: unknown) =>
     found.push(...problems(schema, value).map((problem) => `${where}${problem}`));
@@ -53,16 +66,27 @@ function libraryProblems(library: Catalog): string[] {
   const equipment = ids(library.equipment);
   const techniques = ids(library.techniques);
 
-  for (const c of library.capabilities) check(`capabilities ${c.id}`, capabilitySchema, c);
+  const checkTexts = (where: string, fields: Record<string, string>) =>
+    found.push(...Object.entries(fields).flatMap(([field, text]) => textProblems(`${where} ${field}`, text)));
+
+  for (const c of library.capabilities) {
+    check(`capabilities ${c.id}`, capabilitySchema, c);
+    checkTexts(`capabilities ${c.id}`, { name: c.name, ask: c.ask });
+  }
   for (const i of library.ingredients) check(`ingredients ${i.id}`, ingredientSchema, i);
   for (const e of library.equipment) {
     check(`equipment ${e.id}`, equipmentSchema, e);
+    checkTexts(`equipment ${e.id}`, { name: e.name });
     missing(`equipment ${e.id}`, e.capability_ids, capabilities);
   }
   for (const t of library.techniques) {
     check(`techniques ${t.id}`, techniqueSchema, t);
     found.push(...parameterRangeProblems(t).map((problem) => `techniques ${t.id}${problem}`));
     missing(`techniques ${t.id}`, t.needs, capabilities);
+    checkTexts(`techniques ${t.id}`, { principle: t.principle });
+    for (const [name, { description }] of Object.entries(t.parameters)) checkTexts(`techniques ${t.id} parameters ${name}`, { description });
+    for (const mode of t.failure_modes) checkTexts(`techniques ${t.id} failure_modes ${mode.id}`, { cause: mode.cause, fix: mode.fix });
+    for (const [ingredient, hint] of Object.entries(t.grade_hints)) checkTexts(`techniques ${t.id} grade_hints`, { [ingredient]: hint });
   }
   for (const { id, body } of library.recipes) {
     check(`recipes ${id}`, versionSchema, body);
