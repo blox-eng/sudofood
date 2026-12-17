@@ -1,6 +1,8 @@
 -- The author of a live recipe they wrote (written_by_cook) sets, reorders and removes its photos; the
 -- first is the cover. Row-level security lets a cook change only a draft row, so this runs as its
--- definer, with the cook's own sign-in. It writes no version: a version's step photos are its own.
+-- definer, with the cook's own sign-in. It writes no version: a version's step photos are its own,
+-- and each one the current version's steps hold stays in the list, after the ones sent, in step
+-- order, because a file is readable through the list (0013's "own or linked").
 -- Every id is one the recipe holds, or the cook's own confirmed upload, as check_attachment_ids
 -- (0013) holds, and a recipe holds 50 photos at most. A taken-down recipe is not live: it answers
 -- as one that is not the cook's. Safe to run twice.
@@ -29,6 +31,23 @@ begin
   end if;
   if cardinality(ids) <> (select count(distinct a) from unnest(ids) a) then
     raise exception 'attachment_ids names a photo twice.' using errcode = 'PT422';
+  end if;
+  ids := ids || coalesce((
+    select array_agg(f.id order by f.pos)
+    from (
+      select p.id::uuid as id, min(s.n * 1000 + p.k) as pos
+      from public.recipe_versions v
+        cross join lateral jsonb_array_elements(v.body -> 'steps') with ordinality s(step, n)
+        cross join lateral jsonb_array_elements_text(
+          case when jsonb_typeof(s.step -> 'attachment_ids') = 'array' then s.step -> 'attachment_ids' else '[]' end
+        ) with ordinality p(id, k)
+      where v.recipe_id = target.id and v.version = target.current_version
+        and p.id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+        and p.id::uuid <> all (ids)
+      group by p.id::uuid
+    ) f), '{}');
+  if cardinality(ids) > 50 then
+    raise exception 'This recipe holds 50 photos.' using errcode = 'PT422';
   end if;
   if exists (select 1 from unnest(ids) a(id)
              where a.id <> all (target.attachment_ids)

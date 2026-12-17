@@ -551,7 +551,8 @@ describe("update_recipe photos of a live recipe", () => {
     expect(res.status, JSON.stringify(answer)).toBe(200);
     expect(answer).toMatchObject({ version: 2, status: "published" });
     const recipe = await current();
-    expect(recipe).toMatchObject({ version: 2, total_minutes: 75, attachment_ids: [first] });
+    // The step photo stays in the list, after the photos sent, so a visitor still reads it.
+    expect(recipe).toMatchObject({ version: 2, total_minutes: 75, attachment_ids: [first, stepPhoto] });
     expect(recipe.photos).toEqual([
       { url: url(first), alt: live, step: null },
       { url: url(stepPhoto), alt: `${live}, step 1`, step: 1 },

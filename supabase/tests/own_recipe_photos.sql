@@ -3,7 +3,7 @@
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(17);
+select plan(21);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a4900000-0000-4000-8000-0000000000a4', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-photos-a@example.test'),
@@ -19,6 +19,8 @@ insert into public.attachments (id, user_id, status) values
   ('a4900000-0000-4000-8000-000000000001', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
   ('a4900000-0000-4000-8000-000000000002', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
   ('a4900000-0000-4000-8000-000000000003', 'a4900000-0000-4000-8000-0000000000a4', 'pending'),
+  ('a4900000-0000-4000-8000-000000000004', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
+  ('a4900000-0000-4000-8000-000000000005', 'a4900000-0000-4000-8000-0000000000a4', 'uploaded'),
   ('b4900000-0000-4000-8000-000000000001', 'b4900000-0000-4000-8000-0000000000b4', 'uploaded');
 
 -- Four recipes of A's, each published as its cook publishes: a live one, a library one (the owner's
@@ -82,6 +84,32 @@ set local request.jwt.claims = '{"sub": "a4900000-0000-4000-8000-0000000000a4", 
 select is(public.set_own_recipe_photos('pgtap-photos-live', '{}'), '{}'::uuid[], 'A removes every photo');
 reset role;
 select is((select attachment_ids from public.recipes where id = 'pgtap-photos-live'), '{}'::uuid[], 'the recipe holds none');
+
+-- A live recipe whose step 1 holds photo 5 and step 2 photo 4: dropping them from the list keeps them
+-- after the photos sent, in step order, so a visitor still reads what the steps show.
+insert into public.recipes (id, title, author_id) values ('draft-pgtap-photos-steps', 'steps', 'a4900000-0000-4000-8000-0000000000a4');
+insert into public.recipe_versions (recipe_id, version, body) values ('draft-pgtap-photos-steps', 1,
+  pg_temp.body('steps') || jsonb_build_object('steps', jsonb_build_array(
+    jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array('a4900000-0000-4000-8000-000000000005')),
+    jsonb_build_object('technique', 'sear', 'equipment_ids', '[]'::jsonb, 'attachment_ids', jsonb_build_array('a4900000-0000-4000-8000-000000000004')))));
+select public.publish_own_recipe('a4900000-0000-4000-8000-0000000000a4', v.recipe_id, 'pgtap-photos-steps', v.body)
+  from public.recipe_versions v where v.recipe_id = 'draft-pgtap-photos-steps';
+
+set local role authenticated;
+set local request.jwt.claims = '{"sub": "a4900000-0000-4000-8000-0000000000a4", "role": "authenticated", "session_id": "a5490000-0000-4000-8000-0000000000a4"}';
+select is(public.set_own_recipe_photos('pgtap-photos-steps', '{a4900000-0000-4000-8000-000000000001}'),
+  '{a4900000-0000-4000-8000-000000000001,a4900000-0000-4000-8000-000000000005,a4900000-0000-4000-8000-000000000004}'::uuid[],
+  'a photo a step holds stays in the list, after the ones sent, in step order');
+select is(public.set_own_recipe_photos('pgtap-photos-steps', '{a4900000-0000-4000-8000-000000000004,a4900000-0000-4000-8000-000000000001}'),
+  '{a4900000-0000-4000-8000-000000000004,a4900000-0000-4000-8000-000000000001,a4900000-0000-4000-8000-000000000005}'::uuid[],
+  'a step photo sent keeps the place it was sent at');
+reset role;
+set local role anon;
+set local request.jwt.claims = '{"role": "anon"}';
+select is((select count(*)::integer from public.attachments where id in ('a4900000-0000-4000-8000-000000000004', 'a4900000-0000-4000-8000-000000000005')), 2,
+  'anyone still reads the photos the steps of a live recipe show');
+reset role;
+select is((select photos from public.recipes_current where id = 'pgtap-photos-steps'), 3, 'photos counts each photo once');
 
 select * from finish();
 rollback;
