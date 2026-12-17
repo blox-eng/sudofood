@@ -8,7 +8,6 @@ declare const window: { __longTasks: number[] };
 declare const PerformanceObserver: new (callback: (list: { getEntries(): { duration: number }[] }) => void) => { observe(options: object): void };
 
 const index = (filter = "") => call(`${local.site}/recipes/index.json?filter=${encodeURIComponent(filter)}`) as Promise<{ total: number; items: { id: string }[] }>;
-const counts = (...queries: string[]) => call(`${local.site}/recipes/counts.json?${queries.map((q) => `q=${encodeURIComponent(q)}`).join("&")}`) as Promise<number[]>;
 
 const panel = (page: Page) => page.getByRole("dialog", { name: "Search recipes" });
 const prompt = (page: Page) => panel(page).getByRole("combobox");
@@ -44,15 +43,34 @@ test.describe("at 1280 px", () => {
     expect(await listIds(page)).toEqual(items.map(({ id }) => id));
   });
 
-  test("each value after OR shows the count counts.json gives", async ({ page }) => {
+  test("each value after OR shows the total index.json gives for it", async ({ page }) => {
     await page.keyboard.press("/");
     await page.keyboard.type("level:easy OR main:");
     const options = panel(page).getByRole("option");
     await expect(options.first()).toBeVisible();
     const labels = await options.locator(".v").allTextContents();
     expect(labels.length).toBeGreaterThan(0);
-    const want = await counts(...labels.map((label) => `level:easy OR ${label}`));
-    for (const [i, label] of labels.entries()) await expect(suggestion(page, label).locator(".n")).toHaveText(String(want[i]));
+    const want = await Promise.all(labels.map((label) => index(`level:easy OR ${label}`)));
+    for (const [i, label] of labels.entries()) await expect(suggestion(page, label).locator(".n")).toHaveText(String(want[i]!.total));
+  });
+
+  test("each pause in typing sends at most one request", async ({ page }) => {
+    await page.keyboard.press("/");
+    await page.waitForTimeout(700);
+    const sent: string[] = [];
+    page.on("request", (req) => {
+      if (/\/recipes\/[^/]+\.json/.test(new URL(req.url()).pathname)) sent.push(req.url());
+    });
+    await page.keyboard.type("level:easy", { delay: 30 });
+    await page.waitForTimeout(700);
+    expect(sent).toHaveLength(1);
+    await page.keyboard.type(" OR main:", { delay: 30 });
+    await page.waitForTimeout(700);
+    expect(sent.length).toBeLessThanOrEqual(2);
+    await page.keyboard.press("Backspace");
+    await page.keyboard.type(":", { delay: 30 });
+    await page.waitForTimeout(700);
+    expect(sent.length, "a query already answered is not asked again").toBeLessThanOrEqual(2);
   });
 
   test("a query that does not parse shows the parser's message and keeps the matches", async ({ page }) => {

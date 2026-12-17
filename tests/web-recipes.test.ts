@@ -167,42 +167,62 @@ describe("/recipes/index.json", () => {
   });
 });
 
-describe("/recipes/counts.json", () => {
-  it("counts each query exactly, OR and NOT included, as many as the index lists", async () => {
+describe("/recipes/index.json with suggestion queries", () => {
+  const withCounts = (filter: string, queries: string[]) =>
+    at(`${site}/recipes/index.json?filter=${encodeURIComponent(filter)}${queries.map((q) => `&q=${encodeURIComponent(q)}`).join("")}`);
+
+  it("answers the matches and counts each q exactly, OR and NOT included, as many as the index lists", async () => {
     const queries = [own, `${own} AND level:easy`, `${own} AND (level:medium OR id:${slugs[0]})`, `${own} AND NOT id:${slugs[1]}`];
-    const res = await at(`${site}/recipes/counts.json?${queries.map((q) => `q=${encodeURIComponent(q)}`).join("&")}`);
+    const res = await withCounts(own, queries);
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("public, max-age=60");
-    const counts = (await res.json()) as number[];
-    expect(counts).toEqual([4, 2, 3, 3]);
-    for (const [at, q] of queries.entries()) expect((await index(q)).items).toHaveLength(counts[at]!);
+    const body = (await res.json()) as { total: number; items: Item[]; counts: number[] };
+    expect(body.total).toBe(4);
+    expect(body.items.map(({ id }) => id).sort()).toEqual(slugs);
+    expect(body.counts).toEqual([4, 2, 3, 3]);
+    for (const [at, q] of queries.entries()) expect((await index(q)).items).toHaveLength(body.counts[at]!);
   });
 
   it("counts sear's two library recipes", async () => {
-    const res = await at(`${site}/recipes/counts.json?q=${encodeURIComponent("technique_ids:sear AND (id:carbonara OR id:doner)")}`);
-    expect(await res.json()).toEqual([2]);
+    const res = await withCounts(own, ["technique_ids:sear AND (id:carbonara OR id:doner)"]);
+    expect(((await res.json()) as { counts: number[] }).counts).toEqual([2]);
   });
 
-  it("refuses more than 8 queries, and a query that does not parse", async () => {
-    const nine = await at(`${site}/recipes/counts.json?${Array.from({ length: 9 }, () => "q=level:easy").join("&")}`);
+  it("answers no counts when no q is given", async () => {
+    expect(((await (await withCounts(own, [])).json()) as { counts: number[] }).counts).toEqual([]);
+  });
+
+  it("refuses more than 8 q; a q that does not parse counts null", async () => {
+    const nine = await withCounts(own, Array.from({ length: 9 }, () => "level:easy"));
     expect(nine.status).toBe(400);
     expect(((await nine.json()) as { detail: string }).detail).toContain("8");
-    const bad = await at(`${site}/recipes/counts.json?q=level:easy&q=${encodeURIComponent("total_minutes:[* TO 45")}`);
-    expect(bad.status).toBe(400);
-    expect(((await bad.json()) as { detail: string }).detail).toContain("missing `]`");
+    const bad = await withCounts(own, [own, "total_minutes:[* TO 45"]);
+    expect(bad.status).toBe(200);
+    expect(((await bad.json()) as { counts: (number | null)[] }).counts).toEqual([4, null]);
+  });
+
+  it("keeps the counts beside the parser's message when the filter does not parse", async () => {
+    const res = await withCounts("total_minutes:[* TO 45", [own]);
+    expect(res.status).toBe(400);
+    const body = (await res.json()) as { detail: string; counts: number[] };
+    expect(body.detail).toContain("missing `]`");
+    expect(body.counts).toEqual([4]);
+  });
+
+  it("no longer answers /recipes/counts.json", async () => {
+    expect((await at(`${site}/recipes/counts.json?q=level:easy`)).status).toBe(404);
   });
 });
 
-describe("the JSON routes' rate limit", () => {
-  it("counts both against the read bucket, not the assets'", async () => {
+describe("the JSON route's rate limit", () => {
+  it("counts against the read bucket, not the assets'", async () => {
     const address = `203.0.113.${1 + Math.floor(Math.random() * 250)}`;
     const headers = { "cf-connecting-ip": address };
     for (let i = 0; i < readsPerMinute; i++) {
-      const res = await at(`${site}/recipes/${i % 2 === 0 ? "index.json?filter=id:carbonara" : "counts.json?q=id:carbonara"}`, { headers });
+      const res = await at(`${site}/recipes/index.json?filter=id:carbonara&q=id:carbonara`, { headers });
       expect(res.status).toBe(200);
       await res.body?.cancel();
     }
-    expect((await at(`${site}/recipes/counts.json?q=id:carbonara`, { headers })).status).toBe(429);
     expect((await at(`${site}/recipes/index.json`, { headers })).status).toBe(429);
   });
 });

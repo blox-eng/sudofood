@@ -60,13 +60,27 @@ async function answer(c: Context<{ Bindings: Env }>, read: () => Promise<unknown
   }
 }
 
-export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) => answer(c, () => recipeIndex(c.env, c.req.query("filter")));
+async function countOrNull(env: Env, query: string): Promise<number | null> {
+  try {
+    return await countPublished(env, filterOf(query));
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 400) return null;
+    throw err;
+  }
+}
 
-export const recipeCountsResponse = (c: Context<{ Bindings: Env }>) =>
-  answer(c, () => {
+// One read per pause in typing: the query's matches, and an exact count for each suggestion's `q`.
+// A `q` that does not parse counts null; a filter that does not parse keeps the counts beside its message.
+export const recipeIndexResponse = (c: Context<{ Bindings: Env }>) =>
+  answer(c, async () => {
     const queries = c.req.queries("q") ?? [];
     if (queries.length > maxCounts) throw new ApiError(400, "bad-request", `Give at most ${maxCounts} q.`);
-    return Promise.all(queries.map((q) => countPublished(c.env, filterOf(q))));
+    const [found, counts] = await Promise.allSettled([recipeIndex(c.env, c.req.query("filter")), Promise.all(queries.map((q) => countOrNull(c.env, q)))]);
+    if (counts.status === "rejected") throw counts.reason;
+    if (found.status === "fulfilled") return { ...found.value, counts: counts.value };
+    const err = found.reason;
+    if (err instanceof ApiError && queries.length > 0) throw new ApiError(err.status, err.slug, err.message, { ...err.extra, counts: counts.value }, err.headers);
+    throw err;
   });
 
 // --- /recipes: the page, drawn on the server so it works with no script ---

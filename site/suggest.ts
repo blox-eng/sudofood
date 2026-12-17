@@ -1,5 +1,5 @@
 // What the search box offers next, from the text and the cursor. Pure: no DOM, no counts;
-// the page asks /recipes/counts.json for each shown suggestion's `query`.
+// the page has /recipes/index.json count each shown suggestion's `query` (its `q`).
 import { meanings, recipes } from "../src/api/fields.ts";
 
 export type IndexRow = {

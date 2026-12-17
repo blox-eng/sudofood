@@ -13,7 +13,8 @@ type View = (typeof views)[number];
 const storageKey = "sudofood:view";
 const operators = new Set(["AND", "OR", "NOT"]);
 const shownMatches = 8;
-const debounceMs = 120;
+const debounceMs = 250;
+const maxCounts = 8;
 
 const params = new URLSearchParams(location.search);
 const filter = params.get("filter")?.trim() ?? "";
@@ -58,30 +59,25 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const duration = (minutes: number) => (minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60}` : ""}`);
 
-// --- data: one unfiltered read for values and previews; one read per query typed, kept per string ---
+// --- data: one read per query typed, which also counts the suggestions shown; both kept per string ---
 
 const answers = new Map<string, Promise<Answer>>();
-function lookup(query: string): Promise<Answer> {
+const counts = new Map<string, number | null>();
+function lookup(query: string, wanted: string[] = []): Promise<Answer> {
+  const missing = [...new Set(wanted)].filter((q) => !counts.has(q)).slice(0, maxCounts);
   const known = answers.get(query);
-  if (known) return known;
-  const asked = fetch(`/recipes/index.json?filter=${encodeURIComponent(query)}`).then(async (res) => {
-    const body = (await res.json()) as Answer;
+  if (known && missing.length === 0) return known;
+  const params = new URLSearchParams({ filter: query });
+  for (const q of missing) params.append("q", q);
+  const asked = fetch(`/recipes/index.json?${params}`).then(async (res) => {
+    const body = (await res.json()) as Answer & { counts?: (number | null)[] };
     if (!res.ok && !("detail" in body)) throw new Error(`index ${res.status}`);
+    if (body.counts) missing.forEach((q, i) => counts.set(q, body.counts![i] ?? null));
     return body;
   });
   answers.set(query, asked);
-  asked.catch(() => answers.delete(query));
+  asked.catch(() => (known ? answers.set(query, known) : answers.delete(query)));
   return asked;
-}
-
-const counts = new Map<string, number>();
-async function countAll(queries: string[]): Promise<void> {
-  const missing = [...new Set(queries)].filter((q) => !counts.has(q)).slice(0, 8);
-  if (missing.length === 0) return;
-  const res = await fetch(`/recipes/counts.json?${missing.map((q) => `q=${encodeURIComponent(q)}`).join("&")}`);
-  if (!res.ok) return;
-  const numbers = (await res.json()) as number[];
-  missing.forEach((q, i) => counts.set(q, numbers[i]!));
 }
 
 let all: Item[] = [];
@@ -233,7 +229,7 @@ function drawSuggestions(typed: string) {
         { role: "option", id: `sf-s${i}`, "aria-selected": String(i === highlighted), class: i === highlighted ? "hi" : "", "data-i": String(i) },
         label,
         h("span", { class: "h" }, s.meaning),
-        h("span", { class: "n" }, complete(s) && count !== undefined ? String(count) : ""),
+        h("span", { class: "n" }, complete(s) && typeof count === "number" ? String(count) : ""),
       );
     }),
   );
@@ -272,9 +268,8 @@ function update() {
 
 async function ask(text: string, typed: string) {
   const mine = ++turn;
-  const query = text.trim();
   const wanted = shown.filter(complete).map((s) => s.query);
-  const [answer] = await Promise.allSettled([lookup(query), countAll(wanted)]);
+  const [answer] = await Promise.allSettled([lookup(text.trim(), wanted)]);
   if (mine !== turn) return;
   if (answer.status === "fulfilled") {
     if ("detail" in answer.value) error.textContent = `✗ ${answer.value.detail}`;

@@ -14,7 +14,7 @@ import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
-import { recipeCountsResponse, recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
+import { recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
 import { robots, sitemap } from "./web/sitemap.ts";
 import { siteStats } from "./web/stats.ts";
 
@@ -29,7 +29,6 @@ const recipePath = /^\/recipes\/([a-z0-9]+(?:-[a-z0-9]+)*)(\/?)$/;
 // The recipes page's data: each answer is a database read, as an API list is.
 const recipeData: Record<string, (c: Context<{ Bindings: Env }>) => Promise<Response>> = {
   "/recipes/index.json": recipeIndexResponse,
-  "/recipes/counts.json": recipeCountsResponse,
 };
 
 // Every GET that REST and MCP do not count themselves counts here, per minute: a page's files against
