@@ -9,6 +9,7 @@ import {
   equipmentSchema,
   type Ingredient,
   ingredientSchema,
+  parameterRangeProblems,
   problems,
   swapGradeProblems,
   type Technique,
@@ -58,6 +59,7 @@ function libraryProblems(library: Catalog): string[] {
   }
   for (const t of library.techniques) {
     check(`techniques ${t.id}`, techniqueSchema, t);
+    found.push(...parameterRangeProblems(t).map((problem) => `techniques ${t.id}${problem}`));
     missing(`techniques ${t.id}`, t.needs, capabilities);
   }
   for (const { id, body } of library.recipes) {

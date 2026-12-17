@@ -8,6 +8,7 @@ import {
   capabilitySchema,
   equipmentSchema,
   ingredientSchema,
+  parameterRangeProblems,
   problems,
   swapGradeProblems,
   techniqueSchema,
@@ -213,6 +214,26 @@ describe("the safety standards", () => {
     expect(belowStandard(combine!.target!, ["eggs", "egg"])).toBe("eggs set at about 65 °C, below the USDA 72 °C");
     expect(belowStandard({ core_c: 74, rest_minutes: 0 }, ["chicken"])).toBeNull();
     expect(belowStandard({ core_c: 50, rest_minutes: 0 }, ["parsnip"])).toBeNull();
+  });
+});
+
+describe("a technique parameter", () => {
+  const sear = technique("sear")!;
+  const withParameter = (parameter: Record<string, unknown>) => ({ ...sear, parameters: { time: { description: "How long it holds.", ...parameter } } });
+
+  it("takes the units °C, min, h, %, g, ml and bar, with a usual range", () => {
+    expect(problems(techniqueSchema, withParameter({ unit: "h", min: 2, max: 3 }))).toEqual([]);
+    for (const unit of ["°C", "min", "h", "%", "g", "ml", "bar"]) expect(problems(techniqueSchema, withParameter({ unit })), unit).toEqual([]);
+    expect(problems(techniqueSchema, withParameter({ unit: "furlongs" }))).not.toEqual([]);
+    expect(problems(techniqueSchema, withParameter({ unit: "h", min: "2" }))).not.toEqual([]);
+  });
+
+  it("is refused when its min is above its max", () => {
+    const found = parameterRangeProblems(withParameter({ unit: "h", min: 5, max: 2 }));
+    expect(found).toHaveLength(1);
+    expect(found[0]).toContain("time");
+    expect(parameterRangeProblems(withParameter({ unit: "h", min: 2, max: 3 }))).toEqual([]);
+    expect(parameterRangeProblems(sear)).toEqual([]);
   });
 });
 

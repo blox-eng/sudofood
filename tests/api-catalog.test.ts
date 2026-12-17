@@ -51,6 +51,42 @@ describe("techniques", () => {
   });
 });
 
+describe("a technique's parameters", () => {
+  const draft = (parameter: Record<string, unknown>) => ({
+    name: `Parameter range ${crypto.randomUUID()}`,
+    principle: "Time and weight set how far it goes.",
+    parameters: { hold: { description: "How long it holds.", unit: "h", ...parameter } },
+  });
+  const post = (body: unknown) =>
+    exports.default.fetch(
+      new Request("http://api.localhost:8787/techniques", {
+        method: "POST",
+        headers: { authorization: `Bearer ${fixture.cookH}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  it("refuses a draft with min above max, and names the parameter", async () => {
+    const refused = await post(draft({ min: 5, max: 2 }));
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { detail: string }).detail).toContain("hold");
+    const accepted = await post(draft({ min: 2, max: 3 }));
+    expect(accepted.status, await accepted.clone().text()).toBe(201);
+    const { id } = (await accepted.json()) as { id: string };
+    await fetch(`${env.SUPABASE_URL}/rest/v1/techniques?id=eq.${id}`, {
+      method: "DELETE",
+      headers: { apikey: fixture.secretKey },
+    });
+  });
+
+  it("reads an existing technique as before", async () => {
+    const heat = (await get("http://api.localhost:8787/techniques/sear")).body.parameters.heat;
+    expect(heat).toMatchObject({ description: expect.any(String), values: expect.any(Array) });
+    expect(heat).not.toHaveProperty("min");
+    expect(heat).not.toHaveProperty("max");
+  });
+});
+
 describe("equipment", () => {
   it("lists the equipment that reads a core temperature", async () => {
     expect(idsOf((await get("http://api.localhost:8787/equipment?filter=capability_ids:core-reading")).body)).toEqual(["meat-thermometer"]);
