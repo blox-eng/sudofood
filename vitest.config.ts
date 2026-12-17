@@ -27,9 +27,9 @@ const nodeTests = [
   "tests/daily-cap-words.test.ts",
 ];
 
-// The files that publish drafts. Others read the published catalog as the starter library, so these
-// run after them, alone.
-const publishingTests = ["tests/admin.test.ts", "tests/owner.test.ts", "tests/recipe-page.test.ts", "tests/web-recipes.test.ts"];
+// The files that publish drafts or library recipes. Others read the published catalog as the starter
+// library, so these run after them, alone.
+const publishingTests = ["tests/admin.test.ts", "tests/owner.test.ts", "tests/recipe-page.test.ts", "tests/web-recipes.test.ts", "tests/sitemap.test.ts"];
 
 // The photo seed's own runs, after the Workers tests: tests/auth-setup.ts seeds once for those, and
 // two seeds at once would race for the same file.
