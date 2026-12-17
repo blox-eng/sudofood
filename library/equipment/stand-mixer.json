@@ -1,0 +1,9 @@
+{
+  "id": "stand-mixer",
+  "name": "Stand mixer",
+  "capability_ids": [
+    "machine-kneading"
+  ],
+  "basic": false,
+  "verify": true
+}

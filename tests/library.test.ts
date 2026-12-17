@@ -578,3 +578,9 @@ libraryGroup(
   ["braise", "poach", "blanch", "steam", "reduce", "deglaze", "caramelize", "temper"],
   ["dutch-oven", "steamer", "kitchen-scale"],
 );
+
+libraryGroup(
+  "dough and baking",
+  ["proof", "knead", "laminate", "bake"],
+  ["stand-mixer", "proofing-basket", "bench-scraper", "baking-steel", "sheet-pan"],
+);

@@ -1,0 +1,9 @@
+{
+  "id": "bench-scraper",
+  "name": "Bench scraper",
+  "capability_ids": [
+    "dough-scraping"
+  ],
+  "basic": false,
+  "verify": true
+}

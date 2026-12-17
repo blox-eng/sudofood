@@ -32,10 +32,15 @@ describe("techniques", () => {
     const all = await get("http://api.localhost:8787/techniques?limit=100");
     const symptom = all.body.items.find((t: any) => t.failure_modes.length > 0).failure_modes[0].symptoms[0];
     expect((await get(`http://api.localhost:8787/techniques?filter=symptom:${encodeURIComponent(`"${symptom}"`)}`)).body.items.length).toBeGreaterThan(0);
-    const first = await get("http://api.localhost:8787/techniques?sort=name&limit=15");
-    const rest = await get(`http://api.localhost:8787/techniques?sort=name&limit=15&next=${first.body.next}`);
-    expect([...idsOf(first.body), ...idsOf(rest.body)]).toHaveLength(29);
-    expect(rest.body.next).toBe("");
+    const ids: string[] = [];
+    let next = "";
+    do {
+      const page = await get(`http://api.localhost:8787/techniques?sort=name&limit=15${next ? `&next=${next}` : ""}`);
+      ids.push(...idsOf(page.body));
+      next = page.body.next;
+    } while (next);
+    expect(ids).toHaveLength(33);
+    expect(new Set(ids).size).toBe(33);
   });
 
   it("returns one technique, and a did-you-mean for a near miss", async () => {
@@ -147,7 +152,7 @@ describe("ingredients answer their Open Food Facts codes", () => {
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("http://api.localhost:8787/capabilities");
-    expect(body.items).toHaveLength(9);
+    expect(body.items).toHaveLength(14);
     expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
   });
 

@@ -1,0 +1,57 @@
+{
+  "id": "bake",
+  "name": "Bake",
+  "principle": "Hot dry air around a dough sets its starch and proteins into crumb and browns the outside into a crust. A fully preheated oven matters: in a heating oven the bottom burns before the inside sets. A loaf is done when its crust is deeply brown and its middle reaches 88 to 96 °C.",
+  "parameters": {
+    "oven_c": {
+      "description": "The oven: about 175 °C for a soft sandwich loaf, about 220 °C for a crusty hearth loaf, and 260 °C for pizza on a preheated steel.",
+      "unit": "°C",
+      "min": 175,
+      "max": 260
+    },
+    "core_c": {
+      "description": "The middle of a loaf: about 88 °C for a bread with butter, milk or eggs, about 96 °C for a lean bread of flour, water, salt and yeast.",
+      "unit": "°C",
+      "min": 88,
+      "max": 96
+    }
+  },
+  "needs": [
+    "dry-heat"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "pale",
+      "symptoms": [
+        "pale",
+        "soft crust",
+        "bland"
+      ],
+      "cause": "It came out before the crust browned, or the oven runs cool.",
+      "fix": "Bake on until the crust is deep and even brown, even if the middle has reached its temperature."
+    },
+    {
+      "id": "gummy",
+      "symptoms": [
+        "gummy",
+        "wet middle",
+        "sunken"
+      ],
+      "cause": "The middle never reached its temperature, or the dough went into an oven still heating up.",
+      "fix": "Preheat fully and bake until the middle reads at least 88 °C, or 96 °C for a lean bread."
+    },
+    {
+      "id": "burnt-bottom",
+      "symptoms": [
+        "burnt bottom",
+        "hard",
+        "dark underside"
+      ],
+      "cause": "It baked too long, or the heat from below was too strong.",
+      "fix": "Move the rack up, or slide a second sheet pan under the first, and check sooner."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

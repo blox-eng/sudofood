@@ -1,0 +1,9 @@
+{
+  "id": "sheet-pan",
+  "name": "Sheet pan",
+  "capability_ids": [
+    "oven-tray"
+  ],
+  "basic": false,
+  "verify": true
+}

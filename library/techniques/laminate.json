@@ -1,0 +1,68 @@
+{
+  "id": "laminate",
+  "name": "Laminate",
+  "principle": "A block of cold butter is sealed in dough, rolled out and folded again and again, building thin sheets of butter between sheets of dough. In a hot oven the water in the butter turns to steam and pushes the dough sheets apart into flaky layers. Butter and dough must stay cold and equally firm, so the butter rolls out as one sheet and never melts into the dough.",
+  "parameters": {
+    "turns": {
+      "description": "How the dough is folded. Each letter fold triples the layers; past three, the butter layers get so thin they melt into the dough.",
+      "values": [
+        "three letter folds",
+        "one letter fold and two book folds"
+      ]
+    },
+    "rest_min": {
+      "description": "The rest in the fridge between folds, so the butter firms up and the gluten relaxes.",
+      "unit": "min",
+      "min": 20,
+      "max": 45
+    },
+    "proof_h": {
+      "description": "The rise of shaped croissants until almost doubled, spongy and wobbly. Keep the room cool enough that no butter shows on the tray.",
+      "unit": "h",
+      "min": 1.5,
+      "max": 3
+    },
+    "oven_c": {
+      "description": "The oven for laminated pastry. A hot oven turns the butter to steam before it can melt out.",
+      "unit": "°C",
+      "min": 190,
+      "max": 205
+    }
+  },
+  "needs": [],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "butter-breaks",
+      "symptoms": [
+        "butter cracks",
+        "butter in pieces",
+        "streaky"
+      ],
+      "cause": "The butter was firmer than the dough, often from too long a rest in the fridge.",
+      "fix": "Let the dough sit on the counter for a few minutes until it bends like the butter. Keep to the rest times between folds."
+    },
+    {
+      "id": "butter-leaks",
+      "symptoms": [
+        "butter pools on the tray",
+        "greasy",
+        "flat layers"
+      ],
+      "cause": "The rise was too warm and the butter melted, or the oven was too cool to turn it to steam.",
+      "fix": "Proof somewhere cooler, preheat fully and check the oven with an oven thermometer."
+    },
+    {
+      "id": "layers-merge",
+      "symptoms": [
+        "bready",
+        "no layers",
+        "dense"
+      ],
+      "cause": "The butter got soft and went into the dough, or the dough was folded too many times.",
+      "fix": "Put the dough in the freezer for a few minutes whenever it feels soft, and stop at three folds."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

@@ -52,5 +52,35 @@
     "name": "Weighs ingredients to the gram",
     "ask": "a kitchen scale",
     "verify": true
+  },
+  {
+    "id": "machine-kneading",
+    "name": "Kneads stiff dough for minutes without tiring",
+    "ask": "a stand mixer",
+    "verify": true
+  },
+  {
+    "id": "shaped-proofing",
+    "name": "Holds a soft loaf in shape while it rises",
+    "ask": "a proofing basket, or a bowl lined with a floured kitchen towel",
+    "verify": true
+  },
+  {
+    "id": "dough-scraping",
+    "name": "Lifts, turns and divides sticky dough cleanly",
+    "ask": "a bench scraper",
+    "verify": true
+  },
+  {
+    "id": "stored-bottom-heat",
+    "name": "Stores oven heat to bake a loaf or pizza hard from below",
+    "ask": "a baking steel or a baking stone",
+    "verify": true
+  },
+  {
+    "id": "oven-tray",
+    "name": "Holds food flat in one layer in the oven",
+    "ask": "a sheet pan",
+    "verify": true
   }
 ]
