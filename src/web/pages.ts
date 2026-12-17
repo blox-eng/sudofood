@@ -35,8 +35,13 @@ export function pageError(err: Error, c: Context) {
   return notice(c, 500, "error", "Something went wrong on sudo.food. Try again in a few minutes.");
 }
 
-// Past a per-minute limit: the cook's own words when the count was theirs, else the network's.
-export const limitPage = (c: Context, cookId?: string) => notice(c, 429, "slow down", readLimitMessage(cookId));
+// Past a per-minute limit: the cook's own words when the count was theirs, else the network's. The
+// binding cannot tell when its window resets, so Retry-After is its whole period (wrangler.jsonc).
+export function limitPage(c: Context, cookId?: string) {
+  const res = notice(c, 429, "slow down", readLimitMessage(cookId));
+  res.headers.set("retry-after", "60");
+  return res;
+}
 
 export const webPages = new Hono<{ Bindings: Env }>();
 

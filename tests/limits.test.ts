@@ -234,6 +234,15 @@ describe("limits per minute on every other GET", () => {
     expect(res.status).toBe(429);
     expect(await res.text()).toContain(words.cookReads);
   });
+
+  it("say when to try again: the limiter's 60 s period, as the binding cannot tell when its window resets", async () => {
+    const address = newAddress();
+    await times(readsPerMinute, () => call("/", {}, address), 200);
+    const res = await call("/", {}, address);
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    await res.body?.cancel();
+  });
 });
 
 describe("anonymous reads", () => {
