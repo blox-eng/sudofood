@@ -244,6 +244,17 @@ Local data: the test database seeds the 5 library recipes in `library/recipes/` 
 - Values offered come from the first 500 recipes; counts stay exact past 500. Revisit when the library passes 500.
 - `save_cook_as_recipe` answers the photo cap in a new `photo_note`, because `kept` already means core temperatures.
 
+## Changes during build
+
+- `recipePhotos` is named `photosOf`: a zod schema already had the name.
+- The handle function is `public.recipe_author_handle`, limited to published recipes: anon has no usage on schema `private`.
+- get_recipe's resource_link name leaves out the title: cook-written ids are made from titles, so it would repeat them.
+- `/recipes/counts.json` is merged into `/recipes/index.json` as `q`: one request per pause in typing.
+- A variation's steps keep only the cook's own step photos: the parent's would be refused by the 0037 check.
+- Live photo changes count toward the cook's daily write limit: the existing 0013 trigger counts them.
+- Index items gained `step1`, `strip`, `servings` and `written_by_cook`: the preview needs them for every row.
+- The full-suite runs needed test fixes (one moment for compared lists, the sitemap's publishing files, the expired requestState, the level-line check's own cap) and found two product bugs, both fixed: starting a cook touched its recipe's `updated_at`, and of two racing saves of one cook, the one that lost answered 503 when the winner published between its reads.
+
 ## Cold read
 
 Cold read: 2026-12-17, 1 fresh reader(s). Blocker 2, major 10, nit 11. Fixed 23, contested 0, for the person 0, declined 0. Second read: 18 left.
