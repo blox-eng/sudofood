@@ -459,19 +459,14 @@ describe("the library migration", () => {
       return library;
     };
 
-    it("gen:library refuses when main is behind origin/main, and changes nothing", () => {
-      const { repo, dir } = repoWithMerged("stale");
-      const before = contents(dir);
-      expect(() => writeLibraryMigration(changed(), dir, mainMigrations(repo))).toThrow("your main is behind origin/main: run git fetch");
-      expect(contents(dir)).toEqual(before);
-    });
-
-    it("gen:library writes the next number and keeps 0051 when main is fresh or only origin/main is known", () => {
-      for (const localMain of ["fresh", "none"] as const) {
+    it("gen:library writes the next number, keeps 0051 and then checks clean, whether main is stale, fresh or missing", () => {
+      for (const localMain of ["stale", "fresh", "none"] as const) {
         const { repo, dir } = repoWithMerged(localMain);
-        const written = writeLibraryMigration(changed(), dir, mainMigrations(repo));
+        const library = changed();
+        const written = writeLibraryMigration(library, dir, mainMigrations(repo));
         expect(written, localMain).toMatch(/^0052_library_[0-9a-f]{8}\.sql$/);
         expect(readFileSync(join(dir, "0051_library_aaaaaaaa.sql"), "utf8")).toBe("select 51;\n");
+        expect(libraryMigrationProblems(library, dir, mainMigrations(repo)), localMain).toEqual([]);
       }
     });
   });

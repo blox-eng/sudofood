@@ -202,8 +202,7 @@ const ownLibraryMigrations = (migrationsDir: string, onMain: Set<string>) =>
   libraryMigrations(migrationsDir).filter((file) => !onMain.has(file));
 
 // The migrations in the tree of the branch's merge base with origin/main, or main when origin/main is unknown.
-// Undefined when neither ref exists. Throws when main is behind origin/main, so a stale main cannot pass a
-// migration that is already on origin/main off as the branch's own.
+// Undefined when neither ref exists.
 export function mainMigrations(root: string): Set<string> | undefined {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
   const migrationsAt = (commit: string) =>
@@ -217,12 +216,6 @@ export function mainMigrations(root: string): Set<string> | undefined {
   };
   const origin = known("origin/main");
   const main = known("main");
-  if (origin && main && origin !== main) {
-    const onMain = migrationsAt(main);
-    if ([...migrationsAt(origin)].some((file) => !onMain.has(file))) {
-      throw new Error("your main is behind origin/main: run git fetch, bring main up to date with origin/main, then run pnpm gen:library again.");
-    }
-  }
   const ref = origin ?? main;
   return ref ? migrationsAt(git("merge-base", "HEAD", ref).trim()) : undefined;
 }
