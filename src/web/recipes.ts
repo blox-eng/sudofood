@@ -194,7 +194,7 @@ body.js{padding-bottom:48px}
 .hint{color:#959083;font-size:12px;margin:10px 0 0;display:flex;gap:14px;flex-wrap:wrap}
 .help{columns:2;font-size:13px;margin:0;padding:0;list-style:none}.help li{padding:4px 0}
 @media (max-width:700px){
-body>header{flex-wrap:nowrap}body>header nav a:not([href="/recipes"]){display:none}
+body>header .tui-menu{order:1}
 .sbtn{width:44px;justify-content:center;padding:0}.sbtn .t,.sbtn kbd{display:none}
 .sbtn::before{content:"⌕";font-size:18px;color:#9ccf6e}
 body.js{padding-bottom:56px}body.js .views{display:none}

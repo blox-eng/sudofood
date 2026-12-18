@@ -38,8 +38,7 @@ const style = `
 body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
 main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px;align-self:center}
 main.wide{width:min(1200px,calc(100vw - 24px));align-self:start;container-type:inline-size}
-body>header{width:min(1200px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;border-bottom:1px solid #232b23;font-size:12px}
-body>header nav{display:flex;flex-wrap:wrap;gap:0 16px}
+body>header{width:min(1200px,calc(100vw - 24px));display:flex;gap:0 16px;border-bottom:1px solid #232b23;font-size:12px}
 body>header a{color:#d9d4c7;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;gap:7px}
 body>header a:hover,body>header a[aria-current]{color:#9ccf6e}
 body>header svg{color:#9ccf6e;flex:none}
@@ -104,9 +103,9 @@ const sections = [
   ["/auth/account", "[3] account"],
 ];
 const header = (path: string) =>
-  html`<header><a href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><nav aria-label="Site">${sections.map(
+  html`<header class="tui-bar"><a class="tui-home" href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><details class="tui-menu"><summary aria-label="Menu">☰</summary><nav aria-label="Site">${sections.map(
     ([href, label]) => html`<a href="${href}"${path === href ? html` aria-current="page"` : ""}>${label}</a>`,
-  )}</nav></header>`;
+  )}</nav></details></header>`;
 
 // A new nonce per response: the page's own style and scripts run, nothing injected does.
 // Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.

@@ -61,6 +61,19 @@ h2,h3{font-size:var(--text-heading);line-height:1.35;font-weight:700;margin:0 0 
 h3{color:#e6c06a}
 p{font-size:var(--text-body);margin:0 0 10px}
 .meta{font-size:var(--text-meta);color:#959083}
+.tui-bar{position:relative;flex-wrap:nowrap;align-items:center}
+.tui-menu>summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;color:#9ccf6e;font-size:18px}
+.tui-menu>summary::-webkit-details-marker{display:none}
+.tui-menu[open]>summary{background:#9ccf6e;color:#0f1110}
+.tui-menu>nav{position:absolute;top:100%;left:0;right:0;z-index:5;display:flex;flex-direction:column;background:#0f1110;border:1px solid #232b23;border-top:0}
+.tui-menu>nav a{min-height:44px;display:flex;align-items:center;padding:0 12px;border-top:1px solid #232b23}
+@media (max-width:719px){.tui-home{margin-right:auto}}
+@supports selector(::details-content){@media (min-width:720px){
+.tui-menu>summary{display:none}
+.tui-menu::details-content{content-visibility:visible;display:contents}
+.tui-menu>nav{position:static;flex-direction:row;gap:0 16px;border:0;background:none}
+.tui-menu>nav a{padding:0;border:0}
+}}
 /* type-scale: end */
 
 html,
@@ -112,12 +125,9 @@ body {
   font-size: 0.7rem;
 }
 .tui-bar {
-  align-items: baseline;
-}
-.tui-bar nav {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.3rem 1rem;
+  flex-wrap: nowrap;
+  align-items: center;
+  padding-block: 0.2rem;
 }
 .tui-bar a {
   color: var(--ink);

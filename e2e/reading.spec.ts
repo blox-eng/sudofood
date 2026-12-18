@@ -40,3 +40,42 @@ for (const width of [390, 1280]) {
     });
   });
 }
+
+const pages = ["/", "/recipes", "/recipes/carbonara", "/docs/", "/auth/account"];
+const sectionLinks = ["[0] recipes", "[1] api docs", "[2] filters", "[3] account"];
+
+for (const width of [320, 390, 1280]) {
+  test.describe(`at ${width} px`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test("one header row, every section reachable", async ({ page }) => {
+      for (const path of pages) {
+        await page.goto(path);
+        const header = page.locator("header:has(nav[aria-label='Site'])");
+        const bar = (await header.boundingBox())!;
+        expect(bar.height, `${path}: header height`).toBeLessThanOrEqual(60);
+        const mark = (await header.locator("a[href='/']").first().boundingBox())!;
+        expect(mark.x, `${path}: mark starts on screen`).toBeGreaterThanOrEqual(0);
+        expect(mark.x + mark.width, `${path}: mark ends on screen`).toBeLessThanOrEqual(width);
+        expect(mark.y + mark.height, `${path}: mark inside the bar`).toBeLessThanOrEqual(bar.y + bar.height + 1);
+
+        // A <summary>: browsers announce it as a button, Playwright's role map has no role for it.
+        const menu = header.getByLabel("Menu", { exact: true });
+        const site = header.getByRole("navigation", { name: "Site" });
+        if (width < 720) {
+          await expect(header.locator("nav[aria-label='Site'] a")).toHaveCount(4);
+          await expect(header.locator("nav[aria-label='Site']")).toBeHidden();
+          await menu.click();
+          for (const name of sectionLinks) {
+            const link = site.getByRole("link", { name });
+            await expect(link, `${path}: ${name}`).toBeVisible();
+            expect((await link.boundingBox())!.height, `${path}: ${name} height`).toBeGreaterThanOrEqual(44);
+          }
+        } else {
+          await expect(menu).toBeHidden();
+          for (const name of sectionLinks) await expect(site.getByRole("link", { name }), `${path}: ${name}`).toBeVisible();
+        }
+      }
+    });
+  });
+}
