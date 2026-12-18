@@ -588,3 +588,9 @@ libraryGroup(
   ["proof", "knead", "laminate", "bake"],
   ["stand-mixer", "proofing-basket", "bench-scraper", "baking-steel", "sheet-pan"],
 );
+
+libraryGroup(
+  "high heat and machines",
+  ["stir-fry", "griddle", "pressure-cook", "dehydrate"],
+  ["wok", "pressure-cooker", "dehydrator", "blowtorch", "food-processor"],
+);

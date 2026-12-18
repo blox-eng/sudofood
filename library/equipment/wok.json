@@ -1,0 +1,9 @@
+{
+  "id": "wok",
+  "name": "Wok",
+  "capability_ids": [
+    "direct-heat"
+  ],
+  "basic": false,
+  "verify": true
+}

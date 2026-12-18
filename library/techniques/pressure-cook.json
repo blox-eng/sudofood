@@ -1,0 +1,84 @@
+{
+  "id": "pressure-cook",
+  "name": "Pressure-cook",
+  "principle": "A locked lid traps the steam, so the pressure inside rises and water boils at up to about 120 °C instead of 100 °C. The hotter steam cooks tough meat, beans and grains in a fraction of the time. Never open the lid while the cooker holds pressure.",
+  "parameters": {
+    "pressure_bar": {
+      "description": "Pressure above the air outside at the high setting: about 0.7 to 0.8 bar in an electric cooker, about 1 bar on a stovetop cooker.",
+      "unit": "bar",
+      "min": 0.7,
+      "max": 1
+    },
+    "natural_release_min": {
+      "description": "How long the pressure takes to fall by itself once the heat is off; more food takes longer.",
+      "unit": "min",
+      "min": 10,
+      "max": 40
+    },
+    "fill": {
+      "description": "How full the pot may be.",
+      "values": [
+        "two-thirds full at most",
+        "half full at most for beans, grains and other food that swells or foams"
+      ]
+    }
+  },
+  "needs": [
+    "pressure"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "no-pressure",
+      "symptoms": [
+        "no pressure",
+        "steam leaking",
+        "float valve down"
+      ],
+      "cause": "The sealing ring is dirty or out of place, the lid is not locked, the valve is set to vent, or there is too little liquid.",
+      "fix": "Seat a clean sealing ring, lock the lid, turn the valve to seal, and add liquid to the cooker's minimum."
+    },
+    {
+      "id": "scorched",
+      "symptoms": [
+        "burn message",
+        "scorched bottom",
+        "burnt smell"
+      ],
+      "cause": "Too little liquid, or browned bits and starch stuck to the bottom.",
+      "fix": "After browning, pour in some liquid and scrape the bottom clean, and use at least the liquid the cooker's manual asks for."
+    },
+    {
+      "id": "clogged-valve",
+      "symptoms": [
+        "foam",
+        "spatter",
+        "sputtering valve"
+      ],
+      "cause": "Beans, grains, oats or pasta foamed up into the valve, the pot was too full, or a thick or starchy liquid was released fast.",
+      "fix": "Fill only half full for food that foams, and let these release naturally. Close the valve again at the first spatter."
+    },
+    {
+      "id": "tough-meat",
+      "symptoms": [
+        "tough",
+        "dry",
+        "stringy"
+      ],
+      "cause": "The pressure was let out fast on a braise, so the meat seized.",
+      "fix": "Let the pressure fall by itself for at least 15 minutes before releasing the rest."
+    },
+    {
+      "id": "overcooked",
+      "symptoms": [
+        "mushy",
+        "falling apart",
+        "burst"
+      ],
+      "cause": "It cooked too long, or delicate food sat while the pressure fell by itself.",
+      "fix": "Release vegetables and fish fast as soon as the time is up, and cut the time next time."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

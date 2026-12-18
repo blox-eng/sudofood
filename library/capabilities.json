@@ -46,5 +46,17 @@
     "name": "Holds food on a rack above boiling water under a lid",
     "ask": "a steamer, or a pot with a lid and a heatproof colander that sits above the water",
     "verify": true
+  },
+  {
+    "id": "pressure",
+    "name": "Cooks food sealed under steam pressure, hotter than boiling",
+    "ask": "a pressure cooker or an electric pressure cooker",
+    "verify": true
+  },
+  {
+    "id": "drying",
+    "name": "Blows air at about 60 °C over food for hours",
+    "ask": "a food dehydrator",
+    "verify": true
   }
 ]

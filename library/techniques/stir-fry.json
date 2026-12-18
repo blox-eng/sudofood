@@ -1,0 +1,53 @@
+{
+  "id": "stir-fry",
+  "name": "Stir-fry",
+  "principle": "Small pieces in a very hot pan brown fast, and the water they give off leaves as steam instead of pooling. A crowded pan cools down, the water collects, and the food stews instead of browning. Cooking in batches, meat first, keeps the pan hot.",
+  "parameters": {
+    "heat": {
+      "description": "High, with the oil just smoking, for meat and vegetables; medium-low for shrimp.",
+      "values": [
+        "high",
+        "medium-low"
+      ]
+    }
+  },
+  "needs": [
+    "direct-heat"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "crowded",
+      "symptoms": [
+        "grey",
+        "watery",
+        "steamed",
+        "no browning"
+      ],
+      "cause": "Too much food went in at once, so the pan cooled and the food steamed.",
+      "fix": "Cook the meat in small batches and move each batch to a bowl, then the vegetables, then put everything back together."
+    },
+    {
+      "id": "burnt-aromatics",
+      "symptoms": [
+        "bitter",
+        "burnt garlic",
+        "black bits"
+      ],
+      "cause": "The garlic, ginger or other aromatics went in too early over high heat.",
+      "fix": "Add them near the end: push the vegetables to the sides, cook the aromatics in the middle until fragrant, then stir them in."
+    },
+    {
+      "id": "stirred-too-much",
+      "symptoms": [
+        "pale",
+        "soft",
+        "no browning"
+      ],
+      "cause": "Constant stirring kept the food from sitting on the hot pan.",
+      "fix": "Let the food sit between stirs so it browns, and stir only now and then."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}
