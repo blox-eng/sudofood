@@ -46,7 +46,7 @@
         "left out"
       ],
       "cause": "The smoked food sat out after cooking.",
-      "fix": "Refrigerate it within 2 hours, and throw it out after 4 hours out of the heat."
+      "fix": "Refrigerate it within 2 hours, or 1 hour above 32 °C, and throw it out after that."
     }
   ],
   "grade_hints": {},

@@ -693,6 +693,13 @@ describe("the preserving techniques carry sourced safety figures", () => {
     expect(technique("smoke")!.parameters.time_h).toMatchObject({ unit: "h", min: 1, max: 8 });
   });
 
+  it("smoked food left out goes in the fridge within 2 hours, or 1 hour above 32 °C", () => {
+    const fix = technique("smoke")!.failure_modes.find((f) => f.id === "left-out")!.fix;
+    expect(fix).toMatch(/within 2 hours, or 1 hour above 32 °C/);
+    expect(fix).toMatch(/throw it out after that/);
+    expect(fix).not.toMatch(/4 hours/);
+  });
+
   it("sous-vide holds its usual bath at 54.4 °C or more, and a lower hold keeps its sourced 4-hour limit", () => {
     expect(sourced("sous-vide")).toBeDefined();
     const t = technique("sous-vide")!;
