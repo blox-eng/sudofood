@@ -3,7 +3,8 @@
   "name": "Oven",
   "capability_ids": [
     "dry-heat",
-    "high-dry-heat"
+    "high-dry-heat",
+    "drying"
   ],
   "basic": false,
   "verify": true

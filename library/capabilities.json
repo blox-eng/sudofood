@@ -56,7 +56,7 @@
   {
     "id": "drying",
     "name": "Blows air at about 60 °C over food for hours",
-    "ask": "a food dehydrator",
+    "ask": "a food dehydrator, or an oven that holds 60 °C",
     "verify": true
   }
 ]

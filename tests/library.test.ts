@@ -291,6 +291,19 @@ describe("a sous-vide step asks for a way to hold a water bath", () => {
   });
 });
 
+describe("a dehydrate step dries in an oven at its lowest heat", () => {
+  const catalog = { ...library, recipes: [] };
+  const body = structuredClone(recipe("carbonara").body) as Version;
+  const step = { ...body.steps[0]!, technique: "dehydrate", parameters: {}, equipment_ids: [] };
+  delete step.target;
+  const version = { ...body, steps: [step] } as Version;
+
+  it("an oven gives drying", () => {
+    const result = fit(version, { equipment_ids: ["oven"], pantry: [], avoided_technique_ids: [] }, catalog);
+    expect(result.fit === "missing" ? result.missing.flatMap((m) => ("capability" in m ? [m.capability] : [])) : []).not.toContain("drying");
+  });
+});
+
 describe("the library migration", () => {
   it("an applied migration never changes", () => {
     const dir = migrationsCopy();

@@ -217,6 +217,7 @@ Done when: the review has no open Critical or Important finding, and `pnpm libra
 ## Changes during build
 
 - 2026-12-18, after Task 6: "each listed equipment has at least one capability" made Tasks 5 and 6 invent capabilities that no technique needs (`machine-kneading`, `shaped-proofing`, `dough-scraping`, `stored-bottom-heat`, `oven-tray`). The new rule: equipment gives a capability only when a library technique needs it, and a capability that no technique needs does not exist. Task 7 removes the unused capabilities and changes the group test to match, in its own commit. Later tasks add no unused capability. Decided by: the controller, under the owner's "no over-engineering".
+- 2026-12-18, after Task 7: `oven` also gives `drying`, because an oven at 60–65 °C with the door propped open dries food (Colorado State and Penn State Extension). Adding a capability to existing equipment cannot make a fitting recipe stop fitting, so it is allowed. Removing or changing one is not. Task 8 makes the change, with a fit test. Decided by: the controller.
 
 ## Spec check
 
