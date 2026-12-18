@@ -1,0 +1,62 @@
+{
+  "id": "cure",
+  "name": "Cure",
+  "principle": "Salt and sodium nitrite move into meat over days in the fridge. Nitrite turns the meat pink, gives it its cured taste and stops the bacteria that cause botulism, but too much nitrite is toxic, so curing salt is always weighed. A cure takes about 7 days per 2.5 cm of thickness; a pork belly takes 5 to 7 days and feels firm when it is ready. Cured meat is still raw: bacon is cooked or hot smoked to 72 °C before it is eaten.",
+  "parameters": {
+    "curing_salt_g": {
+      "description": "Curing salt #1 (6.25% sodium nitrite), weighed, per kg of meat: 1.9 g gives 120 ppm of nitrite, 2.5 g gives 156 ppm. Never use more than the recipe gives.",
+      "unit": "g",
+      "min": 1.9,
+      "max": 2.5
+    },
+    "fridge_c": {
+      "description": "The meat cures in the fridge, at 0 to 4 °C.",
+      "unit": "°C",
+      "min": 0,
+      "max": 4
+    }
+  },
+  "needs": [
+    "weighing"
+  ],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "measured-cure",
+      "symptoms": [
+        "measured by spoon",
+        "measured by volume"
+      ],
+      "cause": "Curing salt must go in in exact amounts, and too much nitrite is toxic.",
+      "fix": "Weigh curing salt on a scale, never measure it by volume: 1.9 to 2.5 g of curing salt #1 per kg of meat, mixed evenly through the cure."
+    },
+    {
+      "id": "undercured",
+      "symptoms": [
+        "soft",
+        "not firm"
+      ],
+      "cause": "The meat came out of the cure before the salt reached its center.",
+      "fix": "Cure on in the fridge, about 7 days per 2.5 cm of thickness, until the meat feels firm."
+    },
+    {
+      "id": "too-salty",
+      "symptoms": [
+        "too salty"
+      ],
+      "cause": "The cured meat was not rinsed well enough.",
+      "fix": "Rinse the surface well after curing; rinsing does not take cure out of the inside."
+    },
+    {
+      "id": "wrong-cure",
+      "symptoms": [
+        "cure 2",
+        "nitrate cure"
+      ],
+      "cause": "Curing salt #2 also holds nitrate and is not meant for bacon; cooked hot, it forms more nitrosamines.",
+      "fix": "Use curing salt #1 for bacon and other meat that is cooked."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

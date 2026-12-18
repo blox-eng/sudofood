@@ -39,8 +39,8 @@ describe("techniques", () => {
       ids.push(...idsOf(page.body));
       next = page.body.next;
     } while (next);
-    expect(ids).toHaveLength(37);
-    expect(new Set(ids).size).toBe(37);
+    expect(ids).toHaveLength(43);
+    expect(new Set(ids).size).toBe(43);
   });
 
   it("returns one technique, and a did-you-mean for a near miss", async () => {
@@ -152,7 +152,7 @@ describe("ingredients answer their Open Food Facts codes", () => {
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("http://api.localhost:8787/capabilities");
-    expect(body.items).toHaveLength(10);
+    expect(body.items).toHaveLength(13);
     expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
   });
 

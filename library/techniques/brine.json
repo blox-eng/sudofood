@@ -1,0 +1,53 @@
+{
+  "id": "brine",
+  "name": "Brine",
+  "principle": "Meat soaks in salted water in the fridge. The salt dissolves a little of the muscle protein, so the meat takes up brine and holds on to its juices as it cooks. Meat and brine stay at 4 °C or colder the whole time, for no more than 2 days.",
+  "parameters": {
+    "fridge_c": {
+      "description": "The meat and the brine stay in the fridge at 4 °C or colder. Cool a heated brine before the meat goes in.",
+      "unit": "°C",
+      "min": 0,
+      "max": 4
+    },
+    "time_h": {
+      "description": "Half an hour to 1 hour for chicken breasts or a whole chicken, 1 to 2 hours for pork, 6 to 12 hours for a whole turkey. Never longer than 2 days.",
+      "unit": "h",
+      "min": 0.5,
+      "max": 12
+    }
+  },
+  "needs": [],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "warm-brine",
+      "symptoms": [
+        "left out",
+        "warm brine"
+      ],
+      "cause": "The meat sat in brine out of the fridge, or went into brine that was still warm, so bacteria could grow.",
+      "fix": "Cool the brine first, then keep the meat and brine covered in the fridge at 4 °C or colder, for no longer than 2 days."
+    },
+    {
+      "id": "uncovered",
+      "symptoms": [
+        "dry patch",
+        "uneven"
+      ],
+      "cause": "Part of the meat sat above the brine.",
+      "fix": "Use enough brine to cover the whole piece, in a covered food-safe container that fits the fridge."
+    },
+    {
+      "id": "wet-surface",
+      "symptoms": [
+        "pale skin",
+        "steams",
+        "no browning"
+      ],
+      "cause": "The meat went to the heat wet from the brine.",
+      "fix": "Pat it thoroughly dry with paper towels before it cooks."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

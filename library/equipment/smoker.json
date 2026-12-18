@@ -1,0 +1,9 @@
+{
+  "id": "smoker",
+  "name": "Smoker",
+  "capability_ids": [
+    "smoking"
+  ],
+  "basic": false,
+  "verify": true
+}

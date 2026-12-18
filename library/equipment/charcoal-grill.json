@@ -5,7 +5,8 @@
     "high-direct-heat",
     "direct-heat",
     "dry-heat",
-    "high-dry-heat"
+    "high-dry-heat",
+    "smoking"
   ],
   "basic": false,
   "verify": true

@@ -58,5 +58,23 @@
     "name": "Blows air at about 60 °C over food for hours",
     "ask": "a food dehydrator, or an oven that holds 60 °C",
     "verify": true
+  },
+  {
+    "id": "weighing",
+    "name": "Weighs small amounts to the gram",
+    "ask": "a kitchen scale",
+    "verify": true
+  },
+  {
+    "id": "smoking",
+    "name": "Holds food in smoke at 121 to 149 °C for hours",
+    "ask": "a smoker, or a charcoal grill with a lid set up for indirect heat",
+    "verify": true
+  },
+  {
+    "id": "vacuum-sealing",
+    "name": "Draws the air out of a bag and seals it",
+    "ask": "a vacuum sealer",
+    "verify": true
   }
 ]

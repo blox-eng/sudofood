@@ -1,7 +1,9 @@
 {
   "id": "kitchen-scale",
   "name": "Kitchen scale",
-  "capability_ids": [],
+  "capability_ids": [
+    "weighing"
+  ],
   "basic": false,
   "verify": true
 }

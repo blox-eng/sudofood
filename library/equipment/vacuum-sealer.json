@@ -1,0 +1,9 @@
+{
+  "id": "vacuum-sealer",
+  "name": "Vacuum sealer",
+  "capability_ids": [
+    "vacuum-sealing"
+  ],
+  "basic": false,
+  "verify": true
+}

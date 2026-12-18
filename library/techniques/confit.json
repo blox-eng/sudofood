@@ -1,0 +1,69 @@
+{
+  "id": "confit",
+  "name": "Confit",
+  "principle": "Salted meat, such as duck legs, cooks slowly under melted fat in a low oven until it is completely tender. Cooled in its fat and kept covered by it in the fridge, it keeps for up to 1 month.",
+  "parameters": {
+    "oven_c": {
+      "description": "A low oven, 135 to 149 °C; the fat bubbles gently.",
+      "unit": "°C",
+      "min": 135,
+      "max": 149
+    },
+    "time_h": {
+      "description": "About 3 hours at 149 °C, until the bone twists easily away from the meat.",
+      "unit": "h",
+      "min": 2,
+      "max": 3
+    },
+    "salt_h": {
+      "description": "Salted in the fridge before cooking, 8 to 24 hours.",
+      "unit": "h",
+      "min": 8,
+      "max": 24
+    }
+  },
+  "needs": [
+    "dry-heat"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "tough",
+      "symptoms": [
+        "tough",
+        "dry",
+        "stringy"
+      ],
+      "cause": "It cooked too hot and too fast.",
+      "fix": "Cook it at 135 to 149 °C with the fat only bubbling gently."
+    },
+    {
+      "id": "exposed",
+      "symptoms": [
+        "dry top",
+        "uncovered"
+      ],
+      "cause": "Part of the meat sat above the fat.",
+      "fix": "Pour on enough melted fat to just cover the meat."
+    },
+    {
+      "id": "undercooked",
+      "symptoms": [
+        "firm",
+        "bone holds"
+      ],
+      "cause": "It came out before it was tender.",
+      "fix": "Cook on until the meat is completely tender and the bone twists easily away from it."
+    },
+    {
+      "id": "stored-warm",
+      "symptoms": [
+        "left out"
+      ],
+      "cause": "The confit was kept out of the fridge.",
+      "fix": "Cool it in its fat, keep it covered by the fat in the fridge, and eat it within 1 month."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

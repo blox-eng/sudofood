@@ -607,3 +607,40 @@ libraryGroup(
   ["stir-fry", "griddle", "pressure-cook", "dehydrate"],
   ["wok", "pressure-cooker", "dehydrator", "blowtorch", "food-processor"],
 );
+
+libraryGroup(
+  "preserving",
+  ["brine", "cure", "confit", "smoke", "ferment", "vacuum-seal"],
+  ["smoker", "vacuum-sealer"],
+);
+
+describe("the preserving techniques carry sourced safety figures", () => {
+  const sources = readFileSync(join(root, "library", "SOURCES.md"), "utf8");
+  const leftOutLine = (id: string) => (sources.split(/^## Left out$/m)[1] ?? "").split("\n").find((l) => l.startsWith(`- ${id}: `));
+  const sourced = (id: string) => sources.split("\n").find((l) => l.startsWith(`- ${id}: `) && l.endsWith(" (safety)"));
+  const ranged = (id: string, unit: string) =>
+    Object.values(technique(id)!.parameters).filter((p) => p.unit === unit).map((p) => [p.min, p.max]);
+
+  it("cure weighs its curing salt, in a sourced range, and says never to measure it by volume", () => {
+    if (!technique("cure")) return expect(leftOutLine("cure")?.length).toBeGreaterThan("- cure: ".length);
+    expect(sourced("cure")).toBeDefined();
+    expect([...ranged("cure", "g"), ...ranged("cure", "%")]).toEqual([[1.9, 2.5]]);
+    const texts = technique("cure")!.failure_modes.map((f) => `${f.cause} ${f.fix}`.toLowerCase());
+    expect(texts.some((t) => t.includes("weigh curing salt") && t.includes("never measure it by volume"))).toBe(true);
+    expect(technique("cure")!.needs).toContain("weighing");
+  });
+
+  it("confit cooks at a sourced oven heat and time", () => {
+    if (!technique("confit")) return expect(leftOutLine("confit")?.length).toBeGreaterThan("- confit: ".length);
+    expect(sourced("confit")).toBeDefined();
+    expect(technique("confit")!.parameters.oven_c).toMatchObject({ unit: "°C", min: 135, max: 149 });
+    expect(technique("confit")!.parameters.time_h).toMatchObject({ unit: "h", min: 2, max: 3 });
+  });
+
+  it("smoke holds a sourced smoker heat and time", () => {
+    if (!technique("smoke")) return expect(leftOutLine("smoke")?.length).toBeGreaterThan("- smoke: ".length);
+    expect(sourced("smoke")).toBeDefined();
+    expect(technique("smoke")!.parameters.smoker_c).toMatchObject({ unit: "°C", min: 121, max: 149 });
+    expect(technique("smoke")!.parameters.time_h).toMatchObject({ unit: "h", min: 1, max: 8 });
+  });
+});
