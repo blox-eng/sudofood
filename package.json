@@ -7,6 +7,7 @@
     "check": "sh scripts/check.sh",
     "gen": "node scripts/gen-library.ts",
     "gen:library": "node scripts/gen-library.ts --write",
+    "library:diff": "node scripts/library-diff.ts",
     "typecheck": "tsc --noEmit && tsc --noEmit -p site",
     "pretest": "node scripts/ensure-dist.mjs && pnpm gen",
     "test": "vitest run",

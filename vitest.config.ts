@@ -20,6 +20,7 @@ const nodeTests = [
   "tests/list.test.ts",
   "tests/library.test.ts",
   "tests/library-db.test.ts",
+  "tests/library-diff.test.ts",
   "tests/resolve.test.ts",
   "tests/licence.test.ts",
   "tests/storage-sign.test.ts",
