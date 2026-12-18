@@ -1,5 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -425,6 +426,54 @@ describe("the library migration", () => {
     const unknown = migrationsCopy();
     expect(() => writeLibraryMigration(changed, unknown, undefined)).toThrow(/neither main nor origin\/main/i);
     expect(contents(unknown)).toEqual(before);
+  });
+
+  describe("a migration already on origin/main", () => {
+    // A repo whose main holds 0050, whose origin/main also holds 0051_library_aaaaaaaa, and whose HEAD branches from origin/main.
+    const repoWithMerged = (localMain: "stale" | "fresh" | "none") => {
+      const repo = mkdtempSync(join(tmpdir(), "repo-"));
+      const git = (...args: string[]) =>
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false", ...args], {
+          cwd: repo,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        }).trim();
+      const dir = join(repo, "supabase", "migrations");
+      mkdirSync(dir, { recursive: true });
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(dir, "0050_ranges.sql"), "select 50;\n");
+      git("add", ".");
+      git("commit", "-q", "-m", "0050");
+      writeFileSync(join(dir, "0051_library_aaaaaaaa.sql"), "select 51;\n");
+      git("add", ".");
+      git("commit", "-q", "-m", "0051");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      git("checkout", "-q", "-b", "braise");
+      if (localMain === "stale") git("branch", "-f", "main", "HEAD~1");
+      if (localMain === "none") git("branch", "-D", "main");
+      return { repo, dir };
+    };
+    const changed = () => {
+      const library = libraryCopy();
+      changePrinciple(library, "braise", "A covered pot holds food below a simmer for hours.");
+      return library;
+    };
+
+    it("gen:library refuses when main is behind origin/main, and changes nothing", () => {
+      const { repo, dir } = repoWithMerged("stale");
+      const before = contents(dir);
+      expect(() => writeLibraryMigration(changed(), dir, mainMigrations(repo))).toThrow("your main is behind origin/main: run git fetch");
+      expect(contents(dir)).toEqual(before);
+    });
+
+    it("gen:library writes the next number and keeps 0051 when main is fresh or only origin/main is known", () => {
+      for (const localMain of ["fresh", "none"] as const) {
+        const { repo, dir } = repoWithMerged(localMain);
+        const written = writeLibraryMigration(changed(), dir, mainMigrations(repo));
+        expect(written, localMain).toMatch(/^0052_library_[0-9a-f]{8}\.sql$/);
+        expect(readFileSync(join(dir, "0051_library_aaaaaaaa.sql"), "utf8")).toBe("select 51;\n");
+      }
+    });
   });
 });
 

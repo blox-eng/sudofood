@@ -168,19 +168,30 @@ const libraryMigrations = (migrationsDir: string) => migrationFiles(migrationsDi
 const ownLibraryMigrations = (migrationsDir: string, onMain: Set<string>) =>
   libraryMigrations(migrationsDir).filter((file) => !onMain.has(file));
 
-// The migrations in the tree of the branch's merge base with main, or origin/main. Undefined when neither ref exists.
+// The migrations in the tree of the branch's merge base with origin/main, or main when origin/main is unknown.
+// Undefined when neither ref exists. Throws when main is behind origin/main, so a stale main cannot pass a
+// migration that is already on origin/main off as the branch's own.
 export function mainMigrations(root: string): Set<string> | undefined {
   const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
-  for (const ref of ["main", "origin/main"]) {
-    let base: string;
+  const migrationsAt = (commit: string) =>
+    new Set(git("ls-tree", "--name-only", commit, "supabase/migrations/").split("\n").filter(Boolean).map((path) => basename(path)));
+  const known = (ref: string) => {
     try {
-      base = git("merge-base", "HEAD", ref).trim();
+      return git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).trim();
     } catch {
-      continue;
+      return undefined;
     }
-    return new Set(git("ls-tree", "--name-only", base, "supabase/migrations/").split("\n").filter(Boolean).map((path) => basename(path)));
+  };
+  const origin = known("origin/main");
+  const main = known("main");
+  if (origin && main && origin !== main) {
+    const onMain = migrationsAt(main);
+    if ([...migrationsAt(origin)].some((file) => !onMain.has(file))) {
+      throw new Error("your main is behind origin/main: run git fetch, bring main up to date with origin/main, then run pnpm gen:library again.");
+    }
   }
-  return undefined;
+  const ref = origin ?? main;
+  return ref ? migrationsAt(git("merge-base", "HEAD", ref).trim()) : undefined;
 }
 
 // Why the committed migrations do not hold library/: it changed since the newest library migration, the branch
