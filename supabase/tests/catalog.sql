@@ -387,17 +387,17 @@ reset role;
 -- Techniques and equipment publish the same way, bound to the reviewed row.
 set local role authenticated;
 set local request.jwt.claims to '{"sub":"a0000000-0000-4000-8000-00000000000a","role":"authenticated","session_id":"a5000000-0000-4000-8000-00000000000a"}';
-insert into public.techniques (name, principle) values ('Braise', 'Slow wet heat.');
-insert into public.equipment (name, capability_ids) values ('Dutch oven', '{lidded-pot}');
+insert into public.techniques (name, principle) values ('Pgtap braise', 'Slow wet heat.');
+insert into public.equipment (name, capability_ids) values ('Pgtap Dutch oven', '{lidded-pot}');
 reset role;
 insert into probe.reviewed
   select 'braise', encode(sha256(convert_to(jsonb_build_object('name', name, 'principle', principle, 'parameters', parameters,
     'needs', needs, 'heats', heats, 'failure_modes', failure_modes, 'grade_hints', grade_hints, 'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
-  from public.techniques where name = 'Braise';
+  from public.techniques where name = 'Pgtap braise';
 insert into probe.reviewed
   select 'dutch-oven', encode(sha256(convert_to(jsonb_build_object('name', name, 'capability_ids', capability_ids,
     'attachment_ids', attachment_ids)::text, 'UTF8')), 'hex')
-  from public.equipment where name = 'Dutch oven';
+  from public.equipment where name = 'Pgtap Dutch oven';
 -- Hostile: A's recipe names the draft technique and equipment by their draft ids, and so does a
 -- version that was published before this check existed.
 insert into public.recipes (id, title, author_id) values
@@ -408,7 +408,7 @@ insert into public.recipe_versions (recipe_id, version, status, body)
     '{steps,1,equipment_ids}', jsonb_build_array('pot', e.id))
   from (values ('pgtap-braised', 'Pgtap braised', 'draft'), ('pgtap-frozen', 'Pgtap frozen', 'published')) v(recipe, title, state),
     public.techniques t, public.equipment e
-  where t.name = 'Braise' and e.name = 'Dutch oven';
+  where t.name = 'Pgtap braise' and e.name = 'Pgtap Dutch oven';
 insert into probe.reviewed values ('braised', probe.version_sha256('pgtap-braised', 1));
 reset request.jwt.claims;
 set local role service_role;
@@ -433,17 +433,17 @@ select throws_ok(
   'a recipe that names a technique the catalog does not hold is not published'
 );
 select throws_ok(
-  $$ select private.publish_technique((select id from public.techniques where name = 'Braise'), repeat('0', 64), 'pgtap-braise') $$,
+  $$ select private.publish_technique((select id from public.techniques where name = 'Pgtap braise'), repeat('0', 64), 'pgtap-braise') $$,
   'PT409', 'The draft changed after it was reviewed. Review it again.',
   'a technique is not published against another hash'
 );
 select is(
-  private.publish_technique((select id from public.techniques where name = 'Braise'),
+  private.publish_technique((select id from public.techniques where name = 'Pgtap braise'),
     (select sha256 from probe.reviewed where recipe = 'braise'), 'pgtap-braise'),
   'pgtap-braise', 'a reviewed technique is published under its slug'
 );
 select is(
-  private.publish_equipment((select id from public.equipment where name = 'Dutch oven'),
+  private.publish_equipment((select id from public.equipment where name = 'Pgtap Dutch oven'),
     (select sha256 from probe.reviewed where recipe = 'dutch-oven'), 'pgtap-dutch-oven'),
   'pgtap-dutch-oven', 'a reviewed piece of equipment is published under its slug'
 );

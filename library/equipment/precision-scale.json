@@ -1,0 +1,9 @@
+{
+  "id": "precision-scale",
+  "name": "Precision scale",
+  "capability_ids": [
+    "fine-weighing"
+  ],
+  "basic": false,
+  "verify": true
+}

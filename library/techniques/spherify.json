@@ -1,0 +1,88 @@
+{
+  "id": "spherify",
+  "name": "Spherify",
+  "principle": "Sodium alginate turns to a gel wherever it meets calcium. A liquid with alginate blended into it, spooned or dripped into a bath of calcium chloride, grows a thin gel skin around a liquid center. The skin keeps thickening while the sphere sits in the bath and after it comes out, so the spheres are rinsed and served at once. The liquid must not be too acidic, below about pH 3.6, and must hold no calcium of its own, or it gels before it reaches the bath.",
+  "parameters": {
+    "sodium_alginate_pct": {
+      "description": "Sodium alginate, as a share of the flavored liquid's weight.",
+      "unit": "%",
+      "min": 0.5,
+      "max": 1
+    },
+    "calcium_chloride_pct": {
+      "description": "Calcium chloride in the setting bath, as a share of the water's weight.",
+      "unit": "%",
+      "min": 0.5,
+      "max": 0.67
+    },
+    "bath_min": {
+      "description": "Time in the bath: about 1 minute for small drops, about 2 minutes for spoon-sized spheres.",
+      "unit": "min",
+      "min": 0.5,
+      "max": 2
+    },
+    "rest_h": {
+      "description": "Rest the blended liquid in the fridge until the air bubbles are gone.",
+      "unit": "h",
+      "min": 1,
+      "max": 24
+    }
+  },
+  "needs": [
+    "fine-weighing",
+    "blending"
+  ],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "too-acidic",
+      "symptoms": [
+        "no skin",
+        "thick liquid",
+        "does not form spheres"
+      ],
+      "cause": "The liquid is too acidic, below about pH 3.6, so the alginate thickens it but cannot form a skin.",
+      "fix": "Stir a little sodium citrate into the liquid until it is above pH 3.6, then blend in the alginate."
+    },
+    {
+      "id": "calcium-in-liquid",
+      "symptoms": [
+        "lumps",
+        "gels in the bowl"
+      ],
+      "cause": "The liquid holds calcium, from tap water or dairy, and gelled before it reached the bath.",
+      "fix": "Thin the liquid with distilled water, add a little sodium citrate before the alginate, or spherify the other way round, with the calcium in the liquid and the alginate in the bath."
+    },
+    {
+      "id": "air-bubbles",
+      "symptoms": [
+        "floats",
+        "flat spheres",
+        "leaks"
+      ],
+      "cause": "Air from blending makes the drops float and leaves weak spots in the skin.",
+      "fix": "Rest the liquid in the fridge for 1 to 24 hours, or let it run through a fine sieve, until the bubbles are gone. Stir the bath gently so the spheres stay covered."
+    },
+    {
+      "id": "thin-skin",
+      "symptoms": [
+        "bursts",
+        "breaks when lifted"
+      ],
+      "cause": "The sphere came out of the bath before its skin was strong enough.",
+      "fix": "Leave the next sphere in the bath longer, up to about 2 minutes, then lift it out with a slotted spoon."
+    },
+    {
+      "id": "solid-center",
+      "symptoms": [
+        "solid",
+        "firm center",
+        "no liquid inside"
+      ],
+      "cause": "The gel keeps growing inward after the bath, so spheres that wait turn into solid balls.",
+      "fix": "Rinse the spheres in clean water and serve them at once."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

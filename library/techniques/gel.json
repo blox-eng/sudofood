@@ -1,0 +1,79 @@
+{
+  "id": "gel",
+  "name": "Gel",
+  "principle": "A fraction of a percent of agar or gellan, dissolved in hot liquid, builds a network that holds the liquid as a gel when it cools. Agar dissolves only at a boil, sets at 35 to 45 °C and does not melt again until 80 to 90 °C, so an agar gel can be served warm. Low-acyl gellan dissolves at 90 to 95 °C, sets at 10 to 60 °C into a firm, clear gel and does not melt. The amounts are so small that a tenth of a gram off can change the gel, so they are weighed on a scale that reads to 0.1 g.",
+  "parameters": {
+    "agar_pct": {
+      "description": "Agar, as a share of the liquid's weight: 0.2 % just sets, 0.5 % gives a firm jelly.",
+      "unit": "%",
+      "min": 0.2,
+      "max": 0.5
+    },
+    "gellan_pct": {
+      "description": "Low-acyl gellan, as a share of the liquid's weight, for a firm gel that stands on its own.",
+      "unit": "%",
+      "min": 0.4,
+      "max": 0.7
+    },
+    "hydrate_c": {
+      "description": "The liquid must reach this heat for the powder to dissolve: agar needs a boil, gellan 90 to 95 °C.",
+      "unit": "°C",
+      "min": 90,
+      "max": 100
+    }
+  },
+  "needs": [
+    "fine-weighing"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "agar-not-boiled",
+      "symptoms": [
+        "does not set",
+        "runny"
+      ],
+      "cause": "Agar sets only after it has boiled; below about 90 °C it stays undissolved.",
+      "fix": "Bring the liquid with the agar to a boil, stirring, and let it boil for 1 to 3 minutes before it cools."
+    },
+    {
+      "id": "gellan-blocked",
+      "symptoms": [
+        "does not set",
+        "thick but not a gel"
+      ],
+      "cause": "Gellan does not dissolve in liquid that is acidic, below about pH 3.9, or that already holds salt or calcium.",
+      "fix": "Dissolve the gellan in water or a mild liquid first and add salt, acid or sugar after it has dissolved. A pinch of sodium citrate, 0.1 to 0.3 %, helps it dissolve in hard water."
+    },
+    {
+      "id": "lumps",
+      "symptoms": [
+        "lumps",
+        "clumps of powder"
+      ],
+      "cause": "The powder went into the liquid in one heap and swelled on the outside before it could spread.",
+      "fix": "Mix the powder with three to five times its weight of sugar, then whisk it into cold liquid before heating."
+    },
+    {
+      "id": "too-firm",
+      "symptoms": [
+        "rubbery",
+        "brittle",
+        "too firm"
+      ],
+      "cause": "Too much agar or gellan, or a scale that weighs only to the gram.",
+      "fix": "Weigh the powder on a scale that reads to 0.1 g and stay in the range: 0.2 to 0.5 % agar, 0.4 to 0.7 % gellan."
+    },
+    {
+      "id": "weeping",
+      "symptoms": [
+        "weeping",
+        "liquid around the gel"
+      ],
+      "cause": "Agar gels slowly push water out as they stand.",
+      "fix": "Next time replace 0.1 to 0.2 % of the agar with locust bean gum. Keep the gel covered so it does not dry out."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

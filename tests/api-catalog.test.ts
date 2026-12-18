@@ -39,15 +39,15 @@ describe("techniques", () => {
       ids.push(...idsOf(page.body));
       next = page.body.next;
     } while (next);
-    expect(ids).toHaveLength(43);
-    expect(new Set(ids).size).toBe(43);
+    expect(ids).toHaveLength(46);
+    expect(new Set(ids).size).toBe(46);
   });
 
   it("returns one technique, and a did-you-mean for a near miss", async () => {
     expect((await get("http://api.localhost:8787/techniques/sear")).body).toMatchObject({ id: "sear", needs: ["high-direct-heat"] });
     expect(await get("http://api.localhost:8787/techniques/seer")).toMatchObject({
       status: 404,
-      body: problem(404, "not-found", "No technique 'seer'. Did you mean 'sear', 'rest' or 'soak'?"),
+      body: problem(404, "not-found", "No technique 'seer'. Did you mean 'sear', 'gel' or 'rest'?"),
     });
   });
 
@@ -152,7 +152,7 @@ describe("ingredients answer their Open Food Facts codes", () => {
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("http://api.localhost:8787/capabilities");
-    expect(body.items).toHaveLength(13);
+    expect(body.items).toHaveLength(15);
     expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
   });
 

@@ -76,5 +76,17 @@
     "name": "Draws the air out of a bag and seals it",
     "ask": "a vacuum sealer",
     "verify": true
+  },
+  {
+    "id": "fine-weighing",
+    "name": "Weighs to a tenth of a gram",
+    "ask": "a precision scale that reads to 0.1 g",
+    "verify": true
+  },
+  {
+    "id": "blending",
+    "name": "Blends a powder into a liquid and whips air into it",
+    "ask": "a blender or an immersion blender",
+    "verify": true
   }
 ]

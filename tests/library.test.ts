@@ -644,3 +644,25 @@ describe("the preserving techniques carry sourced safety figures", () => {
     expect(technique("smoke")!.parameters.time_h).toMatchObject({ unit: "h", min: 1, max: 8 });
   });
 });
+
+libraryGroup(
+  "modernist",
+  ["gel", "spherify", "foam"],
+  ["precision-scale", "cream-siphon", "blender"],
+);
+
+describe("the modernist techniques give each hydrocolloid as a ranged percentage", () => {
+  const ratios: [string, string][] = [
+    ["gel", "agar_pct"],
+    ["gel", "gellan_pct"],
+    ["spherify", "sodium_alginate_pct"],
+    ["spherify", "calcium_chloride_pct"],
+    ["foam", "lecithin_pct"],
+  ];
+
+  it.each(ratios)("%s gives %s in %, as a range", (id, name) => {
+    const p = technique(id)?.parameters[name];
+    expect(p, `${id}.${name}`).toMatchObject({ unit: "%" });
+    expect(p!.min! > 0 && p!.min! < p!.max!, `${id}.${name} range`).toBe(true);
+  });
+});
