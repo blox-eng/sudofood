@@ -54,6 +54,15 @@
   --md-admonition-bg-color: var(--ground);
 }
 
+/* type-scale: start. A copy of typeScale in src/web/type-scale.ts; change both. */
+:root{--text-title:22px;--text-heading:18px;--text-body:14px;--text-meta:12px}
+h1{font-size:var(--text-title);line-height:1.3;font-weight:700;color:#e6c06a;margin:0 0 10px}
+h2,h3{font-size:var(--text-heading);line-height:1.35;font-weight:700;margin:0 0 6px}
+h3{color:#e6c06a}
+p{font-size:var(--text-body);margin:0 0 10px}
+.meta{font-size:var(--text-meta);color:#959083}
+/* type-scale: end */
+
 html,
 body {
   background: var(--ground);

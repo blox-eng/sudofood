@@ -175,7 +175,9 @@ const stripCss = `.shown img{width:100%;max-height:420px;object-fit:cover}
 .strip img{width:96px;height:64px;object-fit:cover;margin:0}
 .strip small{display:block;font-size:11px;padding:0 2px}
 .serve{min-width:44px;min-height:44px;margin:0 6px;font-size:18px}
-.check{margin:6px 0;color:#9ccf6e}`;
+.check{margin:6px 0;color:#9ccf6e}
+.steps{list-style:none;padding:0}
+.steps>li+li{margin-top:22px}`;
 
 const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a removed recipe" : html`based on <a href="/recipes/${parent.slug}">${parent.title}</a>`);
 
@@ -221,9 +223,9 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientMarkup(ingredient)}</li>`)}</ul>`],
     [
       "steps",
-      html`<ol>${page.steps.map(
-        (step) =>
-          html`<li><strong>${step.label}</strong> ${step.text}${stepFigures(step) && html`<br><span class="dim">${stepFigures(step)}</span>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
+      html`<ol class="steps">${page.steps.map(
+        (step, i) =>
+          html`<li><h3>${i + 1} ${step.label}</h3><p>${step.text}</p>${stepFigures(step) && html`<p class="meta">${stepFigures(step)}</p>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
       )}</ol>`,
     ],
     ...(page.cookPhotos.length > 0

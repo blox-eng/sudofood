@@ -27,6 +27,7 @@ const nodeTests = [
   "tests/front-door.test.ts",
   "tests/mantras.test.ts",
   "tests/daily-cap-words.test.ts",
+  "tests/web-type-scale.test.ts",
 ];
 
 // The files that publish drafts or library recipes. Others read the published catalog as the starter

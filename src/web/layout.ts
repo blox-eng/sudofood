@@ -2,6 +2,7 @@
 // Every value goes through `html`, which escapes it unless it is already markup.
 import type { Context } from "hono";
 import { repoUrl } from "./agent-prompt.ts";
+import { typeScale } from "./type-scale.ts";
 
 export class Markup {
   readonly value: string;
@@ -45,8 +46,7 @@ body>header svg{color:#9ccf6e;flex:none}
 body>header b{background:#9ccf6e;color:#0f1110;padding:0 4px}
 section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
 .label{position:absolute;top:-11px;left:10px;background:#0f1110;padding:0 6px;color:#9ccf6e;font-weight:700}
-h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
-p{margin:0 0 10px}
+${typeScale.trim()}
 figure{margin:0 0 10px}
 figcaption{color:#959083}
 img{display:block;max-width:100%;height:auto;margin:0 0 10px}
