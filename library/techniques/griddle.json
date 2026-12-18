@@ -1,0 +1,51 @@
+{
+  "id": "griddle",
+  "name": "Griddle",
+  "principle": "A flat, evenly hot surface with a thin film of fat sets a batter from below and browns it in one even layer. The heat must be moderate and even: too hot browns the outside before the middle sets, and too cool leaves it pale and dense.",
+  "parameters": {
+    "surface_c": {
+      "description": "The cooking surface: about 165 to 190 °C for pancakes, toward the low end when cooking in butter.",
+      "unit": "°C",
+      "min": 163,
+      "max": 191
+    }
+  },
+  "needs": [
+    "direct-heat"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "too-hot",
+      "symptoms": [
+        "burnt",
+        "dark outside",
+        "raw middle"
+      ],
+      "cause": "The surface is too hot.",
+      "fix": "Lower the heat. Test with a spoonful of batter: after a minute it should be golden below, not dark."
+    },
+    {
+      "id": "too-cool",
+      "symptoms": [
+        "pale",
+        "blond",
+        "dense"
+      ],
+      "cause": "The surface was not hot enough yet.",
+      "fix": "Preheat longer at medium-low until a test spoonful turns golden in about a minute."
+    },
+    {
+      "id": "spotty",
+      "symptoms": [
+        "spotty",
+        "patchy",
+        "uneven browning"
+      ],
+      "cause": "Hot spots from heating too fast, or fat pooled on the surface.",
+      "fix": "Preheat slowly at medium-low, and wipe the fat out to a bare sheen before the batter goes in."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

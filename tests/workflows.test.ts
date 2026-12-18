@@ -83,7 +83,28 @@ function ciProblems(text: string): string[] {
   if (!on || typeof on !== "object" || !("pull_request" in on)) problems.push("ci.yml must run on pull_request");
   if (/\bsecrets\b|github\.token|GITHUB_TOKEN/.test(text)) problems.push("ci.yml must not use a secret");
   if (!steps(workflow).some((step) => step.run?.includes("pnpm check"))) problems.push("ci.yml must run pnpm check");
+  problems.push(...migrationGuardProblems(workflow));
   return problems;
+}
+
+// A pull request may add migrations, never change, delete or rename one its base branch already holds.
+const migrationDiff = 'git diff --name-status --diff-filter=DMR "origin/$BASE_REF...HEAD" -- supabase/migrations';
+function migrationGuardProblems(workflow: Workflow): string[] {
+  const message = `ci.yml must fetch the base branch and fail a pull request where ${migrationDiff} lists anything, before pnpm check, with no secret`;
+  const all = steps(workflow);
+  const at = all.findIndex((step) => step.run?.includes(migrationDiff));
+  const guard = all[at];
+  const ok =
+    guard !== undefined &&
+    guard.if === "github.event_name == 'pull_request'" &&
+    guard.env?.BASE_REF === "${{ github.base_ref }}" &&
+    /\bgit fetch\b[^\n]*\borigin\b[^\n]*\$BASE_REF/.test(guard.run!) &&
+    /\bexit 1\b/.test(guard.run!) &&
+    !/\|\|\s*true\b/.test(guard.run!) &&
+    guard["continue-on-error"] === undefined &&
+    secretPaths(guard).length === 0 &&
+    at < all.findIndex((step) => step.run?.includes("pnpm check"));
+  return ok ? [] : [message];
 }
 
 // The path of each value that names a secret, e.g. `jobs.deploy.steps.4.env.CLOUDFLARE_API_TOKEN`.
@@ -356,6 +377,17 @@ jobs:
       - uses: ${checkout}
         with:
           persist-credentials: false
+      - name: A pull request never changes a migration its base branch holds
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --unshallow origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          changed=$(${migrationDiff})
+          if [ -n "$changed" ]; then
+            echo "$changed"
+            exit 1
+          fi
+        env:
+          BASE_REF: \${{ github.base_ref }}
       - run: pnpm check
 `;
 
@@ -368,6 +400,23 @@ describe("the workflow guard refuses", () => {
   it("pull_request_target anywhere", () => {
     expect(ciProblems(goodCi.replace("pull_request:", "pull_request_target:"))).toContain("pull_request_target runs a stranger's pull request with secrets");
     expect(releaseProblems(`${goodRelease}# pull_request_target\n`)).toContain("pull_request_target runs a stranger's pull request with secrets");
+  });
+
+  it("a pull request that may change, delete or rename a migration its base branch holds", () => {
+    const message = `ci.yml must fetch the base branch and fail a pull request where ${migrationDiff} lists anything, before pnpm check, with no secret`;
+    const step = /      - name: A pull request never changes a migration.*\n(        .*\n)+?(?=      - )/.exec(goodCi)![0];
+    expect(ciProblems(goodCi.replace(step, ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("--diff-filter=DMR", "--diff-filter=D"))).toContain(message);
+    expect(ciProblems(goodCi.replace(" -- supabase/migrations", ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("            exit 1\n", ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("            exit 1\n", "            exit 1 || true\n"))).toContain(message);
+    expect(ciProblems(goodCi.replace(/          git fetch .*\n/, ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("        if: github.event_name == 'pull_request'\n", ""))).toContain(message);
+    expect(ciProblems(goodCi.replace("          BASE_REF: ${{ github.base_ref }}", "          BASE_REF: main"))).toContain(message);
+    expect(ciProblems(goodCi.replace("        env:\n", "        continue-on-error: true\n        env:\n"))).toContain(message);
+    expect(ciProblems(goodCi.replace(step, "").replace("      - run: pnpm check\n", `      - run: pnpm check\n${step}`))).toContain(message);
+    const leaky = goodCi.replace("          BASE_REF: ${{ github.base_ref }}\n", "          BASE_REF: ${{ github.base_ref }}\n          TOKEN: ${{ secrets.GITHUB_TOKEN }}\n");
+    expect(ciProblems(leaky)).toEqual(expect.arrayContaining([message, "ci.yml must not use a secret"]));
   });
 
   it("a secret in ci.yml", () => {

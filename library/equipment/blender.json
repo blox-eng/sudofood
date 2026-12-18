@@ -1,0 +1,9 @@
+{
+  "id": "blender",
+  "name": "Blender",
+  "capability_ids": [
+    "blending"
+  ],
+  "basic": false,
+  "verify": true
+}

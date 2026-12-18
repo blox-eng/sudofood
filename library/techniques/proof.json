@@ -1,0 +1,66 @@
+{
+  "id": "proof",
+  "name": "Proof",
+  "principle": "Yeast eats the sugars in a dough and breathes out gas, which the gluten traps, so the dough rises. Warmth sets the pace: in a room of 22 to 26 °C the dough rises steadily and gains flavor, while a hotter spot rushes it past its peak. A dough is judged by how it looks and feels, not by the clock.",
+  "parameters": {
+    "room_c": {
+      "description": "The air around the dough. Colder slows the rise by an hour or more; hotter can overproof it and leave a sour, bitter taste.",
+      "unit": "°C",
+      "min": 22,
+      "max": 26
+    },
+    "first_rise_h": {
+      "description": "A usual first rise for a lean bread dough. Start checking early: a warm, humid kitchen is faster.",
+      "unit": "h",
+      "min": 1,
+      "max": 2
+    },
+    "ready_when": {
+      "description": "How to tell the dough is ready.",
+      "values": [
+        "doubled in its container on the first rise",
+        "about 2.5 cm above the rim of a loaf pan",
+        "a floured finger pressed 2.5 cm in leaves a dent that fills back slowly"
+      ]
+    }
+  },
+  "needs": [],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "underproofed",
+      "symptoms": [
+        "springs back fast",
+        "dense",
+        "gummy",
+        "tight crumb"
+      ],
+      "cause": "The dough went into the oven before the yeast made enough gas.",
+      "fix": "Give it more time when a poke springs straight back. Bake once the dent fills back slowly."
+    },
+    {
+      "id": "overproofed",
+      "symptoms": [
+        "collapses when poked",
+        "fragile",
+        "flat",
+        "gummy",
+        "crumbly"
+      ],
+      "cause": "The dough rose too long or too warm, and the gluten could no longer hold the gas.",
+      "fix": "Press the dough down gently, shape it again and let it rise for the usual time once more."
+    },
+    {
+      "id": "sluggish",
+      "symptoms": [
+        "barely rises",
+        "slow",
+        "small loaf"
+      ],
+      "cause": "The dough or the room is too cold.",
+      "fix": "Move it to a spot of about 22 to 26 °C and wait; next time mix with slightly warmer water."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

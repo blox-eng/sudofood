@@ -1,0 +1,49 @@
+{
+  "id": "foam",
+  "name": "Foam",
+  "principle": "Lecithin, a fat-loving and water-loving molecule from soya or egg yolk, gathers at the surface of air bubbles and keeps them from merging. A thin liquid with a little lecithin, blended at its surface, builds a light foam, often called an air, that floats on top and is spooned off. Very little lecithin is needed: too much makes the foam collapse.",
+  "parameters": {
+    "lecithin_pct": {
+      "description": "Lecithin, as a share of the liquid's weight. Liquids with oil in them take the upper end.",
+      "unit": "%",
+      "min": 0.3,
+      "max": 1
+    }
+  },
+  "needs": [
+    "fine-weighing",
+    "blending"
+  ],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "blender-too-deep",
+      "symptoms": [
+        "no foam",
+        "few bubbles"
+      ],
+      "cause": "The blender head sat deep in the liquid and mixed it without pulling in air.",
+      "fix": "Use a wide, flat container and hold the immersion blender at the surface of the liquid so it draws air in."
+    },
+    {
+      "id": "too-much-lecithin",
+      "symptoms": [
+        "collapses",
+        "foam does not hold"
+      ],
+      "cause": "Too much lecithin makes the foam unstable.",
+      "fix": "Weigh the lecithin on a scale that reads to 0.1 g and stay between 0.3 and 1 % of the liquid's weight."
+    },
+    {
+      "id": "wet-foam",
+      "symptoms": [
+        "watery",
+        "liquid on the plate"
+      ],
+      "cause": "The foam was spooned off before it settled, and liquid came with it.",
+      "fix": "Let the foam stand for about a minute, then lift only the top layer with a spoon or skimmer."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

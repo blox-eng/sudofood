@@ -1,0 +1,7 @@
+{
+  "id": "stand-mixer",
+  "name": "Stand mixer",
+  "capability_ids": [],
+  "basic": false,
+  "verify": true
+}

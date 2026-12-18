@@ -1,0 +1,9 @@
+{
+  "id": "dehydrator",
+  "name": "Food dehydrator",
+  "capability_ids": [
+    "drying"
+  ],
+  "basic": false,
+  "verify": true
+}

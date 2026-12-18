@@ -1,0 +1,9 @@
+{
+  "id": "steamer",
+  "name": "Steamer",
+  "capability_ids": [
+    "steaming"
+  ],
+  "basic": false,
+  "verify": true
+}

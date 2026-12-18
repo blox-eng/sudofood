@@ -1,0 +1,51 @@
+{
+  "id": "steam",
+  "name": "Steam",
+  "principle": "Food sits on a rack above boiling water under a lid, so hot steam cooks it without the food touching the water, and less of its flavour washes out than in boiling. The food must stay clear of the water, and the pot must never boil dry.",
+  "parameters": {
+    "time_min": {
+      "description": "Time under the lid once the water steams. Most cut vegetables take 3 to 5 minutes; whole ones take much longer.",
+      "unit": "min",
+      "min": 3,
+      "max": 45
+    }
+  },
+  "needs": [
+    "steaming"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "boiled-dry",
+      "symptoms": [
+        "no steam",
+        "scorched",
+        "burnt smell"
+      ],
+      "cause": "The water ran out under the rack.",
+      "fix": "Start with 2.5 to 5 cm of water and top it up with hot water when the steam slows."
+    },
+    {
+      "id": "soggy",
+      "symptoms": [
+        "soggy",
+        "waterlogged",
+        "boiled"
+      ],
+      "cause": "The rack sat in the water, so the food boiled instead of steamed.",
+      "fix": "Pour off water until it sits below the rack."
+    },
+    {
+      "id": "uneven",
+      "symptoms": [
+        "uneven",
+        "some hard",
+        "some mushy"
+      ],
+      "cause": "Pieces were piled up or cut to different sizes.",
+      "fix": "Cut them to one size and spread them in a single layer, with the slowest ones lowest."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

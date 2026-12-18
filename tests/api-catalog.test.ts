@@ -32,22 +32,63 @@ describe("techniques", () => {
     const all = await get("http://api.localhost:8787/techniques?limit=100");
     const symptom = all.body.items.find((t: any) => t.failure_modes.length > 0).failure_modes[0].symptoms[0];
     expect((await get(`http://api.localhost:8787/techniques?filter=symptom:${encodeURIComponent(`"${symptom}"`)}`)).body.items.length).toBeGreaterThan(0);
-    const first = await get("http://api.localhost:8787/techniques?sort=name&limit=15");
-    const rest = await get(`http://api.localhost:8787/techniques?sort=name&limit=15&next=${first.body.next}`);
-    expect([...idsOf(first.body), ...idsOf(rest.body)]).toHaveLength(20);
-    expect(rest.body.next).toBe("");
+    const ids: string[] = [];
+    let next = "";
+    do {
+      const page = await get(`http://api.localhost:8787/techniques?sort=name&limit=15${next ? `&next=${next}` : ""}`);
+      ids.push(...idsOf(page.body));
+      next = page.body.next;
+    } while (next);
+    expect(ids).toHaveLength(46);
+    expect(new Set(ids).size).toBe(46);
   });
 
   it("returns one technique, and a did-you-mean for a near miss", async () => {
     expect((await get("http://api.localhost:8787/techniques/sear")).body).toMatchObject({ id: "sear", needs: ["high-direct-heat"] });
     expect(await get("http://api.localhost:8787/techniques/seer")).toMatchObject({
       status: 404,
-      body: problem(404, "not-found", "No technique 'seer'. Did you mean 'sear', 'rest' or 'soak'?"),
+      body: problem(404, "not-found", "No technique 'seer'. Did you mean 'sear', 'gel' or 'rest'?"),
     });
   });
 
   it("is public for a minute", async () => {
     expect((await get("http://api.localhost:8787/techniques")).headers.get("cache-control")).toBe("public, max-age=60");
+  });
+});
+
+describe("a technique's parameters", () => {
+  const draft = (parameter: Record<string, unknown>) => ({
+    name: `Parameter range ${crypto.randomUUID()}`,
+    principle: "Time and weight set how far it goes.",
+    parameters: { hold: { description: "How long it holds.", unit: "h", ...parameter } },
+  });
+  const post = (body: unknown) =>
+    exports.default.fetch(
+      new Request("http://api.localhost:8787/techniques", {
+        method: "POST",
+        headers: { authorization: `Bearer ${fixture.cookH}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+
+  it("refuses a draft with min above max, and names the parameter", async () => {
+    const refused = await post(draft({ min: 5, max: 2 }));
+    expect(refused.status).toBe(400);
+    expect(((await refused.json()) as { detail: string }).detail).toContain("hold");
+    const accepted = await post(draft({ min: 2, max: 3 }));
+    expect(accepted.status, await accepted.clone().text()).toBe(201);
+    const { id } = (await accepted.json()) as { id: string };
+    await fetch(`${env.SUPABASE_URL}/rest/v1/techniques?id=eq.${id}`, {
+      method: "DELETE",
+      headers: { apikey: fixture.secretKey },
+    });
+  });
+
+  it("reads an existing technique as before", async () => {
+    const heat = (await get("http://api.localhost:8787/techniques/sear")).body.parameters.heat;
+    expect(heat).toMatchObject({ description: expect.any(String), values: expect.any(Array) });
+    expect(heat).not.toHaveProperty("min");
+    expect(heat).not.toHaveProperty("max");
   });
 });
 
@@ -111,7 +152,7 @@ describe("ingredients answer their Open Food Facts codes", () => {
 describe("capabilities and ingredients", () => {
   it("lists every capability with what a cook asks for", async () => {
     const { body } = await get("http://api.localhost:8787/capabilities");
-    expect(body.items).toHaveLength(6);
+    expect(body.items).toHaveLength(15);
     expect(body.items).toContainEqual(expect.objectContaining({ id: "core-reading", ask: "a meat thermometer" }));
   });
 

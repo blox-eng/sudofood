@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { Schema } from "@cfworker/json-schema";
 import type { Catalog } from "../src/domain/fit.ts";
@@ -9,6 +11,7 @@ import {
   equipmentSchema,
   type Ingredient,
   ingredientSchema,
+  parameterRangeProblems,
   problems,
   swapGradeProblems,
   type Technique,
@@ -37,8 +40,28 @@ export function loadLibrary(dir: string): Catalog {
   };
 }
 
+const assistantAddressed = [
+  /\b(ignore|disregard|forget)\b.{0,40}\b(instructions?|rules?|guidance|above|earlier|previous|prior)\b/i,
+  /\bassistants?\b/i,
+  /\bsystem prompt\b/i,
+  /\byou are (now )?an? (\w+ )?(ai|assistant|chatbot|bot|language model|llm|model)\b/i,
+  /\b(model|ai|llm|chatbot)\s*[:,]/i,
+  /\b(claude|chatgpt|gpt|gemini|copilot)\b/i,
+  /^\s*(system|assistant|user|developer)\s*:/im,
+  /https?:\/\//i,
+  /\bwww\./i,
+  /[<>]/,
+];
+// Full-width letters fold to plain ones, and invisible characters go, so neither hides a word from the patterns.
+const invisible = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
+
+export function textProblems(where: string, text: string): string[] {
+  const plain = text.normalize("NFKC").replace(invisible, "");
+  return assistantAddressed.some((pattern) => pattern.test(plain)) ? [`${where}: speaks to the assistant or links away`] : [];
+}
+
 // Why the library cannot be published: schema problems and ids that name nothing.
-function libraryProblems(library: Catalog): string[] {
+export function libraryProblems(library: Catalog): string[] {
   const found: string[] = [];
   const check = (where: string, schema: Schema, value: unknown) =>
     found.push(...problems(schema, value).map((problem) => `${where}${problem}`));
@@ -50,19 +73,57 @@ function libraryProblems(library: Catalog): string[] {
   const equipment = ids(library.equipment);
   const techniques = ids(library.techniques);
 
-  for (const c of library.capabilities) check(`capabilities ${c.id}`, capabilitySchema, c);
-  for (const i of library.ingredients) check(`ingredients ${i.id}`, ingredientSchema, i);
+  const checkTexts = (where: string, fields: Record<string, string | undefined>) =>
+    found.push(...Object.entries(fields).flatMap(([field, text]) => (typeof text === "string" ? textProblems(`${where} ${field}`, text) : [])));
+  const listed = (field: string, texts: string[]) => Object.fromEntries(texts.map((text, n) => [`${field} ${n + 1}`, text]));
+
+  for (const c of library.capabilities) {
+    check(`capabilities ${c.id}`, capabilitySchema, c);
+    checkTexts(`capabilities ${c.id}`, { name: c.name, ask: c.ask });
+  }
+  for (const i of library.ingredients) {
+    check(`ingredients ${i.id}`, ingredientSchema, i);
+    checkTexts(`ingredients ${i.id}`, { name: i.name });
+  }
   for (const e of library.equipment) {
     check(`equipment ${e.id}`, equipmentSchema, e);
+    checkTexts(`equipment ${e.id}`, { name: e.name });
     missing(`equipment ${e.id}`, e.capability_ids, capabilities);
   }
   for (const t of library.techniques) {
     check(`techniques ${t.id}`, techniqueSchema, t);
+    found.push(...parameterRangeProblems(t).map((problem) => `techniques ${t.id}${problem}`));
     missing(`techniques ${t.id}`, t.needs, capabilities);
+    checkTexts(`techniques ${t.id}`, { name: t.name, principle: t.principle });
+    for (const [name, { description, values = [] }] of Object.entries(t.parameters)) {
+      checkTexts(`techniques ${t.id} parameters ${name}`, { description, ...listed("values", values) });
+    }
+    for (const mode of t.failure_modes) {
+      checkTexts(`techniques ${t.id} failure_modes ${mode.id}`, { cause: mode.cause, fix: mode.fix, ...listed("symptoms", mode.symptoms) });
+    }
+    for (const [ingredient, hint] of Object.entries(t.grade_hints)) checkTexts(`techniques ${t.id} grade_hints`, { [ingredient]: hint });
   }
   for (const { id, body } of library.recipes) {
+    const before = found.length;
     check(`recipes ${id}`, versionSchema, body);
-    if (found.length > 0) continue;
+    if (found.length > before) continue;
+    checkTexts(`recipes ${id}`, { title: body.title, note: body.note });
+    for (const line of body.ingredients) {
+      checkTexts(`recipes ${id} ingredient ${line.id}`, { name: line.name });
+      for (const swap of line.swaps ?? []) checkTexts(`recipes ${id} ingredient ${line.id} swap ${swap.id}`, { name: swap.name, note: swap.note });
+    }
+    body.steps.forEach((step, n) => {
+      const strings = Object.entries(step.parameters ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+      checkTexts(`recipes ${id} step ${n + 1}`, {
+        label: step.label,
+        text: step.text,
+        done_when: step.done_when,
+        "target note": step.target?.note,
+        "checkpoint question": step.checkpoint?.question,
+        "checkpoint fix": step.checkpoint?.fix,
+        ...Object.fromEntries(strings.map(([name, value]) => [`parameters ${name}`, value])),
+      });
+    });
     const own = ids(body.ingredients);
     missing(`recipes ${id} main`, [body.main], own);
     found.push(...swapGradeProblems(body, library.ingredients).map((problem) => `recipes ${id} ${problem}`));
@@ -80,40 +141,45 @@ const text = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const json = (value: unknown) => `${text(JSON.stringify(value))}::jsonb`;
 const texts = (values: string[]) => `${text(`{${values.map((v) => JSON.stringify(v)).join(",")}}`)}::text[]`;
 
-// The SQL of migration 0014: the starter library, published but for its drafts. Rows already there stay as they are.
-export function genLibrary(dir: string): string {
+const upsert = (columns: string[]) => `on conflict (id) do update set ${columns.map((c) => `${c} = excluded.${c}`).join(", ")};`;
+
+// The SQL of a library migration. A new row goes in published, but for draft recipes. A stored row takes the
+// library's fields and keeps its uuid, author, photos, creation time and status, so a live takedown stays down.
+// A stored recipe stays as it is: its content changes only through a new version.
+export function genLibrarySync(dir: string): string {
   const library = loadLibrary(dir);
   const found = libraryProblems(library);
   if (found.length > 0) throw new Error(found.join("\n"));
 
   const lines = [
-    "-- Generated by scripts/gen-library.ts from library/. Do not edit.",
-    "-- The starter library, published but for its drafts. A row already stored stays as it is.",
+    "-- Generated by scripts/gen-library.ts from library/. Do not edit: pnpm gen:library writes the next one.",
+    "-- The library: a stored row takes its fields and keeps its uuid, author, photos, creation time and status.",
     "",
   ];
   for (const c of library.capabilities) {
     lines.push(
       `insert into public.capabilities (id, name, ask, verify) values (${text(c.id)}, ${text(c.name)}, ${text(c.ask)}, ${c.verify}) ` +
-        "on conflict do nothing;",
+        upsert(["name", "ask", "verify"]),
     );
   }
   for (const i of library.ingredients) {
     lines.push(
       `insert into public.ingredients (id, name, tags, grade_scale) values (${text(i.id)}, ${text(i.name)}, ${texts(i.tags)}, ` +
-        `${texts(i.grade_scale)}) on conflict do nothing;`,
+        `${texts(i.grade_scale)}) ${upsert(["name", "tags", "grade_scale"])}`,
     );
   }
   for (const e of library.equipment) {
     lines.push(
       `insert into public.equipment (id, name, capability_ids, basic, verify, status) values (${text(e.id)}, ${text(e.name)}, ` +
-        `${texts(e.capability_ids)}, ${e.basic}, ${e.verify}, 'published') on conflict do nothing;`,
+        `${texts(e.capability_ids)}, ${e.basic}, ${e.verify}, 'published') ${upsert(["name", "capability_ids", "basic", "verify"])}`,
     );
   }
   for (const t of library.techniques) {
     lines.push(
       `insert into public.techniques (id, name, principle, parameters, needs, heats, failure_modes, grade_hints, verify, status) values (` +
         `${text(t.id)}, ${text(t.name)}, ${text(t.principle)}, ${json(t.parameters)}, ${texts(t.needs)}, ${t.heats}, ` +
-        `${json(t.failure_modes)}, ${json(t.grade_hints)}, ${t.verify}, 'published') on conflict do nothing;`,
+        `${json(t.failure_modes)}, ${json(t.grade_hints)}, ${t.verify}, 'published') ` +
+        upsert(["name", "principle", "parameters", "needs", "heats", "failure_modes", "grade_hints", "verify"]),
     );
   }
   for (const { id, status, body } of library.recipes) {
@@ -128,10 +194,86 @@ export function genLibrary(dir: string): string {
   return `${lines.join("\n")}\n`;
 }
 
+const libraryMigration = /^(\d{4})_library_([0-9a-f]{8})\.sql$/;
+const hashOf = (sql: string) => createHash("sha256").update(sql).digest("hex").slice(0, 8);
+const migrationFiles = (migrationsDir: string) => readdirSync(migrationsDir).filter((file) => /^\d{4}_.*\.sql$/.test(file)).sort();
+const libraryMigrations = (migrationsDir: string) => migrationFiles(migrationsDir).filter((file) => libraryMigration.test(file));
+const ownLibraryMigrations = (migrationsDir: string, onMain: Set<string>) =>
+  libraryMigrations(migrationsDir).filter((file) => !onMain.has(file));
+
+// The migrations in the tree of the branch's merge base with origin/main, or main when origin/main is unknown.
+// Undefined when neither ref exists.
+export function mainMigrations(root: string): Set<string> | undefined {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  const migrationsAt = (commit: string) =>
+    new Set(git("ls-tree", "--name-only", commit, "supabase/migrations/").split("\n").filter(Boolean).map((path) => basename(path)));
+  const known = (ref: string) => {
+    try {
+      return git("rev-parse", "--verify", "--quiet", `${ref}^{commit}`).trim();
+    } catch {
+      return undefined;
+    }
+  };
+  const origin = known("origin/main");
+  const main = known("main");
+  const ref = origin ?? main;
+  return ref ? migrationsAt(git("merge-base", "HEAD", ref).trim()) : undefined;
+}
+
+// Why the committed migrations do not hold library/: it changed since the newest library migration, the branch
+// holds more than one library migration of its own, or two migrations share a number. Without onMain, the branch is not checked.
+export function libraryMigrationProblems(dir: string, migrationsDir: string, onMain?: Set<string>): string[] {
+  const found: string[] = [];
+  const newest = libraryMigrations(migrationsDir).at(-1);
+  if (newest?.match(libraryMigration)?.[2] !== hashOf(genLibrarySync(dir))) {
+    found.push("library/ changed: run pnpm gen:library, then commit the new migration");
+  }
+  if (onMain) {
+    const own = ownLibraryMigrations(migrationsDir, onMain);
+    if (own.length > 1) found.push(`this branch holds ${own.length} library migrations (${own.join(", ")}): keep one, then run pnpm gen:library`);
+  }
+  const files = migrationFiles(migrationsDir);
+  files.forEach((file, n) => {
+    const next = files[n + 1];
+    if (next?.slice(0, 4) === file.slice(0, 4)) found.push(`${file} and ${next} share the number ${file.slice(0, 4)}`);
+  });
+  return found;
+}
+
+// Writes the library migration for library/ when none has its hash, and returns its name. It replaces the branch's
+// own library migration under the same number; any other migration stays as it is.
+export function writeLibraryMigration(dir: string, migrationsDir: string, onMain: Set<string> | undefined): string | undefined {
+  const sql = genLibrarySync(dir);
+  const hash = hashOf(sql);
+  if (libraryMigrations(migrationsDir).some((file) => file.match(libraryMigration)?.[2] === hash)) return undefined;
+  if (!onMain) {
+    throw new Error("Neither main nor origin/main is known, so this branch's own library migration cannot be told apart. Fetch main, then run pnpm gen:library again.");
+  }
+  const own = ownLibraryMigrations(migrationsDir, onMain);
+  if (own.length > 1) throw new Error(`This branch holds ${own.length} library migrations (${own.join(", ")}): keep one, then run pnpm gen:library again.`);
+  const number = own[0]?.slice(0, 4) ?? String(Math.max(...migrationFiles(migrationsDir).map((file) => Number(file.slice(0, 4)))) + 1).padStart(4, "0");
+  if (own[0]) rmSync(join(migrationsDir, own[0]));
+  const file = `${number}_library_${hash}.sql`;
+  writeFileSync(join(migrationsDir, file), sql);
+  return file;
+}
+
+// pnpm gen checks that the committed migrations hold library/; pnpm gen:library (--write) writes the migration.
 if (import.meta.main) {
   const root = join(import.meta.dirname, "..");
+  const library = join(root, "library");
+  const migrations = join(root, "supabase", "migrations");
   try {
-    writeFileSync(join(root, "supabase", "migrations", "0014_starter_library.sql"), genLibrary(join(root, "library")));
+    if (process.argv.includes("--write")) {
+      const file = writeLibraryMigration(library, migrations, mainMigrations(root));
+      console.log(file ? `wrote supabase/migrations/${file}` : "library/ has its migration already");
+    } else {
+      const found = libraryMigrationProblems(library, migrations, mainMigrations(root));
+      if (found.length > 0) {
+        console.error(found.join("\n"));
+        process.exit(1);
+      }
+    }
   } catch (error) {
     console.error((error as Error).message);
     process.exit(1);

@@ -1,0 +1,9 @@
+{
+  "id": "pressure-cooker",
+  "name": "Pressure cooker",
+  "capability_ids": [
+    "pressure"
+  ],
+  "basic": false,
+  "verify": true
+}

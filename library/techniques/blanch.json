@@ -1,0 +1,50 @@
+{
+  "id": "blanch",
+  "name": "Blanch",
+  "principle": "Vegetables go into plenty of boiling water for a few minutes, then straight into cold water. The short heat stops the enzymes that dull their colour, flavour and texture, and the cold stops the cooking. For freezing, too short is worse than not blanching at all.",
+  "parameters": {
+    "time_min": {
+      "description": "Time in the boiling water, counted from when it boils again. Leafy and cut vegetables take the least, whole corn cobs the most.",
+      "unit": "min",
+      "min": 1,
+      "max": 11
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "crowded",
+      "symptoms": [
+        "water stopped boiling",
+        "uneven",
+        "dull"
+      ],
+      "cause": "Too many vegetables for the water, so it took over a minute to boil again.",
+      "fix": "Use about 4 litres of water per 500 g of vegetables, and blanch in batches."
+    },
+    {
+      "id": "overblanched",
+      "symptoms": [
+        "mushy",
+        "soft",
+        "faded",
+        "olive green"
+      ],
+      "cause": "They stayed in too long, or sat warm after draining.",
+      "fix": "Time from the return to a boil, and cool them in cold water for as long as they blanched."
+    },
+    {
+      "id": "underblanched",
+      "symptoms": [
+        "dull",
+        "off flavour after freezing",
+        "tough"
+      ],
+      "cause": "They came out before the heat reached their centres, so the enzymes kept working.",
+      "fix": "Give them the full time for their size before cooling."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

@@ -1,0 +1,54 @@
+{
+  "id": "smoke",
+  "name": "Smoke",
+  "principle": "Food cooks slowly in smoke and indirect heat. For safety the smoker stays at 121 to 149 °C, and the food is done only when its core reaches its safe temperature. Smoked food goes into the fridge within 2 hours.",
+  "parameters": {
+    "smoker_c": {
+      "description": "The air in the smoker, read with a thermometer: 121 to 149 °C.",
+      "unit": "°C",
+      "min": 121,
+      "max": 149
+    },
+    "time_h": {
+      "description": "About 1 hour for a chicken, up to 8 hours for a large piece of meat, by size and outdoor temperature.",
+      "unit": "h",
+      "min": 1,
+      "max": 8
+    }
+  },
+  "needs": [
+    "smoking"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "cool-smoker",
+      "symptoms": [
+        "low heat",
+        "slow",
+        "fire died"
+      ],
+      "cause": "The smoker fell below 121 °C, so the food sat warm for hours.",
+      "fix": "Keep the smoker at 121 to 149 °C, checked with a thermometer, and add fuel every hour."
+    },
+    {
+      "id": "core-short",
+      "symptoms": [
+        "underdone",
+        "raw center"
+      ],
+      "cause": "The food came out before its core reached a safe temperature.",
+      "fix": "Smoke on until a thermometer in the thickest part reads the safe temperature for that food."
+    },
+    {
+      "id": "left-out",
+      "symptoms": [
+        "left out"
+      ],
+      "cause": "The smoked food sat out after cooking.",
+      "fix": "Refrigerate it within 2 hours, or 1 hour above 32 °C, and throw it out after that."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

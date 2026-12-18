@@ -1,0 +1,62 @@
+{
+  "id": "dehydrate",
+  "name": "Dehydrate",
+  "principle": "Warm, moving air draws water out of food until too little is left for mold and bacteria to grow. Too much heat early hardens the surface and traps water inside. Drying alone does not make raw meat safe: jerky strips, no thicker than 6 mm, must reach 72 °C before or after drying. Freeze pork or wild game at -18 °C for 30 days before it becomes jerky.",
+  "parameters": {
+    "air_c": {
+      "description": "The drying air: about 60 °C for fruit, vegetables and jerky; start at 63 °C for the first hour if the pieces are wet on the surface. An oven that holds 60 to 65 °C with the door propped open 5 to 7 cm also works; check it with an oven thermometer.",
+      "unit": "°C",
+      "min": 57,
+      "max": 65
+    },
+    "time_h": {
+      "description": "About 4 to 24 hours, by food and thickness; jerky takes 10 to 24 hours.",
+      "unit": "h",
+      "min": 4,
+      "max": 24
+    },
+    "jerky_core_c": {
+      "description": "The core of jerky strips, reached by simmering them 5 minutes in their marinade before drying, or by heating the dried strips in a 135 °C oven for 10 minutes.",
+      "unit": "°C",
+      "min": 72,
+      "max": 72
+    }
+  },
+  "needs": [
+    "drying"
+  ],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "case-hardened",
+      "symptoms": [
+        "hard outside",
+        "moist inside",
+        "leathery shell"
+      ],
+      "cause": "The air was too hot, so the surface sealed before the inside dried.",
+      "fix": "Dry at 57 to 65 °C, about 60 °C for most food, and no hotter than 63 °C even in the first hour."
+    },
+    {
+      "id": "underdried",
+      "symptoms": [
+        "sticky",
+        "beads of moisture",
+        "moldy"
+      ],
+      "cause": "It came out before it was dry.",
+      "fix": "Dry on until fruit is pliable with no beads of moisture when pressed and vegetables are brittle. Pack fruit loosely in a closed jar for a few days; if water condenses inside, dry it more. Throw out anything moldy."
+    },
+    {
+      "id": "unheated-jerky",
+      "symptoms": [
+        "raw jerky",
+        "never heated"
+      ],
+      "cause": "The meat dried at about 60 °C but never reached 72 °C, so its bacteria may have survived.",
+      "fix": "Simmer the strips 5 minutes in their marinade before drying, or heat the dried strips in a 135 °C oven for 10 minutes."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

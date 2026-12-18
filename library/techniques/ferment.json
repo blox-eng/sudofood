@@ -1,0 +1,61 @@
+{
+  "id": "ferment",
+  "name": "Ferment",
+  "principle": "Salt draws juice out of shredded vegetables to make a brine. Under the brine, without air, lactic acid bacteria turn the sugars into acid, which sours the food and keeps spoilage organisms out. The salt is vital to safety, so it is weighed and never cut. Sauerkraut takes 3 to 4 weeks at 21 to 24 °C, 5 to 6 weeks at 16 to 18 °C.",
+  "parameters": {
+    "salt_pct": {
+      "description": "Canning or pickling salt, by weight of the vegetables.",
+      "unit": "%",
+      "min": 2,
+      "max": 2.5
+    },
+    "room_c": {
+      "description": "The room while it ferments: best at 21 to 24 °C. Below 16 °C it may not ferment; above 24 °C it turns soft.",
+      "unit": "°C",
+      "min": 16,
+      "max": 24
+    }
+  },
+  "needs": [],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "soft",
+      "symptoms": [
+        "soft",
+        "slippery"
+      ],
+      "cause": "It fermented too warm, or with too little salt or brine.",
+      "fix": "Ferment at 21 to 24 °C with 2 to 2.5% salt, and keep the food under the brine. If it shows spoilage, do not eat it."
+    },
+    {
+      "id": "above-brine",
+      "symptoms": [
+        "scum",
+        "dry top"
+      ],
+      "cause": "The food rose above the brine.",
+      "fix": "Weigh it down under at least 2.5 cm of brine; top up with boiled, cooled brine if it runs short. Skim off any white scum."
+    },
+    {
+      "id": "not-fermenting",
+      "symptoms": [
+        "no bubbles",
+        "not sour"
+      ],
+      "cause": "The room was below 16 °C.",
+      "fix": "Move it somewhere at 21 to 24 °C."
+    },
+    {
+      "id": "dark",
+      "symptoms": [
+        "dark",
+        "discolored"
+      ],
+      "cause": "It touched brass, copper, iron or zinc, or was made with iodized salt.",
+      "fix": "Ferment in glass, stainless steel, stoneware or unchipped enamelware, with canning or pickling salt. If brass, copper or zinc was used, throw it out."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

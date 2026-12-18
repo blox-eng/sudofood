@@ -1,0 +1,9 @@
+{
+  "id": "dutch-oven",
+  "name": "Dutch oven",
+  "capability_ids": [
+    "direct-heat"
+  ],
+  "basic": false,
+  "verify": true
+}

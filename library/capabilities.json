@@ -34,5 +34,59 @@
     "name": "Holds oil deep enough to cover food at about 180 °C",
     "ask": "a deep pan or a fryer",
     "verify": true
+  },
+  {
+    "id": "water-bath",
+    "name": "Holds water at an exact temperature",
+    "ask": "an immersion circulator, or a pot and a meat thermometer",
+    "verify": true
+  },
+  {
+    "id": "steaming",
+    "name": "Holds food on a rack above boiling water under a lid",
+    "ask": "a steamer, or a pot with a lid and a heatproof colander that sits above the water",
+    "verify": true
+  },
+  {
+    "id": "pressure",
+    "name": "Cooks food sealed under steam pressure, hotter than boiling",
+    "ask": "a pressure cooker or an electric pressure cooker",
+    "verify": true
+  },
+  {
+    "id": "drying",
+    "name": "Blows air at about 60 °C over food for hours",
+    "ask": "a food dehydrator, or an oven that holds 60 °C",
+    "verify": true
+  },
+  {
+    "id": "weighing",
+    "name": "Weighs small amounts to the gram",
+    "ask": "a kitchen scale",
+    "verify": true
+  },
+  {
+    "id": "smoking",
+    "name": "Holds food in smoke at 121 to 149 °C for hours",
+    "ask": "a smoker, or a charcoal grill with a lid set up for indirect heat",
+    "verify": true
+  },
+  {
+    "id": "vacuum-sealing",
+    "name": "Draws the air out of a bag and seals it",
+    "ask": "a vacuum sealer",
+    "verify": true
+  },
+  {
+    "id": "fine-weighing",
+    "name": "Weighs to a tenth of a gram",
+    "ask": "a precision scale that reads to 0.1 g",
+    "verify": true
+  },
+  {
+    "id": "blending",
+    "name": "Blends a powder into a liquid and whips air into it",
+    "ask": "a blender or an immersion blender",
+    "verify": true
   }
 ]

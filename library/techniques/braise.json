@@ -1,0 +1,55 @@
+{
+  "id": "braise",
+  "name": "Braise",
+  "principle": "Meat browned and then cooked covered in a little liquid stays below boiling for hours. Above about 60 °C its tough connective tissue slowly turns to gelatin, which makes it tender and moist. A gentle oven heats the pot from every side; a hot one cooks the meat before that happens.",
+  "parameters": {
+    "oven_c": {
+      "description": "The oven temperature for a covered pot. Lower takes longer: at 93 °C a braise can take about 3 hours.",
+      "unit": "°C",
+      "min": 93,
+      "max": 163
+    },
+    "core_c": {
+      "description": "The core of the meat: tissue starts to soften at 60 °C, and past about 90 °C the meat dries out.",
+      "unit": "°C",
+      "min": 60,
+      "max": 90
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "tough",
+      "symptoms": [
+        "tough",
+        "chewy",
+        "rubbery"
+      ],
+      "cause": "The meat came out before its connective tissue softened, or the oven was so hot it cooked through too fast.",
+      "fix": "Keep it covered at a gentle heat and cook longer, until a fork twists in easily."
+    },
+    {
+      "id": "dry",
+      "symptoms": [
+        "dry",
+        "stringy",
+        "falls apart dry"
+      ],
+      "cause": "The core went well past 90 °C, or the liquid boiled hard.",
+      "fix": "Keep the liquid below a boil and check the core sooner next time."
+    },
+    {
+      "id": "thin-sauce",
+      "symptoms": [
+        "thin",
+        "watery",
+        "bland"
+      ],
+      "cause": "Too much liquid, or a hot hob boiled it hard and thinned the starch in it.",
+      "fix": "Lift out the meat and simmer the liquid uncovered until it coats a spoon."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

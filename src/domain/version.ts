@@ -138,7 +138,7 @@ export const techniqueSchema: Schema = {
     name: plain,
     // Why it works, in our own words.
     principle: text,
-    // What a step may set: a temperature in a unit, or one of a few values.
+    // What a step may set: a number in a unit, with its usual range, or one of a few values.
     parameters: {
       type: "object",
       maxProperties: 20,
@@ -148,7 +148,9 @@ export const techniqueSchema: Schema = {
         required: ["description"],
         properties: {
           description: text,
-          unit: { enum: ["°C"] },
+          unit: { enum: ["°C", "min", "h", "%", "g", "ml", "bar"] },
+          min: { type: "number" },
+          max: { type: "number" },
           values: { type: "array", items: plain, minItems: 2, uniqueItems: true },
         },
       },
@@ -273,7 +275,7 @@ export type Technique = {
   id: string;
   name: string;
   principle: string;
-  parameters: Record<string, { description: string; unit?: "°C"; values?: string[] }>;
+  parameters: Record<string, { description: string; unit?: "°C" | "min" | "h" | "%" | "g" | "ml" | "bar"; min?: number; max?: number; values?: string[] }>;
   needs: string[];
   heats: boolean;
   failure_modes: { id: string; symptoms: string[]; cause: string; fix: string }[];
@@ -284,6 +286,12 @@ export type Technique = {
 export type Equipment = { id: string; name: string; capability_ids: string[]; basic: boolean; verify: boolean };
 export type Capability = { id: string; name: string; ask: string; verify: boolean };
 export type Ingredient = { id: string; name: string; tags: string[]; grade_scale: string[] };
+
+export function parameterRangeProblems(technique: Pick<Technique, "parameters">): string[] {
+  return Object.entries(technique.parameters).flatMap(([name, { min, max }]) =>
+    min !== undefined && max !== undefined && min > max ? [`/parameters/${name}: min ${min} is above max ${max}`] : [],
+  );
+}
 
 // A swap's grade must be on the scale of the catalog kind its tags name.
 export function swapGradeProblems(version: Version, ingredients: Ingredient[]): string[] {

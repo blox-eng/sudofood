@@ -1,0 +1,47 @@
+{
+  "id": "vacuum-seal",
+  "name": "Vacuum-seal",
+  "principle": "A sealer draws the air out of a bag and seals it shut, which slows rancidity and keeps color. It does not preserve food or kill bacteria: without air, the bacteria that cause botulism can grow in moist low-acid food at room temperature with no sign. Food that needs the fridge or freezer still needs it after sealing.",
+  "parameters": {
+    "fridge_c": {
+      "description": "Sealed moist food stays in the fridge at 3 to 4 °C, out of it no more than 2 hours in all.",
+      "unit": "°C",
+      "min": 3,
+      "max": 4
+    }
+  },
+  "needs": [
+    "vacuum-sealing"
+  ],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "left-warm",
+      "symptoms": [
+        "left out",
+        "room temperature"
+      ],
+      "cause": "Sealed moist food sat out of the fridge, where bacteria can grow without air and with no sign.",
+      "fix": "Keep it at 3 to 4 °C or frozen, out of the cold no more than 2 hours. When in doubt, throw it out."
+    },
+    {
+      "id": "fish-thawed-sealed",
+      "symptoms": [
+        "thawed in bag"
+      ],
+      "cause": "Frozen fish thawed in its sealed bag.",
+      "fix": "Take frozen fish out of the sealed bag before it thaws, and thaw it in the fridge."
+    },
+    {
+      "id": "weak-seal",
+      "symptoms": [
+        "loose bag",
+        "air inside"
+      ],
+      "cause": "Moisture at the mouth of the bag kept it from sealing.",
+      "fix": "Use the sealer's setting for moist food, and seal it again."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

@@ -1,0 +1,63 @@
+{
+  "id": "knead",
+  "name": "Knead",
+  "principle": "Working a wet flour dough lines up its proteins into gluten, an elastic net that holds the gas of the rise. A kneaded dough is smooth, clears the sides of the bowl and stretches thin before it tears. Kneading also warms the dough: a machine adds far more heat than hands.",
+  "parameters": {
+    "hand_min": {
+      "description": "Kneading by hand. A soft sandwich dough takes about 6 to 8 minutes; a stiffer dough can take up to 25.",
+      "unit": "min",
+      "min": 6,
+      "max": 25
+    },
+    "mixer_min": {
+      "description": "Kneading with a dough hook at medium-low speed.",
+      "unit": "min",
+      "min": 5,
+      "max": 10
+    },
+    "dough_c": {
+      "description": "The dough when kneading ends, for a wheat yeast bread. Cooler rises slowly; warmer rises too fast and tastes flat.",
+      "unit": "°C",
+      "min": 24,
+      "max": 26
+    }
+  },
+  "needs": [],
+  "heats": false,
+  "failure_modes": [
+    {
+      "id": "underkneaded",
+      "symptoms": [
+        "tears at once",
+        "shaggy",
+        "sticks to the bowl",
+        "dense"
+      ],
+      "cause": "The gluten has not formed a strong net yet.",
+      "fix": "Keep kneading, then stretch a small piece thin: stop when light shows through before it tears. A whole-grain dough tears sooner even when it is ready."
+    },
+    {
+      "id": "overkneaded",
+      "symptoms": [
+        "warm",
+        "dull white",
+        "pale loaf",
+        "flat taste"
+      ],
+      "cause": "A mixer ran too long or too fast, heating the dough and working in too much air.",
+      "fix": "Knead at medium-low speed and stop as soon as the dough is smooth and clears the bowl."
+    },
+    {
+      "id": "too-sticky",
+      "symptoms": [
+        "sticky",
+        "wet",
+        "does not clear the bowl"
+      ],
+      "cause": "The dough is wetter than the flour can take up yet.",
+      "fix": "Add flour a spoonful at a time, no more than about 30 g in all; a rich dough is meant to stay tacky."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

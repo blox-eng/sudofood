@@ -4,7 +4,7 @@ import type { Context } from "hono";
 import { type ApiEnv, readerToken } from "../../auth/verify.ts";
 import { codeKind, offCredit } from "../../domain/links.ts";
 import { closest } from "../../domain/text.ts";
-import { problems, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
+import { parameterRangeProblems, problems, type Technique, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
@@ -202,7 +202,7 @@ const techniqueSchema = z
     name: z.string(),
     status: z.enum(["published", "draft"]),
     principle: z.string().openapi({ description: "Why the technique works." }),
-    parameters: z.record(z.string(), z.object({ description: z.string(), unit: z.string().optional(), values: z.array(z.string()).optional() })),
+    parameters: z.record(z.string(), z.object({ description: z.string(), unit: z.string().optional(), min: z.number().optional(), max: z.number().optional(), values: z.array(z.string()).optional() })),
     needs: z.array(z.string()).openapi({ description: "The capabilities a kitchen needs for it." }),
     heats: z.boolean().openapi({ description: "Its steps heat food." }),
     failure_modes: z.array(failureMode),
@@ -404,7 +404,7 @@ const techniqueFields = {
   principle: z.string().openapi({ description: "Why the technique works, in your own words." }),
   parameters: z
     .record(z.string(), z.looseObject({ description: z.string() }))
-    .openapi({ description: "What a step may set, by name: a description, and a unit (°C) or a list of values." }),
+    .openapi({ description: "What a step may set, by name: a description, and a unit (°C, min, h, %, g, ml or bar) and its usual range, or a list of values." }),
   needs: z.array(z.string()).openapi({ description: "The capabilities a kitchen needs for it, such as core-reading." }),
   heats: z.boolean().openapi({ description: "Its steps heat food." }),
   failure_modes: z
@@ -480,6 +480,10 @@ export const updateTechnique = createRoute({
 export const catalogRoutes = [listTechniques, getTechnique, createTechnique, updateTechnique, listEquipment, getEquipment, listCapabilities, listIngredients];
 
 const defaults = { parameters: {}, needs: [], heats: false, failure_modes: [], grade_hints: {} };
+function checkRanges(draft: Record<string, unknown>) {
+  const found = parameterRangeProblems(draft as Pick<Technique, "parameters">);
+  if (found.length > 0) throw new ApiError(400, "bad-request", `The draft is not valid: ${found.map(clip).join("; ")}.`);
+}
 const authored = (row: Record<string, unknown>) => Object.fromEntries(authorFields.filter((key) => key in row).map((key) => [key, row[key]]));
 
 const published = { status: "eq.published" };
@@ -502,6 +506,7 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(createTechnique, async (c) => {
       const draft = { ...defaults, ...c.req.valid("json") };
       checkDraft(draftTechniqueSchema, draft);
+      checkRanges(draft);
       const res = await db(c.env, c.get("cook").token)(`/techniques?select=${techniqueColumns}`, {
         method: "POST",
         headers: { prefer: "return=representation" },
@@ -528,7 +533,9 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       if (before.status !== "draft") throw draftRejected();
       const { author_id, ...shown } = before;
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(shown))) throw draftChanged();
-      checkDraft(draftTechniqueSchema, merged(authored(shown), patch));
+      const next = merged(authored(shown), patch);
+      checkDraft(draftTechniqueSchema, next);
+      checkRanges(next);
 
       const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
       const res = await write(`/techniques?id=eq.${id}&status=eq.draft${unchanged}&select=${techniqueColumns}`, {

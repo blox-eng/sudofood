@@ -1,0 +1,50 @@
+{
+  "id": "poach",
+  "name": "Poach",
+  "principle": "Food sits in liquid held well below a simmer, between about 71 and 88 °C. The gentle heat sets proteins slowly, so they keep their moisture and delicate food holds together. Boiling liquid squeezes the moisture out and breaks soft food apart.",
+  "parameters": {
+    "liquid_c": {
+      "description": "The poaching liquid: it moves gently but does not bubble.",
+      "unit": "°C",
+      "min": 71,
+      "max": 88
+    }
+  },
+  "needs": [],
+  "heats": true,
+  "failure_modes": [
+    {
+      "id": "too-hot",
+      "symptoms": [
+        "rubbery",
+        "dry",
+        "tough",
+        "broken"
+      ],
+      "cause": "The liquid bubbled, so the proteins seized and pushed out their moisture.",
+      "fix": "Turn the heat down until the surface only shivers, and check it with a thermometer."
+    },
+    {
+      "id": "wispy-whites",
+      "symptoms": [
+        "wispy",
+        "ragged",
+        "stringy whites"
+      ],
+      "cause": "The thin, loose part of the egg white spread through the water.",
+      "fix": "Drain each egg in a sieve for a moment before it goes in, and add a little vinegar and salt to the water."
+    },
+    {
+      "id": "underdone",
+      "symptoms": [
+        "raw",
+        "runny white",
+        "pink"
+      ],
+      "cause": "It came out before the core reached the step's target.",
+      "fix": "Return it to the liquid and check again in a minute or two."
+    }
+  ],
+  "grade_hints": {},
+  "verify": true
+}

@@ -1,0 +1,7 @@
+{
+  "id": "food-processor",
+  "name": "Food processor",
+  "capability_ids": [],
+  "basic": false,
+  "verify": true
+}

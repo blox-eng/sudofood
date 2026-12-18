@@ -34,6 +34,19 @@ jobs:
       # The test setup reads and sets private.settings through psql.
       - name: Install psql
         run: command -v psql || { sudo apt-get update && sudo apt-get install -y postgresql-client; }
+      # A migration already on the base branch has run on sudo.food: supabase db push skips a changed one by its number.
+      - name: A pull request never changes a migration its base branch holds
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --unshallow origin "+refs/heads/$BASE_REF:refs/remotes/origin/$BASE_REF"
+          changed=$(git diff --name-status --diff-filter=DMR "origin/$BASE_REF...HEAD" -- supabase/migrations)
+          if [ -n "$changed" ]; then
+            echo "::error::A migration already on $BASE_REF was changed, deleted or renamed. Add a new migration instead:"
+            echo "$changed"
+            exit 1
+          fi
+        env:
+          BASE_REF: ${{ github.base_ref }}
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       # Starts the local Supabase stack in Docker; scripts/ensure-signing-key.sh makes a throwaway signing key.
