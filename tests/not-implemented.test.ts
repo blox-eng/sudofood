@@ -201,3 +201,20 @@ describe("the data export", () => {
     expect(Object.keys(list.properties.items.items.properties)).toEqual(expect.arrayContaining(["name", "format", "bytes", "url", "created_at"]));
   });
 });
+
+// The docs page writes each description into the page as HTML: an angle-bracket word such as <title> swallowed the rest of /docs/.
+describe("the API's descriptions", () => {
+  it("hold no text a browser reads as a tag", async () => {
+    const tags: string[] = [];
+    const walk = (node: unknown): void => {
+      if (Array.isArray(node)) return node.forEach(walk);
+      if (node === null || typeof node !== "object") return;
+      for (const [key, value] of Object.entries(node)) {
+        if (key === "description" && typeof value === "string" && /<[A-Za-z!/]/.test(value)) tags.push(value);
+        else walk(value);
+      }
+    };
+    walk(await openapi());
+    expect(tags).toEqual([]);
+  });
+});

@@ -138,6 +138,8 @@ test("/llms.txt answers the agent prompt as plain text", async ({ request }) => 
 });
 
 test("/docs lists every operation and the MCP instructions", async ({ page }) => {
+  // Axe over the whole API reference, some 100,000 elements, takes most of a minute on its own.
+  test.slow();
   const spec = await call(`http://api.localhost:8787/openapi.json`);
   await open(page, "/docs/");
   const text = (await page.locator("main").innerText()).replace(/\s+/g, " ");

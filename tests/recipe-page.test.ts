@@ -670,13 +670,13 @@ describe("recipeDocument", () => {
 
     it("draws each photo under its step's text, with the recipe and the step as its alt", async () => {
       const { markup } = await draw(photographed);
-      const second = /<li><strong>Toss it<\/strong>([^]*?)<\/li>/.exec(markup)![1]!;
+      const second = /<li><h3>2 Toss it<\/h3>([^]*?)<\/li>/.exec(markup)![1]!;
 
       expect(second.indexOf("eggs off the heat.")).toBeGreaterThan(-1);
       expect(second.indexOf("<img")).toBeGreaterThan(second.indexOf("eggs off the heat."));
       expect(second).toContain(`<img src="${two}" alt="Tagliatelle Carbonara, Toss it" loading="lazy">`);
       expect(second).toContain(`<img src="${three}" alt="Tagliatelle Carbonara, Toss it" loading="lazy">`);
-      expect(/<li><strong>Boil the pasta<\/strong>[^]*?<\/li>/.exec(markup)![0]).not.toContain("<img");
+      expect(/<li><h3>1 Boil the pasta<\/h3>[^]*?<\/li>/.exec(markup)![0]).not.toContain("<img");
     });
 
     it("keeps a stranger's step label as text in the alt", async () => {
@@ -961,7 +961,7 @@ describe("a cook's variation on its page", () => {
       await caches.default.delete(`${site}/recipes/${slug}`);
 
       const markup = await (await at(`${site}/recipes/${slug}`)).text();
-      const steps = [...markup.matchAll(/<li><strong>[^]*?<\/li>/g)].map(([item]) => item);
+      const steps = [...markup.matchAll(/<li><h3>[^]*?<\/li>/g)].map(([item]) => item);
       const ld = JSON.parse(/<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)![1]!);
 
       expect(steps[5]).toContain("3 min");
@@ -1011,14 +1011,14 @@ describe("the photo strip, servings and checkpoints", () => {
     expect(strip.match(/aria-current="true"/g)).toHaveLength(1);
     expect(markup).toContain(`<div class="shown"><img src="${page.strip[0]!.image}" alt="${row.title}"></div>`);
 
-    const steps = [...markup.matchAll(/<li><strong>[^]*?<\/li>/g)].map(([item]) => item);
+    const steps = [...markup.matchAll(/<li><h3>[^]*?<\/li>/g)].map(([item]) => item);
     expect(steps).toHaveLength(row.body.steps.length);
     page.steps.forEach((step, i) => {
       const item = steps[i]!;
       for (const src of step.images) expect(item).toContain(`<img src="${src}"`);
       if (step.question === undefined) return expect(item).not.toContain('class="check"');
       const asked = item.indexOf(`<p class="check">checkpoint: ${step.question}</p>`);
-      expect(asked).toBeGreaterThan(item.indexOf("</strong>"));
+      expect(asked).toBeGreaterThan(item.indexOf("</h3>"));
       if (step.images.length > 0) expect(item.indexOf("<img")).toBeGreaterThan(asked);
     });
     expect(page.steps.some((step) => step.question) && page.steps.some((step) => step.images.length > 0)).toBe(true);

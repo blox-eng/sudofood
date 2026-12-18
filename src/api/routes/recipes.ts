@@ -121,7 +121,7 @@ const recipeSchema = z
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
       .nullable()
-      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as Based on <title>." }),
+      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as \"Based on\" and its title." }),
     title: z.string(),
     base_servings: z.int(),
     main: z.string(),
@@ -173,7 +173,7 @@ export const listRecipes = createRoute({
   description:
     "Lists the published recipes. Filter with Lucene, for example total_minutes:[* TO 40] AND ingredients.tags:egg. " +
     "ingredients.code:\"en:pork\" finds the recipes with an ingredient of a kind that holds an Open Food Facts code, or that carries the code; " +
-    "based_on:<uuid> finds the recipes made from that recipe. " +
+    "based_on: with a recipe's uuid finds the recipes made from that recipe. " +
     "Signed in with a saved kitchen, each recipe says whether it fits it (fit, with swaps or missing); without one, " +
     "each recipe lists the capabilities it needs.",
   request: { query: strictQuery(listQuery(recipes).shape) },

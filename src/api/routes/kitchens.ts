@@ -131,7 +131,7 @@ export const updateKitchen = createRoute({
   description:
     "Changes the lists it is sent (a JSON Merge Patch) and keeps the others: send the whole new list, " +
     "such as every equipment id with the new one added. With If-Match, it changes only the kitchen of that ETag. " +
-    "For a barcode, read the product yourself from https://world.openfoodfacts.org/api/v2/product/<code>, at most 15 requests a minute. " +
+    "For a barcode, read the product yourself from https://world.openfoodfacts.org/api/v2/product/ followed by the barcode, at most 15 requests a minute. " +
     "When Open Food Facts does not know it, say so, ask the cook what it is, and change nothing. Match its categories to list_ingredients' codes: " +
     "when several kinds match, ask which; when none, ask, and if no kind fits say sudo.food doesn't have that ingredient yet. " +
     "Take a grade only from a label that matches grade_codes; else save no grade and say: no grade on the label. " +

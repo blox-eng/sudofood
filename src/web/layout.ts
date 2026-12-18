@@ -2,6 +2,7 @@
 // Every value goes through `html`, which escapes it unless it is already markup.
 import type { Context } from "hono";
 import { repoUrl } from "./agent-prompt.ts";
+import { typeScale } from "./type-scale.ts";
 
 export class Markup {
   readonly value: string;
@@ -37,16 +38,14 @@ const style = `
 body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
 main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px;align-self:center}
 main.wide{width:min(1200px,calc(100vw - 24px));align-self:start;container-type:inline-size}
-body>header{width:min(1200px,calc(100vw - 24px));display:flex;flex-wrap:wrap;align-items:center;gap:0 16px;border-bottom:1px solid #232b23;font-size:12px}
-body>header nav{display:flex;flex-wrap:wrap;gap:0 16px}
-body>header a{color:#d9d4c7;text-decoration:none;min-height:44px;display:inline-flex;align-items:center;gap:7px}
+body>header{width:min(1200px,calc(100vw - 24px));display:flex;gap:0 16px}
+body>header a{color:#d9d4c7;text-decoration:none;gap:7px}
 body>header a:hover,body>header a[aria-current]{color:#9ccf6e}
 body>header svg{color:#9ccf6e;flex:none}
 body>header b{background:#9ccf6e;color:#0f1110;padding:0 4px}
 section{border:1px solid #3b4a3b;padding:18px 14px 14px;position:relative}
 .label{position:absolute;top:-11px;left:10px;background:#0f1110;padding:0 6px;color:#9ccf6e;font-weight:700}
-h1{font-size:inherit;margin:0 0 10px;color:#e6c06a}
-p{margin:0 0 10px}
+${typeScale.trim()}
 figure{margin:0 0 10px}
 figcaption{color:#959083}
 img{display:block;max-width:100%;height:auto;margin:0 0 10px}
@@ -77,7 +76,8 @@ ul.plain{list-style:none;padding:0}
 // formAction: where a form may send the browser besides sudo.food itself (the consent's redirect).
 // For a page a search engine reads: description, canonical, image (for Open Graph) and jsonLd (a schema.org object).
 // imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
-// scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce.
+// scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce. Each one imports
+// site/menu.ts; a page without its own runs that alone, so the header menu closes alike everywhere.
 export type Page = {
   title: string;
   body: Markup;
@@ -104,15 +104,15 @@ const sections = [
   ["/auth/account", "[3] account"],
 ];
 const header = (path: string) =>
-  html`<header><a href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><nav aria-label="Site">${sections.map(
+  html`<header class="tui-bar"><a class="tui-home" href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><details class="tui-menu"><summary aria-label="Menu">☰</summary><nav aria-label="Site">${sections.map(
     ([href, label]) => html`<a href="${href}"${path === href ? html` aria-current="page"` : ""}>${label}</a>`,
-  )}</nav></header>`;
+  )}</nav></details></header>`;
 
 // A new nonce per response: the page's own style and scripts run, nothing injected does.
 // Turnstile's script changes without notice, so Cloudflare offers no integrity hash for it.
 export function renderPage(
   c: Context,
-  { title, body, status = 200, scripts, scriptSrc, turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds, wide, css = "" }: Page,
+  { title, body, status = 200, scripts, scriptSrc = "/assets/menu.js", turnstile, formAction, description, canonical, image, jsonLd, imgOrigin, cacheSeconds, wide, css = "" }: Page,
 ): Response {
   const nonce = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(16))));
   const challenges = turnstile ? " https://challenges.cloudflare.com" : "";

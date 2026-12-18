@@ -1,6 +1,8 @@
-// A recipe page's keys and controls: esc goes back to the list it came from, or to /recipes; h and l
+// A recipe page's keys and controls: esc goes back to the list it came from, or to /recipes (an esc that
+// closes the header menu only closes it); h and l
 // move along the photo strip; − and + change the servings and every gram with them.
 import { forDisplay } from "../src/domain/scale.ts";
+import "./menu.ts";
 
 const strip = [...document.querySelectorAll<HTMLAnchorElement>(".strip a")];
 const shown = document.querySelector<HTMLImageElement>(".shown img");
@@ -48,7 +50,7 @@ if (servingsLabel && base > 0) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
   if ((event.target as Element | null)?.closest?.("input, textarea, select")) return;
   if (event.key === "h") return show(current - 1);
   if (event.key === "l") return show(current + 1);

@@ -9,6 +9,7 @@ import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { connectSteps } from "./agent-prompt.ts";
 import { html, type Markup, panel, renderPage } from "./layout.ts";
+import { duration } from "./recipe-text.ts";
 import { notFoundPage } from "./pages.ts";
 
 // A recipe's parent: its address, or "removed" when it is not published, which names nothing.
@@ -140,8 +141,8 @@ const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (
 const ingredientMarkup = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? html`${name}` : html`<span data-grams="${grams}">${grams}</span> g ${name}`);
 // A step's own time and core target, the same words on the page and in the JSON-LD.
 function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
-  const time = minutes && `${approximately(minutes.estimated)}${minutes.value} min`;
-  const core = target && `${approximately(target.estimated)}Core ${target.core_c} °C${target.rest_minutes > 0 ? `, rest ${target.rest_minutes} min` : ""}`;
+  const time = minutes && `${approximately(minutes.estimated)}${duration(minutes.value)}`;
+  const core = target && `${approximately(target.estimated)}Core ${target.core_c} °C${target.rest_minutes > 0 ? `, rest ${duration(target.rest_minutes)}` : ""}`;
   return [time, core].filter(Boolean).join(" · ");
 }
 const stepText = (step: RecipePage["steps"][number]) => [step.text, stepFigures(step)].filter(Boolean).join(" ");
@@ -150,7 +151,7 @@ const day = (timestamp: string) => timestamp.slice(0, 10);
 
 // 160 characters is what a search result shows; the facts stay and the title gives way.
 function describe({ title, servings, totalMinutes, level }: RecipePage): string {
-  const facts = `${plural(servings, "serving")}, ${totalMinutes} min, ${level}.`;
+  const facts = `${plural(servings, "serving")}, ${duration(totalMinutes)}, ${level}.`;
   const room = 160 - facts.length - 2;
   return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
 }
@@ -175,7 +176,9 @@ const stripCss = `.shown img{width:100%;max-height:420px;object-fit:cover}
 .strip img{width:96px;height:64px;object-fit:cover;margin:0}
 .strip small{display:block;font-size:11px;padding:0 2px}
 .serve{min-width:44px;min-height:44px;margin:0 6px;font-size:18px}
-.check{margin:6px 0;color:#9ccf6e}`;
+.check{margin:6px 0;color:#9ccf6e}
+.steps{list-style:none;padding:0}
+.steps>li+li{margin-top:22px}`;
 
 const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a removed recipe" : html`based on <a href="/recipes/${parent.slug}">${parent.title}</a>`);
 
@@ -210,7 +213,7 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
       "recipe",
       html`<h1>${title}</h1>
 ${photoStrip(page)}
-<p>${approximately(estimatedServings)}${servingsLine(page.servings)} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
+<p>${approximately(estimatedServings)}${servingsLine(page.servings)} · ${approximately(estimatedTotalMinutes)}${duration(page.totalMinutes)} · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
 ${votes.up + votes.down > 0 && html`<p>👍 ${votes.up} · 👎 ${votes.down}</p>`}
 ${votes.comments.length > 0 && html`<ul class="plain">${votes.comments.map(({ handle, comment, vote }) => html`<li>${thumb(vote)} ${handle}: ${comment}</li>`)}</ul>`}
@@ -221,9 +224,9 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientMarkup(ingredient)}</li>`)}</ul>`],
     [
       "steps",
-      html`<ol>${page.steps.map(
-        (step) =>
-          html`<li><strong>${step.label}</strong> ${step.text}${stepFigures(step) && html`<br><span class="dim">${stepFigures(step)}</span>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
+      html`<ol class="steps">${page.steps.map(
+        (step, i) =>
+          html`<li><h3>${i + 1} ${step.label}</h3><p>${step.text}</p>${stepFigures(step) && html`<p class="meta">${stepFigures(step)}</p>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
       )}</ol>`,
     ],
     ...(page.cookPhotos.length > 0
