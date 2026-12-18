@@ -692,6 +692,19 @@ describe("the preserving techniques carry sourced safety figures", () => {
     expect(technique("smoke")!.parameters.smoker_c).toMatchObject({ unit: "°C", min: 121, max: 149 });
     expect(technique("smoke")!.parameters.time_h).toMatchObject({ unit: "h", min: 1, max: 8 });
   });
+
+  it("sous-vide holds its usual bath at 54.4 °C or more, and a lower hold keeps its sourced 4-hour limit", () => {
+    expect(sourced("sous-vide")).toBeDefined();
+    const t = technique("sous-vide")!;
+    expect(t.parameters.bath_c!.min).toBeGreaterThanOrEqual(54.4);
+    expect(t.parameters.bath_c!.max).toBe(84);
+    const rule = `${t.principle} ${t.parameters.bath_c!.description}`;
+    expect(rule).toMatch(/below 55 °C/i);
+    expect(rule).toMatch(/not pasteuri[sz]e/);
+    expect(rule).toMatch(/within 4 hours of leaving the fridge/);
+    expect(t.failure_modes.some((f) => f.fix.includes("4 hours"))).toBe(true);
+    expect(t.failure_modes.find((f) => f.id === "bath-drift")?.fix).toMatch(/restart the time once the bath is back at temperature/i);
+  });
 });
 
 libraryGroup(

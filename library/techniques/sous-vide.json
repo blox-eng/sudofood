@@ -1,13 +1,13 @@
 {
   "id": "sous-vide",
   "name": "Sous vide",
-  "principle": "Food sealed in a bag sits in water held at the exact temperature it should reach, so it can never cook past that point. Holding it there long enough also pasteurizes it at temperatures well below boiling.",
+  "principle": "Food sealed in a bag sits in water held at the exact temperature it should reach, so it can never cook past that point. Held long enough at 55 °C or more, it is also pasteurized well below boiling. Below 55 °C a hold does not pasteurize: the food must be eaten within 4 hours of leaving the fridge.",
   "parameters": {
     "bath_c": {
       "unit": "°C",
-      "min": 40,
+      "min": 55,
       "max": 84,
-      "description": "The water bath temperature."
+      "description": "The water bath temperature. Below 55 °C a hold does not pasteurize: eat the food within 4 hours of leaving the fridge."
     }
   },
   "needs": [
@@ -42,7 +42,16 @@
         "underdone"
       ],
       "cause": "A bath held by hand cooled below the temperature the recipe gives.",
-      "fix": "Check the water every 10 minutes and add hot water to bring it back."
+      "fix": "Check the water every 10 minutes and add hot water to bring it back, then restart the time once the bath is back at temperature."
+    },
+    {
+      "id": "low-hold",
+      "symptoms": [
+        "held too long",
+        "sour smell"
+      ],
+      "cause": "The food sat in a bath below 55 °C, which does not pasteurize it, so bacteria grew while it was held.",
+      "fix": "Throw it out if it spent more than 4 hours out of the fridge below 55 °C. For a long hold, set the bath to 55 °C or more."
     }
   ],
   "grade_hints": {},
