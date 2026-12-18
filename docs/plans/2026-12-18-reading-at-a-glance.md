@@ -97,6 +97,8 @@ Load `builder:review` with this plan, the spec and `pnpm check`.
 
 ## Changes during build
 
+- 2026-12-18, Task 4: the cited source (fsis.usda.gov) and FoodSafety.gov both answer HTTP 403 to automated reads, so no figure could be quoted. As the spec's failure path says, every standard keeps its `verify` as it is and the pull request says so; no data change and no commit. The owner can check the 8 rows by eye. Decided by: the build.
+
 ## Cold read
 
 Not cold-read: the spec was cold-read this morning and the plan only maps it to files named above.
