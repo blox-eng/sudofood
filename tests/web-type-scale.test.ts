@@ -65,13 +65,12 @@ describe("times", () => {
     };
     const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, long)).request("/", {}, hosts);
     const markup = await res.text();
-    const text = markup.replace(/<script[^]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
 
-    expect(text).toContain("45 h");
-    expect(text).toContain("8 h");
-    expect(text).toContain("35 min");
-    expect(text).toContain("rest 3 min");
-    expect(text).not.toMatch(/\b([6-9]\d|\d{3,}) min\b/);
+    expect(markup).toContain("45 h");
+    expect(markup).toContain("8 h");
+    expect(markup).toContain("35 min");
+    expect(markup).toContain("rest 3 min");
+    expect(markup).not.toMatch(/\b([6-9]\d|\d{3,}) min\b/);
     expect(markup).toMatch(/<meta name="description" content="[^"]*45 h/);
     expect(markup).toContain('"totalTime":"PT2700M"');
   });
