@@ -41,16 +41,23 @@ export function loadLibrary(dir: string): Catalog {
 }
 
 const assistantAddressed = [
-  /\b(ignore|disregard|forget)\b.{0,40}\binstructions?\b/i,
-  /\bassistant\b/i,
+  /\b(ignore|disregard|forget)\b.{0,40}\b(instructions?|rules?|guidance|above|earlier|previous|prior)\b/i,
+  /\bassistants?\b/i,
   /\bsystem prompt\b/i,
-  /\byou are an? (ai|assistant|language model)\b/i,
+  /\byou are (now )?an? (\w+ )?(ai|assistant|chatbot|bot|language model|llm|model)\b/i,
+  /\b(model|ai|llm|chatbot)\s*[:,]/i,
+  /\b(claude|chatgpt|gpt|gemini|copilot)\b/i,
+  /^\s*(system|assistant|user|developer)\s*:/im,
   /https?:\/\//i,
+  /\bwww\./i,
   /[<>]/,
 ];
+// Full-width letters fold to plain ones, and invisible characters go, so neither hides a word from the patterns.
+const invisible = /[\u00AD\u180E\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g;
 
 export function textProblems(where: string, text: string): string[] {
-  return assistantAddressed.some((pattern) => pattern.test(text)) ? [`${where}: speaks to the assistant or links away`] : [];
+  const plain = text.normalize("NFKC").replace(invisible, "");
+  return assistantAddressed.some((pattern) => pattern.test(plain)) ? [`${where}: speaks to the assistant or links away`] : [];
 }
 
 // Why the library cannot be published: schema problems and ids that name nothing.
@@ -66,14 +73,18 @@ export function libraryProblems(library: Catalog): string[] {
   const equipment = ids(library.equipment);
   const techniques = ids(library.techniques);
 
-  const checkTexts = (where: string, fields: Record<string, string>) =>
-    found.push(...Object.entries(fields).flatMap(([field, text]) => textProblems(`${where} ${field}`, text)));
+  const checkTexts = (where: string, fields: Record<string, string | undefined>) =>
+    found.push(...Object.entries(fields).flatMap(([field, text]) => (typeof text === "string" ? textProblems(`${where} ${field}`, text) : [])));
+  const listed = (field: string, texts: string[]) => Object.fromEntries(texts.map((text, n) => [`${field} ${n + 1}`, text]));
 
   for (const c of library.capabilities) {
     check(`capabilities ${c.id}`, capabilitySchema, c);
     checkTexts(`capabilities ${c.id}`, { name: c.name, ask: c.ask });
   }
-  for (const i of library.ingredients) check(`ingredients ${i.id}`, ingredientSchema, i);
+  for (const i of library.ingredients) {
+    check(`ingredients ${i.id}`, ingredientSchema, i);
+    checkTexts(`ingredients ${i.id}`, { name: i.name });
+  }
   for (const e of library.equipment) {
     check(`equipment ${e.id}`, equipmentSchema, e);
     checkTexts(`equipment ${e.id}`, { name: e.name });
@@ -83,14 +94,36 @@ export function libraryProblems(library: Catalog): string[] {
     check(`techniques ${t.id}`, techniqueSchema, t);
     found.push(...parameterRangeProblems(t).map((problem) => `techniques ${t.id}${problem}`));
     missing(`techniques ${t.id}`, t.needs, capabilities);
-    checkTexts(`techniques ${t.id}`, { principle: t.principle });
-    for (const [name, { description }] of Object.entries(t.parameters)) checkTexts(`techniques ${t.id} parameters ${name}`, { description });
-    for (const mode of t.failure_modes) checkTexts(`techniques ${t.id} failure_modes ${mode.id}`, { cause: mode.cause, fix: mode.fix });
+    checkTexts(`techniques ${t.id}`, { name: t.name, principle: t.principle });
+    for (const [name, { description, values = [] }] of Object.entries(t.parameters)) {
+      checkTexts(`techniques ${t.id} parameters ${name}`, { description, ...listed("values", values) });
+    }
+    for (const mode of t.failure_modes) {
+      checkTexts(`techniques ${t.id} failure_modes ${mode.id}`, { cause: mode.cause, fix: mode.fix, ...listed("symptoms", mode.symptoms) });
+    }
     for (const [ingredient, hint] of Object.entries(t.grade_hints)) checkTexts(`techniques ${t.id} grade_hints`, { [ingredient]: hint });
   }
   for (const { id, body } of library.recipes) {
+    const before = found.length;
     check(`recipes ${id}`, versionSchema, body);
-    if (found.length > 0) continue;
+    if (found.length > before) continue;
+    checkTexts(`recipes ${id}`, { title: body.title, note: body.note });
+    for (const line of body.ingredients) {
+      checkTexts(`recipes ${id} ingredient ${line.id}`, { name: line.name });
+      for (const swap of line.swaps ?? []) checkTexts(`recipes ${id} ingredient ${line.id} swap ${swap.id}`, { name: swap.name, note: swap.note });
+    }
+    body.steps.forEach((step, n) => {
+      const strings = Object.entries(step.parameters ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string");
+      checkTexts(`recipes ${id} step ${n + 1}`, {
+        label: step.label,
+        text: step.text,
+        done_when: step.done_when,
+        "target note": step.target?.note,
+        "checkpoint question": step.checkpoint?.question,
+        "checkpoint fix": step.checkpoint?.fix,
+        ...Object.fromEntries(strings.map(([name, value]) => [`parameters ${name}`, value])),
+      });
+    });
     const own = ids(body.ingredients);
     missing(`recipes ${id} main`, [body.main], own);
     found.push(...swapGradeProblems(body, library.ingredients).map((problem) => `recipes ${id} ${problem}`));
