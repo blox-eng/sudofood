@@ -44,6 +44,11 @@
   </header>
 {% endblock %}
 
+{% block scripts %}
+  {{ super() }}
+  <script src="{{ 'assets/menu.js' | url }}"></script>
+{% endblock %}
+
 {% block tabs %}{% endblock %}
 {% block site_nav %}{% endblock %}
 

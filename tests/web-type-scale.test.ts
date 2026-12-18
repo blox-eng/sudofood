@@ -35,6 +35,13 @@ describe("reading levels", () => {
     expect(pasted?.trim()).toBe(typeScale.trim());
   });
 
+  it("a paragraph takes its size from the page", () => {
+    const rule = /(?:^|\n)p\{([^}]*)\}/.exec(typeScale)?.[1];
+
+    expect(rule).toBeDefined();
+    expect(rule).not.toContain("font-size");
+  });
+
   it("a step title is its own heading", async () => {
     const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page)).request("/", {}, hosts);
     const markup = await res.text();

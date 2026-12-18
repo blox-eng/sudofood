@@ -2,6 +2,7 @@
 // scripts/build-site.ts into assets/recipes.js. The page works without it: links and the views control.
 
 import { address, duration, plural, type View, views } from "../src/web/recipe-text.ts";
+import "./menu.ts";
 import { type IndexRow, type Suggestion, suggest, unfinished, wordAt } from "./suggest.ts";
 
 type Photo = { url: string; alt: string; step: number | null };
@@ -397,6 +398,8 @@ function key(name: string, event?: KeyboardEvent) {
 }
 
 document.addEventListener("keydown", (event) => {
+  // Handled already: by the search prompt, or by the header menu closing on Escape.
+  if (event.defaultPrevented) return;
   // ⌘F or Ctrl+F opens the panel; with it open, it closes it and the browser's own find runs.
   if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "f") {
     if (searchPanel.hidden) {

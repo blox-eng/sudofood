@@ -79,3 +79,47 @@ for (const width of [320, 390, 1280]) {
     });
   });
 }
+
+const barPages = ["/", "/docs/", "/recipes", "/recipes/carbonara", "/auth/sign-in"];
+
+for (const width of [390, 1280]) {
+  test.describe(`at ${width} px`, () => {
+    test.use({ viewport: { width, height: 800 } });
+
+    test("the bar keeps one height on every page", async ({ page }) => {
+      const heights: Record<string, number> = {};
+      for (const path of barPages) {
+        await page.goto(path);
+        heights[path] = (await page.locator("header:has(nav[aria-label='Site'])").boundingBox())!.height;
+      }
+      for (const path of barPages) expect(Math.abs(heights[path]! - heights["/recipes"]!), `${path}: ${JSON.stringify(heights)}`).toBeLessThanOrEqual(1);
+    });
+  });
+}
+
+test.describe("at 390 px", () => {
+  test.use({ viewport: { width: 390, height: 800 } });
+
+  test("the menu closes on a tap outside it and on Escape", async ({ page }) => {
+    for (const path of barPages) {
+      await page.goto(path);
+      const menu = page.locator("header details.tui-menu");
+      const open = page.locator("header details.tui-menu[open]");
+
+      await menu.getByLabel("Menu", { exact: true }).click();
+      await expect(open, `${path}: opened`).toHaveCount(1);
+      // The left edge halfway down: page ground, below the open menu, beside every link and the
+      // fixed key bar at the bottom of /recipes.
+      await page.mouse.click(1, 400);
+      await expect(open, `${path}: closed by a tap outside`).toHaveCount(0);
+      expect(new URL(page.url()).pathname, `${path}: the tap stays on the page`).toBe(path);
+
+      await menu.getByLabel("Menu", { exact: true }).click();
+      await expect(open, `${path}: opened again`).toHaveCount(1);
+      await page.keyboard.press("Escape");
+      await expect(open, `${path}: closed by Escape`).toHaveCount(0);
+      await page.waitForTimeout(300);
+      expect(new URL(page.url()).pathname, `${path}: Escape stays on the page`).toBe(path);
+    }
+  });
+});

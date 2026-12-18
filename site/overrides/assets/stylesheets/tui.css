@@ -59,9 +59,10 @@
 h1{font-size:var(--text-title);line-height:1.3;font-weight:700;color:#e6c06a;margin:0 0 10px}
 h2,h3{font-size:var(--text-heading);line-height:1.35;font-weight:700;margin:0 0 6px}
 h3{color:#e6c06a}
-p{font-size:var(--text-body);margin:0 0 10px}
+p{margin:0 0 10px}
 .meta{font-size:var(--text-meta);color:#959083}
-.tui-bar{position:relative;flex-wrap:nowrap;align-items:center}
+.tui-bar{position:relative;flex-wrap:nowrap;align-items:center;padding-block:0;border-bottom:1px solid #232b23;font-size:var(--text-meta);line-height:22px}
+.tui-bar a{min-height:44px;display:inline-flex;align-items:center}
 .tui-menu>summary{list-style:none;cursor:pointer;min-width:44px;min-height:44px;display:flex;align-items:center;justify-content:center;color:#9ccf6e;font-size:18px}
 .tui-menu>summary::-webkit-details-marker{display:none}
 .tui-menu[open]>summary{background:#9ccf6e;color:#0f1110}
@@ -118,16 +119,14 @@ body {
   box-shadow: none;
   max-width: 61rem;
   margin: 0 auto;
-  padding: 0.5rem 0.8rem;
+  padding-inline: 0.8rem;
   display: flex;
-  flex-wrap: wrap;
   gap: 0.3rem 1rem;
-  font-size: 0.7rem;
 }
-.tui-bar {
-  flex-wrap: nowrap;
-  align-items: center;
-  padding-block: 0.2rem;
+.tui-footer {
+  padding-block: 0.5rem;
+  flex-wrap: wrap;
+  font-size: 0.7rem;
 }
 .tui-bar a {
   color: var(--ink);

@@ -121,7 +121,7 @@ const recipeSchema = z
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
       .nullable()
-      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as Based on <title>." }),
+      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as \"Based on\" and its title." }),
     title: z.string(),
     base_servings: z.int(),
     main: z.string(),
