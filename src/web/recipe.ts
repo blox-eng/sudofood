@@ -9,6 +9,7 @@ import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { connectSteps } from "./agent-prompt.ts";
 import { html, type Markup, panel, renderPage } from "./layout.ts";
+import { duration } from "./recipe-text.ts";
 import { notFoundPage } from "./pages.ts";
 
 // A recipe's parent: its address, or "removed" when it is not published, which names nothing.
@@ -140,8 +141,8 @@ const ingredientLine = ({ name, grams }: RecipePage["ingredients"][number]) => (
 const ingredientMarkup = ({ name, grams }: RecipePage["ingredients"][number]) => (grams === undefined ? html`${name}` : html`<span data-grams="${grams}">${grams}</span> g ${name}`);
 // A step's own time and core target, the same words on the page and in the JSON-LD.
 function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
-  const time = minutes && `${approximately(minutes.estimated)}${minutes.value} min`;
-  const core = target && `${approximately(target.estimated)}Core ${target.core_c} °C${target.rest_minutes > 0 ? `, rest ${target.rest_minutes} min` : ""}`;
+  const time = minutes && `${approximately(minutes.estimated)}${duration(minutes.value)}`;
+  const core = target && `${approximately(target.estimated)}Core ${target.core_c} °C${target.rest_minutes > 0 ? `, rest ${duration(target.rest_minutes)}` : ""}`;
   return [time, core].filter(Boolean).join(" · ");
 }
 const stepText = (step: RecipePage["steps"][number]) => [step.text, stepFigures(step)].filter(Boolean).join(" ");
@@ -150,7 +151,7 @@ const day = (timestamp: string) => timestamp.slice(0, 10);
 
 // 160 characters is what a search result shows; the facts stay and the title gives way.
 function describe({ title, servings, totalMinutes, level }: RecipePage): string {
-  const facts = `${plural(servings, "serving")}, ${totalMinutes} min, ${level}.`;
+  const facts = `${plural(servings, "serving")}, ${duration(totalMinutes)}, ${level}.`;
   const room = 160 - facts.length - 2;
   return `${title.length > room ? `${title.slice(0, room - 1)}…` : title}. ${facts}`;
 }
@@ -212,7 +213,7 @@ export function recipeDocument(c: Context<{ Bindings: Env }>, page: RecipePage):
       "recipe",
       html`<h1>${title}</h1>
 ${photoStrip(page)}
-<p>${approximately(estimatedServings)}${servingsLine(page.servings)} · ${approximately(estimatedTotalMinutes)}${page.totalMinutes} min · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
+<p>${approximately(estimatedServings)}${servingsLine(page.servings)} · ${approximately(estimatedTotalMinutes)}${duration(page.totalMinutes)} · ${page.level}${page.publishedAt && ` · published ${day(page.publishedAt)}`}</p>
 ${rating.count > 0 && html`<p>${ratingLine(rating)}</p>`}
 ${votes.up + votes.down > 0 && html`<p>👍 ${votes.up} · 👎 ${votes.down}</p>`}
 ${votes.comments.length > 0 && html`<ul class="plain">${votes.comments.map(({ handle, comment, vote }) => html`<li>${thumb(vote)} ${handle}: ${comment}</li>`)}</ul>`}

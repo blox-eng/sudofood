@@ -45,3 +45,27 @@ describe("reading levels", () => {
     expect(steps).toContain("<li><h3>2 Toss &lt;it&gt;</h3><p>Toss the pasta with the eggs off the heat.</p></li>");
   });
 });
+
+describe("times", () => {
+  it("times read in hours", async () => {
+    const long: RecipePage = {
+      ...page,
+      totalMinutes: 2700,
+      steps: [
+        { label: "Cook sous vide", text: "Hold the bath.", images: [], minutes: { value: 480, estimated: false } },
+        { label: "Glaze", text: "Glaze on the grill.", images: [], minutes: { value: 35, estimated: false }, target: { core_c: 63, rest_minutes: 3, estimated: false } },
+      ],
+    };
+    const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, long)).request("/", {}, hosts);
+    const markup = await res.text();
+    const text = markup.replace(/<script[^]*?<\/script>/g, "").replace(/<[^>]+>/g, " ");
+
+    expect(text).toContain("45 h");
+    expect(text).toContain("8 h");
+    expect(text).toContain("35 min");
+    expect(text).toContain("rest 3 min");
+    expect(text).not.toMatch(/\b([6-9]\d|\d{3,}) min\b/);
+    expect(markup).toMatch(/<meta name="description" content="[^"]*45 h/);
+    expect(markup).toContain('"totalTime":"PT2700M"');
+  });
+});
