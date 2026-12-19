@@ -150,10 +150,8 @@ const upsert = (columns: string[]) => `on conflict (id) do update set ${columns.
 
 // The SQL of a library migration. A new row goes in published, but for draft recipes. A stored row takes the
 // library's fields and keeps its uuid, author, photos, creation time and status, so a live takedown stays down.
-// A stored recipe's content changes only through a new version: a published library recipe whose file differs
-// from its current version, its steps' photos aside, gets the file as a new published version, as the photo
-// seeder publishes one; the trigger keeps a taken-down recipe down. A recipe with an author is no longer the
-// library's, and a draft waiting for a recipe would never become current under a newer version: both stay as they are.
+// A stored recipe's content changes only through a new published version, but not once it has an author (it is
+// no longer the library's) or while a draft waits for it (the draft would never become current under a newer one).
 export function genLibrarySync(dir: string): string {
   const library = loadLibrary(dir);
   const found = libraryProblems(library);

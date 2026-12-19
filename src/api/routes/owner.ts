@@ -559,6 +559,5 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(removePoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", false), 200))
     .openapi(takeDownRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, true), 200))
     .openapi(restoreRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, false), 200))
-    // The owner check before every owner route has matched this sign-in to the owner's account.
     .openapi(creditRecipe, async (c) => c.json(await credit(c.env, c.get("cook").userId, c.req.valid("param").id, c.req.valid("json").confirm), 200));
 }
