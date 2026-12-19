@@ -435,7 +435,56 @@ async function changeLive(env: Env, id: string, confirm: boolean | undefined, do
   return { id: recipe.id, title: recipe.title, status: down ? ("taken_down" as const) : ("published" as const) };
 }
 
-export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook, addExemption, removeExemption, addPoolPass, removePoolPass, takeDownRecipe, restoreRecipe];
+// The owner credits a library recipe to their own account (0052): the account is the owner's sign-in,
+// never one the request names, so the body refuses any other key.
+const creditAnswer = z
+  .object({
+    id: z.string().optional(),
+    title: z.string().optional(),
+    author_id: z.uuid().optional().openapi({ description: "The owner's account id: the recipe's author now." }),
+    written_by_cook: z.literal(true).optional().openapi({ description: "The recipe reads as its author's words now." }),
+    confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing changed: confirm with the owner, then send confirm: true." }),
+    message: z.string().optional().openapi({ description: "What would change, to ask the owner; or, when done is false, why nothing changed." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the owner declined or closed the form: nothing changed." }),
+  })
+  .openapi("CreditAnswer");
+export const creditRecipe = createRoute({
+  ...ownerWrite,
+  path: "/admin/recipes/{id}/credit",
+  operationId: "credit_recipe",
+  summary: "Credit a library recipe to the owner",
+  description:
+    "Makes the owner the author of a library recipe, one with no author: it reads as the owner's own then, with their handle, and they edit it as its author. " +
+    "Its address, versions, photos and status stay. It credits only the owner's own account. " +
+    "Send confirm: true to act; without it nothing changes. Only sudo.food's owner can do this.",
+  request: { params: z.object({ id: recipeSlug }), body: { required: true, content: { "application/json": { schema: confirmOnly.strict() } } } },
+  responses: {
+    200: { description: "Done, or what would change.", content: { "application/json": { schema: creditAnswer } } },
+    400: errorResponse("The id is not a recipe id, or the body holds more than confirm."),
+    404: errorResponse("No recipe has that id."),
+    409: errorResponse("The recipe already has an author."),
+    ...ownerResponses,
+  },
+});
+
+const authored = "That recipe already has an author.";
+async function credit(env: Env, ownerAccount: string, id: string, confirm: boolean | undefined) {
+  const [recipe] = await readRows<{ id: string; title: string; author_id: string | null }>(byLink(env), `/recipes_current?select=id,title,author_id&id=eq.${id}`);
+  if (recipe === undefined) throw new ApiError(404, "not-found", "No recipe has that id.");
+  if (recipe.author_id !== null) throw new ApiError(409, "conflict", authored);
+  if (confirm !== true) {
+    const message = `Credit "${recipe.title}" to your own account? It reads as yours then, with your handle.`;
+    return { confirm_needed: true as const, message, id: recipe.id, title: recipe.title };
+  }
+  const answer = await rpc<string>(env, "admin_credit", { recipe: recipe.id, owner: ownerAccount });
+  if (answer === "authored") throw new ApiError(409, "conflict", authored);
+  if (answer === "no-recipe") throw new ApiError(404, "not-found", "No recipe has that id.");
+  if (answer !== "ok") throw new Error(`admin_credit answered ${answer}`);
+  await forgetRecipeAtEdge(env, recipe.id);
+  return { id: recipe.id, title: recipe.title, author_id: ownerAccount, written_by_cook: true as const };
+}
+
+export const ownerRoutes = [listDrafts, publishDraft, rejectDraft, listReports, listActivity, hideCookRoute, removeCook, addExemption, removeExemption, addPoolPass, removePoolPass, takeDownRecipe, restoreRecipe, creditRecipe];
 
 // A technique or equipment draft has no version; publish and reject read it as 0.
 function draftNamed(body: { kind: "recipe" | "technique" | "equipment"; id: string; version: number | null }) {
@@ -505,5 +554,7 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(addPoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", true), 200))
     .openapi(removePoolPass, async (c) => c.json(await changeGrant(c.env, c.req.valid("json"), "pool_pass", false), 200))
     .openapi(takeDownRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, true), 200))
-    .openapi(restoreRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, false), 200));
+    .openapi(restoreRecipe, async (c) => c.json(await changeLive(c.env, c.req.valid("param").id, c.req.valid("json").confirm, false), 200))
+    // The owner check before every owner route has matched this sign-in to the owner's account.
+    .openapi(creditRecipe, async (c) => c.json(await credit(c.env, c.get("cook").userId, c.req.valid("param").id, c.req.valid("json").confirm), 200));
 }

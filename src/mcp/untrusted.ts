@@ -96,6 +96,7 @@ const byOperation: Record<string, Marking> = {
   // The owner's take-down names the recipe by its title, which may be a cook's words.
   take_down_recipe: { written: (key) => key === "title" || key === "message" },
   restore_recipe: { written: (key) => key === "title" || key === "message" },
+  credit_recipe: { written: (key) => key === "title" || key === "message" },
 };
 
 // The keys of an operation's answer, or of its page's items, that strangers can write.
