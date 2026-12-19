@@ -137,7 +137,8 @@ describe("a library recipe's numbered photos", () => {
   afterAll(async () => {
     // A published version is removed only with its triggers off. Its library files go with it, as the library's own count of files holds.
     sql(`begin; set local session_replication_role = replica;
-      delete from public.attachments where user_id is null and id in (select unnest(attachment_ids) from public.recipes where id in ('${slug}', '${authored}'));
+      delete from public.attachments where user_id is null and (id in (select unnest(attachment_ids) from public.recipes where id in ('${slug}', '${authored}'))
+        or id::text in (select jsonb_array_elements_text(s -> 'attachment_ids') from public.recipe_versions, jsonb_array_elements(body -> 'steps') s where recipe_id in ('${slug}', '${authored}')));
       delete from public.recipe_versions where recipe_id in ('${slug}', '${authored}');
       delete from public.recipes where id in ('${slug}', '${authored}'); commit;`);
     await fetch(`${local.API_URL}/auth/v1/admin/users/${author}`, {
@@ -197,7 +198,7 @@ describe("a library recipe's numbered photos", () => {
     expect(await linkedTo(slug)).toContain(first);
   }, 120_000);
 
-  it("take a photo whose file left the library off its recipe and its step, and leave every other recipe as it is", async () => {
+  it("take a photo whose file left the library off its recipe and its step, keep it on the older version that shows it, and leave every other recipe as it is", async () => {
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: library({ [slug]: ["side.jpg", "1.jpg", "2.jpg"], [authored]: ["1.jpg"] }) });
     sql(`begin; set local session_replication_role = replica; update public.recipes set author_id = '${author}' where id = '${authored}'; commit;`);
     const othersNow = () => rows(`/recipes?select=id,attachment_ids,current_version&id=neq.${slug}&order=id`);
@@ -219,7 +220,9 @@ describe("a library recipe's numbered photos", () => {
     expect(after.steps[1]!.attachment_ids ?? []).toEqual([]);
     const linked = await linkedTo(slug);
     expect([...linked].sort()).toEqual(held.filter((id) => id !== cover && id !== second).sort());
-    expect(await rows(`/attachments?select=id&id=in.(${cover},${second})`)).toEqual([]);
+    expect(await rows(`/attachments?select=id&id=eq.${cover}`)).toEqual([]);
+    expect((await versionBody(slug, before.version)).steps[1]!.attachment_ids).toEqual([second]);
+    await readable(second!);
     expect(await othersNow()).toEqual(others);
 
     seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: fewer });

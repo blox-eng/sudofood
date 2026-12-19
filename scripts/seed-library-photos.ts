@@ -7,8 +7,9 @@
 // current version through a new published version (the old one never changes), unless that version
 // already holds exactly those photos or a draft waits for the recipe (then the photos wait too).
 // A library file whose photo left the folder, or whose recipe's whole folder went, leaves its recipe
-// the same way: off its step through a new version, and off the recipe's photos. Only a recipe with
-// no author is the library's: a recipe a cook or the owner wrote is never touched, nor a cook's file.
+// the same way: off its step through a new version, and off the recipe's photos; its file stays while
+// a published version's step names it. Only a recipe with no author is the library's: a recipe a
+// cook or the owner wrote is never touched, nor a cook's file.
 // LIBRARY_PHOTOS names another folder of photos (tests).
 //
 // `pnpm seed:photos` runs it after the migrations: wrangler.jsonc's vars for CLOUDFLARE_ENV (none is
@@ -172,9 +173,11 @@ for (const recipe of [...folders, ...unfoldered]) {
   if (added.length > 0 || others.length > kept.length) {
     await rows(`/recipes?id=eq.${recipe}&select=id`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [...ids, ...kept] }) });
   }
-  // A file another recipe still holds stays; the hourly cron removes the others' stored files once no attachment names them.
+  // A file off the recipe that any published version's step or another recipe still names stays; the hourly cron removes the others'
+  // stored files once no attachment names them.
+  const everShown = gone.length === 0 ? new Set<string>() : await stepPhotosOfPublished(recipe);
   const elsewhere =
     gone.length === 0 ? [] : (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&attachment_ids=ov.{${gone.map(({ id }) => id).join(",")}}`)).flatMap((r) => r.attachment_ids);
-  for (const { id } of gone) if (!elsewhere.includes(id)) await rows(`/attachments?id=eq.${id}&user_id=is.null&select=id`, { method: "DELETE" });
+  for (const { id } of gone) if (!everShown.has(id) && !elsewhere.includes(id)) await rows(`/attachments?id=eq.${id}&user_id=is.null&select=id`, { method: "DELETE" });
   console.log(`${recipe}: ${ids.length} photos, ${added.length} newly linked, ${gone.length} gone`);
 }
