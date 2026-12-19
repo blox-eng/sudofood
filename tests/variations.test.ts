@@ -9,9 +9,9 @@ import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
 // A cook saves their own variation of a recipe, live at once (docs/specs/2026-12-16-cook-variations.md).
 // A cooks and saves; B reads, and cooks A's variation; C fills its own day of drafts; D saves the drafts
 // a race or a late write leaves; E cooks the done-when lines, on a day of drafts A has not spent; F races
-// a save against the other save's publish.
+// a save against the other save's publish; G writes variations from scratch.
 const fixture = inject("auth");
-const [cookA, cookB, cookC, cookD, cookE, cookF] = fixture.variationCooks as [string, string, string, string, string, string];
+const [cookA, cookB, cookC, cookD, cookE, cookF, cookG] = fixture.variationCooks as [string, string, string, string, string, string, string];
 const idOf = (token: string) => decodeJwt(token).sub as string;
 const api = "http://api.localhost:8787";
 const site = "http://localhost:8787";
@@ -724,5 +724,81 @@ describe("a saved variation brings the cook's photos (ruling 2026-12-17)", () =>
     const recipe = await recipeOf(saved.body.id);
     expect(recipe.attachment_ids).toEqual([]);
     expect(recipe.photos).toEqual([]);
+  });
+});
+
+describe("a cook writes a variation from scratch, hostile first", () => {
+  const refused = "based_on must name a published recipe";
+  const scratchDown = `${parent}-scratch-down`;
+  const byG = async () => (await (await rest(`/recipes?select=id&author_id=eq.${idOf(cookG)}&based_on_uuid=not.is.null`)).json()) as { id: string }[];
+  let draftOfG = "";
+
+  beforeAll(async () => {
+    const made = await send(cookG, "POST", "/recipes", await recipeBody(`Selfpub var ${run} scratch draft`));
+    expect(made.status, made.text).toBe(201);
+    draftOfG = made.body.recipe_id;
+    await publish(cookG, `Selfpub var ${run} scratch down`, scratchDown);
+    const down = await modernTool(fixture.owner, "take_down_recipe", { id: scratchDown, confirm: true }, {}, noForms);
+    expect(answerOf(down), JSON.stringify(down)).toMatchObject({ id: scratchDown, status: "taken_down" });
+  }, 60_000);
+
+  it("refuses based_on naming a draft, a taken-down recipe or no recipe (422), and saves nothing", async () => {
+    const before = await writesToday(cookG);
+    const draftUuid = (await send(cookG, "GET", `/recipes/${draftOfG}`)).body.uuid as string;
+    for (const basedOn of [draftOfG, draftUuid, scratchDown, `${parent}-nowhere`, crypto.randomUUID(), "carbonara&status=eq.draft", "Carbonara"]) {
+      const res = await send(cookG, "POST", "/recipes", { ...(await recipeBody(`Selfpub var ${run} scratch refused`)), based_on: basedOn });
+      expect(res.status, `${basedOn}: ${res.text}`).toBe(422);
+      expect(res.body.detail).toBe(refused);
+    }
+    expect(await writesToday(cookG)).toBe(before);
+    expect(await byG()).toEqual([]);
+  });
+
+  it("names no version: a version that does not exist cannot be attached, as an object or in the id", async () => {
+    const before = await writesToday(cookG);
+    const asObject = await send(cookG, "POST", "/recipes", { ...(await recipeBody(`Selfpub var ${run} scratch v99`)), based_on: { id: "carbonara", version: 99 } });
+    expect(asObject.status, asObject.text).toBe(400);
+    for (const basedOn of ["carbonara/versions/99", "carbonara@99", "carbonara?version=99"]) {
+      const res = await send(cookG, "POST", "/recipes", { ...(await recipeBody(`Selfpub var ${run} scratch v99`)), based_on: basedOn });
+      expect(res.status, `${basedOn}: ${res.text}`).toBe(422);
+      expect(res.body.detail).toBe(refused);
+    }
+    expect(await writesToday(cookG)).toBe(before);
+    expect(await byG()).toEqual([]);
+  });
+
+  it("refuses based_on over MCP with the same words, and saves nothing", async () => {
+    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch mcp refused`)), based_on: scratchDown }, {}, noForms);
+    expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+    expect(JSON.stringify(reply.result.content)).toContain(refused);
+    expect(await byG()).toEqual([]);
+  });
+
+  it("a draft based on carbonara, over MCP, credits carbonara's current version", async () => {
+    const carbonara = (await send(undefined, "GET", "/recipes/carbonara")).body as { uuid: string; version: number; title: string };
+    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch of carbonara`)), based_on: "carbonara" }, {}, noForms);
+    expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
+    const { recipe_id: id } = answerOf(reply) as { recipe_id: string };
+    const read = await send(cookG, "GET", `/recipes/${id}`);
+    expect(read.body.status).toBe("draft");
+    expect(read.body.based_on).toEqual({ uuid: carbonara.uuid, version: carbonara.version, id: "carbonara", title: carbonara.title, written_by_cook: false });
+    expect(answerOf(await modernTool(cookG, "get_recipe", { id }, {}, noForms)).based_on).toMatchObject({ id: "carbonara", version: carbonara.version });
+    expect(await (await rest(`/recipes?select=based_on_uuid,based_on_version&id=eq.${id}`)).json()).toEqual([{ based_on_uuid: carbonara.uuid, based_on_version: carbonara.version }]);
+  });
+
+  it("publishes a variation written from scratch, listed on the original by the cook's handle", async () => {
+    const title = `Selfpub var ${run} scratch`;
+    const made = await send(cookG, "POST", "/recipes", { ...(await recipeBody(title)), based_on: parent });
+    expect(made.status, made.text).toBe(201);
+    const published = await send(cookG, "POST", `/recipes/${made.body.recipe_id}/publication`, { slug: `${parent}-scratch`, confirm: true });
+    expect(published.status, published.text).toBe(200);
+    const id = `${parent}-scratch`;
+    const read = await send(undefined, "GET", `/recipes/${id}`);
+    expect(read.body.based_on).toEqual({ uuid: parentUuid, version: 1, id: parent, title: `Selfpub var ${run}`, written_by_cook: true });
+    const { handle } = (await send(cookG, "GET", "/me")).body as { handle: string };
+    const shown = await page(id);
+    expect(shown.text).toContain(`based on <a href="/recipes/${parent}">Selfpub var ${run}</a> · by ${handle}`);
+    const original = await page(parent);
+    expect(original.text).toContain(`<a href="/recipes/${id}">${title}</a> by ${handle}`);
   });
 });
