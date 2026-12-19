@@ -5,7 +5,11 @@
 // replaces the old one on its recipe. A file a killed run left confirming is confirmed again. The
 // library names no step for a photo, except a file named <n>.jpg: it goes on step n of the recipe's
 // current version through a new published version (the old one never changes), unless that version
-// already holds exactly those photos or a draft waits for the recipe (then the photos wait too). LIBRARY_PHOTOS names another folder of photos (tests).
+// already holds exactly those photos or a draft waits for the recipe (then the photos wait too).
+// A library file whose photo left the folder, or whose recipe's whole folder went, leaves its recipe
+// the same way: off its step through a new version, and off the recipe's photos. Only a recipe with
+// no author is the library's: a recipe a cook or the owner wrote is never touched, nor a cook's file.
+// LIBRARY_PHOTOS names another folder of photos (tests).
 //
 // `pnpm seed:photos` runs it after the migrations: wrangler.jsonc's vars for CLOUDFLARE_ENV (none is
 // the local stack), and SUPABASE_SECRET_KEY, SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY
@@ -75,14 +79,27 @@ type Step = { attachment_ids?: string[] };
 type Body = { steps: Step[] };
 const stepNumber = (file: string) => (/^\d+\.jpg$/.test(file) ? parseInt(file, 10) : undefined);
 
-// Publishes the current body with each step's photos set from the map, as /admin publishes a draft;
-// returns the version the recipe is at.
-async function photographSteps(recipe: string, current: number, body: Body, photographs: Map<number, string>): Promise<number> {
-  const unchanged = body.steps.every((step, i) => (step.attachment_ids ?? []).join() === (photographs.get(i + 1) ?? ""));
+// The library's files among these ids: the files that belong to no user.
+async function libraryFiles(ids: string[]): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  return new Set((await rows<{ id: string }>(`/attachments?select=id&user_id=is.null&id=in.(${ids.join(",")})`)).map(({ id }) => id));
+}
+
+// Publishes the current body with each step's library photo set from the map, as /admin publishes a
+// draft; a step's other photos stay. Returns the version the recipe is at.
+async function photographSteps(recipe: string, current: number, body: Body, library: Set<string>, photographs: Map<number, string>): Promise<number> {
+  const photosOf = (step: Step, i: number) => [
+    ...(step.attachment_ids ?? []).filter((id) => !library.has(id.toLowerCase())),
+    ...(photographs.has(i + 1) ? [photographs.get(i + 1)!] : []),
+  ];
+  const unchanged = body.steps.every((step, i) => (step.attachment_ids ?? []).join() === photosOf(step, i).join());
   if (unchanged) return current;
   const [newest] = await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&order=version.desc&limit=1`);
   const version = newest!.version + 1;
-  const steps = body.steps.map(({ attachment_ids: _, ...step }, i) => (photographs.has(i + 1) ? { ...step, attachment_ids: [photographs.get(i + 1)!] } : step));
+  const steps = body.steps.map(({ attachment_ids: _, ...step }, i) => {
+    const ids = photosOf(body.steps[i]!, i);
+    return ids.length > 0 ? { ...step, attachment_ids: ids } : step;
+  });
   await rows("/recipe_versions?select=version", { method: "POST", body: JSON.stringify({ recipe_id: recipe, version, body: { ...body, steps } }) });
   const drafts = await rows<{ kind: string; id: string; version: number; sha256: string }>("/rpc/admin_drafts", { method: "POST", body: "{}" });
   const draft = drafts.find((d) => d.kind === "recipe" && d.id === recipe && d.version === version);
@@ -92,18 +109,32 @@ async function photographSteps(recipe: string, current: number, body: Body, phot
   return version;
 }
 
-// Every file a step of a published version names: those versions never change, so these files stay.
-async function stepPhotosOfPublished(recipe: string): Promise<Set<string>> {
+// Every file a step of a published version names, of the steps given or all: those versions never
+// change, so these files stay.
+async function stepPhotosOfPublished(recipe: string, steps?: Set<number>): Promise<Set<string>> {
   const versions = await rows<{ body: Body }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&status=eq.published`);
-  return new Set(versions.flatMap(({ body }) => body.steps.flatMap((step) => step.attachment_ids ?? [])).map((id) => id.toLowerCase()));
+  const shown = versions.flatMap(({ body }) => body.steps.flatMap((step, i) => (steps === undefined || steps.has(i + 1) ? (step.attachment_ids ?? []) : [])));
+  return new Set(shown.map((id) => id.toLowerCase()));
 }
 
 const coverFirst = (a: string, b: string) => Number(b === "cover.jpg") - Number(a === "cover.jpg") || a.localeCompare(b, "en", { numeric: true });
 
-for (const recipe of readdirSync(photos).sort()) {
-  const files = readdirSync(join(photos, recipe)).sort(coverFirst);
-  const [linked] = await rows<{ attachment_ids: string[]; current_version: number }>(`/recipes?select=attachment_ids,current_version&id=eq.${recipe}`);
+const folders = readdirSync(photos).sort();
+// The library's recipes with photos but no folder: their library files leave them below.
+const unfoldered = (await rows<{ id: string; attachment_ids: string[] }>("/recipes?select=id,attachment_ids&author_id=is.null&current_version=not.is.null&order=id"))
+  .filter(({ id, attachment_ids }) => attachment_ids.length > 0 && !folders.includes(id))
+  .map(({ id }) => id);
+
+for (const recipe of [...folders, ...unfoldered]) {
+  const files = folders.includes(recipe) ? readdirSync(join(photos, recipe)).sort(coverFirst) : [];
+  const [linked] = await rows<{ attachment_ids: string[]; current_version: number; author_id: string | null }>(
+    `/recipes?select=attachment_ids,current_version,author_id&id=eq.${recipe}`,
+  );
   if (linked === undefined) throw new Error(`${join(photos, recipe)}: the library has no recipe '${recipe}'.`);
+  if (linked.author_id !== null) {
+    console.log(`${recipe}: has an author, so its photos are theirs; left as it is`);
+    continue;
+  }
   const [{ body }] = (await rows<{ body: Body }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${linked.current_version}`)) as [{ body: Body }];
   for (const file of files) {
     const n = stepNumber(file);
@@ -119,27 +150,30 @@ for (const recipe of readdirSync(photos).sort()) {
   }
 
   // Publishing writes a version, which links the current version's step photos to the recipe again: first, so the cleanup below has the last word.
-  // A recipe with no numbered file keeps the step photos its versions hold.
   // A draft waiting for the recipe would never become current under a version published above it, so the photos wait.
-  const [draft] = photographs.size === 0 ? [] : await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&status=eq.draft&limit=1`);
+  const library = await libraryFiles([...new Set(body.steps.flatMap((step) => step.attachment_ids ?? []).map((id) => id.toLowerCase()))]);
+  const [draft] = photographs.size === 0 && library.size === 0 ? [] : await rows<{ version: number }>(`/recipe_versions?select=version&recipe_id=eq.${recipe}&status=eq.draft&limit=1`);
   if (draft !== undefined) console.log(`${recipe}: a draft waits; step photos left for the next run`);
-  else if (photographs.size > 0) {
-    const version = await photographSteps(recipe, linked.current_version, body, photographs);
+  else if (photographs.size > 0 || library.size > 0) {
+    const version = await photographSteps(recipe, linked.current_version, body, library, photographs);
     if (version !== linked.current_version) console.log(`${recipe}: steps ${[...photographs.keys()].sort((a, b) => a - b).join(",")} photographed, version ${version}`);
   }
 
-  // The library's files linked now that no photo of this run names: a changed photo's old file, unless a published version still shows it.
+  // The library's files linked now that no photo of this run names: a changed photo's old file, unless a published version still shows it at a step that
+  // still has a photo, and a photo whose file left the folder. While a draft waits, every file a published version shows stays.
   const [{ attachment_ids: held }] = (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&id=eq.${recipe}`)) as [{ attachment_ids: string[] }];
   const others = held.filter((id) => !ids.includes(id));
   const found = others.length === 0 ? [] : await rows<{ id: string; user_id: string | null }>(`/attachments?select=id,user_id&id=in.(${others.join(",")})`);
-  const shown = found.length === 0 ? new Set<string>() : await stepPhotosOfPublished(recipe);
-  const replaced = found.filter((file) => file.user_id === null && !shown.has(file.id));
-  const kept = found.filter((file) => !replaced.includes(file)).map((file) => file.id);
+  const shown = found.length === 0 ? new Set<string>() : await stepPhotosOfPublished(recipe, draft === undefined ? new Set(photographs.keys()) : undefined);
+  const gone = found.filter((file) => file.user_id === null && !shown.has(file.id));
+  const kept = found.filter((file) => !gone.includes(file)).map((file) => file.id);
   const added = ids.filter((id) => !held.includes(id));
   if (added.length > 0 || others.length > kept.length) {
     await rows(`/recipes?id=eq.${recipe}&select=id`, { method: "PATCH", body: JSON.stringify({ attachment_ids: [...ids, ...kept] }) });
   }
-  // The hourly cron removes their stored files once no attachment names them.
-  for (const { id } of replaced) await rows(`/attachments?id=eq.${id}&user_id=is.null&select=id`, { method: "DELETE" });
-  console.log(`${recipe}: ${ids.length} photos, ${added.length} newly linked, ${replaced.length} replaced`);
+  // A file another recipe still holds stays; the hourly cron removes the others' stored files once no attachment names them.
+  const elsewhere =
+    gone.length === 0 ? [] : (await rows<{ attachment_ids: string[] }>(`/recipes?select=attachment_ids&attachment_ids=ov.{${gone.map(({ id }) => id).join(",")}}`)).flatMap((r) => r.attachment_ids);
+  for (const { id } of gone) if (!elsewhere.includes(id)) await rows(`/attachments?id=eq.${id}&user_id=is.null&select=id`, { method: "DELETE" });
+  console.log(`${recipe}: ${ids.length} photos, ${added.length} newly linked, ${gone.length} gone`);
 }

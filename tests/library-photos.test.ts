@@ -1,7 +1,7 @@
 // scripts/seed-library-photos.ts, as the deploy runs it after the migrations: twice, so a second
 // deploy adds no file and no link.
 import { execFileSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -63,8 +63,9 @@ describe("a seed run after a photo changed or a seed was killed", () => {
     const before = await linkedTo("doner");
     expect(before).toHaveLength(1);
 
+    // The whole library: a recipe whose folder is gone loses its library photos.
     const changed = mkdtempSync(join(tmpdir(), "sudofood-photos-"));
-    cpSync(join(photos, "doner"), join(changed, "doner"), { recursive: true });
+    cpSync(photos, changed, { recursive: true });
     writeFileSync(join(changed, "doner", "cover.jpg"), jpeg);
     try {
       seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: changed });
@@ -89,9 +90,14 @@ describe("a seed run after a photo changed or a seed was killed", () => {
   });
 });
 
+type Step = { attachment_ids?: string[] };
+
 describe("a library recipe's numbered photos", () => {
-  // A recipe of the test's own, so the library's recipes keep the versions they have, and a second run starts as clean as the first.
+  // Recipes of the test's own, so the library's recipes keep the versions they have, and a second run starts as clean as the first.
   const slug = `photo-fixture-${Date.now()}`;
+  // One the test credits to a cook after its photos are linked.
+  const authored = `${slug}-authored`;
+  let author: string;
   const sql = (input: string) => execFileSync("psql", [local.DB_URL, "-v", "ON_ERROR_STOP=1", "-q"], { input, stdio: ["pipe", "ignore", "inherit"] });
   const send = async (table: string, row: unknown) => {
     const res = await fetch(`${env.SUPABASE_URL}/rest/v1/${table}`, {
@@ -103,37 +109,56 @@ describe("a library recipe's numbered photos", () => {
   };
 
   beforeAll(async () => {
-    const [{ body }] = (await rows<{ body: { title: string } }>(`/recipe_versions?select=body&recipe_id=eq.porchetta&status=eq.published&order=version.desc&limit=1`)) as [{ body: { title: string } }];
-    const title = `${body.title} ${slug}`;
-    await send("recipes", { id: slug, title });
-    await send("recipe_versions", { recipe_id: slug, version: 1, body: { ...body, title } });
-    // Publishing runs only inside private.publish_version, which the stack's database user reaches.
-    sql(`select private.publish_version('${slug}', 1,
-      private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), '${slug}')
-      from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = '${slug}' and v.version = 1;`);
+    const [{ body }] = (await rows<{ body: { title: string; steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.porchetta&status=eq.published&order=version.desc&limit=1`)) as [{ body: { title: string; steps: Step[] } }];
+    // Without porchetta's step photos, which would link its files to the fixtures.
+    const steps = body.steps.map(({ attachment_ids: _, ...step }) => step);
+    for (const id of [slug, authored]) {
+      const title = `${body.title} ${id}`;
+      await send("recipes", { id, title });
+      await send("recipe_versions", { recipe_id: id, version: 1, body: { ...body, title, steps } });
+      // Publishing runs only inside private.publish_version, which the stack's database user reaches.
+      sql(`select private.publish_version('${id}', 1,
+        private.content_sha256(jsonb_build_object('title', r.title, 'attachment_ids', r.attachment_ids, 'body', v.body)), '${id}')
+        from public.recipes r join public.recipe_versions v on v.recipe_id = r.id where r.id = '${id}' and v.version = 1;`);
+    }
+    const res = await fetch(`${local.API_URL}/auth/v1/admin/users`, {
+      method: "POST",
+      headers: { apikey: local.SERVICE_ROLE_KEY, authorization: `Bearer ${local.SERVICE_ROLE_KEY}`, "content-type": "application/json" },
+      body: JSON.stringify({ email: `${authored}@example.test`, email_confirm: true }),
+    });
+    expect(res.status, await res.clone().text()).toBe(200);
+    author = ((await res.json()) as { id: string }).id;
   });
 
-  afterAll(() => {
+  afterAll(async () => {
     // A published version is removed only with its triggers off. Its library files go with it, as the library's own count of files holds.
     sql(`begin; set local session_replication_role = replica;
-      delete from public.attachments where user_id is null and id in (select unnest(attachment_ids) from public.recipes where id = '${slug}');
-      delete from public.recipe_versions where recipe_id = '${slug}';
-      delete from public.recipes where id = '${slug}'; commit;`);
+      delete from public.attachments where user_id is null and id in (select unnest(attachment_ids) from public.recipes where id in ('${slug}', '${authored}'));
+      delete from public.recipe_versions where recipe_id in ('${slug}', '${authored}');
+      delete from public.recipes where id in ('${slug}', '${authored}'); commit;`);
+    await fetch(`${local.API_URL}/auth/v1/admin/users/${author}`, {
+      method: "DELETE",
+      headers: { apikey: local.SERVICE_ROLE_KEY, authorization: `Bearer ${local.SERVICE_ROLE_KEY}` },
+    });
   });
 
-  type Step = { attachment_ids?: string[] };
   const current = async (recipe: string) => {
     const [{ current_version }] = (await rows<{ current_version: number }>(`/recipes?select=current_version&id=eq.${recipe}`)) as [{ current_version: number }];
     const [{ body }] = (await rows<{ body: { steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${current_version}`)) as [{ body: { steps: Step[] } }];
     return { version: current_version, steps: body.steps };
   };
-  const folderOf = (image: Uint8Array, ...numbered: string[]) => {
+  // The whole library, and the fixtures' folders: a cover and the files named, each holding the image.
+  const library = (fixtures: Record<string, string[]>, image: Uint8Array = jpeg) => {
     const root = mkdtempSync(join(tmpdir(), "sudofood-steps-"));
-    mkdirSync(join(root, slug));
-    copyFileSync(join(photos, "doner", "cover.jpg"), join(root, slug, "cover.jpg"));
-    for (const file of numbered) writeFileSync(join(root, slug, file), image);
+    cpSync(photos, root, { recursive: true });
+    for (const [recipe, files] of Object.entries(fixtures)) {
+      mkdirSync(join(root, recipe));
+      copyFileSync(join(photos, "doner", "cover.jpg"), join(root, recipe, "cover.jpg"));
+      for (const file of files) writeFileSync(join(root, recipe, file), image);
+    }
     return root;
   };
+  const folderOf = (image: Uint8Array, ...numbered: string[]) => library({ [slug]: numbered }, image);
   const folder = (...numbered: string[]) => folderOf(jpeg, ...numbered);
   const versionBody = async (recipe: string, version: number) =>
     (await rows<{ body: { steps: Step[] } }>(`/recipe_versions?select=body&recipe_id=eq.${recipe}&version=eq.${version}`))[0]!.body;
@@ -168,16 +193,35 @@ describe("a library recipe's numbered photos", () => {
     expect(await linkedTo(slug)).toContain(first);
   }, 120_000);
 
-  it("keep the current version's step photos when every numbered file is removed", async () => {
-    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder("1.jpg") });
+  it("take a photo whose file left the library off its recipe and its step, and leave every other recipe as it is", async () => {
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: library({ [slug]: ["side.jpg", "1.jpg", "2.jpg"], [authored]: ["1.jpg"] }) });
+    sql(`begin; set local session_replication_role = replica; update public.recipes set author_id = '${author}' where id = '${authored}'; commit;`);
+    const othersNow = () => rows(`/recipes?select=id,attachment_ids,current_version&id=neq.${slug}&order=id`);
+    const others = await othersNow();
+    expect(others.find((recipe) => (recipe as { id: string }).id === authored)).toMatchObject({ attachment_ids: [expect.any(String), expect.any(String)] });
     const before = await current(slug);
-    const [shown] = before.steps[0]!.attachment_ids!;
-    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: folder() });
+    const held = await linkedTo(slug);
+    const [cover] = held;
+    const [first] = before.steps[0]!.attachment_ids!;
+    const [second] = before.steps[1]!.attachment_ids!;
+
+    // The cover and step 2's file leave the library, and so does the authored recipe's whole folder.
+    const fewer = folder("side.jpg", "1.jpg");
+    rmSync(join(fewer, slug, "cover.jpg"));
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: fewer });
     const after = await current(slug);
-    expect(after.version).toBe(before.version);
-    expect(after.steps[0]!.attachment_ids).toEqual([shown]);
-    await readable(shown!);
-    expect(await linkedTo(slug)).toContain(shown);
+    expect(after.version).toBe(before.version + 1);
+    expect(after.steps[0]!.attachment_ids).toEqual([first]);
+    expect(after.steps[1]!.attachment_ids ?? []).toEqual([]);
+    const linked = await linkedTo(slug);
+    expect([...linked].sort()).toEqual(held.filter((id) => id !== cover && id !== second).sort());
+    expect(await rows(`/attachments?select=id&id=in.(${cover},${second})`)).toEqual([]);
+    expect(await othersNow()).toEqual(others);
+
+    seedLibraryPhotos({ ...env, LIBRARY_PHOTOS: fewer });
+    expect(await current(slug)).toEqual(after);
+    expect(await linkedTo(slug)).toEqual(linked);
+    expect(await othersNow()).toEqual(others);
   }, 120_000);
 
   it("leave step photos for the next run while a draft waits for the recipe", async () => {
