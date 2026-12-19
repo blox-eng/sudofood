@@ -42,7 +42,7 @@ async function service(path: string, init: RequestInit) {
 describe("list_recipes", () => {
   it("returns only the recipes of 40 minutes or less with eggs", async () => {
     expect(await ids("total_minutes:[* TO 40] AND ingredients.tags:egg")).toEqual(["carbonara"]);
-    expect(await ids("total_minutes:[* TO 40]")).toEqual(["carbonara"]);
+    expect((await ids("total_minutes:[* TO 40]")).sort()).toEqual(["calamari", "carbonara"]);
     expect(await ids("ingredients.tags:egg")).toEqual(["carbonara"]);
   });
 
@@ -77,7 +77,9 @@ describe("list_recipes", () => {
 
   it("gives each recipe what it needs without a kitchen, each capability with its ask", async () => {
     const { body } = await get("http://api.localhost:8787/recipes?filter=id:porchetta");
-    expect(body.items[0]).toMatchObject({ id: "porchetta", version: 2, total_minutes: expect.any(Number) });
+    // The current version: the library's migrations and its photos each publish one.
+    const { version } = (await get("http://api.localhost:8787/recipes/porchetta")).body;
+    expect(body.items[0]).toMatchObject({ id: "porchetta", version, total_minutes: expect.any(Number) });
     expect(body.items[0].needs).toContainEqual({ capability: "core-reading", ask: "a meat thermometer" });
     expect(body.items[0]).not.toHaveProperty("fit");
   });
@@ -92,11 +94,12 @@ describe("list_recipes", () => {
       const { status, body } = await get("http://api.localhost:8787/recipes", bearer(fixture.cookA));
       expect(status).toBe(200);
       const byId = Object.fromEntries(body.items.map((item: any) => [item.id, item]));
-      expect(byId.carbonara).toMatchObject({ fit: "fits" });
+      const fryingPan = { from: ["frying-pan"], to: ["cast-iron-pan"] };
+      expect(byId.carbonara).toMatchObject({ fit: "swaps", swaps: [{ step: 2, ...fryingPan }, { step: 5, ...fryingPan }] });
       expect(byId.salmon).toMatchObject({ fit: "swaps", swaps: [{ step: 5, from: ["grill"], to: ["cast-iron-pan"] }] });
       expect(byId.porchetta).toMatchObject({ fit: "missing", missing: [{ capability: "core-reading", ask: "a meat thermometer" }] });
       expect(byId.doner).toMatchObject({ fit: "missing", missing: [{ capability: "core-reading", ask: "a meat thermometer" }] });
-      expect(byId.calamari).toMatchObject({ fit: "swaps", swaps: [{ step: 5, from: ["deep-pan"], to: ["pot"] }, { step: 7 }] });
+      expect(byId.calamari).toMatchObject({ fit: "fits" });
       for (const item of body.items) expect(item).not.toHaveProperty("needs");
     });
   });
@@ -167,7 +170,7 @@ describe("get_recipe", () => {
   it("weighs exactly twice as much for 4 as for 2", async () => {
     const two = await get("http://api.localhost:8787/recipes/carbonara?servings=2");
     const four = await get("http://api.localhost:8787/recipes/carbonara?servings=4");
-    expect(four.body).toMatchObject({ id: "carbonara", status: "published", version: 1, servings: 4 });
+    expect(four.body).toMatchObject({ id: "carbonara", status: "published", version: two.body.version, servings: 4 });
     expect(grams(four.body)).toEqual(grams(two.body).map((g: number | undefined) => (g === undefined ? undefined : g * 2)));
   });
 
@@ -237,9 +240,19 @@ describe("get_recipe", () => {
 
 describe("recipe versions", () => {
   it("lists the published versions of a recipe", async () => {
+    // Version 1 is the take the library replaced; the library's migration and its photos publish the rest.
+    const { version } = (await get("http://api.localhost:8787/recipes/carbonara")).body;
     const { body } = await get("http://api.localhost:8787/recipes/carbonara/versions");
+    expect(version).toBeGreaterThan(1);
     expect(body).toEqual({
-      items: [{ recipe_id: "carbonara", version: 1, status: "published", title: expect.any(String), created_at: expect.any(String), written_by_cook: false }],
+      items: Array.from({ length: version }, (_, at) => ({
+        recipe_id: "carbonara",
+        version: at + 1,
+        status: "published",
+        title: expect.any(String),
+        created_at: expect.any(String),
+        written_by_cook: false,
+      })),
       next: "",
     });
   });

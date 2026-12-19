@@ -37,15 +37,15 @@ test.describe("at 1280 px", () => {
     await expect(suggestion(page, "technique_ids:")).toBeVisible();
     await page.keyboard.press("Tab");
     await expect(prompt(page)).toHaveValue("technique_ids:");
-    await page.keyboard.type("se");
-    const sear = suggestion(page, "technique_ids:sear");
-    const { total, items } = await index("technique_ids:sear");
-    await expect(sear.locator(".n")).toHaveText(String(total));
-    expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining(["carbonara", "doner"]));
+    await page.keyboard.type("roa");
+    const roast = suggestion(page, "technique_ids:roast");
+    const { total, items } = await index("technique_ids:roast");
+    await expect(roast.locator(".n")).toHaveText(String(total));
+    expect(items.map(({ id }) => id)).toEqual(expect.arrayContaining(["doner", "porchetta"]));
     await page.keyboard.press("Tab");
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/filter=technique_ids%3Asear/);
-    await expect(page.locator(".qline")).toContainText("technique_ids:sear");
+    await expect(page).toHaveURL(/filter=technique_ids%3Aroast/);
+    await expect(page.locator(".qline")).toContainText("technique_ids:roast");
     expect(await listIds(page)).toEqual(items.map(({ id }) => id));
   });
 
@@ -255,8 +255,8 @@ test.describe("a recipe page", () => {
     await page.goto("/recipes/carbonara");
     const servings = page.locator(".servings");
     const first = page.locator("li", { has: page.locator("[data-grams]") }).first();
-    await expect(servings).toHaveText("2 servings");
-    await expect(first).toContainText("200 g");
+    await expect(servings).toHaveText("4 servings");
+    await expect(first).toContainText("320 g");
 
     const more = page.getByRole("button", { name: "More servings" });
     const fewer = page.getByRole("button", { name: "Fewer servings" });
@@ -265,12 +265,11 @@ test.describe("a recipe page", () => {
       expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
     }
     await more.click();
-    await expect(servings).toHaveText("3 servings");
-    await expect(first).toContainText("300 g");
-    await fewer.click();
-    await fewer.click();
+    await expect(servings).toHaveText("5 servings");
+    await expect(first).toContainText("400 g");
+    for (let n = 0; n < 4; n++) await fewer.click();
     await expect(servings).toHaveText("1 serving");
-    await expect(first).toContainText("100 g");
+    await expect(first).toContainText("80 g");
   });
 
   // wrangler dev passes only the secrets wrangler.jsonc requires, so the local Worker has no Storage S3 key and

@@ -8,6 +8,7 @@ import { check } from "../src/domain/safety.ts";
 import { problems, versionSchema } from "../src/domain/version.ts";
 import { codeKind, offCredit } from "../src/domain/links.ts";
 import { hottestFor, targetProblems } from "../src/domain/standards.ts";
+import { take } from "./fixtures/takes.ts";
 
 describe("links: codeKind", () => {
   it("knows a category and a barcode", () => {
@@ -41,9 +42,10 @@ describe("standards: hottestFor", () => {
 const library = loadLibrary(join(import.meta.dirname, "..", "library"));
 const catalog = { ...library, recipes: library.recipes.filter((r) => r.status === "published") };
 const heats = (technique: string) => library.techniques.find((t) => t.id === technique)?.heats ?? true;
-const body = (id: string) => library.recipes.find((r) => r.id === id)!.body;
+// The takes, not the library's authentic dishes: these tests need their pancetta, pink beef, graded swaps and crackle step.
+const body = (id: "carbonara" | "porchetta" | "calamari") => take(id);
 const everything: Kitchen = { equipment_ids: library.equipment.map((e) => e.id), pantry: [], avoided_technique_ids: [] };
-const cookOf = (id: string, servings = body(id).base_servings) => {
+const cookOf = (id: "carbonara" | "porchetta" | "calamari", servings = body(id).base_servings) => {
   const result = resolve(body(id), everything, servings, catalog);
   if (!result.ok) throw new Error(`${id} does not resolve`);
   return result.cook;

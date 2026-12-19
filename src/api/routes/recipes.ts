@@ -121,7 +121,7 @@ const recipeSchema = z
     based_on: z
       .object({ uuid: z.uuid(), version: z.int(), id: z.string(), title: z.string(), written_by_cook: z.boolean() })
       .nullable()
-      .openapi({ description: "The recipe this one was made from, by a cook's replacements: credit it as \"Based on\" and its title." }),
+      .openapi({ description: "The recipe this one was made from, by a cook's replacements or its author's based_on: credit it as \"Based on\" and its title." }),
     title: z.string(),
     base_servings: z.int(),
     main: z.string(),
@@ -271,7 +271,14 @@ const versionFields = {
 const recipePhotos = z
   .array(z.uuid({ error: "attachment_ids holds attachment ids, UUIDs." }))
   .openapi({ description: "The recipe's photos: ids of your confirmed uploads." });
-const createRecipeBody = z.strictObject({ ...versionFields, attachment_ids: recipePhotos.optional() });
+const createRecipeBody = z.strictObject({
+  ...versionFields,
+  attachment_ids: recipePhotos.optional(),
+  based_on: z
+    .string()
+    .optional()
+    .openapi({ description: "The id of the published recipe this one is a variation of: it credits that recipe's current version, shown as \"Based on\" and its title." }),
+});
 const updateRecipeBody = z.strictObject({
   ...(Object.fromEntries(Object.entries(versionFields).map(([key, field]) => [key, field.optional()])) as {
     [Key in keyof typeof versionFields]: z.ZodOptional<(typeof versionFields)[Key]>;
@@ -295,12 +302,12 @@ export const createRecipe = createRoute({
   description:
     "Sends a recipe as a draft, version 1: the fields get_recipe_version shows in body, with grams for base_servings. " +
     "The server gives it an id (recipe_id); anyone with the id reads it, marked draft, and it is absent from lists and cooks until the owner publishes it. " +
-    "Needs a sudo.food sign-in.",
+    "With based_on, it is a variation of that published recipe, and lists under it once live. Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: createRecipeBody } } } },
   responses: {
     201: draftVersionResponse("The draft, version 1."),
     400: errorResponse("The body is not a recipe. The detail names the field."),
-    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed."),
+    422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed; or based_on names no published recipe."),
     ...draftResponses,
   },
 });
@@ -449,6 +456,16 @@ async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<Recip
   // The caller's own words: a uuid's slug may be a taken-down recipe's, its author's words.
   if (rows[0] === undefined || hidden) throw await notFound(read, "recipes", "recipe", idOrUuid, "See them all at /recipes.");
   return rows[0];
+}
+
+// The credit based_on gives: the published recipe it names, by id or uuid, at its current version.
+async function creditOf(env: Env, basedOn: string): Promise<{ based_on_uuid: string; based_on_version: number }> {
+  const refused = new ApiError(422, "unprocessable", "based_on must name a published recipe");
+  const id = await idOf(byLink(env), "recipes", basedOn);
+  if (!slug.test(id)) throw refused;
+  const [parent] = await readRows<{ uuid: string; current_version: number | null }>(byLink(env), `/recipes?select=uuid,current_version&id=eq.${id}&status=eq.published`);
+  if (parent?.current_version == null) throw refused;
+  return { based_on_uuid: parent.uuid, based_on_version: parent.current_version };
 }
 
 // A published recipe's current version, or a draft's newest.
@@ -756,15 +773,25 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json({ ...body, attachments: await expandAttachments(c.env, byLink(c.env), recipe.attachment_ids) }, 200);
     })
     .openapi(createRecipe, async (c) => {
-      const { attachment_ids = [], ...sent } = c.req.valid("json");
+      const { attachment_ids = [], based_on, ...sent } = c.req.valid("json");
       refuseLinkIds(sent);
       const codes = codesSent(sent);
       const body = withoutCodes(sent);
       const write = db(c.env, c.get("cook").token);
+      const credit = based_on === undefined ? undefined : await creditOf(c.env, based_on);
       await checkRecipeDraft(write, body);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
       if (!res.ok) throw await draftError(res, "a recipe draft");
       const id = (await res.json()) as string;
+      // Only the Worker writes a credit (0030), on the author's own draft, as save_cook_as_recipe does.
+      if (credit !== undefined) {
+        const credited = await privileged(c.env, `/recipes?id=eq.${id}&author_id=eq.${c.get("cook").userId}&based_on_uuid=is.null`, {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(credit),
+        });
+        if (!credited.ok) throw unavailable();
+      }
       const [row] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&version=eq.1`);
       if (row === undefined) throw unavailable();
       return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row), 201, false);

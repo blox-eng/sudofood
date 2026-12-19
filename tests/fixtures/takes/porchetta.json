@@ -1,0 +1,449 @@
+{
+  "title": "Crispy Porchetta",
+  "base_servings": 8,
+  "main": "pork-loin",
+  "level": "medium",
+  "total_minutes": 3030,
+  "active_minutes": 120,
+  "verify_fields": [
+    "/base_servings",
+    "/main",
+    "/level",
+    "/total_minutes",
+    "/active_minutes",
+    "/ingredients/0/grams",
+    "/ingredients/0/role",
+    "/ingredients/0/swaps",
+    "/ingredients/1/grams",
+    "/ingredients/1/role",
+    "/ingredients/2/grams",
+    "/ingredients/2/role",
+    "/ingredients/3/grams",
+    "/ingredients/3/role",
+    "/ingredients/4/grams",
+    "/ingredients/4/role",
+    "/ingredients/5/grams",
+    "/ingredients/5/role",
+    "/ingredients/6/grams",
+    "/ingredients/6/role",
+    "/ingredients/7/grams",
+    "/ingredients/7/role",
+    "/ingredients/8/grams",
+    "/ingredients/8/role",
+    "/ingredients/9/grams",
+    "/ingredients/9/role",
+    "/ingredients/10/grams",
+    "/ingredients/10/role",
+    "/ingredients/11/grams",
+    "/ingredients/11/role",
+    "/ingredients/12/grams",
+    "/ingredients/12/role",
+    "/ingredients/13/grams",
+    "/ingredients/13/role",
+    "/ingredients/14/grams",
+    "/ingredients/14/role",
+    "/steps/2/wait_hours",
+    "/steps/5/parameters",
+    "/steps/5/minutes",
+    "/steps/6/parameters",
+    "/steps/6/target",
+    "/steps/6/checkpoint",
+    "/steps/6/done_when",
+    "/steps/6/text",
+    "/steps/6/minutes",
+    "/steps/7/minutes",
+    "/steps/8/minutes",
+    "/steps/10/parameters",
+    "/steps/11/parameters"
+  ],
+  "ingredients": [
+    {
+      "id": "pork-belly",
+      "name": "Pork belly with skin",
+      "tags": [
+        "pork",
+        "belly"
+      ],
+      "grams": 1750,
+      "part": "main",
+      "role": "main",
+      "swaps": [
+        {
+          "id": "pork-back",
+          "name": "Pork back with skin",
+          "tags": [
+            "pork",
+            "back"
+          ],
+          "grams": 1750,
+          "note": "The recipe allows pork back in place of the belly."
+        }
+      ]
+    },
+    {
+      "id": "pork-loin",
+      "name": "Pork loin",
+      "tags": [
+        "pork",
+        "loin"
+      ],
+      "grams": 1750,
+      "part": "main",
+      "role": "main"
+    },
+    {
+      "id": "coarse-sea-salt",
+      "name": "Coarse sea salt",
+      "tags": [
+        "salt"
+      ],
+      "grams": 35,
+      "part": "main",
+      "role": "seasoning"
+    },
+    {
+      "id": "white-onion",
+      "name": "White onions",
+      "tags": [
+        "onion"
+      ],
+      "grams": 300,
+      "part": "main",
+      "role": "aromatic"
+    },
+    {
+      "id": "yogurt",
+      "name": "Creamy yogurt (at least 10% fat)",
+      "tags": [
+        "yogurt"
+      ],
+      "grams": 200,
+      "part": "main",
+      "role": "acid"
+    },
+    {
+      "id": "salt",
+      "name": "Salt",
+      "tags": [
+        "salt"
+      ],
+      "grams": 6,
+      "part": "main",
+      "role": "seasoning"
+    },
+    {
+      "id": "black-pepper",
+      "name": "Ground pepper",
+      "tags": [
+        "pepper"
+      ],
+      "grams": 2.5,
+      "part": "main",
+      "role": "seasoning"
+    },
+    {
+      "id": "mustard-powder",
+      "name": "Mustard powder",
+      "tags": [
+        "mustard"
+      ],
+      "grams": 14,
+      "part": "main",
+      "role": "seasoning"
+    },
+    {
+      "id": "sauce-butter",
+      "name": "Butter",
+      "tags": [
+        "butter"
+      ],
+      "grams": 50,
+      "part": "sauce",
+      "role": "fat"
+    },
+    {
+      "id": "flour",
+      "name": "White flour",
+      "tags": [
+        "flour"
+      ],
+      "grams": 50,
+      "part": "sauce",
+      "role": "structure"
+    },
+    {
+      "id": "dijon-mustard",
+      "name": "Dijon mustard",
+      "tags": [
+        "mustard"
+      ],
+      "grams": 15,
+      "part": "sauce",
+      "role": "acid"
+    },
+    {
+      "id": "beef-stock",
+      "name": "Concentrated beef stock",
+      "tags": [
+        "stock"
+      ],
+      "grams": 300,
+      "part": "sauce",
+      "role": "liquid"
+    },
+    {
+      "id": "potatoes",
+      "name": "Potatoes",
+      "tags": [
+        "potato"
+      ],
+      "grams": 1000,
+      "part": "side",
+      "role": "side"
+    },
+    {
+      "id": "mash-butter",
+      "name": "Butter",
+      "tags": [
+        "butter"
+      ],
+      "grams": 50,
+      "part": "side",
+      "role": "fat"
+    },
+    {
+      "id": "milk",
+      "name": "Milk",
+      "tags": [
+        "milk"
+      ],
+      "grams": 52,
+      "part": "side",
+      "role": "liquid"
+    }
+  ],
+  "steps": [
+    {
+      "part": "main",
+      "label": "Prepare the belly",
+      "text": "Lay the pork belly flat, skin side up, and puncture the skin all over with a fork or needle tenderizer: the more punctures, the crispier the skin. Flip it skin side down and trim excess fat to an even thickness. With a long, sharp knife, cut in from the side between the skin and the fat, separating the fat from the skin but leaving it attached at one end. Take care not to puncture the skin.",
+      "technique": "cut",
+      "equipment_ids": [
+        "meat-tenderizer",
+        "knife"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "main",
+      "label": "Butterfly the loin",
+      "text": "Remove all silver skin from the loin. Cut along the side, leaving about 1 cm of meat on the outer edge, and stop about 2 cm before slicing through. Roll the meat so the slice is on top and repeat, 1 cm from the bottom, until the loin lies flat. Cover with plastic wrap and pound it to an even thickness with a mallet. Trim it slightly smaller than the belly, no more than 2 cm difference.",
+      "technique": "cut",
+      "equipment_ids": [
+        "knife",
+        "meat-mallet"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "main",
+      "label": "Dry-salt the skin",
+      "text": "Turn the belly skin side up and rub coarse sea salt into the skin, massaging it into the punctures. Rub salt on both sides of the loin. Put both on a drying rack, belly skin side up, and refrigerate uncovered overnight or up to 2 days. This dries out the skin for extra crispiness.",
+      "technique": "dry-salt",
+      "equipment_ids": [
+        "wire-rack",
+        "fridge"
+      ],
+      "ingredient_ids": [],
+      "wait_hours": {
+        "min": 24,
+        "max": 48
+      },
+      "done_when": "The skin looks and feels dry."
+    },
+    {
+      "part": "main",
+      "label": "Make the marinade",
+      "text": "Grate the onions finely into a bowl and remove any large pieces. Mix in the yogurt, salt, pepper and mustard powder.",
+      "technique": "mix",
+      "equipment_ids": [
+        "grater",
+        "bowl"
+      ],
+      "ingredient_ids": [],
+      "done_when": "The marinade has a slight yellow tint from the mustard powder."
+    },
+    {
+      "part": "main",
+      "label": "Roll and tie",
+      "text": "Spread a thin layer of marinade over the butterflied loin, without oversaturating it. Spread some marinade on the belly fat where it won't touch the loin. Lay the loin on the unwrapped belly fat and roll the fat around the loin. At the edge of the belly, reverse the rolling direction to close the wrap. Tie it with butcher's twine: both ends first, then the middle. Keep the roll tight without over-tightening, and space the knots evenly for the slices you will serve.",
+      "technique": "shape",
+      "equipment_ids": [
+        "butchers-twine"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "main",
+      "label": "Crisp the skin",
+      "text": "Heat the charcoal high and set up the grill so the heat hits the meat from one side: juices can flare up, burn the skin and stop it crisping. A rotisserie gives the most even roast. In an oven, set the roll on a rack so most of the skin is exposed and not touching the base. Hit the skin at your highest heat for at least 35 minutes.",
+      "technique": "crackle",
+      "parameters": {
+        "heat_c": 260
+      },
+      "equipment_ids": [
+        "charcoal-grill"
+      ],
+      "ingredient_ids": [
+        "pork-belly",
+        "pork-loin"
+      ],
+      "minutes": 35,
+      "done_when": "The outside of the skin sweats and starts to crisp.",
+      "checkpoint": {
+        "question": "Is the skin sweating and starting to crisp?",
+        "answers": [
+          "yes",
+          "partly",
+          "no"
+        ],
+        "fix": "Keep it at the highest heat and check every 5 minutes. Make sure the skin is exposed and not touching the base."
+      }
+    },
+    {
+      "part": "main",
+      "label": "Roast to temperature",
+      "text": "Reduce the heat to 150 °C and roast until the core reaches 70 °C. Without a rotisserie, turn the roll every 30 minutes so the heat hits a different side.",
+      "technique": "roast",
+      "parameters": {
+        "heat_c": 150
+      },
+      "equipment_ids": [
+        "charcoal-grill",
+        "meat-thermometer"
+      ],
+      "ingredient_ids": [
+        "pork-loin",
+        "pork-belly"
+      ],
+      "target": {
+        "core_c": 70,
+        "rest_minutes": 20,
+        "note": "a rolled joint: the outside of the loin and belly ends up inside the roll, so the core is taken to 70 °C"
+      },
+      "minutes": 95,
+      "done_when": "The thickest part reads 70 °C.",
+      "checkpoint": {
+        "question": "Does the thickest part read 70 °C?",
+        "answers": [
+          "yes",
+          "no"
+        ],
+        "fix": "Keep roasting at 150 °C and check again in 15 minutes."
+      }
+    },
+    {
+      "part": "main",
+      "label": "Rest",
+      "text": "Leave the porchetta outside on a drying rack to rest for at least 20 minutes. Do not cover it, so the skin stays crispy.",
+      "technique": "rest",
+      "equipment_ids": [
+        "wire-rack"
+      ],
+      "ingredient_ids": [],
+      "minutes": 20
+    },
+    {
+      "part": "side",
+      "label": "Boil the potatoes",
+      "text": "Peel and slice the potatoes into even pieces. Put them in a pot of cold water with a sprinkle of salt and bring to a boil on medium to high heat. After 2–3 minutes of boiling, replace the hot water with cold water and put them back on. Once it boils again, reduce the heat to low and simmer until fork tender.",
+      "technique": "boil",
+      "equipment_ids": [
+        "pot"
+      ],
+      "ingredient_ids": [
+        "potatoes"
+      ],
+      "minutes": 25,
+      "done_when": "A fork slides into the potatoes easily."
+    },
+    {
+      "part": "side",
+      "label": "Mash",
+      "text": "Discard the water and leave the potatoes in the pot. Mash them with a fork or a potato ricer. Add the butter, salt and milk and put the pot on very low heat. Mix well with a large wooden spoon until the mash is fluffy, and salt to taste.",
+      "technique": "mash",
+      "equipment_ids": [
+        "masher",
+        "pot"
+      ],
+      "ingredient_ids": [
+        "potatoes",
+        "mash-butter",
+        "milk"
+      ],
+      "done_when": "The mash is fluffy."
+    },
+    {
+      "part": "sauce",
+      "label": "Make the roux",
+      "text": "Melt the butter in a small casserole on medium heat. Do not let it burn, just brown it a tiny bit. Add the flour and mix well until it looks like a paste or wet sand.",
+      "technique": "roux",
+      "parameters": {
+        "heat": "medium"
+      },
+      "equipment_ids": [
+        "saucepan"
+      ],
+      "ingredient_ids": [
+        "sauce-butter",
+        "flour"
+      ],
+      "done_when": "The roux looks like wet sand."
+    },
+    {
+      "part": "sauce",
+      "label": "Add the stock",
+      "text": "Add the warm stock a little at a time, mixing well after each addition, until the sauce is liquid but stays on the back of the spoon.",
+      "technique": "roux",
+      "parameters": {
+        "heat": "medium"
+      },
+      "equipment_ids": [
+        "saucepan"
+      ],
+      "ingredient_ids": [
+        "beef-stock"
+      ],
+      "done_when": "The sauce is velvety brown and stays on the back of the spoon.",
+      "checkpoint": {
+        "question": "Does the sauce stay on the back of the spoon?",
+        "answers": [
+          "yes",
+          "partly",
+          "no"
+        ],
+        "fix": "If it runs off, keep mixing on the heat a little longer. If it is too thick, add a little more warm stock."
+      }
+    },
+    {
+      "part": "sauce",
+      "label": "Finish the sauce",
+      "text": "Take the sauce off the heat and let it cool for a few minutes. Mix in the Dijon mustard. If there are lumps, sift the sauce through a sieve.",
+      "technique": "mix",
+      "equipment_ids": [
+        "sieve"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "main",
+      "label": "Serve",
+      "text": "Remove all the knots. Slice the porchetta 2 cm thick with a bread knife. Spoon mash onto the plate and lay a slice on top. Put the sauce around the mash, so it doesn't soak the crispy skin.",
+      "technique": "plate",
+      "equipment_ids": [
+        "knife"
+      ],
+      "ingredient_ids": []
+    }
+  ]
+}

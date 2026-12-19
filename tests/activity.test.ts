@@ -328,10 +328,10 @@ describe("the activity record", () => {
     expect(rows[0]).toMatchObject({ outcome: "tool_error", code: "SERVICE_ERROR" });
   });
 
-  it("the owner's tools/list holds thirteen tools, and a cook's holds none of them", async () => {
+  it("the owner's tools/list holds fourteen tools, and a cook's holds none of them", async () => {
     const ownerTools = routes.filter((route) => route["x-access"] === "owner").map((route) => route.operationId);
-    expect(ownerTools).toHaveLength(13);
-    for (const name of ["list_activity", "add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass"]) expect(ownerTools).toContain(name);
+    expect(ownerTools).toHaveLength(14);
+    for (const name of ["list_activity", "add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass", "credit_recipe"]) expect(ownerTools).toContain(name);
     const owned = (await (await open(fixture.owner)).listTools()).tools.map((tool) => tool.name);
     const cooks = (await (await open(cook)).listTools()).tools.map((tool) => tool.name);
     for (const name of ownerTools) {

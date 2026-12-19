@@ -141,11 +141,17 @@ const text = (value: string) => `'${value.replaceAll("'", "''")}'`;
 const json = (value: unknown) => `${text(JSON.stringify(value))}::jsonb`;
 const texts = (values: string[]) => `${text(`{${values.map((v) => JSON.stringify(v)).join(",")}}`)}::text[]`;
 
+// A recipe body without its steps' photos: the photo seeder sets those on a version of its own.
+const withoutStepPhotos = (body: string) =>
+  `jsonb_set(${body}, '{steps}', (select coalesce(jsonb_agg(s.step - 'attachment_ids' order by s.n), '[]') ` +
+  `from jsonb_array_elements(${body} -> 'steps') with ordinality s(step, n)))`;
+
 const upsert = (columns: string[]) => `on conflict (id) do update set ${columns.map((c) => `${c} = excluded.${c}`).join(", ")};`;
 
 // The SQL of a library migration. A new row goes in published, but for draft recipes. A stored row takes the
 // library's fields and keeps its uuid, author, photos, creation time and status, so a live takedown stays down.
-// A stored recipe stays as it is: its content changes only through a new version.
+// A stored recipe's content changes only through a new published version, but not once it has an author (it is
+// no longer the library's) or while a draft waits for it (the draft would never become current under a newer one).
 export function genLibrarySync(dir: string): string {
   const library = loadLibrary(dir);
   const found = libraryProblems(library);
@@ -190,6 +196,16 @@ export function genLibrarySync(dir: string): string {
       `insert into public.recipe_versions (recipe_id, version, status, body) values (${text(id)}, 1, '${status}', ${json(body)}) ` +
         "on conflict do nothing;",
     );
+    if (status === "published") {
+      lines.push(
+        "insert into public.recipe_versions (recipe_id, version, status, body) " +
+          `select r.id, (select max(v.version) + 1 from public.recipe_versions v where v.recipe_id = r.id), 'published', ${json(body)} ` +
+          "from public.recipes r join public.recipe_versions c on c.recipe_id = r.id and c.version = r.current_version " +
+          `where r.id = ${text(id)} and r.author_id is null ` +
+          "and not exists (select 1 from public.recipe_versions d where d.recipe_id = r.id and d.status = 'draft') " +
+          `and ${withoutStepPhotos("c.body")} is distinct from ${withoutStepPhotos(json(body))};`,
+      );
+    }
   }
   return `${lines.join("\n")}\n`;
 }

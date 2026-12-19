@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import libraryCalamari from "../library/recipes/calamari.json";
 import { modernTool } from "./mcp-client.ts";
 
 // No error message carries words a cook wrote. On a cook-written recipe its address and its line ids
@@ -145,9 +146,12 @@ describe("an error about a cook-written recipe", () => {
     }
     try {
       expect((await send(cook, "PUT", "/kitchens/me", { equipment_ids: [], pantry: [], avoided_technique_ids: [] })).status).toBeLessThan(300);
-      // api-cooks.test.ts publishes a malformed calamari v2 for a moment, and then no sudo.food recipe fits:
-      // wait until calamari's live version is its first again.
-      await expect.poll(async () => (await send(cook, "GET", "/recipes/calamari")).body.version, { timeout: 30_000, interval: 250 }).toBe(1);
+      // api-cooks.test.ts publishes a malformed calamari, or its take, as a next version for a moment, and
+      // then no sudo.food recipe may fit: wait until calamari's live steps are the library's again.
+      const stepTexts = (body: { steps?: { text: string }[] }) => body.steps?.map((step) => step.text);
+      await expect
+        .poll(async () => stepTexts((await send(cook, "GET", "/recipes/calamari")).body), { timeout: 30_000, interval: 250 })
+        .toEqual(stepTexts(libraryCalamari));
       const answer = await send(cook, "PUT", `/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 });
       expect(answer.status).toBe(422);
       expect(answer.body.detail).not.toContain("No other recipe fits");

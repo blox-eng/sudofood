@@ -44,8 +44,8 @@ describe("list_failure_modes", () => {
       items: [
         {
           n: expect.any(Number),
-          step: 3,
-          step_label: "Dry-salt the skin",
+          step: 2,
+          step_label: "Salt the meat",
           technique_id: "dry-salt",
           id: "wet-skin",
           symptoms: ["chewy", "leathery", "soft"],
@@ -64,12 +64,12 @@ describe("list_failure_modes", () => {
     const all = (await modes("porchetta", "?limit=100")).body.items;
     expect(all.map((mode: any) => mode.step)).toEqual([...all.map((mode: any) => mode.step)].sort((a: number, b: number) => a - b));
     expect(all.map((mode: any) => mode.n)).toEqual(all.map((_: unknown, at: number) => at + 1));
-    expect(all.find((mode: any) => mode.id === "flare-up")).toMatchObject({ step: 6, technique_id: "crackle" });
+    expect(all.find((mode: any) => mode.id === "loose")).toMatchObject({ step: 4, technique_id: "shape" });
 
     const first = await modes("porchetta", "?limit=2");
     expect(first.body.items).toEqual(all.slice(0, 2));
     expect((await modes("porchetta", `?limit=100&next=${first.body.next}`)).body.items).toEqual(all.slice(2));
-    expect((await modes("porchetta", "?filter=step:7")).body.items.map((mode: any) => mode.id)).toEqual(["overcooked"]);
+    expect((await modes("porchetta", "?filter=step:5")).body.items.map((mode: any) => mode.id)).toEqual(["overcooked"]);
   });
 
   it("counts the observations that name a mode, from done and public cooks only", async () => {
@@ -86,7 +86,7 @@ describe("list_failure_modes", () => {
     const cookWith = async (status?: "done" | "abandoned") => {
       const cook = await call("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, fixture.cookH, { recipe_id: "porchetta", servings: 4 });
       expect(cook.status).toBe(201);
-      const seen = await call("PUT", `http://api.localhost:8787/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 3, failure_mode_id: "wet-skin" });
+      const seen = await call("PUT", `http://api.localhost:8787/cooks/${cook.body.id}/observations/obs-1`, fixture.cookH, { step: 2, failure_mode_id: "wet-skin" });
       expect(seen.status).toBe(201);
       if (status) expect((await call("PATCH", `http://api.localhost:8787/cooks/${cook.body.id}`, fixture.cookH, { status, rating: 3 })).status).toBe(200);
       return cook.body.id as string;

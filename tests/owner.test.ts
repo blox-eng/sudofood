@@ -11,7 +11,7 @@ const fixture = inject("auth");
 const origin = "http://localhost:8787";
 const ownerOnly = "Only sudo.food's owner can do this.";
 const signInUnavailable = "Sign-in is unavailable; reading still works.";
-const ownerTools = ["list_drafts", "publish_draft", "reject_draft", "list_reports", "list_activity", "hide_cook", "remove_cook"];
+const ownerTools = ["list_drafts", "publish_draft", "reject_draft", "list_reports", "list_activity", "hide_cook", "remove_cook", "credit_recipe"];
 
 const author = fixture.cookT;
 const authorId = decodeJwt(author).sub!;
@@ -532,5 +532,109 @@ describe("a recipe with a code on its own line", () => {
     } finally {
       await unpublishRecipe(slug);
     }
+  });
+});
+
+describe("the owner credits a library recipe to their own account", () => {
+  const run = crypto.randomUUID().slice(0, 8);
+  const library = `credit-${run}-library`;
+  const authored = `credit-${run}-authored`;
+  // A cook's recipe whose account is gone: its author went null on the delete, its words stay the cook's.
+  const gone = `credit-${run}-gone`;
+  const photo = crypto.randomUUID();
+  const credit = (token: string, id: string, body: Record<string, unknown>) => send(token, "POST", `http://api.localhost:8787/admin/recipes/${id}/credit`, body);
+  type Row = { uuid: string; author_id: string | null; written_by_cook: boolean; status: string; current_version: number; attachment_ids: string[] };
+  const row = async (id: string) =>
+    ((await (await rest(`/recipes?select=uuid,author_id,written_by_cook,status,current_version,attachment_ids&id=eq.${id}`)).json()) as Row[])[0]!;
+  const versions = async (id: string) => (await (await rest(`/recipe_versions?select=version,status,body&recipe_id=eq.${id}&order=version`)).json()) as unknown[];
+
+  // A library recipe has no author: the database writes it, as the library's migrations do.
+  async function liveRecipe(id: string, authorId: string | null) {
+    const res = await send(author, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1");
+    const body = ((await res.json()) as { body: Record<string, unknown> }).body;
+    const made = await rest("/recipes", { method: "POST", body: JSON.stringify({ id, title: `Credit ${run}`, author_id: authorId, attachment_ids: [photo] }) });
+    expect(made.ok, await made.text()).toBe(true);
+    const version = await rest("/recipe_versions", {
+      method: "POST",
+      body: JSON.stringify({ recipe_id: id, version: 1, body: { ...body, title: `Credit ${run} ${id}`, total_minutes: 70 } }),
+    });
+    expect(version.ok, await version.text()).toBe(true);
+    expect((await fetch(`${fixture.setupUrl}/versions/${id}/1/publish`, { method: "POST" })).status).toBe(204);
+  }
+
+  beforeAll(async () => {
+    await liveRecipe(library, null);
+    await liveRecipe(authored, authorId);
+    await liveRecipe(gone, null);
+    const marked = await rest(`/recipes?id=eq.${gone}`, { method: "PATCH", body: JSON.stringify({ written_by_cook: true }) });
+    expect(marked.ok, await marked.text()).toBe(true);
+  });
+  afterAll(async () => {
+    for (const id of [library, authored, gone]) {
+      await fetch(`${fixture.setupUrl}/versions/${id}/1`, { method: "DELETE" });
+      await rest(`/recipes?id=eq.${id}`, { method: "DELETE" });
+    }
+  });
+
+  it("a cook calling credit_recipe gets 403, and nothing changes", async () => {
+    const before = await row(library);
+    const res = await credit(fixture.cookA, library, { confirm: true });
+    expect(res.status).toBe(403);
+    expect(((await res.json()) as { detail: string }).detail).toBe(ownerOnly);
+    const answer = await toolText(await open(fixture.cookA), "credit_recipe", { id: library, confirm: true });
+    expect(answer.isError).toBe(true);
+    expect(JSON.parse(answer.text)).toEqual({ code: "FORBIDDEN", message: ownerOnly, retryable: false });
+    expect(await listedTools(fixture.cookA)).not.toContain("credit_recipe");
+    expect(await row(library)).toEqual(before);
+  });
+
+  it("the owner crediting a recipe that has an author gets 409, and nothing changes", async () => {
+    const before = await row(authored);
+    for (const body of [{}, { confirm: true }]) {
+      const res = await credit(fixture.owner, authored, body);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { detail: string }).detail).toBe("That recipe already has an author.");
+    }
+    expect(await row(authored)).toEqual(before);
+    expect(before.author_id).toBe(authorId);
+  });
+
+  it("the owner crediting a recipe whose cook's account is gone gets 409, and nothing changes", async () => {
+    const before = await row(gone);
+    for (const body of [{}, { confirm: true }]) {
+      const res = await credit(fixture.owner, gone, body);
+      expect(res.status).toBe(409);
+      expect(((await res.json()) as { detail: string }).detail).toBe("That recipe already has an author.");
+    }
+    expect(await row(gone)).toEqual(before);
+    expect(before).toMatchObject({ author_id: null, written_by_cook: true });
+  });
+
+  it("a request that names an account is refused: the credit goes only to the owner's own account", async () => {
+    const res = await credit(fixture.owner, library, { confirm: true, author_id: authorId, account_id: authorId });
+    expect(res.status).toBe(400);
+    expect((await row(library)).author_id).toBeNull();
+    const unknown = await credit(fixture.owner, `credit-${run}-nothing`, { confirm: true });
+    expect(unknown.status).toBe(404);
+  });
+
+  it("asks first, then makes the owner its author; its address, versions, photos and status stay", async () => {
+    const before = await row(library);
+    const before_versions = await versions(library);
+    const asked = await credit(fixture.owner, library, {});
+    expect(asked.status).toBe(200);
+    expect(await asked.json()).toMatchObject({ confirm_needed: true, id: library, title: `Credit ${run} ${library}` });
+    expect(await row(library)).toEqual(before);
+
+    const owner = (await ownerId(env))!;
+    const done = await toolText(await open(fixture.owner), "credit_recipe", { id: library, confirm: true });
+    expect(done.isError, done.text).toBe(false);
+    expect(JSON.parse(done.text)).toMatchObject({ id: library, written_by_cook: true });
+    expect(await row(library)).toEqual({ ...before, author_id: owner, written_by_cook: true });
+    expect(await versions(library)).toEqual(before_versions);
+    expect((await row(library)).attachment_ids).toEqual([photo]);
+
+    const again = await credit(fixture.owner, library, { confirm: true });
+    expect(again.status).toBe(409);
   });
 });

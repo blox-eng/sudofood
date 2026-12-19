@@ -1,14 +1,12 @@
 {
-  "title": "Tagliatelle Carbonara with Beef Sirloin and Asparagus",
-  "base_servings": 2,
-  "main": "tagliatelle",
-  "level": "medium",
-  "total_minutes": 35,
-  "active_minutes": 35,
+  "title": "Spaghetti alla Carbonara",
+  "base_servings": 4,
+  "main": "spaghetti",
+  "level": "easy",
+  "total_minutes": 25,
+  "active_minutes": 25,
+  "note": "The Roman carbonara: guanciale, Pecorino Romano, egg yolks and black pepper. No cream, garlic, onion, butter or oil. The only salt goes in the pasta water.",
   "verify_fields": [
-    "/base_servings",
-    "/main",
-    "/level",
     "/total_minutes",
     "/active_minutes",
     "/ingredients/0/grams",
@@ -18,6 +16,7 @@
     "/ingredients/2/grams",
     "/ingredients/2/role",
     "/ingredients/3/grams",
+    "/ingredients/3/min_grade",
     "/ingredients/3/role",
     "/ingredients/4/grams",
     "/ingredients/4/role",
@@ -25,92 +24,36 @@
     "/ingredients/5/role",
     "/ingredients/6/grams",
     "/ingredients/6/role",
-    "/ingredients/7/grams",
-    "/ingredients/7/role",
-    "/ingredients/7/min_grade",
-    "/ingredients/8/grams",
-    "/ingredients/8/role",
-    "/ingredients/8/min_grade",
-    "/ingredients/9/grams",
-    "/ingredients/9/role",
-    "/ingredients/10/grams",
-    "/ingredients/10/role",
-    "/steps/2/parameters",
+    "/steps/2/minutes",
     "/steps/2/target",
-    "/steps/3/parameters",
-    "/steps/3/minutes",
-    "/steps/4/parameters",
-    "/steps/4/target",
-    "/steps/5/minutes",
     "/steps/6/target"
   ],
   "ingredients": [
     {
-      "id": "tagliatelle",
-      "name": "Fresh tagliatelle (raw weight)",
+      "id": "spaghetti",
+      "name": "Spaghetti",
       "tags": [
         "pasta",
-        "tagliatelle"
+        "spaghetti"
       ],
-      "grams": 200,
+      "grams": 320,
       "part": "main",
       "role": "main"
     },
     {
-      "id": "beef-sirloin",
-      "name": "Beef sirloin",
+      "id": "guanciale",
+      "name": "Guanciale",
       "tags": [
-        "beef",
-        "sirloin"
-      ],
-      "grams": 150,
-      "part": "main",
-      "role": "side"
-    },
-    {
-      "id": "pancetta",
-      "name": "Pancetta",
-      "tags": [
-        "pancetta",
+        "guanciale",
         "pork"
       ],
-      "grams": 70,
-      "part": "main",
-      "role": "fat"
-    },
-    {
-      "id": "asparagus",
-      "name": "Frozen asparagus spears, thawed",
-      "tags": [
-        "asparagus"
-      ],
-      "grams": 120,
-      "part": "main",
-      "role": "side"
-    },
-    {
-      "id": "butter",
-      "name": "Butter",
-      "tags": [
-        "butter"
-      ],
-      "grams": 15,
-      "part": "main",
-      "role": "fat"
-    },
-    {
-      "id": "olive-oil",
-      "name": "Olive oil",
-      "tags": [
-        "oil"
-      ],
-      "grams": 5,
+      "grams": 150,
       "part": "main",
       "role": "fat"
     },
     {
       "id": "salt",
-      "name": "Salt",
+      "name": "Salt, for the pasta water",
       "tags": [
         "salt"
       ],
@@ -120,47 +63,45 @@
     },
     {
       "id": "egg-yolks",
-      "name": "Large egg yolks",
+      "name": "Egg yolks, from 6 medium eggs",
       "tags": [
         "egg",
         "eggs"
       ],
-      "grams": 36,
+      "grams": 100,
       "part": "sauce",
       "role": "structure",
       "min_grade": "free-range"
     },
     {
-      "id": "egg",
-      "name": "Large whole egg",
+      "id": "pecorino",
+      "name": "Pecorino Romano DOP, finely grated",
       "tags": [
-        "egg",
-        "eggs"
-      ],
-      "grams": 55,
-      "part": "sauce",
-      "role": "structure",
-      "min_grade": "free-range"
-    },
-    {
-      "id": "parmigiano",
-      "name": "Parmigiano Reggiano, finely grated",
-      "tags": [
-        "parmesan",
-        "parmigiano",
+        "pecorino",
         "cheese"
       ],
-      "grams": 60,
+      "grams": 50,
       "part": "sauce",
       "role": "structure"
     },
     {
+      "id": "pecorino-to-serve",
+      "name": "Pecorino Romano DOP, to serve",
+      "tags": [
+        "pecorino",
+        "cheese"
+      ],
+      "grams": 10,
+      "part": "sauce",
+      "role": "garnish"
+    },
+    {
       "id": "black-pepper",
-      "name": "Freshly cracked black pepper",
+      "name": "Black peppercorns, freshly ground",
       "tags": [
         "pepper"
       ],
-      "grams": 4,
+      "grams": 2,
       "part": "sauce",
       "role": "seasoning"
     }
@@ -168,8 +109,8 @@
   "steps": [
     {
       "part": "main",
-      "label": "Cut",
-      "text": "Trim the sirloin and cut it into small bite-size cubes or thin strips. Cut the pancetta into matchsticks. Cut the thawed asparagus into 2–3 cm pieces. Grate the Parmigiano finely.",
+      "label": "Cut the guanciale",
+      "text": "Cut the rind off the guanciale. Slice it, then cut the slices into strips about 1 cm thick. Grate the Pecorino finely.",
       "technique": "cut",
       "equipment_ids": [
         "knife",
@@ -178,122 +119,106 @@
       "ingredient_ids": []
     },
     {
+      "part": "main",
+      "label": "Boil the water",
+      "text": "Bring a large pot of water to the boil and salt it. This is the only salt in the dish: the guanciale and the Pecorino bring the rest.",
+      "technique": "boil",
+      "equipment_ids": [
+        "pot"
+      ],
+      "ingredient_ids": [
+        "salt"
+      ],
+      "done_when": "The water is at a rolling boil."
+    },
+    {
+      "part": "main",
+      "label": "Fry the guanciale",
+      "text": "Put the guanciale in a dry frying pan, with no oil, and fry it over medium-high heat for about 10 minutes, until golden and its fat has run out. Do not let it burn, or it tastes harsh. Turn off the heat, lift the guanciale out and set it aside. Leave the fat in the pan.",
+      "technique": "pan-fry",
+      "equipment_ids": [
+        "frying-pan",
+        "slotted-spoon"
+      ],
+      "ingredient_ids": [
+        "guanciale"
+      ],
+      "minutes": 10,
+      "target": {
+        "core_c": 63,
+        "rest_minutes": 3
+      },
+      "done_when": "The guanciale is golden and its fat has melted into the pan."
+    },
+    {
+      "part": "main",
+      "label": "Cook the spaghetti",
+      "text": "Drop the spaghetti into the boiling water and cook it al dente, for the time on the packet.",
+      "technique": "boil",
+      "equipment_ids": [
+        "pot"
+      ],
+      "ingredient_ids": [
+        "spaghetti"
+      ],
+      "done_when": "The spaghetti is al dente: cooked, with a little bite at the centre."
+    },
+    {
       "part": "sauce",
-      "label": "Make the sauce base",
-      "text": "In a bowl, whisk the egg yolks, the whole egg, most of the Parmigiano (keep a little for finishing) and a generous amount of black pepper into a thick, paste-like sauce. Set it aside.",
+      "label": "Whisk the egg cream",
+      "text": "While the pasta cooks, put the egg yolks in a bowl. Add the grated Pecorino and the black pepper, and whisk until smooth.",
       "technique": "mix",
       "equipment_ids": [
         "bowl"
       ],
       "ingredient_ids": [],
-      "done_when": "The sauce base is a thick paste."
+      "done_when": "A smooth, thick cream with no lumps of cheese."
     },
     {
       "part": "main",
-      "label": "Render the pancetta",
-      "text": "In a large pan over medium heat, render the pancetta slowly until crisp and the fat has melted. Lift it out with a slotted spoon and set it aside.",
+      "label": "Toss the pasta in the fat",
+      "text": "Add a ladle of the pasta water to the guanciale fat in the pan. Drain the spaghetti straight into the pan, keeping a mug of the pasta water aside. Toss the pasta briefly over the heat, then take the pan off the heat.",
       "technique": "pan-fry",
-      "parameters": {
-        "heat": "medium"
-      },
       "equipment_ids": [
-        "cast-iron-pan",
-        "slotted-spoon"
-      ],
-      "ingredient_ids": [
-        "pancetta"
-      ],
-      "target": {
-        "core_c": 63,
-        "rest_minutes": 3
-      },
-      "done_when": "The pancetta is crisp and its fat has melted."
-    },
-    {
-      "part": "main",
-      "label": "Sauté the asparagus",
-      "text": "Sauté the asparagus in the rendered fat until just tender and slightly caramelized. Set it aside with the pancetta.",
-      "technique": "pan-fry",
-      "parameters": {
-        "heat": "medium"
-      },
-      "equipment_ids": [
-        "cast-iron-pan"
-      ],
-      "ingredient_ids": [
-        "asparagus"
-      ],
-      "minutes": 3,
-      "done_when": "The asparagus is just tender and slightly caramelized."
-    },
-    {
-      "part": "main",
-      "label": "Sear the beef",
-      "text": "Raise the heat slightly and add the butter, plus a touch of oil if needed. Quickly sear the sirloin until just browned outside but still pink inside; it cooks a little more later. Season lightly with salt and pepper and set it aside with the pancetta and asparagus.",
-      "technique": "sear",
-      "parameters": {
-        "heat": "high"
-      },
-      "equipment_ids": [
-        "cast-iron-pan"
-      ],
-      "ingredient_ids": [
-        "beef-sirloin"
-      ],
-      "target": {
-        "core_c": 55,
-        "rest_minutes": 0,
-        "note": "the beef stays pink at about 55 °C"
-      },
-      "done_when": "Browned outside, still pink inside."
-    },
-    {
-      "part": "main",
-      "label": "Cook the pasta",
-      "text": "Bring water to a boil and salt it well, like the sea. Cook the tagliatelle for 2 minutes. Keep about a mug of the pasta water, then drain the pasta.",
-      "technique": "boil",
-      "equipment_ids": [
-        "pot",
+        "frying-pan",
         "colander"
       ],
       "ingredient_ids": [
-        "tagliatelle"
-      ],
-      "minutes": 2
+        "spaghetti"
+      ]
     },
     {
       "part": "main",
-      "label": "Combine off the heat",
-      "text": "Return the hot pasta to the pan, off the heat, with the pancetta, asparagus and beef. Add the egg and cheese mixture and toss quickly. Splash in the hot pasta water a little at a time until creamy and glossy. The residual heat cooks the eggs into a sauce without scrambling them.",
+      "label": "Stir in the egg, off the heat",
+      "text": "With the pan off the heat, pour in the egg and Pecorino cream and stir fast, so it coats every strand. Add the egg only once the flame is off, or it sets like an omelette. If the cream is too thick, loosen it with a little of the pasta water you kept. Stir in the guanciale. The heat of the pasta brings the egg to about 65 to 70 °C, where it thickens into a cream. That is below the 72 °C food-safety standard for egg dishes, so the yolks are not fully cooked.",
       "technique": "emulsify",
       "equipment_ids": [
-        "cast-iron-pan"
+        "frying-pan"
       ],
       "ingredient_ids": [
         "egg-yolks",
-        "egg",
-        "parmigiano"
+        "pecorino"
       ],
       "target": {
         "core_c": 65,
         "rest_minutes": 0,
-        "note": "eggs set at about 65 °C"
+        "note": "the egg turns creamy at 65 to 70 °C"
       },
-      "done_when": "A silky, glossy sauce coats the pasta.",
+      "done_when": "A smooth, creamy sauce coats the pasta, with no scrambled bits.",
       "checkpoint": {
-        "question": "Is the sauce silky and coating the pasta?",
+        "question": "Is the sauce creamy, with no scrambled bits?",
         "answers": [
           "yes",
           "partly",
           "no"
         ],
-        "fix": "Add another splash of hot pasta water and keep tossing, off the heat."
+        "fix": "Keep the pan off the heat and stir in a little more of the hot pasta water. Egg that has already set will not turn back into cream."
       }
     },
     {
       "part": "main",
-      "label": "Adjust and serve",
-      "text": "Taste and adjust with more black pepper and Parmigiano. Finish with a very light drizzle of olive oil or a shaving of cheese, if you like. Serve at once, while hot and creamy.",
+      "label": "Serve",
+      "text": "Serve at once, with more Pecorino and a pinch of black pepper on top.",
       "technique": "plate",
       "equipment_ids": [],
       "ingredient_ids": []

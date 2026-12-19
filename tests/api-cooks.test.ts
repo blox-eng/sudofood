@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { take } from "./fixtures/takes.ts";
 import { problem } from "./problem.ts";
 
 const fixture = inject("auth");
@@ -90,10 +91,10 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
   it("refuses the porchetta in the test kitchen, saying what it lacks and what fits", async () => {
     const id = crypto.randomUUID();
     const res = await start({ recipe_id: "porchetta", servings: 8 }, id);
-    const roast = (await call("GET", "http://api.localhost:8787/recipes/porchetta/versions/1")).body.body.steps.find((s: any) => s.technique === "roast");
+    const roast = (await call("GET", "http://api.localhost:8787/recipes/porchetta")).body.steps.find((s: any) => s.technique === "roast");
     const alternatives = [
-      { id: "carbonara", title: expect.any(String), total_minutes: 35 },
-      { id: "salmon", title: expect.any(String), total_minutes: 55 },
+      { id: "carbonara", title: expect.any(String), total_minutes: 25 },
+      { id: "calamari", title: expect.any(String), total_minutes: 30 },
     ];
     expect(res).toMatchObject({
       status: 422,
@@ -102,7 +103,7 @@ describe("a cook is its cook's alone, and never less safe than its recipe", () =
           422,
           "kitchen-cannot-cook",
           `The porchetta must reach ${roast.target.core_c} °C core, then rest ${roast.target.rest_minutes} minutes, ` +
-            "and your kitchen can't measure core temperature. Add one with 'I have a meat thermometer', or try: carbonara, salmon.",
+            "and your kitchen can't measure core temperature. Add one with 'I have a meat thermometer', or try: carbonara, calamari.",
         ),
         missing: [{ capability: "core-reading", ask: "a meat thermometer" }],
         alternatives,
@@ -189,39 +190,43 @@ describe("starting a cook", () => {
   });
 
   it("refuses only that recipe when its published body is malformed: 422, never a 500", async () => {
-    const v1 = (await call("GET", "http://api.localhost:8787/recipes/calamari/versions/1")).body.body;
-    const v2 = structuredClone(v1);
+    const { version } = (await call("GET", "http://api.localhost:8787/recipes/calamari")).body;
+    const next = version + 1;
+    const v2 = structuredClone((await call("GET", `http://api.localhost:8787/recipes/calamari/versions/${version}`)).body.body);
     for (const step of v2.steps) delete step.ingredient_ids;
-    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: next, body: v2 }) });
     try {
-      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2/publish`, { method: "POST" })).status).toBe(204);
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}/publish`, { method: "POST" })).status).toBe(204);
       const refused = await start({ recipe_id: "calamari", servings: 2 });
       expect(refused.status, refused.text).toBe(422);
       expect(refused.body).toMatchObject({ type: "https://sudo.food/problems/recipe-malformed" });
       expect((await start({ recipe_id: "carbonara", servings: 2 })).status).toBe(201);
     } finally {
-      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2`, { method: "DELETE" })).status).toBe(204);
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}`, { method: "DELETE" })).status).toBe(204);
     }
   });
 
-  it("keeps the steps of version 1 after version 2 is published", async () => {
+  // The library's migrations leave calamari past version 1: the cook's version, and the one after it.
+  it("keeps the steps of the cook's version after a newer one is published", async () => {
     const cook = await started("calamari");
-    const v1 = (await call("GET", "http://api.localhost:8787/recipes/calamari/versions/1")).body.body;
+    const { version } = (await call("GET", "http://api.localhost:8787/recipes/calamari")).body;
+    const next = version + 1;
+    const v1 = (await call("GET", `http://api.localhost:8787/recipes/calamari/versions/${version}`)).body.body;
     const v2 = structuredClone(v1);
     v2.steps[0].text = "A rewritten first step.";
-    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: 2, body: v2 }) });
+    await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: next, body: v2 }) });
     try {
-      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2/publish`, { method: "POST" })).status).toBe(204);
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}/publish`, { method: "POST" })).status).toBe(204);
       const current = (await asD("GET", "http://api.localhost:8787/recipes/calamari")).body;
-      expect(current.version).toBe(2);
+      expect(current.version).toBe(next);
       expect(current.steps[0].text).toBe("A rewritten first step.");
 
       const read = await asD("GET", `http://api.localhost:8787/cooks/${cook.id}`);
-      expect(read.body.version).toBe(1);
+      expect(read.body.version).toBe(version);
       expect(read.body.body.steps).toEqual(cook.body.steps);
       expect(read.body.body.steps[0].text).toBe(v1.steps[0].text);
     } finally {
-      expect((await fetch(`${fixture.setupUrl}/versions/calamari/2`, { method: "DELETE" })).status).toBe(204);
+      expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}`, { method: "DELETE" })).status).toBe(204);
     }
   });
 });
@@ -454,6 +459,20 @@ async function kitchenX(pantry: Record<string, unknown>[]) {
   await service("/kitchens", { method: "POST", body: JSON.stringify({ user_id: cookX, equipment_ids, pantry }) });
 }
 
+// The library's recipes carry no graded swaps: a test whose subject is a swap publishes the calamari
+// take as calamari's next version while it runs, and removes it again.
+async function withCalamariTake(run: () => Promise<void>) {
+  const { version } = (await call("GET", "http://api.localhost:8787/recipes/calamari")).body;
+  const next = version + 1;
+  await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: "calamari", version: next, body: take("calamari") }) });
+  try {
+    expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}/publish`, { method: "POST" })).status).toBe(204);
+    await run();
+  } finally {
+    expect((await fetch(`${fixture.setupUrl}/versions/calamari/${next}`, { method: "DELETE" })).status).toBe(204);
+  }
+}
+
 async function startedByX(recipe_id: string, servings = 2) {
   const res = await asX("PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id, servings });
   expect(res.status, res.text).toBe(201);
@@ -465,8 +484,8 @@ describe("a cook starts with the swap the pantry holds", () => {
     await kitchenX([{ ingredient_id: "pork" }]);
     const cook = await startedByX("carbonara");
     const mine = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}`);
-    expect(mine.body.body.ingredients.find((line: any) => line.id === "pancetta").pantry).toEqual({ match: "can-replace", ingredient_id: "pork" });
-    expect(cook.body.ingredients.find((line: any) => line.id === "pancetta")).not.toHaveProperty("pantry");
+    expect(mine.body.body.ingredients.find((line: any) => line.id === "guanciale").pantry).toEqual({ match: "can-replace", ingredient_id: "pork" });
+    expect(cook.body.ingredients.find((line: any) => line.id === "guanciale")).not.toHaveProperty("pantry");
 
     expect((await asX("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
     for (const path of [`http://api.localhost:8787/cooks/${cook.id}`, `http://api.localhost:8787/cooks/${cook.id}/steps`]) {
@@ -487,14 +506,16 @@ describe("a cook starts with the swap the pantry holds", () => {
 
   it("uses the frozen calamari swap for a pantry of frozen squid, with its grams for 4", async () => {
     await kitchenX([{ ingredient_id: "squid", grade: "frozen" }]);
-    const cook = await startedByX("calamari", 4);
-    expect(cook.body.ingredients.find((line: any) => line.id === "calamari").replacement).toEqual({
-      from: "swap",
-      id: "frozen-calamari",
-      name: "Frozen calamari tubes, thawed",
-      tags: ["calamari", "squid", "seafood"],
-      grade: "frozen",
-      grams: 700,
+    await withCalamariTake(async () => {
+      const cook = await startedByX("calamari", 4);
+      expect(cook.body.ingredients.find((line: any) => line.id === "calamari").replacement).toEqual({
+        from: "swap",
+        id: "frozen-calamari",
+        name: "Frozen calamari tubes, thawed",
+        tags: ["calamari", "squid", "seafood"],
+        grade: "frozen",
+        grams: 700,
+      });
     });
   });
 
@@ -509,7 +530,7 @@ describe("a cook starts with the swap the pantry holds", () => {
 });
 
 describe("the cook replaces an ingredient", () => {
-  const replacement = (id: string, line = "pancetta") => `http://api.localhost:8787/cooks/${id}/ingredients/${line}/replacement`;
+  const replacement = (id: string, line = "guanciale") => `http://api.localhost:8787/cooks/${id}/ingredients/${line}/replacement`;
 
   it("lets only the cook replace, and only while cooking", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
@@ -527,7 +548,7 @@ describe("the cook replaces an ingredient", () => {
     const cook = await startedByX("carbonara");
     const unknown = await asX("PUT", replacement(cook.id, "bacon"), { ingredient_id: "pork" });
     expect(unknown.status).toBe(404);
-    expect(unknown.body.detail).toMatch(/^The cook has no line 'bacon'\. Its lines: tagliatelle, beef-sirloin, pancetta/);
+    expect(unknown.body.detail).toMatch(/^The cook has no line 'bacon'\. Its lines: spaghetti, guanciale, salt/);
     const two = await asX("PUT", replacement(cook.id), { ingredient_id: "pork", name: "pork" });
     expect(two.status).toBe(400);
     expect(two.body.detail).toBe("Name one of swap_id, ingredient_id or name.");
@@ -537,16 +558,18 @@ describe("the cook replaces an ingredient", () => {
   });
 
   it("lists sudo.food's own swaps when the swap is unknown", async () => {
-    const cook = await startedByX("calamari");
-    const lines = cook.body.ingredients as { id: string; swaps?: { id: string }[] }[];
-    const swapped = lines.find((one) => (one.swaps ?? []).length > 0)!;
-    const unswapped = lines.find((one) => (one.swaps ?? []).length === 0)!;
-    const unknown = await asX("PUT", replacement(cook.id, swapped.id), { swap_id: "no-such-swap" });
-    expect(unknown.status).toBe(404);
-    expect(unknown.body.detail).toBe(`The line '${swapped.id}' has no swap 'no-such-swap'. Its swaps: ${swapped.swaps!.map((one) => one.id).join(", ")}.`);
-    const none = await asX("PUT", replacement(cook.id, unswapped.id), { swap_id: "no-such-swap" });
-    expect(none.status).toBe(404);
-    expect(none.body.detail).toBe(`The line '${unswapped.id}' has no swaps.`);
+    await withCalamariTake(async () => {
+      const cook = await startedByX("calamari");
+      const lines = cook.body.ingredients as { id: string; swaps?: { id: string }[] }[];
+      const swapped = lines.find((one) => (one.swaps ?? []).length > 0)!;
+      const unswapped = lines.find((one) => (one.swaps ?? []).length === 0)!;
+      const unknown = await asX("PUT", replacement(cook.id, swapped.id), { swap_id: "no-such-swap" });
+      expect(unknown.status).toBe(404);
+      expect(unknown.body.detail).toBe(`The line '${swapped.id}' has no swap 'no-such-swap'. Its swaps: ${swapped.swaps!.map((one) => one.id).join(", ")}.`);
+      const none = await asX("PUT", replacement(cook.id, unswapped.id), { swap_id: "no-such-swap" });
+      expect(none.status).toBe(404);
+      expect(none.body.detail).toBe(`The line '${unswapped.id}' has no swaps.`);
+    });
   });
 
   it("makes no link for a replacement it refuses", async () => {
@@ -570,22 +593,22 @@ describe("the cook replaces an ingredient", () => {
     const cook = await startedByX("carbonara");
     const res = await asX("PUT", replacement(cook.id), { name: "chicken thigh", tags: ["chicken"], codes: ["en:chicken-thighs"] });
     expect(res.status, res.text).toBe(200);
-    const line = res.body.body.ingredients.find((one: any) => one.id === "pancetta");
+    const line = res.body.body.ingredients.find((one: any) => one.id === "guanciale");
     expect(line.replacement).toMatchObject({ from: "own", name: "chicken thigh", codes: ["en:chicken-thighs"] });
     expect(line.replacement).not.toHaveProperty("link_ids");
     expect(res.body.credit).toBe("Open Food Facts codes © Open Food Facts contributors, ODbL");
   });
 
-  it("offers pork for pancetta, and adds the use note to each step of the line", async () => {
+  it("offers pork for guanciale, and adds the use note to each step of the line", async () => {
     await kitchenX([{ ingredient_id: "pork" }]);
     const cook = await startedByX("carbonara");
-    const offers = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}/ingredients/pancetta/replacements`);
+    const offers = await asX("GET", `http://api.localhost:8787/cooks/${cook.id}/ingredients/guanciale/replacements`);
     expect(offers.status, offers.text).toBe(200);
     expect(offers.body.items.map((offer: any) => offer.id)).toEqual(["pork"]);
     const res = await asX("PUT", replacement(cook.id), { ingredient_id: "pork" });
     expect(res.status, res.text).toBe(200);
-    for (const step of res.body.body.steps.filter((s: any) => s.ingredient_ids.includes("pancetta"))) {
-      expect(step.replacement_notes).toContain("Use Pork in place of Pancetta, 70 g.");
+    for (const step of res.body.body.steps.filter((s: any) => s.ingredient_ids.includes("guanciale"))) {
+      expect(step.replacement_notes).toContain("Use Pork in place of Guanciale, 75 g.");
     }
   });
 
