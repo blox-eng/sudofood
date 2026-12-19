@@ -1,9 +1,9 @@
 -- The owner credits a library recipe to their own account (0052): only through the Worker, only a
--- recipe with no author, and its address, versions, photos and status stay.
+-- library recipe (no author, not a cook's words), and its address, versions, photos and status stay.
 begin;
 create extension if not exists pgtap with schema extensions;
 
-select plan(12);
+select plan(14);
 
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a5200000-0000-4000-8000-0000000000a5', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-credit-owner@example.test'),
@@ -14,6 +14,9 @@ insert into auth.sessions (id, user_id) values
 insert into public.recipes (id, title, author_id, status, attachment_ids) values
   ('pgtap-credit-library', 'Credit library', null, 'published', '{c5200000-0000-4000-8000-000000000001}'),
   ('pgtap-credit-theirs', 'Credit theirs', 'b5200000-0000-4000-8000-0000000000b5', 'published', '{}');
+-- A cook's recipe whose account is gone: author_id went null on the delete, written_by_cook stays.
+insert into public.recipes (id, title, author_id, written_by_cook, status) values
+  ('pgtap-credit-gone', 'Credit gone', null, true, 'published');
 insert into public.recipe_versions (recipe_id, version, status, body) select id, 1, 'published',
   '{"title": "Credit", "base_servings": 2, "main": "salmon", "level": "easy", "total_minutes": 20, "ingredients": [], "steps": []}'
   from public.recipes where id like 'pgtap-credit-%';
@@ -32,6 +35,8 @@ select throws_ok($$ update public.recipes set author_id = 'b5200000-0000-4000-80
 reset role;
 select is(public.admin_credit('pgtap-credit-theirs', 'a5200000-0000-4000-8000-0000000000a5'), 'authored', 'a recipe with an author is not credited');
 select is((select author_id from public.recipes where id = 'pgtap-credit-theirs'), 'b5200000-0000-4000-8000-0000000000b5'::uuid, 'and stays its author''s');
+select is(public.admin_credit('pgtap-credit-gone', 'a5200000-0000-4000-8000-0000000000a5'), 'authored', 'a recipe whose cook''s account is gone is not credited');
+select is((select author_id from public.recipes where id = 'pgtap-credit-gone'), null::uuid, 'and stays without an author');
 select is(public.admin_credit('pgtap-credit-library', 'd5200000-0000-4000-8000-0000000000d5'), 'no-account', 'an unknown account is not credited');
 select is(public.admin_credit('pgtap-credit-nothing', 'a5200000-0000-4000-8000-0000000000a5'), 'no-recipe', 'an unknown recipe answers so');
 

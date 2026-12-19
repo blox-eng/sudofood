@@ -454,7 +454,7 @@ export const creditRecipe = createRoute({
   operationId: "credit_recipe",
   summary: "Credit a library recipe to the owner",
   description:
-    "Makes the owner the author of a library recipe, one with no author: it reads as the owner's own then, with their handle, and they edit it as its author. " +
+    "Makes the owner the author of a library recipe, one with no author that no cook wrote: it reads as the owner's own then, with their handle, and they edit it as its author. " +
     "Its address, versions, photos and status stay. It credits only the owner's own account. " +
     "Send confirm: true to act; without it nothing changes. Only sudo.food's owner can do this.",
   request: { params: z.object({ id: recipeSlug }), body: { required: true, content: { "application/json": { schema: confirmOnly.strict() } } } },
@@ -469,9 +469,13 @@ export const creditRecipe = createRoute({
 
 const authored = "That recipe already has an author.";
 async function credit(env: Env, ownerAccount: string, id: string, confirm: boolean | undefined) {
-  const [recipe] = await readRows<{ id: string; title: string; author_id: string | null }>(byLink(env), `/recipes_current?select=id,title,author_id&id=eq.${id}`);
+  const [recipe] = await readRows<{ id: string; title: string; author_id: string | null; written_by_cook: boolean }>(
+    byLink(env),
+    `/recipes_current?select=id,title,author_id,written_by_cook&id=eq.${id}`,
+  );
   if (recipe === undefined) throw new ApiError(404, "not-found", "No recipe has that id.");
-  if (recipe.author_id !== null) throw new ApiError(409, "conflict", authored);
+  // A cook's recipe keeps written_by_cook after their account is gone and its author_id went null.
+  if (recipe.author_id !== null || recipe.written_by_cook) throw new ApiError(409, "conflict", authored);
   if (confirm !== true) {
     const message = `Credit "${recipe.title}" to your own account? It reads as yours then, with your handle.`;
     return { confirm_needed: true as const, message, id: recipe.id, title: recipe.title };
