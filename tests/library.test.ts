@@ -336,13 +336,25 @@ describe("the library migration", () => {
 
   it("inserts versions that never overwrite a stored one, the draft as a draft", () => {
     const lines = genLibrarySync(join(root, "library")).split("\n");
-    const versions = lines.filter((line) => line.startsWith("insert into public.recipe_versions"));
+    const versions = lines.filter((line) => line.startsWith("insert into public.recipe_versions (recipe_id, version, status, body) values"));
     expect(versions).toHaveLength(6);
     for (const line of versions) expect(line).toMatch(/on conflict do nothing;$/);
     const published = versions.filter((line) => line.includes(", 1, 'published', "));
     expect(published.map((line) => line.match(/values \('([a-z-]+)'/)?.[1])).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon"]);
     expect(versions.find((line) => line.includes("('smash-burger', 1, 'draft', "))).toBeDefined();
     expect(lines.find((line) => line.startsWith("insert into public.recipes ") && line.includes("'smash-burger'"))).toContain("'draft'");
+  });
+
+  it("publishes a changed file as a new version only for a library recipe with no draft waiting", () => {
+    const lines = genLibrarySync(join(root, "library")).split("\n");
+    const changes = lines.filter((line) => line.startsWith("insert into public.recipe_versions (recipe_id, version, status, body) select"));
+    expect(changes.map((line) => line.match(/where r\.id = '([a-z-]+)'/)?.[1])).toEqual(["calamari", "carbonara", "doner", "porchetta", "salmon"]);
+    for (const line of changes) {
+      expect(line).toContain("'published'");
+      expect(line).toContain("r.author_id is null");
+      expect(line).toContain("d.status = 'draft'");
+      expect(line).toMatch(/is distinct from .*;$/);
+    }
   });
 
   it("sets each library field of a stored row, and never its uuid, author, photos, creation time or status", () => {
