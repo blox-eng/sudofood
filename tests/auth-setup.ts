@@ -3,11 +3,14 @@
 // plus a test key, so a hostile token signed with the test key fails only on the claim under test.
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { decodeJwt, decodeProtectedHeader, exportJWK, generateKeyPair, importJWK, SignJWT, type JWK } from "jose";
 import type { TestProject } from "vitest/node";
+import { progressiveJpeg } from "./fixtures/images.ts";
 
 const resource = "http://localhost:8787/mcp";
 
@@ -170,11 +173,23 @@ export function seedEnv({ API_URL, SECRET_KEY, S3_PROTOCOL_ACCESS_KEY_ID, S3_PRO
 export const seedLibraryPhotos = (env: ReturnType<typeof seedEnv> & { LIBRARY_PHOTOS?: string }) =>
   execFileSync("pnpm", ["-s", "seed:photos"], { env: { ...process.env, ...env }, stdio: "inherit" });
 
+// The library holds no photos of its own, so the tests seed a folder laid out as library/photos would be:
+// covers, a porchetta step photo, and a carbonara step photo on the step that asks its checkpoint question.
+export function fixturePhotos(): string {
+  const dir = mkdtempSync(join(tmpdir(), "sudofood-library-photos-"));
+  const folders = { calamari: ["cover.jpg"], carbonara: ["cover.jpg", "7.jpg"], doner: ["cover.jpg"], porchetta: ["cover.jpg", "1.jpg"] };
+  for (const [recipe, files] of Object.entries(folders)) {
+    mkdirSync(join(dir, recipe));
+    for (const file of files) writeFileSync(join(dir, recipe, file), progressiveJpeg);
+  }
+  return dir;
+}
+
 export default async function setup(project: TestProject) {
-  // The library's photos, as the deploy uploads them after the migrations. One project uploads
-  // them, so two runs never race for the same file.
+  // Photos for the library's recipes, as the deploy uploads the library's own after the migrations.
+  // One project uploads them, so two runs never race for the same file.
   const local = stack();
-  if (project.name === "workers") seedLibraryPhotos(seedEnv(local));
+  if (project.name === "workers") seedLibraryPhotos({ ...seedEnv(local), LIBRARY_PHOTOS: fixturePhotos() });
   const { API_URL, SERVICE_ROLE_KEY, SECRET_KEY, PUBLISHABLE_KEY, MAILPIT_URL, DB_URL, S3_PROTOCOL_ACCESS_KEY_ID, S3_PROTOCOL_ACCESS_KEY_SECRET } = local;
   const auth = `${API_URL}/auth/v1`;
   const admin = { apikey: SERVICE_ROLE_KEY, authorization: `Bearer ${SERVICE_ROLE_KEY}`, "content-type": "application/json" };

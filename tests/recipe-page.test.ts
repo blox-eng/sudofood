@@ -201,7 +201,7 @@ describe("readRecipePage", () => {
   });
 
   it("has no image for a recipe with no photo", async () => {
-    expect((await readRecipePage(env, "carbonara"))!.image).toBeUndefined();
+    expect((await readRecipePage(env, "salmon"))!.image).toBeUndefined();
   });
 
   it("gives the cover photo's address for a recipe with one", async () => {
@@ -933,8 +933,8 @@ describe("/recipes/<slug> on the site", () => {
 });
 
 describe("a cook's variation on its page", () => {
-  // Built as a save builds it: a cook of carbonara with own chicken thigh for the asparagus and 3 minutes
-  // recorded at step 6, through variationFromCook, published as the cook's own recipe.
+  // Built as a save builds it: a cook of carbonara with own chicken thigh for the guanciale and 9 minutes
+  // recorded at step 4, through variationFromCook, published as the cook's own recipe.
   it("shows a variation's own minutes and core temperature in its steps", async () => {
     const slug = "variation-figures";
     const cookId = crypto.randomUUID();
@@ -945,15 +945,16 @@ describe("a cook's variation on its page", () => {
         env,
         createExecutionContext(),
       );
-    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: Version }[])[0]!.body;
+    // The current version, the one a cook starts from: version 1 is the take the library replaced.
+    const current = ((await (await service("/recipes_current?id=eq.carbonara&select=body", { method: "GET" })).json()) as { body: Version }[])[0]!.body;
     try {
-      expect((await api(`/cooks/${cookId}`, "PUT", { recipe_id: "carbonara", servings: v1.base_servings })).status).toBe(201);
-      const swapped = await api(`/cooks/${cookId}/ingredients/asparagus/replacement`, "PUT", { name: "chicken thigh", tags: ["chicken"] });
+      expect((await api(`/cooks/${cookId}`, "PUT", { recipe_id: "carbonara", servings: current.base_servings })).status).toBe(201);
+      const swapped = await api(`/cooks/${cookId}/ingredients/guanciale/replacement`, "PUT", { name: "chicken thigh", tags: ["chicken"] });
       expect(swapped.status, await swapped.clone().text()).toBe(200);
       const cook = ((await (await service(`/cooks?id=eq.${cookId}&select=body`, { method: "GET" })).json()) as { body: Cook }[])[0]!.body;
-      const { body } = variationFromCook(v1, cook, [{ step: 6, actual: { minutes: 3 }, created_at: "2026-12-16T10:00:00Z" }], {});
-      expect(body.steps[5]!.minutes).toBe(3);
-      expect(body.steps[3]!.target!.core_c).toBe(74);
+      const { body } = variationFromCook(current, cook, [{ step: 4, actual: { minutes: 9 }, created_at: "2026-12-16T10:00:00Z" }], {});
+      expect(body.steps[3]!.minutes).toBe(9);
+      expect(body.steps[2]!.target!.core_c).toBe(74);
 
       await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title: body.title, author_id: decodeJwt(fixture.cookO).sub, written_by_cook: true }) });
       await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body }) });
@@ -964,12 +965,12 @@ describe("a cook's variation on its page", () => {
       const steps = [...markup.matchAll(/<li><h3>[^]*?<\/li>/g)].map(([item]) => item);
       const ld = JSON.parse(/<script nonce="[^"]+" type="application\/ld\+json">([^]*?)<\/script>/.exec(markup)![1]!);
 
-      expect(steps[5]).toContain("3 min");
-      expect(steps[3]).toContain("74 °C");
-      expect(ld.recipeInstructions[5].text).toContain("3 min");
-      expect(ld.recipeInstructions[3].text).toContain("74 °C");
+      expect(steps[3]).toContain("9 min");
+      expect(steps[2]).toContain("74 °C");
+      expect(ld.recipeInstructions[3].text).toContain("9 min");
+      expect(ld.recipeInstructions[2].text).toContain("74 °C");
       expect(ld.recipeIngredient.some((line: string) => line.includes("chicken thigh"))).toBe(true);
-      expect(ld.recipeIngredient.some((line: string) => line.includes("asparagus"))).toBe(false);
+      expect(ld.recipeIngredient.some((line: string) => line.toLowerCase().includes("guanciale"))).toBe(false);
       const ingredients = /<span class="label">\[\d\] ingredients<\/span>([^]*?)<\/section>/.exec(markup)![1]!;
       expect(ingredients).toContain("chicken thigh");
     } finally {
@@ -985,22 +986,22 @@ describe("the photo strip, servings and checkpoints", () => {
   const current = async (slug: string) =>
     ((await (await service(`/recipes_current?id=eq.${slug}&select=title,attachment_ids,body`, { method: "GET" })).json()) as { title: string; attachment_ids: string[]; body: Version }[])[0]!;
 
-  it("reads porchetta's photos in the photo rule's order, each with the step that first holds it, and each step's checkpoint question", async () => {
-    const row = await current("porchetta");
+  it("reads carbonara's photos in the photo rule's order, each with the step that first holds it, and each step's checkpoint question", async () => {
+    const row = await current("carbonara");
     const want = photosOf(row, row.body.steps.map((step) => step.attachment_ids ?? []), row.title, readHosts(env).api);
     expect(want.length).toBeGreaterThan(1);
     expect(want.some((photo) => photo.step !== null)).toBe(true);
 
-    const page = (await readRecipePage(env, "porchetta"))!;
+    const page = (await readRecipePage(env, "carbonara"))!;
     expect(page.strip).toEqual(want.map(({ id, step }) => ({ image: contentUrl(env, id), step })));
     expect(page.image).toBe(page.strip[0]!.image);
     expect(page.steps.map((step) => step.question)).toEqual(row.body.steps.map((step) => step.checkpoint?.question));
-    expect((await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "porchetta"))!.strip).toEqual([]);
+    expect((await readRecipePage({ ...env, SUPABASE_S3_REGION: "GO-LIVE" }, "carbonara"))!.strip).toEqual([]);
   });
 
-  it("draws porchetta's strip as links, labelled cover or step <n>, each step photo inside its step and each question after its step text", async () => {
-    const row = await current("porchetta");
-    const page = (await readRecipePage(env, "porchetta"))!;
+  it("draws carbonara's strip as links, labelled cover or step <n>, each step photo inside its step and each question after its step text", async () => {
+    const row = await current("carbonara");
+    const page = (await readRecipePage(env, "carbonara"))!;
     const { markup, visible } = await draw(page);
 
     const strip = /<nav class="strip" aria-label="Photos">([^]*?)<\/nav>/.exec(markup)![1]!;

@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { expect, it } from "vitest";
 
@@ -39,7 +39,9 @@ function jpegProblems(bytes: Uint8Array): Problem[] {
   return problems;
 }
 
+// Git keeps no empty folder: a library without photos has no photos folder.
 function photoFiles(dir: string): string[] {
+  if (!existsSync(dir)) return [];
   return readdirSync(dir, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
     .map((entry) => join(entry.parentPath, entry.name));
@@ -61,12 +63,13 @@ it("spots IPTC and comment blocks in a JPEG", () => {
 // Photos sit under their recipe's id until they are linked as attachments.
 it("keeps photos only of the library's recipes", () => {
   const recipes = readdirSync(join(root, "library", "recipes")).map((file) => file.replace(/\.json$/, ""));
-  expect(readdirSync(photosDir).filter((id) => !recipes.includes(id))).toEqual([]);
+  expect((existsSync(photosDir) ? readdirSync(photosDir) : []).filter((id) => !recipes.includes(id))).toEqual([]);
 });
 
 it("keeps every recipe photo a metadata-free JPEG of at most 2000 px", () => {
   const files = photoFiles(photosDir);
-  expect(files.length).toBeGreaterThan(0);
+  // A photos folder git checked out holds photos: an empty one means the walk found nothing.
+  if (existsSync(photosDir)) expect(files.length).toBeGreaterThan(0);
   const problems = files.flatMap((file) =>
     jpegProblems(readFileSync(file)).map((problem) => `${relative(root, file)} ${problem}`),
   );

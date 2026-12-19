@@ -85,11 +85,11 @@ describe("/recipes/index.json", () => {
     expect(items.map(({ id }) => id).sort()).toEqual(slugs);
   });
 
-  it("finds carbonara and doner by sear, in the API's order", async () => {
-    const ids = (await index("technique_ids:sear")).items.map(({ id }) => id);
-    const api = await apiIds("technique_ids:sear");
-    expect(ids).toEqual(expect.arrayContaining(["carbonara", "doner"]));
-    const order = (list: string[]) => list.filter((id) => id === "carbonara" || id === "doner");
+  it("finds doner and porchetta by roast, in the API's order", async () => {
+    const ids = (await index("technique_ids:roast")).items.map(({ id }) => id);
+    const api = await apiIds("technique_ids:roast");
+    expect(ids).toEqual(expect.arrayContaining(["doner", "porchetta"]));
+    const order = (list: string[]) => list.filter((id) => id === "doner" || id === "porchetta");
     expect(order(ids)).toEqual(order(api));
   });
 
@@ -199,8 +199,8 @@ describe("/recipes/index.json with suggestion queries", () => {
     for (const [at, q] of queries.entries()) expect((await index(q)).items).toHaveLength(body.counts[at]!);
   });
 
-  it("counts sear's two library recipes", async () => {
-    const res = await withCounts(own, ["technique_ids:sear AND (id:carbonara OR id:doner)"]);
+  it("counts roast's two library recipes", async () => {
+    const res = await withCounts(own, ["technique_ids:roast AND (id:doner OR id:porchetta)"]);
     expect(((await res.json()) as { counts: number[] }).counts).toEqual([2]);
   });
 

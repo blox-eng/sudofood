@@ -574,7 +574,11 @@ select throws_ok(
 -- makes one draft version above the newest, with the tags and grade, for the owner to publish.
 select is_empty($$ select 1 from public.recipe_versions where status = 'draft' and recipe_id in ('calamari', 'doner', 'porchetta') $$,
   'the regenerated library is tagged already, so the migration made no draft');
+-- The swaps were the takes', version 1 of each, before the library took the authentic dishes: the
+-- library goes back to them here, as production had it then.
 set local session_replication_role = replica;
+delete from public.recipe_versions where recipe_id in ('calamari', 'doner') and version > 1;
+update public.recipes set current_version = 1 where id in ('calamari', 'doner');
 update public.recipe_versions set body = jsonb_set(body, '{ingredients,0,swaps,0}', (body #> '{ingredients,0,swaps,0}') - 'tags' - 'grade')
   where recipe_id = 'calamari' and version = 1;
 set local session_replication_role = origin;

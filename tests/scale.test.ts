@@ -1,12 +1,10 @@
-import { join } from "node:path";
 import { expect, it } from "vitest";
-import { loadLibrary } from "../scripts/gen-library.ts";
 import { scale } from "../src/domain/scale.ts";
 import type { Version } from "../src/domain/version.ts";
+import { take } from "./fixtures/takes.ts";
 
-const found = loadLibrary(join(import.meta.dirname, "..", "library")).recipes.find((r) => r.id === "porchetta");
-if (!found) throw new Error("no porchetta in the library");
-const recipe: Version = found.body;
+// The take, not the library's porchetta: these tests scale its pork-back swap too.
+const recipe: Version = take("porchetta");
 
 function ingredient(serves: number, id: string) {
   const found = scale(recipe, serves).ingredients.find((item) => item.id === id);

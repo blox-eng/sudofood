@@ -15,7 +15,7 @@
 // the local stack), and SUPABASE_SECRET_KEY, SUPABASE_S3_ACCESS_KEY_ID and SUPABASE_S3_SECRET_ACCESS_KEY
 // from the environment. esbuild bundles it first, as the Worker's TypeScript is more than Node strips.
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { unstable_readConfig } from "wrangler";
 // Before attachment.ts: catalog.ts and attachment.ts import each other, and load as in the Worker only this way.
@@ -119,7 +119,8 @@ async function stepPhotosOfPublished(recipe: string, steps?: Set<number>): Promi
 
 const coverFirst = (a: string, b: string) => Number(b === "cover.jpg") - Number(a === "cover.jpg") || a.localeCompare(b, "en", { numeric: true });
 
-const folders = readdirSync(photos).sort();
+// No folder at all is a library without photos: every library photo leaves its recipe.
+const folders = existsSync(photos) ? readdirSync(photos).sort() : [];
 // The library's recipes with photos but no folder: their library files leave them below.
 const unfoldered = (await rows<{ id: string; attachment_ids: string[] }>("/recipes?select=id,attachment_ids&author_id=is.null&current_version=not.is.null&order=id"))
   .filter(({ id, attachment_ids }) => attachment_ids.length > 0 && !folders.includes(id))

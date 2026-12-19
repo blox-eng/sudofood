@@ -19,6 +19,7 @@ import {
   type Version,
   versionSchema,
 } from "../src/domain/version.ts";
+import { take } from "./fixtures/takes.ts";
 
 const root = join(import.meta.dirname, "..");
 const library = loadLibrary(join(root, "library"));
@@ -182,8 +183,16 @@ describe("the starter library", () => {
 
   it("carries the carbonara's grade hint for eggs", () => {
     const eggs = recipe("carbonara").body.ingredients.filter((i) => i.tags.includes("egg"));
-    expect(eggs.map((i) => i.min_grade)).toEqual(["free-range", "free-range"]);
+    expect(eggs.map((i) => i.min_grade)).toEqual(["free-range"]);
     expect(technique("emulsify")?.grade_hints.egg).toMatch(/^Supermarket eggs: the sauce sets faster/);
+  });
+
+  it("makes the Roman carbonara: guanciale, Pecorino Romano, egg and black pepper, and nothing else in the sauce", () => {
+    const words = recipe("carbonara").body.ingredients.map((i) => [i.id, i.name, ...i.tags].join(" ").toLowerCase());
+    const holds = (word: RegExp) => words.some((w) => word.test(w));
+    for (const word of [/guanciale/, /pecorino romano/, /\begg/, /black pepper/]) expect(holds(word), String(word)).toBe(true);
+    for (const word of [/cream/, /garlic/, /onion/, /butter/, /\boil\b/, /parmigiano|parmesan/])
+      expect(words.filter((w) => word.test(w)), String(word)).toEqual([]);
   });
 });
 
@@ -234,7 +243,7 @@ describe("the safety standards", () => {
   it("render the recipe's note for a target below the standard", () => {
     const combine = recipe("carbonara").body.steps.find((s) => s.technique === "emulsify");
     expect(combine?.target).toBeDefined();
-    expect(belowStandard(combine!.target!, ["eggs", "egg"])).toBe("eggs set at about 65 °C, below the USDA 72 °C");
+    expect(belowStandard(combine!.target!, ["eggs", "egg"])).toBe("the egg turns creamy at 65 to 70 °C, below the USDA 72 °C");
     expect(belowStandard({ core_c: 74, rest_minutes: 0 }, ["chicken"])).toBeNull();
     expect(belowStandard({ core_c: 50, rest_minutes: 0 }, ["parsnip"])).toBeNull();
   });
@@ -493,17 +502,18 @@ describe("a swap names its kind and grade", () => {
         for (const swap of line.swaps ?? []) expect(swap.tags?.some((tag) => kinds.has(tag)), `${r.id} ${swap.id}`).toBe(true);
   });
 
-  it("the calamari swap is squid, frozen", () => {
-    const swap = recipe("calamari").body.ingredients.flatMap((line) => line.swaps ?? []).find((s) => s.id === "frozen-calamari");
+  // The take's calamari: the library's recipes have no graded swap now.
+  it("the calamari take's swap is squid, frozen", () => {
+    const swap = take("calamari").ingredients.flatMap((line) => line.swaps ?? []).find((s) => s.id === "frozen-calamari");
     expect(swap?.tags).toContain("squid");
     expect(swap?.grade).toBe("frozen");
   });
 
   it("a swap grade must be on its kind's scale", () => {
-    const body = structuredClone(recipe("calamari").body) as Version;
+    const body = take("calamari");
     body.ingredients[0]!.swaps![0]!.grade = "thawed";
     expect(swapGradeProblems(body, library.ingredients)).toEqual(["/ingredients/0/swaps/0/grade: 'thawed' is not on squid's scale (frozen, fresh)"]);
-    expect(swapGradeProblems(recipe("calamari").body, library.ingredients)).toEqual([]);
+    expect(swapGradeProblems(take("calamari"), library.ingredients)).toEqual([]);
   });
 });
 

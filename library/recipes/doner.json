@@ -1,21 +1,19 @@
 {
-  "title": "Homemade Doner",
+  "title": "Döner Kebab",
   "base_servings": 6,
-  "main": "lamb",
-  "level": "easy",
-  "total_minutes": 1460,
-  "active_minutes": 70,
+  "main": "beef",
+  "level": "medium",
+  "total_minutes": 900,
+  "active_minutes": 90,
+  "note": "A home-oven adaptation. Real döner is thin leaves of marinated meat stacked on a tall vertical spit, roasted upright before the heat and carved off as the outside crisps. A home kitchen has no such spit, so here the stack roasts whole in the oven and is carved after.",
   "verify_fields": [
     "/base_servings",
-    "/main",
-    "/level",
     "/total_minutes",
     "/active_minutes",
     "/ingredients/0/grams",
     "/ingredients/0/role",
     "/ingredients/1/grams",
     "/ingredients/1/role",
-    "/ingredients/1/swaps",
     "/ingredients/2/grams",
     "/ingredients/2/role",
     "/ingredients/3/grams",
@@ -38,88 +36,100 @@
     "/ingredients/11/role",
     "/ingredients/12/grams",
     "/ingredients/12/role",
-    "/steps/4/wait_hours",
-    "/steps/5/wait_hours",
-    "/steps/8/parameters",
-    "/steps/8/target",
-    "/steps/8/minutes",
-    "/steps/8/equipment_ids",
-    "/steps/8/text",
-    "/steps/9/parameters"
+    "/ingredients/13/grams",
+    "/ingredients/13/role",
+    "/ingredients/14/grams",
+    "/ingredients/14/role",
+    "/ingredients/15/grams",
+    "/ingredients/15/role",
+    "/ingredients/16/grams",
+    "/ingredients/16/role",
+    "/steps/4/minutes",
+    "/steps/4/parameters",
+    "/steps/4/target",
+    "/steps/6/target"
   ],
   "ingredients": [
     {
-      "id": "lamb",
-      "name": "Lamb meat, not too lean",
-      "tags": [
-        "lamb",
-        "meat"
-      ],
-      "grams": 500,
-      "part": "main",
-      "role": "main"
-    },
-    {
       "id": "beef",
-      "name": "Beef meat, not too lean",
+      "name": "Beef round, in one piece",
       "tags": [
         "beef",
         "meat"
       ],
-      "grams": 500,
+      "grams": 900,
       "part": "main",
-      "role": "main",
-      "swaps": [
-        {
-          "id": "beef-mince",
-          "name": "Coarse beef mince, not too lean",
-          "tags": [
-            "beef",
-            "mince",
-            "meat"
-          ],
-          "grams": 500,
-          "note": "The recipe says large mince also works."
-        }
-      ]
+      "role": "main"
     },
     {
-      "id": "white-onion",
-      "name": "Large white onion",
+      "id": "lamb",
+      "name": "Boneless lamb shoulder",
+      "tags": [
+        "lamb",
+        "meat"
+      ],
+      "grams": 240,
+      "part": "main",
+      "role": "main"
+    },
+    {
+      "id": "tail-fat",
+      "name": "Lamb tail fat",
+      "tags": [
+        "lamb",
+        "fat"
+      ],
+      "grams": 60,
+      "part": "main",
+      "role": "fat"
+    },
+    {
+      "id": "onion",
+      "name": "Onion, for its juice",
       "tags": [
         "onion"
       ],
-      "grams": 250,
+      "grams": 200,
       "part": "main",
       "role": "aromatic"
     },
     {
-      "id": "nutmeg",
-      "name": "Nutmeg",
+      "id": "milk",
+      "name": "Milk",
       "tags": [
-        "nutmeg"
+        "milk"
       ],
-      "grams": 2.5,
+      "grams": 100,
       "part": "main",
-      "role": "seasoning"
+      "role": "liquid"
     },
     {
-      "id": "white-pepper",
-      "name": "White pepper",
+      "id": "yogurt",
+      "name": "Plain yogurt",
       "tags": [
-        "pepper"
+        "yogurt"
       ],
-      "grams": 7,
+      "grams": 60,
       "part": "main",
-      "role": "seasoning"
+      "role": "acid"
     },
     {
-      "id": "black-pepper",
-      "name": "Black pepper",
+      "id": "garlic",
+      "name": "Garlic cloves, crushed",
       "tags": [
-        "pepper"
+        "garlic"
       ],
-      "grams": 7,
+      "grams": 10,
+      "part": "main",
+      "role": "aromatic"
+    },
+    {
+      "id": "pepper-paste",
+      "name": "Turkish red pepper paste",
+      "tags": [
+        "pepper paste"
+      ],
+      "grams": 15,
       "part": "main",
       "role": "seasoning"
     },
@@ -129,78 +139,110 @@
       "tags": [
         "salt"
       ],
-      "grams": 36,
+      "grams": 18,
       "part": "main",
       "role": "seasoning"
     },
     {
-      "id": "red-onion",
-      "name": "Large red onion",
+      "id": "black-pepper",
+      "name": "Ground black pepper",
       "tags": [
-        "onion"
+        "pepper"
       ],
-      "grams": 200,
-      "part": "garnish",
-      "role": "garnish"
+      "grams": 3,
+      "part": "main",
+      "role": "seasoning"
     },
     {
-      "id": "vinegar",
-      "name": "Vinegar",
+      "id": "cumin",
+      "name": "Ground cumin",
       "tags": [
-        "vinegar"
+        "cumin"
       ],
-      "grams": 15,
-      "part": "garnish",
-      "role": "acid"
+      "grams": 1,
+      "part": "main",
+      "role": "seasoning"
     },
     {
-      "id": "cucumber",
-      "name": "Fresh cucumber",
+      "id": "thyme",
+      "name": "Dried thyme",
       "tags": [
-        "cucumber"
+        "thyme",
+        "herb"
       ],
-      "grams": 300,
-      "part": "garnish",
-      "role": "garnish"
-    },
-    {
-      "id": "tomato",
-      "name": "Fresh tomato",
-      "tags": [
-        "tomato"
-      ],
-      "grams": 120,
-      "part": "garnish",
-      "role": "garnish"
+      "grams": 1,
+      "part": "main",
+      "role": "seasoning"
     },
     {
       "id": "flatbread",
-      "name": "Flatbread",
+      "name": "Pide or lavash",
       "tags": [
         "bread",
-        "flatbread",
-        "wrap"
+        "flatbread"
       ],
-      "grams": 420,
-      "part": "wrap",
+      "grams": 480,
+      "part": "serve",
       "role": "structure"
     },
     {
-      "id": "greek-yogurt",
-      "name": "Greek yogurt",
+      "id": "tomato",
+      "name": "Tomatoes, sliced",
       "tags": [
-        "yogurt"
+        "tomato"
       ],
-      "grams": 90,
-      "part": "wrap",
-      "role": "acid"
+      "grams": 200,
+      "part": "serve",
+      "role": "garnish"
+    },
+    {
+      "id": "parsley",
+      "name": "Flat-leaf parsley, chopped",
+      "tags": [
+        "parsley",
+        "herb"
+      ],
+      "grams": 20,
+      "part": "serve",
+      "role": "garnish"
+    },
+    {
+      "id": "red-onion",
+      "name": "Red onion, thinly sliced",
+      "tags": [
+        "onion"
+      ],
+      "grams": 120,
+      "part": "serve",
+      "role": "garnish"
+    },
+    {
+      "id": "sumac",
+      "name": "Sumac",
+      "tags": [
+        "sumac"
+      ],
+      "grams": 3,
+      "part": "serve",
+      "role": "garnish"
     }
   ],
   "steps": [
     {
       "part": "main",
-      "label": "Make the seasoning",
-      "text": "Grate the white onion and mix it with the nutmeg, white and black pepper and salt. Split the mixture into two equal portions.",
+      "label": "Slice the meat into leaves",
+      "text": "Put the beef and lamb in the freezer until firm, so they slice cleanly. Cut them into the thinnest slices you can, like leaves: this is yaprak döner, leaf döner, made from whole meat, not mince. Slice the tail fat thin too. The usual mix is about 75 parts beef to 20 parts lamb and 5 parts tail fat.",
+      "technique": "cut",
+      "equipment_ids": [
+        "freezer",
+        "knife"
+      ],
+      "ingredient_ids": []
+    },
+    {
+      "part": "main",
+      "label": "Make the marinade",
+      "text": "Grate the onion and squeeze out its juice. Mix the onion juice with the milk, yogurt, garlic, pepper paste, salt, black pepper, cumin and thyme.",
       "technique": "mix",
       "equipment_ids": [
         "grater",
@@ -210,78 +252,59 @@
     },
     {
       "part": "main",
-      "label": "Slice the meat",
-      "text": "Slice the lamb and beef into the thinnest possible slices, against the grain.",
-      "technique": "cut",
-      "equipment_ids": [
-        "knife"
-      ],
-      "ingredient_ids": []
-    },
-    {
-      "part": "main",
-      "label": "Season the meat",
-      "text": "Season the lamb and the beef separately, each with one portion of the onion and spice mix.",
-      "technique": "mix",
-      "equipment_ids": [
-        "bowl"
-      ],
-      "ingredient_ids": []
-    },
-    {
-      "part": "main",
-      "label": "Layer the meat",
-      "text": "In a square container that fits all the meat, lay a layer of beef on the bottom, then cover it with lamb. Keep each layer thin, meat on meat, and use all the meat until the container is full.",
-      "technique": "shape",
-      "equipment_ids": [
-        "square-container"
-      ],
-      "ingredient_ids": []
-    },
-    {
-      "part": "main",
       "label": "Marinate",
-      "text": "Leave the container in the fridge overnight, or for at least 12 hours.",
+      "text": "Turn the meat and fat in the marinade, cover and chill. A few hours helps; overnight is better, and some döner makers give it a full 24 hours.",
       "technique": "marinate",
       "equipment_ids": [
+        "bowl",
         "fridge"
       ],
       "ingredient_ids": [],
       "wait_hours": {
-        "min": 12,
+        "min": 3,
         "max": 24
       }
     },
     {
       "part": "main",
-      "label": "Freeze",
-      "text": "Move the container to the freezer until the meat is frozen through. To keep it longer, take the block out, slice it into portions, vacuum-pack them and store them in the freezer.",
-      "technique": "freeze",
+      "label": "Stack the meat",
+      "text": "Lift the meat out of the marinade. On baking paper, stack the slices in tight layers, beef and lamb in turn, with a thin slice of tail fat every few layers, and press each layer down hard. Shape the stack into a firm log. This stands in for the vertical spit, where the layers baste each other in their own fat as they cook.",
+      "technique": "shape",
       "equipment_ids": [
-        "freezer"
-      ],
-      "ingredient_ids": [],
-      "wait_hours": {
-        "min": 8,
-        "max": 24
-      },
-      "done_when": "The block is frozen through."
-    },
-    {
-      "part": "garnish",
-      "label": "Pickle the onion",
-      "text": "Halve the red onion and slice it into thin half-moons. Put it in a bowl, season with salt, pour the vinegar on top, mix well and leave it to marinate.",
-      "technique": "mix",
-      "equipment_ids": [
-        "knife",
-        "bowl"
+        "baking-paper"
       ],
       "ingredient_ids": []
     },
     {
-      "part": "garnish",
-      "label": "Slice the vegetables",
-      "text": "Slice the cucumber and the tomato into thin rounds. Get the flatbread ready for toasting.",
+      "part": "main",
+      "label": "Roast the stack",
+      "text": "Set the log on a rack over a tray and roast it until the outside is brown and the core reads 72 °C. Every slice's surface ends up inside the stack, as it does in minced meat, so cook the core to the 72 °C for minced meat, not the 63 °C for a whole roast.",
+      "technique": "roast",
+      "parameters": {
+        "heat_c": 200
+      },
+      "equipment_ids": [
+        "oven",
+        "wire-rack",
+        "sheet-pan",
+        "meat-thermometer"
+      ],
+      "ingredient_ids": [
+        "beef",
+        "lamb",
+        "tail-fat"
+      ],
+      "minutes": 75,
+      "target": {
+        "core_c": 72,
+        "rest_minutes": 0
+      },
+      "done_when": "The outside is brown and the core reads 72 °C."
+    },
+    {
+      "part": "main",
+      "label": "Carve",
+      "text": "Stand the log on its end and carve thin slices down the outside with a sharp knife, as the döner maker does on the spit.",
       "technique": "cut",
       "equipment_ids": [
         "knife"
@@ -290,42 +313,9 @@
     },
     {
       "part": "main",
-      "label": "Sear the slices",
-      "text": "Take the frozen meat out of the freezer. Heat a cast iron plate or pan and put the block on a cutting board close to the heat. Cut thin slices straight onto the heat. Don't flip or move them: let them brown on one side for at least 5 minutes, until the side on the pan has a nice colour. Check the thickest slice with the meat thermometer: it is done at 72 °C. Take them off and keep them warm. Repeat until all the meat is cooked.",
+      "label": "Crisp the slices",
+      "text": "Toss the carved slices in a hot dry pan over high heat, briefly, until the edges crisp, the way the outside crisps on the spit.",
       "technique": "sear",
-      "parameters": {
-        "heat": "high"
-      },
-      "equipment_ids": [
-        "cast-iron-pan",
-        "knife",
-        "meat-thermometer"
-      ],
-      "ingredient_ids": [
-        "lamb",
-        "beef"
-      ],
-      "target": {
-        "core_c": 72,
-        "rest_minutes": 3
-      },
-      "minutes": 5,
-      "done_when": "The side on the pan has a nice brown colour.",
-      "checkpoint": {
-        "question": "Has the side on the pan browned?",
-        "answers": [
-          "yes",
-          "partly",
-          "no"
-        ],
-        "fix": "Leave the slices longer without moving them, and let the pan get fully hot again before the next batch."
-      }
-    },
-    {
-      "part": "wrap",
-      "label": "Warm the bread",
-      "text": "Toast the flatbread in a hot pan for 30 seconds, or until warm.",
-      "technique": "pan-fry",
       "parameters": {
         "heat": "high"
       },
@@ -333,26 +323,22 @@
         "cast-iron-pan"
       ],
       "ingredient_ids": [
-        "flatbread"
-      ]
-    },
-    {
-      "part": "wrap",
-      "label": "Fill the wrap",
-      "text": "Spread a spoon of Greek yogurt in the middle of the bread. Add a few slices of pickled onion, cucumber and tomato, then some of the cooked meat on top.",
-      "technique": "shape",
-      "equipment_ids": [],
-      "ingredient_ids": []
-    },
-    {
-      "part": "wrap",
-      "label": "Roll and serve",
-      "text": "Roll the wrap up, pulling the filling back as you go, then close the sides and finish rolling. Roll it tightly in baking paper, closing the sides. Slice it in half and serve while it is still warm.",
-      "technique": "shape",
-      "equipment_ids": [
-        "baking-paper",
-        "knife"
+        "beef",
+        "lamb",
+        "tail-fat"
       ],
+      "target": {
+        "core_c": 72,
+        "rest_minutes": 0
+      },
+      "done_when": "The edges of the slices are brown and crisp."
+    },
+    {
+      "part": "serve",
+      "label": "Serve",
+      "text": "Fill warm pide or lavash with the meat, tomato, parsley and red onion, and finish with a pinch of sumac, as one Istanbul döner master serves it.",
+      "technique": "plate",
+      "equipment_ids": [],
       "ingredient_ids": []
     }
   ]

@@ -215,10 +215,10 @@ describe("an observation is recorded once per id", () => {
 
   it("refuses a failure mode the step's technique lacks", async () => {
     const cook = await started();
-    const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
-    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "chewy-skin" })).toMatchObject({
+    const emulsify = cook.body.steps.findIndex((step: any) => step.technique === "emulsify") + 1;
+    expect(await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: emulsify, failure_mode_id: "chewy-skin" })).toMatchObject({
       status: 400,
-      body: { detail: `Step ${sear}'s technique, Sear, has no failure mode 'chewy-skin'. It has: grey, overcooked.` },
+      body: { detail: `Step ${emulsify}'s technique, Emulsify, has no failure mode 'chewy-skin'. It has: scrambled, too-thick.` },
     });
     expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-2`, { step: 99 })).status).toBe(400);
   });
@@ -255,10 +255,10 @@ describe("an observation is recorded once per id", () => {
 
   it("stores one row for the same PUT twice, and both calls return the same body", async () => {
     const cook = await started();
-    const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
-    const body = { step: sear, failure_mode_id: "grey", actual: { core_c: 52, minutes: 3 }, note: "No crust." };
+    const emulsify = cook.body.steps.findIndex((step: any) => step.technique === "emulsify") + 1;
+    const body = { step: emulsify, failure_mode_id: "scrambled", actual: { core_c: 78, minutes: 3 }, note: "Grainy." };
     const first = await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, body);
-    const again = await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { ...body, actual: { minutes: 3, core_c: 52 } });
+    const again = await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { ...body, actual: { minutes: 3, core_c: 78 } });
     expect(first).toMatchObject({ status: 201, body: { cook_id: cook.id, id: "obs-1", ...body } });
     expect(again.status).toBe(200);
     expect(again.body).toEqual(first.body);
@@ -278,11 +278,11 @@ describe("an observation is recorded once per id", () => {
 
   it("lists a cook's observations by failure mode", async () => {
     const cook = await started();
-    const sear = cook.body.steps.findIndex((step: any) => step.technique === "sear") + 1;
-    await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: sear, failure_mode_id: "grey" });
+    const emulsify = cook.body.steps.findIndex((step: any) => step.technique === "emulsify") + 1;
+    await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: emulsify, failure_mode_id: "scrambled" });
     await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-2`, { step: 1, answer: "yes" });
 
-    const res = await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations?filter=failure_mode_id:grey`);
+    const res = await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations?filter=failure_mode_id:scrambled`);
     expect(res.status).toBe(200);
     expect(res.body.items.map((item: any) => item.id)).toEqual(["obs-1"]);
     expect((await call("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).status).toBe(404);

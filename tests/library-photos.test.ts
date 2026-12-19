@@ -1,19 +1,23 @@
 // scripts/seed-library-photos.ts, as the deploy runs it after the migrations: twice, so a second
-// deploy adds no file and no link.
+// deploy adds no file and no link. The library holds no photos of its own now, so the tests seed a
+// folder laid out as library/photos would be, and the library's own (none) once they are done.
 import { execFileSync } from "node:child_process";
 import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { seedEnv, seedLibraryPhotos, stack } from "./auth-setup.ts";
+import { fixturePhotos, seedEnv, seedLibraryPhotos, stack } from "./auth-setup.ts";
 import { jpeg, progressiveJpeg } from "./fixtures/images.ts";
 
-const photos = join("library", "photos");
+const photos = fixturePhotos();
 const library = readdirSync(join("library", "recipes")).map((file) => file.replace(/\.json$/, ""));
 const photoCount = (recipe: string) => readdirSync(join(photos, recipe)).length;
 
 const local = stack();
-const env = seedEnv(local);
+const realLibrary = seedEnv(local);
+const env = { ...realLibrary, LIBRARY_PHOTOS: photos };
+
+afterAll(() => seedLibraryPhotos(realLibrary), 120_000);
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
 
 async function rows<T>(path: string, init: RequestInit = {}): Promise<T[]> {

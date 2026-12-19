@@ -17,10 +17,10 @@ const as = (token: string, init: RequestInit = {}): RequestInit => ({
 });
 const send = (token: string, method: string, path: string, body: unknown) => call(path, as(token, { method, body: JSON.stringify(body) }));
 
-// An oven and a cast-iron pan cook the carbonara; the pantry holds eggs, 100 g of parmigiano and 100 g of beef.
+// An oven and a cast-iron pan cook the carbonara; the pantry holds eggs and 50 g of pork.
 const kitchen = {
   equipment_ids: ["oven", "cast-iron-pan"],
-  pantry: [{ ingredient_id: "egg" }, { ingredient_id: "parmigiano", grams: 100 }, { ingredient_id: "beef", grams: 100 }],
+  pantry: [{ ingredient_id: "egg" }, { ingredient_id: "pork", grams: 50 }],
 };
 
 async function started(done = false): Promise<string> {
@@ -119,23 +119,21 @@ describe("the shopping list", () => {
     const problem = (await res.json()) as { type: string; detail: string; missing: { ingredient_id: string; name: string; grams?: number }[] };
     expect(problem.type).toBe("https://sudo.food/problems/not-implemented");
     expect(problem.missing.map((item) => [item.ingredient_id, item.grams])).toEqual([
-      ["tagliatelle", 200],
-      ["beef-sirloin", 50],
-      ["pancetta", 70],
-      ["asparagus", 120],
-      ["butter", 15],
-      ["olive-oil", 5],
-      ["salt", 10],
-      ["black-pepper", 4],
+      ["spaghetti", 160],
+      ["guanciale", 25],
+      ["salt", 5],
+      ["pecorino", 25],
+      ["pecorino-to-serve", 5],
+      ["black-pepper", 1],
     ]);
-    expect(problem.detail).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle \(raw weight\), 50 g Beef sirloin, /);
+    expect(problem.detail).toMatch(/^Shopping lists aren't ready yet\. You need: 160 g Spaghetti, 25 g Guanciale, /);
   });
 
   it("lists every ingredient without a sign-in, and shows a cook still cooking to its owner alone", async () => {
     const done = await started(true);
     const anyone = await call(`http://api.localhost:8787/cooks/${done}/shopping-list`);
     expect(anyone.status).toBe(501);
-    expect(((await anyone.json()) as { missing: unknown[] }).missing).toHaveLength(11);
+    expect(((await anyone.json()) as { missing: unknown[] }).missing).toHaveLength(7);
 
     const cooking = await started();
     expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`)).status).toBe(404);
@@ -160,15 +158,13 @@ describe("the shopping list", () => {
     // A cook-written recipe's line ids are its author's words, so they reach the assistant marked.
     const { missing } = untrusted_text;
     expect({ code, retryable }).toEqual({ code: "NOT_BUILT", retryable: false });
-    expect(message).toMatch(/^Shopping lists aren't ready yet\. You need: 200 g Fresh tagliatelle/);
+    expect(message).toMatch(/^Shopping lists aren't ready yet\. You need: 160 g Spaghetti, 25 g Guanciale/);
     expect(missing.map((item) => item.ingredient_id)).toEqual([
-      "tagliatelle",
-      "beef-sirloin",
-      "pancetta",
-      "asparagus",
-      "butter",
-      "olive-oil",
+      "spaghetti",
+      "guanciale",
       "salt",
+      "pecorino",
+      "pecorino-to-serve",
       "black-pepper",
     ]);
   });

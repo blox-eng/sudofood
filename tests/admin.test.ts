@@ -452,7 +452,7 @@ describe("a published recipe names only published techniques and equipment", () 
       fit: "missing",
       missing: [{ technique: tslug, reason: `names a technique sudo.food does not publish: ${tslug}` }],
     });
-    expect(items.find((item) => item.id === "carbonara")).toMatchObject({ fit: "fits" });
+    expect(items.find((item) => item.id === "carbonara")).toMatchObject({ fit: "swaps" });
 
     expect((await send(other, "PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
     const refused = await send(other, "PUT", `http://api.localhost:8787/cooks/${crypto.randomUUID()}`, { recipe_id: rslug, servings: 2 });
