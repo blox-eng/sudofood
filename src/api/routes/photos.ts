@@ -185,10 +185,14 @@ async function bytesOf(env: Env, sent: Photo): Promise<Bytes> {
 }
 
 // A refused call keeps none of its photos: their rows go, and the hourly cron removes their files.
-async function stored(c: Context<ApiEnv>, photos: Bytes[], place: (ids: string[]) => Promise<void>): Promise<string[]> {
+// Each photo is loaded only as it is stored, so one photo's bytes are held at a time.
+async function stored(c: Context<ApiEnv>, photos: (() => Promise<Bytes>)[], place: (ids: string[]) => Promise<void>): Promise<string[]> {
   const ids: string[] = [];
   try {
-    for (const each of photos) ids.push((await storePhoto(c.env, c.get("cook"), each.bytes, each.type)).id);
+    for (const load of photos) {
+      const each = await load();
+      ids.push((await storePhoto(c.env, c.get("cook"), each.bytes, each.type)).id);
+    }
     await place(ids);
     return ids;
   } catch (err) {
@@ -298,10 +302,10 @@ export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook
 }
 
 // Stores the photos where checkPlaces allowed, a second cover in the gallery, and answers each by place.
-export async function placePhotos(c: Context<ApiEnv>, target: Target, place: string[], load: () => Promise<Bytes[]>) {
+export async function placePhotos(c: Context<ApiEnv>, target: Target, place: string[], photos: (() => Promise<Bytes>)[]) {
   const secondCovers = new Set(place.flatMap((each, i) => (each === "cover" && place.indexOf("cover") < i ? [i] : [])));
   const places = place.map((each, i) => (secondCovers.has(i) ? "gallery" : each));
-  const ids = await stored(c, await load(), (added) => target.write(added, places));
+  const ids = await stored(c, photos, (added) => target.write(added, places));
   const placed = ids.map((id, i) => ({ id, place: places[i]! }));
   return { added: placed, message: target.message(placed, secondCovers) };
 }
@@ -329,6 +333,8 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
       const message = confirm === false ? "Where does each photo go?" : askCook;
       return c.json({ confirm_needed: true as const, message, choices: target.choices, place: place ?? unplaced }, 200);
     }
-    return c.json(await placePhotos(c, target, place, () => Promise.all(photos.map((each) => bytesOf(c.env, each)))), 201);
+    // Every link is fetched before any photo is stored, so a link that fails stores nothing.
+    const fetched = await Promise.all(photos.map((each) => bytesOf(c.env, each)));
+    return c.json(await placePhotos(c, target, place, fetched.map((each) => async () => each)), 201);
   });
 }

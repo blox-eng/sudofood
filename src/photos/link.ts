@@ -69,6 +69,7 @@ const words = {
   signIn: "Sign in to sudo.food as the cook who asked for this link, then open it again.",
   stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
   noPhoto: "Send at least one photo.",
+  tooMuch: "This send is over 20 MB. Send fewer photos at once.",
   expired: "This photo link expired. Ask your assistant for a new one.",
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
@@ -206,6 +207,21 @@ function closed(c: Context<ApiEnv>, { status, text, signIn }: Exclude<Opened, { 
 
 const rows = Array.from({ length: maxPhotos }, (_, i) => i + 1);
 const shownRows = 3;
+// One send is parsed in memory, and a Worker holds 128 MB: 20 MB keeps the form and a photo's copies well inside it.
+const maxSend = 20 * 1024 * 1024;
+
+// The request's body, refused past limit bytes as it streams in, so it is never held whole beside its parse.
+function capped(body: ReadableStream<Uint8Array> | null, limit: number): { body: ReadableStream<Uint8Array> | null; over: () => boolean } {
+  let size = 0;
+  const cap = new TransformStream<Uint8Array, Uint8Array>({
+    transform(chunk, out) {
+      size += chunk.byteLength;
+      if (size > limit) out.error(new Error("over the limit"));
+      else out.enqueue(chunk);
+    },
+  });
+  return { body: body?.pipeThrough(cap) ?? null, over: () => size > limit };
+}
 
 function photosPage(c: Context<ApiEnv>, target: Target, text?: string, status = 200) {
   const row = (n: number) => html`<fieldset>
@@ -223,7 +239,7 @@ function photosPage(c: Context<ApiEnv>, target: Target, text?: string, status = 
     body: panel(
       "photos",
       html`<h1>Add photos to ${target.title}</h1>
-<p class="dim">Up to ${maxPhotos} photos: JPEG, PNG or WebP under 5 MB each. Location and camera data are removed before anyone sees them.
+<p class="dim">Up to ${maxPhotos} photos and 20 MB in one send: JPEG, PNG or WebP under 5 MB each. Location and camera data are removed before anyone sees them.
 Pick where each one goes, then send. This link works for 24 hours, while you are signed in as yourself.</p>
 <ul>${[...new Set(target.choices.map((choice) => choice.shows))].map((shows) => html`<li>${shows}</li>`)}</ul>
 ${text ? html`<p class="message">${text}</p>` : ""}
@@ -238,16 +254,14 @@ ${rows.slice(0, shownRows).map(row)}
 }
 
 async function sendPhotos(c: Context<ApiEnv>, target: Target): Promise<Response> {
-  // The form around the photos adds a few hundred bytes each; 64 KiB leaves room for any browser's.
   const max = Number(c.env.PHOTO_MAX_BYTES);
-  const limit = maxPhotos * max + 65_536;
-  const body = Number(c.req.header("content-length") ?? 0) > limit ? undefined : await readCapped(c.req.raw.body, limit);
-  if (body === undefined) return photosPage(c, target, words.badFile, 413);
+  if (Number(c.req.header("content-length") ?? 0) > maxSend) return photosPage(c, target, words.tooMuch, 413);
+  const sending = capped(c.req.raw.body, maxSend);
   let form: FormData;
   try {
-    form = await new Response(body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
+    form = await new Response(sending.body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
   } catch {
-    return photosPage(c, target, words.badFile, 400);
+    return sending.over() ? photosPage(c, target, words.tooMuch, 413) : photosPage(c, target, words.badFile, 400);
   }
   if (!(await passesTurnstile(c.env, form.get("cf-turnstile-response"), "photo", c.req.header("cf-connecting-ip")))) {
     return photosPage(c, target, words.person, 400);
@@ -261,8 +275,11 @@ async function sendPhotos(c: Context<ApiEnv>, target: Target): Promise<Response>
   const place = sent.map((each) => each.place);
   try {
     checkPlaces(target, place, sent.length);
-    const { message } = await placePhotos(c, target, place, () =>
-      Promise.all(sent.map(async ({ file }) => ({ bytes: new Uint8Array(await file.arrayBuffer()), type: file.type as PhotoType }))),
+    const { message } = await placePhotos(
+      c,
+      target,
+      place,
+      sent.map(({ file }) => async () => ({ bytes: new Uint8Array(await file.arrayBuffer()), type: file.type as PhotoType })),
     );
     return notice(c, 200, `Photos added. ${message}`);
   } catch (err) {

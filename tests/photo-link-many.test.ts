@@ -3,7 +3,7 @@ import { decodeJwt } from "jose";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { photoPlaces } from "../src/photos/places.ts";
 import { escape } from "../src/web/layout.ts";
-import { jpeg } from "./fixtures/images.ts";
+import { intoJpeg, jpeg, jpegSegment } from "./fixtures/images.ts";
 import { answerOf, modernTool } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -81,14 +81,20 @@ async function uploadLink(who: { api: string }, target: { recipe_id: string } | 
   return new URL(res.body.url).pathname;
 }
 
-function send(path: string, photos: { place: string }[], { as = owner as { session: string } | null, token = dummyToken } = {}) {
+function send(path: string, photos: { place: string }[], { as = owner as { session: string } | null, token = dummyToken, file = jpeg } = {}) {
   const form = new FormData();
   photos.forEach((photo, i) => {
-    form.set(`photo_${i + 1}`, new File([jpeg], `photo-${i + 1}.jpg`, { type: "image/jpeg" }));
+    form.set(`photo_${i + 1}`, new File([file], `photo-${i + 1}.jpg`, { type: "image/jpeg" }));
     form.set(`place_${i + 1}`, photo.place);
   });
   form.set("cf-turnstile-response", token);
   return fetchWorker(`${origin}${path}`, { method: "POST", headers: { origin, ...(as ? cookie(as) : {}) }, body: form });
+}
+
+// A JPEG of about size bytes: comments, which storing strips, fill it out.
+function photoOf(size: number): Uint8Array<ArrayBuffer> {
+  const comment = jpegSegment(0xfe, new Uint8Array(65_000).fill(0x41));
+  return new Uint8Array(intoJpeg(jpeg, ...Array.from({ length: Math.floor(size / comment.length) }, () => comment)));
 }
 
 const page = (path: string, as?: { session: string }) => fetchWorker(`${origin}${path}`, { headers: as ? cookie(as) : {} });
@@ -268,6 +274,29 @@ describe("the upload link for several photos", () => {
     expect(own).toHaveLength(1);
     const observations = (await serviceCall(`/observations?cook_id=eq.${cook}&select=id,step,attachment_ids`)) as { id: string; step: number; attachment_ids: string[] }[];
     expect(observations).toEqual([{ id: `photo-${observations[0]!.attachment_ids[0]}`, step: 3, attachment_ids: [expect.any(String)] }]);
+  });
+
+  it("a send over 20 MB is refused before parsing", async () => {
+    const recipe = await liveRecipe(owner);
+    const path = await uploadLink(owner, { recipe_id: recipe });
+    const page20 = await (await page(path, owner)).text();
+    expect(page20).toContain("Up to 10 photos and 20 MB in one send");
+    const before = await filesOf(owner);
+    const res = await send(path, [1, 2, 3, 4, 5].map(() => ({ place: "gallery" })), { file: photoOf(4.2 * 1024 * 1024) });
+    expect(res.status).toBe(413);
+    expect(await res.text()).toContain("This send is over 20 MB. Send fewer photos at once.");
+    expect(await filesOf(owner)).toBe(before);
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("four 4 MB photos store", async () => {
+    const recipe = await liveRecipe(owner);
+    const path = await uploadLink(owner, { recipe_id: recipe });
+    const res = await send(path, [1, 2, 3, 4].map(() => ({ place: "gallery" })), { file: photoOf(4 * 1024 * 1024) });
+    const text = await res.text();
+    expect(res.status, text).toBe(200);
+    expect(text).toContain("Gallery: 4 photos.");
+    expect((await current(recipe)).attachment_ids).toHaveLength(4);
   });
 
   it("a send with no photo, or a place that names no step, stores nothing and says why", async () => {
