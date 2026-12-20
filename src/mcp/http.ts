@@ -17,6 +17,9 @@ export type McpCaller = { cookId: string; authorization: string; owner: boolean 
 // A cap on each POST body, so a request cannot make the Worker parse an unbounded body.
 const maxBodyBytes = 65_536;
 const tooLargeMessage = "This request is over 64 KiB. Send a smaller request, or fewer calls in one batch.";
+// add_photo's photos as data must fit in the cap: base64 makes 45 KB of photo about 60 KB.
+const photoAdvice = "A photo as data must be under about 45 KB: send a phone photo by link, or with upload_link: true for the cook to send their own.";
+const callsAddPhoto = (head: Uint8Array) => /"name"\s*:\s*"add_photo"/.test(new TextDecoder().decode(head));
 
 export function rpcError(status: number, code: number, message: string): Response {
   return Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status });
@@ -135,28 +138,33 @@ export async function mcpFetch(request: Request, env: Env, ctx: Pick<ExecutionCo
   return sealed(res, origin);
 }
 
-// The body, read up to maxBodyBytes; undefined past that, before the rest arrives.
-async function boundedBody(request: Request): Promise<Uint8Array | undefined> {
-  if (Number(request.headers.get("content-length")) > maxBodyBytes) return undefined;
-  if (request.body === null) return new Uint8Array();
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  const reader = request.body.getReader();
-  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
-    size += chunk.value.byteLength;
-    if (size > maxBodyBytes) {
-      await reader.cancel();
-      return undefined;
-    }
-    chunks.push(chunk.value);
-  }
-  const body = new Uint8Array(size);
+function joined(chunks: Uint8Array[]): Uint8Array {
+  const body = new Uint8Array(chunks.reduce((size, chunk) => size + chunk.byteLength, 0));
   let at = 0;
   for (const chunk of chunks) {
     body.set(chunk, at);
     at += chunk.byteLength;
   }
   return body;
+}
+
+// The body, read up to maxBodyBytes. Past that, only its first maxBodyBytes, to say which tool it
+// calls; the rest is never read.
+async function boundedBody(request: Request): Promise<{ body: Uint8Array } | { head: Uint8Array }> {
+  if (request.body === null) return { body: new Uint8Array() };
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = request.body.getReader();
+  for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+    if (size + chunk.value.byteLength > maxBodyBytes) {
+      chunks.push(chunk.value.subarray(0, maxBodyBytes - size));
+      await reader.cancel();
+      return { head: joined(chunks) };
+    }
+    size += chunk.value.byteLength;
+    chunks.push(chunk.value);
+  }
+  return { body: joined(chunks) };
 }
 
 // The JSON-RPC messages of a POST body, single or batch; none when it is not JSON.
@@ -196,8 +204,9 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
     return new Response(null, { status: 405, headers: { allow: "POST" } });
   }
 
-  const body = await boundedBody(request);
-  if (body === undefined) return rpcError(413, ProtocolErrorCode.InvalidRequest, tooLargeMessage);
+  const read = await boundedBody(request);
+  if ("head" in read) return rpcError(413, ProtocolErrorCode.InvalidRequest, callsAddPhoto(read.head) ? `${tooLargeMessage} ${photoAdvice}` : tooLargeMessage);
+  const { body } = read;
   const messages = rpcMessages(body);
   if (messages.length > maxBatch) return rpcError(400, ProtocolErrorCode.InvalidRequest, batchMessage);
   if (messages.some(isListen)) return rpcError(400, ProtocolErrorCode.MethodNotFound, listenMessage);

@@ -162,10 +162,11 @@ const servingsLine = (servings: number) =>
 // The cover large, then every photo as a link to itself: site/recipe.ts shows a chosen one large, and h and l move.
 function photoStrip({ title, image, strip, steps }: RecipePage): Markup {
   const alt = (step: number | null) => (step === null ? title : `${title}, ${steps[step - 1]?.label ?? `step ${step}`}`);
+  const cover = strip.findIndex(({ step }) => step === null);
   return html`${image && html`<div class="shown"><img src="${image}" alt="${title}"></div>`}
 ${strip.length > 1 && html`<nav class="strip" aria-label="Photos">${strip.map(
     ({ image: src, step }, i) =>
-      html`<a href="${src}"${i === 0 ? html` aria-current="true"` : ""}><img src="${src}" alt="${alt(step)}" loading="lazy"><small>${step === null ? "cover" : `step ${step}`}</small></a>`,
+      html`<a href="${src}"${i === 0 ? html` aria-current="true"` : ""}><img src="${src}" alt="${alt(step)}" loading="lazy">${step !== null ? html`<small>step ${step}</small>` : i === cover && html`<small>cover</small>`}</a>`,
   )}</nav>`}`;
 }
 

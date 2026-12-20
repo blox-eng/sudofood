@@ -216,7 +216,7 @@ describe("saving a variation, hostile first", () => {
     expect(seen.status, seen.text).toBe(201);
     await finish(cookA, id, { notes: cookNote });
 
-    const saved = await save(cookA, id, { title: `Selfpub var ${run} private` });
+    const saved = await save(cookA, id, { title: `Selfpub var ${run} private`, confirm: true });
     expect(saved.status, saved.text).toBe(201);
     const recipe = await send(cookB, "GET", `/recipes/${saved.body.id}`);
     expect(recipe.status).toBe(200);
@@ -536,7 +536,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     await tool(cookE, "put_observation", { id, obsId: "obs-boil", step: 6, actual: { minutes: 3 } });
     await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
     const title = `Selfpub var ${run} with gouda`;
-    const saved = await tool(cookE, "save_cook_as_recipe", { id, title });
+    const saved = await tool(cookE, "save_cook_as_recipe", { id, title, confirm: true });
     const { handle } = (await send(cookE, "GET", `/cooks/${id}`)).body as { handle: string };
 
     expect(saved.url).toBe(`${origin}/recipes/${saved.id}`);

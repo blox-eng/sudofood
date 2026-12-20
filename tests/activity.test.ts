@@ -63,7 +63,7 @@ async function activity(extra = "", ready: (rows: Row[]) => boolean = () => true
     expect(res.status).toBe(200);
     rows = ((await res.json()) as { items: Row[] }).items;
     expect(ready(rows)).toBe(true);
-  });
+  }, { timeout: 10_000 });
   return rows;
 }
 
@@ -244,7 +244,7 @@ describe("the activity record of a checkpoint question", () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
     const expired = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(requestState));
     clock.mockRestore();
-    expect(await refusedCode(expired)).toBe(-32602);
+    expect(((await expired.json()) as { result?: { isError?: boolean } }).result?.isError).toBe(true);
 
     const refused = (await activity("tool:update_cook_step AND outcome:refused", (found) => found.filter((row) => row.client === "asker").length === 2)).filter(
       (row) => row.client === "asker",

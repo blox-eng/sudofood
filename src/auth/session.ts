@@ -44,12 +44,12 @@ export async function cookieCook(c: PageContext): Promise<string | undefined> {
   }
 }
 
-export function startSession(c: PageContext, tokens: Tokens): void {
+export function startSession<E extends PageEnv>(c: Context<E>, tokens: Tokens): void {
   setCookie(c, accessCookie, tokens.access_token, { ...cookieOptions, maxAge: thirtyDays });
   setCookie(c, refreshCookie, tokens.refresh_token, { ...cookieOptions, maxAge: thirtyDays });
 }
 
-export function endSession(c: PageContext): void {
+export function endSession<E extends PageEnv>(c: Context<E>): void {
   deleteCookie(c, accessCookie, cookieOptions);
   deleteCookie(c, refreshCookie, cookieOptions);
 }
@@ -107,7 +107,7 @@ async function userId(env: Env, token: string): Promise<string | null> {
 
 // The signed-in cook, checked with Supabase on every request (getUser), so a signed-out or revoked
 // session stops at once. An expired access token is refreshed once with the refresh cookie.
-export async function currentSession(c: PageContext): Promise<Session | null> {
+export async function currentSession<E extends PageEnv>(c: Context<E>): Promise<Session | null> {
   const token = getCookie(c, accessCookie, "host");
   if (token) {
     const id = await userId(c.env, token);

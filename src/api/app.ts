@@ -12,6 +12,7 @@ import { addKitchensRoutes, kitchensRoutes } from "./routes/kitchens.ts";
 import { addMeRoutes, meRoutes } from "./routes/me.ts";
 import { addObservationRoutes, observationRoutes } from "./routes/observations.ts";
 import { addOwnerAccess, addOwnerRoutes, ownerRoutes } from "./routes/owner.ts";
+import { addPhotoRoutes, photoRoutes } from "./routes/photos.ts";
 import { addRecipeRoutes, recipeRoutes } from "./routes/recipes.ts";
 import { addReferenceRoutes, referenceRoutes } from "./routes/reference.ts";
 
@@ -24,6 +25,7 @@ export const routes = [
   ...cookRoutes,
   ...observationRoutes,
   ...attachmentRoutes,
+  ...photoRoutes,
   ...exportRoutes,
   ...meRoutes,
   ...ownerRoutes,
@@ -69,7 +71,7 @@ app.use(async (c, next) => {
   c.header("x-content-type-options", "nosniff");
 });
 // Before the sign-in check, so the answer is the same for everyone (src/config.ts, photosReady).
-const photoOperations = new Set(["prepare_attachment_upload", "confirm_attachment_upload", "delete_attachment", "get_attachment_content", "get_photo_link"]);
+const photoOperations = new Set(["prepare_attachment_upload", "confirm_attachment_upload", "add_photo", "delete_attachment", "get_attachment_content", "get_photo_link"]);
 const photosGate: MiddlewareHandler<ApiEnv> = async (c, next) => {
   if (!photosReady(c.env)) throw photosNotReady();
   await next();
@@ -90,7 +92,7 @@ app.get("/openapi.json", readLimit);
 export const api = addOwnerRoutes(
   addMeRoutes(
     addExportRoutes(
-      addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app))))))),
+      addPhotoRoutes(addAttachmentRoutes(addObservationRoutes(addCookRoutes(addKitchensRoutes(addReferenceRoutes(addCatalogRoutes(addRecipeRoutes(app)))))))),
     ),
   ),
 );
