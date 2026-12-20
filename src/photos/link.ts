@@ -3,7 +3,7 @@ import { columns, type Row } from "../api/attachment.ts";
 import { ApiError, photosMessage, unavailable } from "../api/errors.ts";
 import { confirmUpload, photoTypes } from "../api/routes/attachments.ts";
 import { cookFull } from "../api/routes/cooks.ts";
-import { checkPlaces, maxPhotos, photoTarget, placePhotos, type Target } from "../api/routes/photos.ts";
+import { checkPlaces, maxPhotos, noPhoto, photoTarget, placePhotos, type Target } from "../api/routes/photos.ts";
 import { checkSigned, currentSession, sign } from "../auth/session.ts";
 import type { ApiEnv } from "../auth/verify.ts";
 import type { PhotoType } from "./strip.ts";
@@ -68,7 +68,6 @@ const words = {
   invalid: "This photo link is not one sudo.food made. Ask your assistant for a new one.",
   signIn: "Sign in to sudo.food as the cook who asked for this link, then open it again.",
   stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
-  noPhoto: "Send at least one photo.",
   tooMuch: "This send is over 20 MB. Send fewer photos at once.",
   expired: "This photo link expired. Ask your assistant for a new one.",
   used: "This photo link was already used. Ask your assistant for a new one.",
@@ -270,7 +269,7 @@ async function sendPhotos(c: Context<ApiEnv>, target: Target): Promise<Response>
     const file = form.get(`photo_${n}`);
     return file instanceof File && file.size > 0 ? [{ file, place: String(form.get(`place_${n}`) ?? target.unplaced) }] : [];
   });
-  if (sent.length === 0) return photosPage(c, target, words.noPhoto, 400);
+  if (sent.length === 0) return photosPage(c, target, noPhoto, 400);
   if (sent.some(({ file }) => file.size > max)) return photosPage(c, target, words.badFile, 413);
   const place = sent.map((each) => each.place);
   try {
@@ -283,7 +282,6 @@ async function sendPhotos(c: Context<ApiEnv>, target: Target): Promise<Response>
     );
     return notice(c, 200, `Photos added. ${message}`);
   } catch (err) {
-    // A refusal: the form again, with the reason, and nothing stored.
     if (isRefusal(err)) return photosPage(c, target, err.message, err.status);
     throw err;
   }

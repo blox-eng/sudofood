@@ -22,6 +22,7 @@ const dataPhotos = 3;
 const linkMs = 10_000;
 const notFetchable = "That link is not a photo sudo.food can fetch. Send the file, or ask for an upload link.";
 const askCook = "Ask the cook where each photo goes, then call add_photo again with place.";
+export const noPhoto = "Send at least one photo.";
 
 const photoName = z.string().max(200).optional().openapi({ description: "The file's name, to show the cook." });
 const photo = z.union(
@@ -46,7 +47,7 @@ const addPhotoBody = z
     cook_id: z.uuid({ error: "A cook id is a UUID." }).optional().openapi({ description: "Your cook's id, when the photos are for a cook." }),
     photos: z
       .array(photo)
-      .min(1, { error: "Send at least one photo." })
+      .min(1, { error: noPhoto })
       .max(maxPhotos, { error: `Send at most ${maxPhotos} photos in one call.` })
       .optional()
       .openapi({ description: "The photos. Leave it out with upload_link." }),
@@ -64,7 +65,7 @@ const addPhotoBody = z
   .refine((body) => body.upload_link === undefined || (body.photos === undefined && body.place === undefined), {
     error: "Send photos, or upload_link: true without photos or place.",
   })
-  .refine((body) => body.upload_link !== undefined || body.photos !== undefined, { error: "Send at least one photo." });
+  .refine((body) => body.upload_link !== undefined || body.photos !== undefined, { error: noPhoto });
 
 const choice = z.object({
   place: z.string(),
@@ -295,7 +296,6 @@ async function cookTarget(c: Context<ApiEnv>, write: Read, cookId: string): Prom
   };
 }
 
-// The caller's recipe or cook that photos go to, read and checked.
 export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string }, photos: number): Promise<Target> {
   const write = db(c.env, c.get("cook").token);
   return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!, photos);
