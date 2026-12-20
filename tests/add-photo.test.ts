@@ -315,6 +315,36 @@ describe("add_photo on a recipe", () => {
     expect(after.steps[1]!.attachment_ids).toEqual([step]);
   });
 
+  // A cook writes 10 drafts a day at level 0, and each change here is one: two authors share the rounds.
+  // The list's change and the new version took the row and the author's write-limit lock in opposite orders.
+  it("update_recipe's photo list and a new version at once do not deadlock", async () => {
+    for (const author of [keeper, stranger]) {
+      const held = await storedPhotos(2, author);
+      const id = `selfpub-add-photo-${Math.random().toString(16).slice(2, 10)}`;
+      await serviceCall("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: decodeJwt(author).sub, attachment_ids: held }) });
+      const carbonara = (await (await exports.default.fetch(new Request(`${api}/recipes/carbonara/versions/1`))).json()) as { body: object };
+      await serviceCall("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70 } }) });
+      const send = async (method: string, path: string, body: unknown) => {
+        const res = await exports.default.fetch(
+          new Request(`${api}${path}`, { method, headers: { authorization: `Bearer ${author}`, "content-type": "application/json" }, body: JSON.stringify(body) }),
+        );
+        return { status: res.status, text: await res.text() };
+      };
+      const published = await send("POST", `/recipes/${id}/publication`, { confirm: true });
+      expect(published.status, published.text).toBe(200);
+      for (let round = 0; round < 4; round++) {
+        const [photos, version] = await Promise.all([
+          send("PATCH", `/recipes/${id}`, { attachment_ids: round % 2 === 0 ? [...held].reverse() : held }),
+          send("PATCH", `/recipes/${id}`, { title: `${id} ${round}` }),
+        ]);
+        // A deadlock answers 503. The title's publish may still meet the list's change and answer 409,
+        // which publish_own_recipe's unlocked read allows: a conflict to retry, not this test's.
+        expect(photos.status, photos.text).toBe(200);
+        expect([200, 409], version.text).toContain(version.status);
+      }
+    }
+  });
+
   it("at the cap: refused before anything is fetched or stored", async () => {
     const held = Array.from({ length: 49 }, () => crypto.randomUUID());
     const recipe = await liveRecipe(held);

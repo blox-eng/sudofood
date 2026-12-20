@@ -8,6 +8,9 @@ select plan(10);
 insert into auth.users (id, instance_id, aud, role, email) values
   ('a5500000-0000-4000-8000-0000000000a5', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-add-a@example.test'),
   ('b5500000-0000-4000-8000-0000000000b5', '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'pgtap-add-b@example.test');
+insert into auth.sessions (id, user_id) values
+  ('a5550000-0000-4000-8000-0000000000a5', 'a5500000-0000-4000-8000-0000000000a5'),
+  ('b5550000-0000-4000-8000-0000000000b5', 'b5500000-0000-4000-8000-0000000000b5');
 insert into public.profiles (user_id, handle) values
   ('a5500000-0000-4000-8000-0000000000a5', 'pgtap_add_a'),
   ('b5500000-0000-4000-8000-0000000000b5', 'pgtap_add_b');
@@ -36,10 +39,10 @@ select ok(not has_function_privilege('authenticated', 'public.publish_own_photos
 
 -- Hostile first: another cook's recipe, another cook's photo.
 set local role authenticated;
-set local request.jwt.claims = '{"sub": "b5500000-0000-4000-8000-0000000000b5", "role": "authenticated"}';
+set local request.jwt.claims = '{"sub": "b5500000-0000-4000-8000-0000000000b5", "role": "authenticated", "session_id": "b5550000-0000-4000-8000-0000000000b5"}';
 select throws_ok($$ select public.add_own_recipe_photos('pgtap-add-live', '{}', '{b5500000-0000-4000-8000-000000000001}') $$,
   'PT404', 'No recipe of yours has that id.', 'B cannot add to A''s recipe');
-set local request.jwt.claims = '{"sub": "a5500000-0000-4000-8000-0000000000a5", "role": "authenticated"}';
+set local request.jwt.claims = '{"sub": "a5500000-0000-4000-8000-0000000000a5", "role": "authenticated", "session_id": "a5550000-0000-4000-8000-0000000000a5"}';
 select throws_ok($$ select public.add_own_recipe_photos('pgtap-add-live', '{}', '{b5500000-0000-4000-8000-000000000001}') $$,
   'PT403', 'Attach only files you uploaded.', 'another cook''s photo is refused on a live recipe');
 select throws_ok($$ select public.add_own_recipe_photos('draft-pgtap-add-draft', '{}', '{b5500000-0000-4000-8000-000000000001}') $$,
