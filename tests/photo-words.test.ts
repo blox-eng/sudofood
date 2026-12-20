@@ -71,6 +71,59 @@ it("photo-words: each sentence names its place", () => {
   expect(photoPlaces.gallery).toContain("does not show while cooking");
   expect(photoPlaces.step).toMatch(/while cooking.*list_cook_steps.*get_cook/);
   for (const place of ["cook", "observation"] as const) expect(photoPlaces[place], place).toMatch(/on the cook|of the cook/);
+  expect(photoPlaces.technique).toMatch(/on the technique.*get_technique.*expand=attachments/);
+  expect(photoPlaces.technique).toContain("not on a recipe or a cook");
   expect(listRule).toContain("replaces the whole list");
   expect(listRule).toContain("add_photo");
+});
+
+type Schema = { $ref?: string; properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[]; additionalProperties?: Schema | boolean };
+type Operation = { operationId: string; description?: string; requestBody?: { content: Record<string, { schema?: Schema }> } };
+
+const longWay = "The long way: add_photo does all three steps and asks where each photo goes.";
+const named = ["prepare_attachment_upload", "confirm_attachment_upload", "get_photo_link", "add_photo", "save_cook_as_recipe"];
+const words: Record<string, string[]> = {
+  create_recipe: [photoPlaces.cover, photoPlaces.step, photoPlaces.gallery],
+  save_cook_as_recipe: [photoPlaces.cover, photoPlaces.step, photoPlaces.gallery],
+  update_recipe: [photoPlaces.cover, photoPlaces.step, photoPlaces.gallery, listRule],
+  update_cook: [photoPlaces.cook, photoPlaces.observation],
+  put_observation: [photoPlaces.cook, photoPlaces.observation],
+  create_technique: [photoPlaces.technique],
+  update_technique: [photoPlaces.technique],
+  add_photo: [photoPlaces.cover, photoPlaces.step, photoPlaces.gallery, photoPlaces.cook, photoPlaces.observation],
+  prepare_attachment_upload: [longWay],
+  confirm_attachment_upload: [longWay],
+  get_photo_link: [longWay],
+};
+
+async function photoTools(): Promise<Operation[]> {
+  const doc = (await send(undefined, "GET", "/openapi.json")).body;
+  const resolve = (schema: Schema) => (schema.$ref ? doc.components.schemas[schema.$ref.split("/").pop()!] : schema);
+  const holdsIds = (schema: Schema | undefined, seen = new Set<Schema>()): boolean => {
+    if (!schema) return false;
+    const resolved = resolve(schema);
+    if (seen.has(resolved)) return false;
+    seen.add(resolved);
+    if (resolved.properties && "attachment_ids" in resolved.properties) return true;
+    const inner = [...Object.values(resolved.properties ?? {}), resolved.items, ...(resolved.anyOf ?? []), ...(resolved.oneOf ?? []), ...(resolved.allOf ?? [])];
+    if (typeof resolved.additionalProperties === "object") inner.push(resolved.additionalProperties);
+    return inner.some((child) => holdsIds(child, seen));
+  };
+  const ops = Object.values(doc.paths as Record<string, Record<string, Operation>>).flatMap((path) => Object.values(path));
+  return ops.filter((op) => named.includes(op.operationId) || Object.values(op.requestBody?.content ?? {}).some((media) => holdsIds(media.schema)));
+}
+
+it("every photo tool states its places", async () => {
+  const tools = await photoTools();
+  expect(tools.map((op) => op.operationId)).toEqual(expect.arrayContaining(Object.keys(words).filter((name) => name !== "add_photo")));
+  const unnamed = tools.filter((op) => !(op.operationId in words)).map((op) => `Add ${op.operationId} to the photo words table.`);
+  expect(unnamed).toEqual([]);
+  for (const op of tools) for (const sentence of words[op.operationId]!) expect(op.description, op.operationId).toContain(sentence);
+});
+
+it("the long way points at add_photo", async () => {
+  const tools = await photoTools();
+  for (const name of ["prepare_attachment_upload", "confirm_attachment_upload", "get_photo_link"]) {
+    expect(tools.find((op) => op.operationId === name)?.description, name).toContain(longWay);
+  }
 });

@@ -7,6 +7,7 @@ import { closest } from "../../domain/text.ts";
 import { parameterRangeProblems, problems, type Technique, techniqueSchema as techniqueJsonSchema } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
 import { db } from "../../store/db.ts";
+import { photoPlaces } from "../../photos/places.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, clip, errorResponse, networkLimitResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
@@ -442,7 +443,8 @@ export const createTechnique = createRoute({
   summary: "Send a technique",
   description:
     "Sends a technique as a draft: its name, principle, parameters, the capabilities it needs, whether it heats food, its failure modes and hints. " +
-    "The server gives it an id; anyone with the id reads it, marked draft. The owner publishes or rejects it. Needs a sudo.food sign-in.",
+    "The server gives it an id; anyone with the id reads it, marked draft. The owner publishes or rejects it. " +
+    `${photoPlaces.technique} Needs a sudo.food sign-in.`,
   request: { body: { required: true, content: { "application/json": { schema: createTechniqueBody } } } },
   responses: {
     201: techniqueResponse("The draft."),
@@ -460,7 +462,8 @@ export const updateTechnique = createRoute({
   summary: "Change a technique draft",
   description:
     "Changes the fields it is sent of your technique draft (a JSON Merge Patch at the top level: a field sent replaces the one before). " +
-    "A published technique answers 409: the owner edits it. With If-Match, it changes only the draft of that ETag. Needs a sudo.food sign-in.",
+    "A published technique answers 409: the owner edits it. With If-Match, it changes only the draft of that ETag. " +
+    `${photoPlaces.technique} Needs a sudo.food sign-in.`,
   request: {
     params: idParam("draft-0b7f6c1e-8d1a-4c5e-9a43-2f1d5e6b7c80"),
     headers: ifMatch,

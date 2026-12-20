@@ -26,6 +26,7 @@ import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { recipes } from "../fields.ts";
 import { photosOf } from "../photos.ts";
+import { listRule, photoPlaces } from "../../photos/places.ts";
 import {
   byLink,
   checkDraft,
@@ -302,7 +303,9 @@ export const createRecipe = createRoute({
   description:
     "Sends a recipe as a draft, version 1: the fields get_recipe_version shows in body, with grams for base_servings. " +
     "The server gives it an id (recipe_id); anyone with the id reads it, marked draft, and it is absent from lists and cooks until the owner publishes it. " +
-    "With based_on, it is a variation of that published recipe, and lists under it once live. Needs a sudo.food sign-in.",
+    "With based_on, it is a variation of that published recipe, and lists under it once live. " +
+    `attachment_ids sets the recipe's photos, and a step's attachment_ids that step's. ${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
+    "Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: createRecipeBody } } } },
   responses: {
     201: draftVersionResponse("The draft, version 1."),
@@ -321,8 +324,9 @@ export const updateRecipe = createRoute({
   description:
     "Changes the fields it is sent of your recipe's newest version (a JSON Merge Patch at the top level: a field sent replaces the one before). " +
     "A draft version changes in place; a published recipe gets a new draft version, and its published versions never change. " +
-    "Your live recipe's changes go live at once. attachment_ids sets the recipe's photos, the first the cover, also on your live recipe; " +
-    "sent alone, it writes no new version. With If-Match, it changes only the version of that ETag. Needs a sudo.food sign-in.",
+    "Your live recipe's changes go live at once. attachment_ids sets the recipe's photos, also on your live recipe; sent alone, it writes no new version. " +
+    `${listRule} ${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
+    "With If-Match, it changes only the version of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: recipeId }),
     headers: ifMatch,

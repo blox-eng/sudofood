@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, type Cook, readerCook } from "../../auth/verify.ts";
 import { writeRefusal } from "../../limits.ts";
+import { longWay } from "../../photos/places.ts";
 import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
 import { db } from "../../store/db.ts";
@@ -76,7 +77,8 @@ export const prepareAttachmentUpload = createRoute({
   summary: "Prepare a file upload",
   description:
     "The first of three steps to add a photo: it returns the attachment's id and an upload_url that lasts 10 minutes. " +
-    "Send the file's bytes to upload_url with PUT, then confirm with confirm_attachment_upload. Needs a sudo.food sign-in.",
+    "Send the file's bytes to upload_url with PUT, then confirm with confirm_attachment_upload. " +
+    `${longWay} Needs a sudo.food sign-in.`,
   request: { body: { required: true, content: { "application/json": { schema: prepareBody } } } },
   responses: {
     201: { description: "The attachment, pending, and where to send its bytes.", content: { "application/json": { schema: preparedSchema } } },
@@ -98,7 +100,8 @@ export const confirmAttachmentUpload = createRoute({
   description:
     'The last of three steps: once the file is at its upload_url, send {"status": "uploaded"}. sudo.food checks that it is a JPEG, ' +
     "PNG or WebP under 5 MB and at most 8,000 pixels on a side and 40 megapixels, removes its GPS and other metadata, and stores it. Then link it with attachment_ids on a cook or an observation. " +
-    "With If-Match, it confirms only the attachment of that ETag. Needs a sudo.food sign-in.",
+    "With If-Match, it confirms only the attachment of that ETag. " +
+    `${longWay} Needs a sudo.food sign-in.`,
   request: {
     params: z.object({ id: attachmentId }),
     headers: z.object({ "if-match": z.string().optional().openapi({ description: "The ETag of the attachment as you read it." }) }),

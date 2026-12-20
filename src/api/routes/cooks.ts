@@ -12,6 +12,7 @@ import { forDisplay, servingsMessage } from "../../domain/scale.ts";
 import type { Capability, Equipment, Ingredient, Technique, Version } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
 import { photoLink } from "../../photos/link.ts";
+import { longWay, photoPlaces } from "../../photos/places.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
@@ -301,6 +302,7 @@ export const updateCook = createRoute({
   description:
     "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes, " +
     "attachment_ids (your confirmed uploads), and on a done cook of someone else's recipe a vote, up or down, with a vote_comment. " +
+    `${photoPlaces.cook} ${photoPlaces.observation} ` +
     "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
@@ -388,7 +390,8 @@ export const getPhotoLink = createRoute({
   description:
     "Returns a private web page address where the cook adds one photo of this cook from their phone or computer. " +
     "It works for 24 hours or one photo, whichever comes first, even after the cook signs out. " +
-    "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). Needs a sudo.food sign-in.",
+    "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). " +
+    `${longWay} Needs a sudo.food sign-in.`,
   request: { params: z.object({ id: cookId }) },
   responses: {
     200: {
@@ -677,6 +680,7 @@ export const saveCookAsRecipe = createRoute({
     "Saves your done cook as your own variation of its recipe, live at once for everyone at its own address, credited to your handle: " +
     "each replaced ingredient as its replacement, each time, temperature or number you recorded with put_observation, and your note. " +
     "Your photos come along: each one on an observation onto its step, and your cook's own onto the recipe, the first the cover; a recipe holds 50, and photo_note says when some stayed behind. " +
+    `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
     "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {

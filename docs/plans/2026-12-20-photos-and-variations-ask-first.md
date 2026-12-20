@@ -72,8 +72,8 @@ Cut the build branch `build/photos-ask-first` from `main` after this branch (`sp
 
 ### Task 3: every photo tool says where its photos show
 
-- **Files:** `src/api/routes/recipes.ts`, `src/api/routes/cooks.ts`, `src/api/routes/observations.ts`, `src/api/routes/attachments.ts`, `src/mcp/server.ts`, `tests/photo-words.test.ts`.
-- **Selection rule:** a photo tool is an operation whose request body or response schema has a property named `attachment_ids` at any depth, or whose operationId is in `["prepare_attachment_upload", "confirm_attachment_upload", "get_photo_link", "add_photo"]`. The test finds the first group from the schemas, so a new tool with `attachment_ids` and no words fails.
+- **Files:** `src/photos/places.ts`, `src/api/routes/recipes.ts`, `src/api/routes/cooks.ts`, `src/api/routes/observations.ts`, `src/api/routes/attachments.ts`, `src/api/routes/catalog.ts`, `src/mcp/server.ts`, `tests/photo-words.test.ts`.
+- **Selection rule:** a photo tool is an operation whose request body has a property named `attachment_ids` at any depth (following `$ref`), or whose operationId is in `["prepare_attachment_upload", "confirm_attachment_upload", "get_photo_link", "add_photo", "save_cook_as_recipe"]`. The test finds the first group from the schemas, so a new tool that takes `attachment_ids` and has no words fails.
 - **Required sentences:**
 
   | Tool | Sentences |
@@ -81,10 +81,12 @@ Cut the build branch `build/photos-ask-first` from `main` after this branch (`sp
   | `create_recipe`, `save_cook_as_recipe` | cover, step, gallery |
   | `update_recipe` | cover, step, gallery, `listRule` |
   | `update_cook`, `put_observation` | cook, observation |
-  | `add_photo` (Task 6 on) | cover, step, gallery, cook, observation |
+  | `create_technique`, `update_technique` | technique |
+  | `add_photo` (Task 6 on; skipped while it does not exist) | cover, step, gallery, cook, observation |
   | `prepare_attachment_upload`, `confirm_attachment_upload`, `get_photo_link` | the long-way line below |
   | a tool the rule finds that the table does not name | fails, with "Add <tool> to the photo words table." |
 
+- **Words:** `places.ts` gains a sixth key, `technique`: a technique's photo shows on the technique (`get_technique` with `expand=attachments`), and not on a recipe or a cook. `photo-words: each sentence names its place` tests it like the others.
 - **Test first:** `every photo tool states its places` asserts the table. `the long way points at add_photo`: the three upload tools hold "The long way: add_photo does all three steps and asks where each photo goes."
 - **Run:** `pnpm vitest run tests/photo-words.test.ts`. Before: fails. After: passes.
 - **Do:** import `photoPlaces` and `listRule` into each description. Change the photo lines of the MCP `instructions` in `server.ts` to name `add_photo` first.
@@ -301,6 +303,7 @@ Architecture lens:
 ## Changes during build
 
 - 2026-12-20: added Task 12b, the owner-credit fix. The owner asked for it in the same PR: two polpettine have the owner as author but were never flagged as written by a cook, so they show no byline and `credit_recipe` refuses them.
+- 2026-12-20: Task 3's rule was too wide (21 matches, 13 of them read-only), and `save_cook_as_recipe` has no `attachment_ids`. The rule now reads request bodies plus a named list, and `technique` gets its own place sentence.
 
 ## Calls
 
