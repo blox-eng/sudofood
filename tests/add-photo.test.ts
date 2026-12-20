@@ -204,6 +204,19 @@ describe("add_photo on a recipe", () => {
     expect(atLimit.status, atLimit.text).toBe(200);
   });
 
+  it("add-photo: photos over 20 MB in one call are refused and nothing is stored", async () => {
+    const recipe = await liveRecipe();
+    const big = concat(jpeg, new Uint8Array(4.5 * 1024 * 1024 - jpeg.length));
+    const links = Array.from({ length: 5 }, (_, i) => `${photoHost}/big-${i}.jpg`);
+    for (const link of links) web[link] = () => new Response(big, { headers: { "content-type": "image/jpeg" } });
+    const rows = (await rowsOf(token)).length;
+    const res = await addPhoto(token, { recipe_id: recipe, photos: links.map((link) => ({ link })), place: links.map(() => "gallery") });
+    expect(res.status, res.text).toBe(413);
+    expect(res.body).toMatchObject({ detail: "This send is over 20 MB. Send fewer photos at once." });
+    expect((await rowsOf(token)).length).toBe(rows);
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
   it("a 3 MB photo as data decodes natively", async () => {
     const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 7) % 256);
     let text = "";

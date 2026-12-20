@@ -64,11 +64,16 @@ async function checkPhotosLink(env: Env, value: string, now = Date.now()): Promi
 type Linked = { cookId: string; userId: string; expires: string };
 type CookState = { user_id: string; hidden: boolean; photo_link_spent_until: string | null; attachment_ids: string[] };
 
+// One send is parsed in memory, and a Worker holds 128 MB: 20 MB keeps the form and a photo's copies well inside it.
+// add_photo holds no more of a call's photos.
+export const maxSend = 20 * 1024 * 1024;
+export const tooMuchSent = "This send is over 20 MB. Send fewer photos at once.";
+
 const words = {
   invalid: "This photo link is not one sudo.food made. Ask your assistant for a new one.",
   signIn: "Sign in to sudo.food as the cook who asked for this link, then open it again.",
   stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
-  tooMuch: "This send is over 20 MB. Send fewer photos at once.",
+  tooMuch: tooMuchSent,
   expired: "This photo link expired. Ask your assistant for a new one.",
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
@@ -206,8 +211,6 @@ function closed(c: Context<ApiEnv>, { status, text, signIn }: Exclude<Opened, { 
 
 const rows = Array.from({ length: maxPhotos }, (_, i) => i + 1);
 const shownRows = 3;
-// One send is parsed in memory, and a Worker holds 128 MB: 20 MB keeps the form and a photo's copies well inside it.
-const maxSend = 20 * 1024 * 1024;
 
 // The request's body, refused past limit bytes as it streams in, so it is never held whole beside its parse.
 function capped(body: ReadableStream<Uint8Array> | null, limit: number): { body: ReadableStream<Uint8Array> | null; over: () => boolean } {

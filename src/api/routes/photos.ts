@@ -2,7 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { ApiEnv } from "../../auth/verify.ts";
 import { dohResolver, fetchImage } from "../../photos/fetch-link.ts";
-import { photosLink } from "../../photos/link.ts";
+import { maxSend, photosLink, tooMuchSent } from "../../photos/link.ts";
 import { photoPlaces } from "../../photos/places.ts";
 import { storePhoto } from "../../photos/store.ts";
 import type { PhotoType } from "../../photos/strip.ts";
@@ -95,7 +95,7 @@ export const addPhoto = createRoute({
   operationId: "add_photo",
   summary: "Add photos to your recipe or your cook",
   description:
-    `Adds photos to your recipe (recipe_id) or your cook (cook_id) in one call: each a link sudo.food fetches, or data, the file in base64. At most ${maxPhotos} photos, ${dataPhotos} of them as data. ` +
+    `Adds photos to your recipe (recipe_id) or your cook (cook_id) in one call: each a link sudo.food fetches, or data, the file in base64. At most ${maxPhotos} photos and 20 MB in all, ${dataPhotos} of them as data. ` +
     "data is only for small images under about 45 KB: an MCP request holds 64 KiB. A phone photo goes by link, or by upload_link: true for the cook's own photos. " +
     "sudo.food checks and stores each as confirm_attachment_upload does, without its GPS or other metadata. " +
     "place says where each goes. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. Without place, or with confirm: false, nothing is fetched or stored: " +
@@ -115,7 +115,7 @@ export const addPhoto = createRoute({
     404: errorResponse("No recipe or cook of yours has that id."),
     409: errorResponse("The recipe is a library recipe, whose photos are the owner's to change, or the owner rejected it; or the cook is abandoned or hidden."),
     412: errorResponse("The recipe changed while the photos were added. Nothing was added; call again."),
-    413: errorResponse(`More than ${dataPhotos} photos' worth of data in one call.`),
+    413: errorResponse(`More than ${dataPhotos} photos' worth of data in one call, or more than 20 MB of photos in all.`),
     422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe or cook would hold more than 50 photos."),
     ...draftResponses,
   },
@@ -333,8 +333,16 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
       const message = confirm === false ? "Where does each photo go?" : askCook;
       return c.json({ confirm_needed: true as const, message, choices: target.choices, place: place ?? unplaced }, 200);
     }
-    // Every link is fetched before any photo is stored, so a link that fails stores nothing.
-    const fetched = await Promise.all(photos.map((each) => bytesOf(c.env, each)));
+    // Every link is fetched before any photo is stored, so a link that fails stores nothing. One at a
+    // time, and no more than one send's bytes in all, to stay inside the Worker's memory.
+    const fetched: Bytes[] = [];
+    let held = 0;
+    for (const each of photos) {
+      const bytes = await bytesOf(c.env, each);
+      held += bytes.bytes.length;
+      if (held > maxSend) throw new ApiError(413, "too-much-data", tooMuchSent);
+      fetched.push(bytes);
+    }
     return c.json(await placePhotos(c, target, place, fetched.map((each) => async () => each)), 201);
   });
 }
