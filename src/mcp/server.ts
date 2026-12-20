@@ -42,7 +42,7 @@ export const instructions = [
   "and you ask the cook and record the answer with put_observation as id checkpoint-<step>.",
   "An answer other than yes comes with its fix. If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
   "Record what the cook measured or saw with put_observation.",
-  "add_photo puts a photo where the cook says: as data under 45 KB, a phone photo by link or upload_link.",
+  "add_photo puts a photo where the cook says; data under 45 KB, else link, upload_link, get_photo_link.",
   "The long way: prepare_attachment_upload, a PUT of the bytes to upload_url, confirm_attachment_upload, its id in attachment_ids.",
   "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
   "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
