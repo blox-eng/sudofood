@@ -25,7 +25,7 @@ const attachments: FieldList = {
   },
 };
 
-const photoTypes = ["image/jpeg", "image/png", "image/webp"] as const;
+export const photoTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
 
 const prepareBody = z.strictObject({
@@ -186,7 +186,7 @@ export const attachmentRoutes = [
   getAttachmentContent,
 ];
 
-const noAttachment = (id: string) => new ApiError(404, "not-found", `No file '${id}'.`);
+export const noAttachment = (id: string) => new ApiError(404, "not-found", `No file '${id}'.`);
 
 const readOne = async (read: Read, id: string) => (await readRows<Row>(read, `/attachments?select=${columns}&id=eq.${id}`))[0];
 
@@ -266,13 +266,13 @@ async function own(env: Env, id: string, userId: string | null): Promise<Row | u
   return ((await res.json()) as Row[])[0];
 }
 
-const photoProblem = (slug: "not-an-image" | "too-large") => new ApiError(422, slug, photoMessage);
+export const photoProblem = (slug: "not-an-image" | "too-large") => new ApiError(422, slug, photoMessage);
 
 const maxSide = 8000;
 const maxPixels = 40_000_000;
 
 // Moves the caller's attachment from one status to another, only while it still has the first.
-async function moveStatus(env: Env, id: string, userId: string | null, from: Row["status"], to: Record<string, unknown>): Promise<Row | undefined> {
+export async function moveStatus(env: Env, id: string, userId: string | null, from: Row["status"], to: Record<string, unknown>): Promise<Row | undefined> {
   const res = await privileged(env, `/attachments?id=eq.${id}&${ownedBy(userId)}&status=eq.${from}&select=${columns}`, {
     method: "PATCH",
     headers: { prefer: "return=representation", "content-type": "application/json" },
@@ -283,6 +283,47 @@ async function moveStatus(env: Env, id: string, userId: string | null, from: Row
     throw unavailable();
   }
   return ((await res.json()) as Row[])[0];
+}
+
+// A new pending attachment of the caller's. The database counts it against the hourly, daily and
+// storage limits (0013, 0019) and refuses one past them.
+export async function newAttachment(env: Env, token: string, content_type: string, bytes: number): Promise<string> {
+  const res = await db(env, token)(`/attachments?select=id`, {
+    method: "POST",
+    headers: { prefer: "return=representation" },
+    body: JSON.stringify({ content_type, bytes }),
+  });
+  if (!res.ok) {
+    const refused = await writeRefusal(res);
+    if (refused) throw refused;
+    console.error("attachments: the database answered a prepare", res.status, await res.text());
+    throw unavailable();
+  }
+  const [row] = (await res.json()) as { id: string }[];
+  if (row === undefined) throw unavailable();
+  return row.id;
+}
+
+// The bytes as a photo, stripped: under the size and dimension limits, or a Problem.
+export function checkedPhoto(env: Env, sent: Uint8Array): Photo {
+  if (sent.length > Number(env.PHOTO_MAX_BYTES)) throw photoProblem("too-large");
+  const photo = stripMetadata(sent);
+  if (photo === undefined) throw photoProblem("not-an-image");
+  if (photo.width > maxSide || photo.height > maxSide || photo.width * photo.height > maxPixels) {
+    throw new ApiError(422, "image-too-large", "Photos must be at most 8,000 pixels on a side and 40 megapixels.");
+  }
+  return photo;
+}
+
+// Stores the photo at files/<id> and marks the attachment uploaded, only while it still has the status
+// from; undefined when it was deleted meanwhile.
+export async function storeChecked(env: Env, id: string, userId: string | null, from: Row["status"], photo: Photo): Promise<Row | undefined> {
+  const stored = await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": photo.type }, body: photo.bytes });
+  if (!stored.ok) {
+    console.error("attachments: Storage answered a write", stored.status, await stored.text());
+    throw unavailable();
+  }
+  return moveStatus(env, id, userId, from, { status: "uploaded", content_type: photo.type, bytes: photo.bytes.length, storage_key: fileKey(id) });
 }
 
 // The upload, checked and stripped: a photo of the size declared at prepare, under the size and
@@ -307,12 +348,7 @@ async function checkedUpload(env: Env, id: string, declared: number | null): Pro
   if (sent.length !== declared) {
     throw new ApiError(422, "size-mismatch", "The file sent is not the size declared at prepare_attachment_upload. Prepare it again with its exact size.");
   }
-  const photo = stripMetadata(sent);
-  if (photo === undefined) throw photoProblem("not-an-image");
-  if (photo.width > maxSide || photo.height > maxSide || photo.width * photo.height > maxPixels) {
-    throw new ApiError(422, "image-too-large", "Photos must be at most 8,000 pixels on a side and 40 megapixels.");
-  }
-  return photo;
+  return checkedPhoto(env, sent);
 }
 
 // Checks the upload, stores it stripped at files/<id> and marks the attachment uploaded. The confirm
@@ -331,18 +367,8 @@ export async function confirmUpload(env: Env, before: Row, userId: string | null
   let row: Row | undefined;
   try {
     const photo = await checkedUpload(env, id, before.bytes);
-    const stored = await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": photo.type }, body: photo.bytes });
-    if (!stored.ok) {
-      console.error("attachments: Storage answered a write", stored.status, await stored.text());
-      throw unavailable();
-    }
+    row = await storeChecked(env, id, userId, "confirming", photo);
     await (await storageFetch(env, "DELETE", uploadKey(id))).body?.cancel();
-    row = await moveStatus(env, id, userId, "confirming", {
-      status: "uploaded",
-      content_type: photo.type,
-      bytes: photo.bytes.length,
-      storage_key: fileKey(id),
-    });
   } catch (err) {
     await moveStatus(env, id, userId, "confirming", { status: "pending" }).catch((release) =>
       console.error("attachments: could not release a confirm", id, release),
@@ -359,21 +385,9 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(prepareAttachmentUpload, async (c) => {
       const { content_type, bytes } = c.req.valid("json");
       if (bytes > Number(c.env.PHOTO_MAX_BYTES)) throw photoProblem("too-large");
-      const res = await db(c.env, c.get("cook").token)(`/attachments?select=id`, {
-        method: "POST",
-        headers: { prefer: "return=representation" },
-        body: JSON.stringify({ content_type, bytes }),
-      });
-      if (!res.ok) {
-        const refused = await writeRefusal(res);
-        if (refused) throw refused;
-        console.error("attachments: the database answered a prepare", res.status, await res.text());
-        throw unavailable();
-      }
-      const [row] = (await res.json()) as { id: string }[];
-      if (row === undefined) throw unavailable();
-      const { url, expires_at } = await signedUrl(c.env, "PUT", uploadKey(row.id), uploadSeconds, new Date(), bytes);
-      return c.json({ id: row.id, upload_url: url, expires_at }, 201);
+      const id = await newAttachment(c.env, c.get("cook").token, content_type, bytes);
+      const { url, expires_at } = await signedUrl(c.env, "PUT", uploadKey(id), uploadSeconds, new Date(), bytes);
+      return c.json({ id, upload_url: url, expires_at }, 201);
     })
     .openapi(confirmAttachmentUpload, async (c) => {
       const { id } = c.req.valid("param");
