@@ -235,8 +235,9 @@ const listEntry = (entry: Entry, at: number) =>
 function preview(entry: Entry | undefined): Markup {
   if (!entry) return html`<p class="facts">No recipe matches. Change the search with <kbd>⌘F</kbd> or <kbd>/</kbd>.</p>`;
   const { row, photos } = entry;
+  const cover = photos.findIndex(({ step }) => step === null);
   return html`<div class="pv">${picture(entry)}
-${photos.length > 1 && html`<div class="strip">${photos.map((photo) => html`<span><img src="${photo.url}" alt="${photo.alt}" loading="lazy"><small>${photo.step === null ? "cover" : `step ${photo.step}`}</small></span>`)}</div>`}
+${photos.length > 1 && html`<div class="strip">${photos.map((photo, i) => html`<span><img src="${photo.url}" alt="${photo.alt}" loading="lazy">${photo.step !== null ? html`<small>step ${photo.step}</small>` : i === cover && html`<small>cover</small>`}</span>`)}</div>`}
 <h2>${row.title}</h2><p class="facts">${duration(row.total_minutes)} · ${row.level} · ${row.main} · ${plural(row.base_servings, "serving")}${byLine(row)}</p>
 ${row.step1 !== null && html`<p class="lead">${firstLines(row.step1)}</p>`}
 <a class="go" href="/recipes/${row.id}">↵ open the recipe</a></div>`;
