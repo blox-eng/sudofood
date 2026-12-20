@@ -37,7 +37,6 @@ Cut the build branch `build/photos-ask-first` from `main` after this branch (`sp
 - `src/api/routes/attachments.ts` (change) — the three-step tools say they are the long way.
 - `src/api/routes/observations.ts` (change) — the photo description uses `places.ts`.
 - `src/photos/link.ts` (change) — a signed link to a recipe or a cook takes several photos, each with a place.
-- `supabase/migrations/0054_photo_link_targets.sql` (create) — `recipes.photo_link_spent_until`, as the cook's column, to spend a recipe link.
 - `src/mcp/server.ts` (change) — `answerConfirmable` writes when the route asks nothing; per-tool `toArgs`; four tools join `confirmable`; expired forms get clear words; the instructions name `add_photo`.
 - `src/mcp/confirm.ts` (change) — the `Field` type takes the enum rows of the photo form.
 - `tests/fixtures/takes/short-ribs.json` (create) — a base recipe and its variation body for the mirin case.
@@ -184,11 +183,13 @@ Surface: an agent's tools.
 
 Surface: uploads. Surface: authentication.
 
-- **Files:** `src/photos/link.ts`, `src/api/routes/photos.ts`, `supabase/migrations/0054_photo_link_targets.sql`, `tests/photo-link-many.test.ts`.
-- **The link:** `/photos/add/<kind>.<id>.<expires>.<signature>`, with `kind` `r` (recipe) or `c` (cook), signed over `["photo-link-many", kind, id, expires]`. The kind is inside the signature, so a recipe link cannot open a cook. It lives 24 hours, and one send spends it (`recipes.photo_link_spent_until` or `cooks.photo_link_spent_until`, as today). One send takes up to 10 photos. The old one-photo cook link keeps its format and its test.
+- **Files:** `src/photos/link.ts`, `src/api/routes/photos.ts`, `src/auth/session.ts`, `tests/auth-setup.ts`, `tests/photo-link-many.test.ts`.
+- **The link:** `/photos/add/<kind>.<id>.<expires>.<signature>`, with `kind` `r` (recipe) or `c` (cook), signed over `["photo-link-many", kind, id, expires]`. The kind is inside the signature, so a recipe link cannot open a cook. It lives 24 hours. One send takes up to 10 photos. The old one-photo cook link keeps its format, its spending and its test.
+- **The page writes as the signed-in cook:** it reads `currentSession`, and goes on only when that session's account owns the recipe or cook the link names. It then runs `add_photo`'s own code (`photoTarget`, `checkPlaces`, `placePhotos`: `storePhoto`, `changeOwnRecipe`, the cook's observations) with the session as the caller. No service-key write. Without a sign-in it says "Sign in to sudo.food as the cook who asked for this link, then open it again." and links to sign-in; signed in as another account it says "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again." (403).
+- **No spending, no migration:** only the owner, signed in, can send through the link, so a second send is the same as calling `add_photo` again, and Turnstile's one-use token stops a resent form. Migration 0054 is dropped.
 - **A recipe link:** only for the caller's own live recipe; a library recipe is refused when the link is made. A step photo sent through it publishes a new version, as `add_photo` does.
-- **Hostile test first:** `a recipe link cannot write a cook`: change `r` to `c` → 404, nothing stored. `a link for A's recipe cannot write B's`: change the id → 404. `a spent link stores nothing`: a second send → 410, "This photo link was already used. Ask your assistant for a new one." `an expired link stores nothing` → 410.
-- **Then:** `add_photo with upload_link returns one address`; on the page, three files each get a "Where does it go?" select with the same options and `photoPlaces` words as the form; sending stores each where chosen.
+- **Hostile tests first:** `a recipe link cannot write a cook`: change `r` to `c` → 404, nothing stored. `a link for A's recipe cannot write B's`: change the id or the signature → 404. `a signed-in stranger stores nothing` → 403. `without a sign-in` → 401. `an expired link stores nothing` → 410. `a stranger's recipe title and step label are text on the page`.
+- **Then:** `add_photo with upload_link returns one address`, and a client that shows forms gets no form for it; on the page, each file gets a "Where does it go?" select with the same options and `photoPlaces` words as the form; sending stores each where chosen.
 - **Run:** `pnpm vitest run tests/photo-link-many.test.ts`. Before: fails. After: passes.
 - **Done when:** the tests pass, and `tests/photos.test.ts` still passes.
 - **Commit:** `feat(photos): one upload link takes several photos, each with its place`
@@ -304,13 +305,13 @@ Architecture lens:
 
 - 2026-12-20: added Task 12b, the owner-credit fix. The owner asked for it in the same PR: two polpettine have the owner as author but were never flagged as written by a cook, so they show no byline and `credit_recipe` refuses them.
 - 2026-12-20: Task 3's rule was too wide (21 matches, 13 of them read-only), and `save_cook_as_recipe` has no `attachment_ids`. The rule now reads request bodies plus a named list, and `technique` gets its own place sentence.
+- 2026-12-20: the upload page writes as the signed-in cook, not with the service key, because add_photo's writes need the cook's live session. Decided by: the owner.
 
 ## Calls
 
 - Task 12 (the expired-form words) is not in the spec. The coordinator added it on 2026-12-20, after the owner hit the bare error twice that day.
 - If Task 2 finds that cooks do not see step photos while cooking, the words say so. Showing them during a cook is a separate spec.
 - Task 8: MCP enum options with per-option descriptions depend on the SDK's schema support; the fallback is the field description. Builder's call, recorded in the commit.
-- Task 9 adds migration 0054. Number it after the newest migration on `main` when the build starts.
 
 ## Cold read
 

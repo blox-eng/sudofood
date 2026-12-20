@@ -124,6 +124,9 @@ export type AuthFixture = {
   addPhotoCooks: string[];
   // Accounts of their own for tests/mcp-add-photo.test.ts: a cook who adds photos over MCP, and an author whose recipe that cook cooks.
   mcpAddPhotoCooks: string[];
+  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
+  // browser's sign-in (the page's cookie); api is the same account's token for the API.
+  photoLinkCooks: { session: string; api: string }[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -592,6 +595,16 @@ select current_setting('setup.id');`;
       });
       mcpAddPhotoCooks.push(await forResource(firstParty));
     }
+    const photoLinkCooks: { session: string; api: string }[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `link-${randomBytes(3).toString("hex")}` }),
+      });
+      photoLinkCooks.push({ session: firstParty, api: await forResource(firstParty) });
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -684,6 +697,7 @@ select current_setting('setup.id');`;
       photoPlaceCooks,
       addPhotoCooks,
       mcpAddPhotoCooks,
+      photoLinkCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,

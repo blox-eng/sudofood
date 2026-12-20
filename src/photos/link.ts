@@ -1,8 +1,12 @@
 import { type Context, Hono } from "hono";
 import { columns, type Row } from "../api/attachment.ts";
 import { ApiError, photosMessage, unavailable } from "../api/errors.ts";
-import { confirmUpload } from "../api/routes/attachments.ts";
-import { checkSigned, sign } from "../auth/session.ts";
+import { confirmUpload, photoTypes } from "../api/routes/attachments.ts";
+import { cookFull } from "../api/routes/cooks.ts";
+import { checkPlaces, maxPhotos, photoTarget, placePhotos, type Target } from "../api/routes/photos.ts";
+import { checkSigned, currentSession, sign } from "../auth/session.ts";
+import type { ApiEnv } from "../auth/verify.ts";
+import type { PhotoType } from "./strip.ts";
 import { photosReady, readConfig } from "../config.ts";
 import { writeRefusal } from "../limits.ts";
 import { storageFetch, uploadKey } from "../storage.ts";
@@ -32,17 +36,44 @@ async function checkPhotoLink(env: Env, value: string, now = Date.now()): Promis
   return (await checkSigned(env, [purpose, cookId, expires], signature)) ? { cookId, expires: new Date(Number(expires) * 1000).toISOString() } : undefined;
 }
 
+// The cook's "add photos" link to one recipe (r) or cook (c) of theirs, good for 24 hours: the kind,
+// the id, the expiry and their HMAC. The kind is signed, so a recipe's link never opens a cook. The
+// page at /photos/add/<signed> writes as the cook signed in on it, and only when the target is theirs.
+export async function photosLink(env: Env, kind: "r" | "c", id: string, now = Date.now()): Promise<{ url: string; expires_at: string }> {
+  const expires = Math.floor((now + photoLinkMs) / 1000);
+  const signature = await sign(env, [manyPurpose, kind, id, String(expires)]);
+  return { url: `${readConfig(env).publicOrigin}/photos/add/${kind}.${id}.${expires}.${signature}`, expires_at: new Date(expires * 1000).toISOString() };
+}
+
+const manyPurpose = "photo-link-many";
+const many = /^(?:r\.([a-z0-9]+(?:-[a-z0-9]+)*)|c\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))\.([1-9][0-9]{9})\.([A-Za-z0-9_-]{43})$/;
+const isMany = (value: string) => /^[rc]\./.test(value);
+
+// The target a well-formed link signed for it names, or why not: one sudo.food did not sign, or expired.
+async function checkPhotosLink(env: Env, value: string, now = Date.now()): Promise<{ recipe_id: string } | { cook_id: string } | "invalid" | "expired"> {
+  const [, recipe, cook, expires, signature] = many.exec(value) ?? [];
+  if (!expires || !signature) return "invalid";
+  const [kind, id] = recipe ? ["r", recipe] : ["c", cook!];
+  if (!(await checkSigned(env, [manyPurpose, kind, id, expires], signature))) return "invalid";
+  if (Number(expires) * 1000 <= now) return "expired";
+  return recipe ? { recipe_id: recipe } : { cook_id: cook! };
+}
+
 // --- the page: it prepares, uploads and confirms through the service key, as the cook's user ---
 
 type Linked = { cookId: string; userId: string; expires: string };
 type CookState = { user_id: string; hidden: boolean; photo_link_spent_until: string | null; attachment_ids: string[] };
 
 const words = {
+  invalid: "This photo link is not one sudo.food made. Ask your assistant for a new one.",
+  signIn: "Sign in to sudo.food as the cook who asked for this link, then open it again.",
+  stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
+  noPhoto: "Send at least one photo.",
   expired: "This photo link expired. Ask your assistant for a new one.",
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
   person: "Confirm you're a person, then send again.",
-  full: "This cook holds 50 photos already.",
+  full: cookFull,
   added: "Photo added. Your assistant can show it with the cook now.",
 };
 
@@ -74,7 +105,7 @@ const notice = (c: Context, status: number, text: string) =>
 
 const refused = (c: Context, why: "expired" | "used") => notice(c, 410, words[why]);
 
-function uploadPage(c: Context<{ Bindings: Env }>, text?: string, status = 200) {
+function uploadPage(c: Context<ApiEnv>, text?: string, status = 200) {
   return renderPage(c, {
     title: "Add a photo",
     status,
@@ -147,7 +178,101 @@ async function link(env: Env, { cookId, userId, expires }: Linked, fileId: strin
 const isRefusal = (err: unknown): err is ApiError =>
   err instanceof ApiError && (err.status < 500 || err.slug === "daily-limit" || err.slug === "storage-full");
 
-export const photoPages = new Hono<{ Bindings: Env }>();
+// --- the page for several photos: it writes as the cook signed in on it, through add_photo's own code ---
+
+type Opened = { target: Target } | { status: 401 | 403 | 404 | 410; text: string; signIn?: boolean };
+
+// The link's target, read as the signed-in cook, or what the page says instead.
+async function opened(c: Context<ApiEnv>, link: string): Promise<Opened> {
+  const sent = await checkPhotosLink(c.env, link);
+  if (sent === "invalid") return { status: 404, text: words.invalid };
+  if (sent === "expired") return { status: 410, text: words.expired };
+  const session = await currentSession(c);
+  if (session === null) return { status: 401, text: words.signIn, signIn: true };
+  c.set("cook", session);
+  try {
+    return { target: await photoTarget(c, sent, 0) };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return { status: 403, text: words.stranger };
+    throw err;
+  }
+}
+
+function closed(c: Context<ApiEnv>, { status, text, signIn }: Exclude<Opened, { target: Target }>) {
+  const path = new URL(c.req.url).pathname;
+  const link = signIn ? html`<p><a href="/auth/sign-in?next=${encodeURIComponent(path)}">Sign in</a></p>` : "";
+  return renderPage(c, { title: "photos", status, body: panel("photos", html`<p class="message">${text}</p>${link}`) });
+}
+
+const rows = Array.from({ length: maxPhotos }, (_, i) => i + 1);
+const shownRows = 3;
+
+function photosPage(c: Context<ApiEnv>, target: Target, text?: string, status = 200) {
+  const row = (n: number) => html`<fieldset>
+<label for="photo_${n}">photo ${n}</label>
+<input id="photo_${n}" name="photo_${n}" type="file" accept="${photoTypes.join(",")}">
+<label for="place_${n}">Where does it go?</label>
+<select id="place_${n}" name="place_${n}">${target.choices.map(
+    (choice) => html`<option value="${choice.place}"${choice.place === target.unplaced ? " selected" : ""}>${choice.label}</option>`,
+  )}</select>
+</fieldset>`;
+  return renderPage(c, {
+    title: "Add photos",
+    status,
+    turnstile: true,
+    body: panel(
+      "photos",
+      html`<h1>Add photos to ${target.title}</h1>
+<p class="dim">Up to ${maxPhotos} photos: JPEG, PNG or WebP under 5 MB each. Location and camera data are removed before anyone sees them.
+Pick where each one goes, then send. This link works for 24 hours, while you are signed in as yourself.</p>
+<ul>${[...new Set(target.choices.map((choice) => choice.shows))].map((shows) => html`<li>${shows}</li>`)}</ul>
+${text ? html`<p class="message">${text}</p>` : ""}
+<form method="post" enctype="multipart/form-data">
+${rows.slice(0, shownRows).map(row)}
+<details><summary>More photos</summary>${rows.slice(shownRows).map(row)}</details>
+<div class="cf-turnstile" data-sitekey="${c.env.TURNSTILE_SITE_KEY}" data-action="photo"></div>
+<button type="submit">Add photos</button>
+</form>`,
+    ),
+  });
+}
+
+async function sendPhotos(c: Context<ApiEnv>, target: Target): Promise<Response> {
+  // The form around the photos adds a few hundred bytes each; 64 KiB leaves room for any browser's.
+  const max = Number(c.env.PHOTO_MAX_BYTES);
+  const limit = maxPhotos * max + 65_536;
+  const body = Number(c.req.header("content-length") ?? 0) > limit ? undefined : await readCapped(c.req.raw.body, limit);
+  if (body === undefined) return photosPage(c, target, words.badFile, 413);
+  let form: FormData;
+  try {
+    form = await new Response(body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
+  } catch {
+    return photosPage(c, target, words.badFile, 400);
+  }
+  if (!(await passesTurnstile(c.env, form.get("cf-turnstile-response"), "photo", c.req.header("cf-connecting-ip")))) {
+    return photosPage(c, target, words.person, 400);
+  }
+  const sent = rows.flatMap((n) => {
+    const file = form.get(`photo_${n}`);
+    return file instanceof File && file.size > 0 ? [{ file, place: String(form.get(`place_${n}`) ?? target.unplaced) }] : [];
+  });
+  if (sent.length === 0) return photosPage(c, target, words.noPhoto, 400);
+  if (sent.some(({ file }) => file.size > max)) return photosPage(c, target, words.badFile, 413);
+  const place = sent.map((each) => each.place);
+  try {
+    checkPlaces(target, place, sent.length);
+    const { message } = await placePhotos(c, target, place, () =>
+      Promise.all(sent.map(async ({ file }) => ({ bytes: new Uint8Array(await file.arrayBuffer()), type: file.type as PhotoType }))),
+    );
+    return notice(c, 200, `Photos added. ${message}`);
+  } catch (err) {
+    // A refusal: the form again, with the reason, and nothing stored.
+    if (isRefusal(err)) return photosPage(c, target, err.message, err.status);
+    throw err;
+  }
+}
+
+export const photoPages = new Hono<ApiEnv>();
 
 photoPages.use("/photos/add/:link", async (c, next) => {
   if (!photosReady(c.env)) return notice(c, 503, photosMessage);
@@ -155,11 +280,20 @@ photoPages.use("/photos/add/:link", async (c, next) => {
 });
 
 photoPages.get("/photos/add/:link", async (c) => {
+  if (isMany(c.req.param("link"))) {
+    const open = await opened(c, c.req.param("link"));
+    return "target" in open ? photosPage(c, open.target) : closed(c, open);
+  }
   const linked = await linkedCook(c.env, c.req.param("link"));
   return typeof linked === "string" ? refused(c, linked) : uploadPage(c);
 });
 
 photoPages.post("/photos/add/:link", async (c) => {
+  if (isMany(c.req.param("link"))) {
+    if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, words.invalid);
+    const open = await opened(c, c.req.param("link"));
+    return "target" in open ? sendPhotos(c, open.target) : closed(c, open);
+  }
   if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return notice(c, 403, words.expired);
   const linked = await linkedCook(c.env, c.req.param("link"));
   if (typeof linked === "string") return refused(c, linked);
