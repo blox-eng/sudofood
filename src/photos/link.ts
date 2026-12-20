@@ -9,6 +9,7 @@ import { storageFetch, uploadKey } from "../storage.ts";
 import { privileged } from "../store/privileged.ts";
 import { passesTurnstile } from "../turnstile.ts";
 import { html, panel, renderPage } from "../web/layout.ts";
+import { readCapped } from "./fetch-link.ts";
 
 export const photoLinkMs = 24 * 60 * 60 * 1000;
 const purpose = "photo-link";
@@ -92,18 +93,6 @@ ${text ? html`<p class="message">${text}</p>` : ""}
 </form>`,
     ),
   });
-}
-
-// The request body up to limit bytes; undefined past it, so a large upload is never held whole.
-async function readCapped(body: ReadableStream<Uint8Array> | null, limit: number): Promise<Uint8Array | undefined> {
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  for await (const part of body ?? []) {
-    size += part.length;
-    if (size > limit) return undefined;
-    parts.push(part);
-  }
-  return new Uint8Array(await new Blob(parts).arrayBuffer());
 }
 
 async function prepare(env: Env, userId: string, bytes: number): Promise<Row> {
