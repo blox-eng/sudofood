@@ -3,6 +3,7 @@ import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors.ts";
 import worker from "../src/index.ts";
+import { decodeData } from "../src/api/routes/photos.ts";
 import { storePhoto } from "../src/photos/store.ts";
 import { fileKey, storageFetch } from "../src/storage.ts";
 import { photoPlaces } from "../src/photos/places.ts";
@@ -201,6 +202,23 @@ describe("add_photo on a recipe", () => {
     expect(res.body).toMatchObject({ detail: "Send at most 3 photos as data in one call, or ask for an upload link." });
     const atLimit = await addPhoto(token, { recipe_id: recipe, photos: photos.slice(0, 3), confirm: false }, { PHOTO_MAX_BYTES: String(max) });
     expect(atLimit.status, atLimit.text).toBe(200);
+  });
+
+  it("a 3 MB photo as data decodes natively", async () => {
+    const bytes = new Uint8Array(3 * 1024 * 1024).map((_, i) => (i * 7) % 256);
+    let text = "";
+    for (let at = 0; at < bytes.length; at += 0x8000) text += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+    const sent = btoa(text);
+    const started = performance.now();
+    const decoded = decodeData(sent);
+    const ms = performance.now() - started;
+    expect(decoded).toEqual(bytes);
+    // A per-byte decode takes 100 ms or more per MB; the native one a few ms for all 3 MB.
+    expect(ms).toBeLessThan(60);
+
+    const bad = await addPhoto(token, { recipe_id: await liveRecipe(), photos: [{ data: "not base64!", content_type: "image/jpeg" }], place: ["gallery"] });
+    expect(bad.status, bad.text).toBe(400);
+    expect(bad.body.detail).toContain("data is the file's bytes in base64.");
   });
 
   it("no photos is refused", async () => {

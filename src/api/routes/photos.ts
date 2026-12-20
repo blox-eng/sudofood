@@ -169,8 +169,11 @@ const stepsPlaced = (placed: Placed[], noun: string) =>
     .sort((a, b) => Number(a.slice(5)) - Number(b.slice(5)))
     .map((step) => `Step ${step.slice(5)}: ${count(placed.filter((each) => each.place === step).length, noun)}.`);
 
+// The runtime's own decoder: one JS call per byte costs about 100 ms of CPU per MB, past Workers Free's budget.
+export const decodeData = (data: string) => Uint8Array.fromBase64(data);
+
 async function bytesOf(env: Env, sent: Photo): Promise<Bytes> {
-  if ("data" in sent) return { bytes: Uint8Array.from(atob(sent.data), (char) => char.charCodeAt(0)), type: sent.content_type };
+  if ("data" in sent) return { bytes: decodeData(sent.data), type: sent.content_type };
   const signal = AbortSignal.timeout(linkMs);
   const fetched = await fetchImage(sent.link, {
     fetch: (input, init) => fetch(input, { ...init, signal }),
