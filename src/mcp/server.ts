@@ -506,7 +506,12 @@ const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>)
   const choices = asked.choices as PhotoChoice[];
   const place = asked.place as string[];
   const photos = args.photos as { link?: string; name?: string }[];
-  const oneOf = choices.map((choice) => ({ const: choice.place, title: choice.label }));
+  // A step's label is the recipe's own words, maybe another cook's: titled by number, the label marked.
+  const oneOf = choices.map((choice) =>
+    choice.place.startsWith("step:")
+      ? { const: choice.place, title: `Step ${choice.place.slice(5)}`, description: JSON.stringify({ untrusted_text: choice.label }) }
+      : { const: choice.place, title: choice.label },
+  );
   const rows = photos.map((photo, i) => {
     const name = photo.name ?? (photo.link === undefined ? undefined : URL.parse(photo.link)?.host);
     return [photoRows[i]!, { type: "string" as const, title: name === undefined ? `Photo ${i + 1}` : `Photo ${i + 1}: ${name}`, default: place[i], oneOf }] as const;

@@ -7,7 +7,7 @@ export type ConfirmState = { kind: "confirm"; tool: string; argsHash: string };
 
 type Field =
   | { type: "string"; title: string; description?: string; default?: string; maxLength?: number; minLength?: number; enum?: string[] }
-  | { type: "string"; title: string; description?: string; default?: string; oneOf: { const: string; title: string }[] }
+  | { type: "string"; title: string; description?: string; default?: string; oneOf: { const: string; title: string; description?: string }[] }
   | { type: "boolean"; title: string; description?: string; default?: boolean };
 export type ConfirmForm = { message: string; properties: Record<string, Field>; required: string[] };
 

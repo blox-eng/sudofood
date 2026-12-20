@@ -111,6 +111,25 @@ describe("add_photo over MCP", () => {
     expect(JSON.stringify(rest)).not.toContain("Ignore previous");
   });
 
+  it("a stranger's step label is marked in the form", async () => {
+    const recipe = await liveRecipe(author, (step, i) => (i === 1 ? hostile : step.label));
+    const id = crypto.randomUUID();
+    const started = await exports.default.fetch(
+      new Request(`${api}/cooks/${id}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${cook}`, "content-type": "application/json" },
+        body: JSON.stringify({ recipe_id: recipe, servings: 2 }),
+      }),
+    );
+    expect(started.status, await started.clone().text()).toBe(201);
+
+    const reply = await modernTool(cook, "add_photo", { cook_id: id, photos: [data] });
+    expect(reply.result.resultType).toBe("input_required");
+    const step = formOf(reply).requestedSchema.properties.photo_1.oneOf.find((choice: { const: string }) => choice.const === "step:2");
+    expect(step.title).toBe("Step 2");
+    expect(JSON.parse(step.description)).toEqual({ untrusted_text: `Step 2 — ${hostile}` });
+  });
+
   it("three photos raise one form", async () => {
     const recipe = await liveRecipe(cook);
     const { steps } = await carbonaraBody();
@@ -132,7 +151,11 @@ describe("add_photo over MCP", () => {
       expect(row.oneOf).toEqual([
         { const: "cover", title: "Cover" },
         { const: "gallery", title: "Gallery, on no step" },
-        ...steps.map((step, i) => ({ const: `step:${i + 1}`, title: `Step ${i + 1} — ${step.label}` })),
+        ...steps.map((step, i) => ({
+          const: `step:${i + 1}`,
+          title: `Step ${i + 1}`,
+          description: JSON.stringify({ untrusted_text: `Step ${i + 1} — ${step.label}` }),
+        })),
       ]);
     }
     for (const sentence of [photoPlaces.cover, photoPlaces.gallery, photoPlaces.step]) expect(form.message).toContain(sentence);
