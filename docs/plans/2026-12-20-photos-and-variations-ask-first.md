@@ -3,7 +3,7 @@
 Spec: docs/specs/2026-12-20-photos-and-variations-ask-first.md
 Spec approved: 2026-12-20
 Test command: pnpm check
-Plan approved: no
+Plan approved: 2026-12-20 by the owner
 Next: builder:build
 
 Cut the build branch `build/photos-ask-first` from `main` after this branch (`spec/photos-ask-first`) is merged, or from this branch's head when it is not. Run one test file while you work with `pnpm vitest run tests/<file>.test.ts`. Run `pnpm check` before each commit. The machine is slow: when one Playwright or vitest file times out, run it again alone and quote both runs.
@@ -230,6 +230,22 @@ Surface: an agent's tools.
 - **Done when:** the tests pass, and `tests/mcp-state-key.test.ts` still passes.
 - **Commit:** `fix(mcp): an expired confirm form says to call the tool again`
 
+### Task 12b: the owner credits a recipe they already wrote
+
+Files: a new migration replacing `public.admin_credit`, `src/api/routes/owner.ts` (the credit pre-check), `supabase/tests/owner_credit.sql`, `tests/owner.test.ts`.
+
+Test first:
+- pgTAP: a recipe with `author_id` = the owner and `written_by_cook` false credits to 'ok' and ends with `written_by_cook` true. A recipe authored by another account still answers 'authored'. A deleted cook's recipe (author null, `written_by_cook` true) still answers 'authored'.
+- vitest: `POST /admin/recipes/{id}/credit` with `confirm: true` on an owner-authored, unflagged recipe answers 200. Another author's recipe still answers 409.
+
+Run: before, the owner-authored case answers 'authored' / 409. After, it answers 'ok' / 200.
+
+Do: `admin_credit` updates where `id = recipe and not written_by_cook and (author_id is null or author_id = owner)`. The route's pre-check matches.
+
+Done when: both tests pass, and the two polpettine can be credited after deploy.
+
+Commit: `fix(owner): the owner can credit a recipe they already wrote`
+
 ### Task 13: review
 
 Load `builder:review` on `build/photos-ask-first` against `main`, with this plan, the spec, and `pnpm check`. Its security pass covers uploads (Task 4's list), authentication and an agent's tools. Fix each Critical and Important finding test-first; at most two rounds.
@@ -281,6 +297,10 @@ Architecture lens:
 | Surface uploads | Tasks 4, 5, 6, 9 |
 | Surface an agent's tools | Tasks 8, 11 |
 | Surface authentication | Tasks 6, 7, 9 |
+
+## Changes during build
+
+- 2026-12-20: added Task 12b, the owner-credit fix. The owner asked for it in the same PR: two polpettine have the owner as author but were never flagged as written by a cook, so they show no byline and `credit_recipe` refuses them.
 
 ## Calls
 
