@@ -618,6 +618,10 @@ const variationAnswer = z
     based_on: z.object({ id: z.string(), title: z.string() }).openapi({ description: "The recipe the cook cooked." }),
     kept: z.array(z.string()).openapi({ description: "Where the recipe's core temperature stayed, as the cook's was below the safe one." }),
     photo_note: z.string().optional().openapi({ description: "How many of the cook's photos the variation kept, when it could not take them all." }),
+    rewrite: z
+      .string()
+      .optional()
+      .openapi({ description: "The steps that still name an ingredient the variation no longer has, and that update_recipe rewrites them." }),
   })
   .openapi("Variation");
 
@@ -1255,7 +1259,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (parent === undefined) throw unavailable();
       const [current] = await readRows<{ title: string }>(service, `/recipes_current?select=title&id=eq.${cook.recipe_id}`);
       const origin = readConfig(c.env).publicOrigin;
-      const variation = (recipeId: string, body: Version, kept: string[], photoNote?: string) => ({
+      const variation = (recipeId: string, body: Version, kept: string[], photoNote?: string, stale: number[] = []) => ({
         id: recipeId,
         url: `${origin}/recipes/${recipeId}`,
         title: body.title,
@@ -1263,6 +1267,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         based_on: { id: cook.recipe_id, title: current?.title ?? parent.title },
         kept,
         ...(photoNote !== undefined && { photo_note: photoNote }),
+        ...(stale.length > 0 && {
+          rewrite: `Steps that still name an ingredient this recipe no longer has: ${stale.join(", ")}. update_recipe on ${recipeId} rewrites them.`,
+        }),
       });
       const write = db(c.env, token);
       const patch = (path: string, body: unknown, prefer?: string) =>
@@ -1274,16 +1281,17 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row === undefined) throw unavailable();
         return row.body;
       };
-      const live = async (recipeId: string, kept: string[] = [], photoNote?: string) => c.json(variation(recipeId, await liveBody(recipeId), kept, photoNote), 200);
-      const goLive = async (draftId: string, kept: string[], photoNote?: string) => {
+      const live = async (recipeId: string, kept: string[] = [], photoNote?: string, stale?: number[]) =>
+        c.json(variation(recipeId, await liveBody(recipeId), kept, photoNote, stale), 200);
+      const goLive = async (draftId: string, kept: string[], photoNote?: string, stale?: number[]) => {
         const published = await publishVariation(c.env, write, userId, draftId);
-        if (published !== undefined) return c.json(variation(published.id, published.body, kept, photoNote), 201);
+        if (published !== undefined) return c.json(variation(published.id, published.body, kept, photoNote, stale), 201);
         // Another save of this cook published it first: answer that one. The cook links one draft only,
         // so after this save linked its own the one published is this save's body, and its kept and photo note hold.
         const { recipe_draft_id: now } = await linkOf();
         const [recipe] = now ? await readRows<{ status: string }>(service, `/recipes?select=status&id=eq.${now}`) : [];
         if (now === null || recipe?.status !== "published") throw unavailable();
-        return live(now, kept, photoNote);
+        return live(now, kept, photoNote, stale);
       };
       // The variation an earlier save of this cook made: answered as it is, or published now. A new
       // title or note is refused, never dropped: a save does not change a live variation.
@@ -1341,7 +1349,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const built = photos.body;
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
-      const asked = askFirst(variationDiff(version.body, built), confirm, version.body.title);
+      const diff = variationDiff(version.body, built);
+      // This tool takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
+      const asked = askFirst(diff, confirm, version.body.title, "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.");
       if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", {
         method: "POST",
@@ -1370,7 +1380,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         return resave(winner);
       }
       // A draft that fails to go live stays linked: the cook's next save publishes it.
-      return goLive(draftId, kept, photos.note);
+      return goLive(draftId, kept, photos.note, diff.stale.map(({ step }) => step));
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");

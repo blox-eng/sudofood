@@ -481,6 +481,8 @@ type Confirmable = {
   formFields: string[];
   form: (asked: Record<string, unknown>, args: Record<string, unknown>) => ConfirmForm;
   toArgs?: (content: Record<string, unknown>) => Record<string, unknown> | undefined;
+  // Words for the assistant after the write, from what the cook chose.
+  then?: (content: Record<string, unknown>) => string | undefined;
 };
 const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: String(asked.message),
@@ -528,9 +530,23 @@ const saveBox = (asked: Record<string, unknown>): ConfirmForm => ({
 const saveArgs = (content: Record<string, unknown>) => (content.save === keepIt ? {} : undefined);
 const notSaved = "Not saved. Rewrite the steps, then call again.";
 const variation: Confirmable = { declined: notSaved, formFields: ["save"], form: saveBox, toArgs: saveArgs };
+// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then update_recipe.
+const saveThenRewrite = "Save, then rewrite the steps";
+const saveCookBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: `Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
+  properties: { save: { type: "string", title: "Save", enum: [keepIt, saveThenRewrite], default: keepIt } },
+  required: ["save"],
+});
+const saveCook: Confirmable = {
+  declined: "Not saved. Nothing was written.",
+  formFields: ["save"],
+  form: saveCookBox,
+  toArgs: (content) => (content.save === keepIt || content.save === saveThenRewrite ? {} : undefined),
+  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with update_recipe." : undefined),
+};
 const confirmable: Record<string, Confirmable> = {
   add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
-  save_cook_as_recipe: variation,
+  save_cook_as_recipe: saveCook,
   create_recipe: variation,
   update_recipe: variation,
   publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
@@ -566,7 +582,8 @@ async function answerConfirmable(
     if (filled === undefined) return notDone(rule.declined);
     const res = await callRoute(route, { ...args, ...filled, confirm: true }, env, caller);
     if (!res.ok) return errorResult(res);
-    return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
+    const then = rule.then?.(reply.content);
+    return done([{ type: "text", text: untrusted(tool, await res.text()) }, ...(then === undefined ? [] : [{ type: "text" as const, text: then }])]);
   }
   // The route checks the arguments first (a 404 before any form), and says what would change.
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);

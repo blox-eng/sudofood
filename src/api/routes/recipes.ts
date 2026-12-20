@@ -318,13 +318,19 @@ function changedFrom(diff: VariationDiff, title: string): string[] {
 }
 
 // What a save asks before it writes, or nothing when it writes. With the base's title, every change is
-// shown; without it, only steps that still name a removed ingredient.
-export function askFirst(diff: VariationDiff, confirm: boolean | undefined, baseTitle?: string): VariationCheck | undefined {
+// shown; without it, only steps that still name a removed ingredient. howTo says how the caller gets
+// through a stale step: a tool that takes steps rewrites them itself.
+export function askFirst(
+  diff: VariationDiff,
+  confirm: boolean | undefined,
+  baseTitle?: string,
+  howTo = "Rewrite these steps, or ask the cook and call again with confirm: true.",
+): VariationCheck | undefined {
   if (confirm === true) return undefined;
   const stale = staleSaid(diff);
   const said = [...(baseTitle === undefined ? [] : changedFrom(diff, baseTitle)), ...stale];
   if (confirm === undefined) {
-    return stale.length === 0 ? undefined : { confirm_needed: true, message: [...said, "Rewrite these steps, or ask the cook and call again with confirm: true."].join(" "), diff };
+    return stale.length === 0 ? undefined : { confirm_needed: true, message: [...said, howTo].join(" "), diff };
   }
   return said.length === 0 ? { confirm_needed: false } : { confirm_needed: true, message: said.join(" "), diff };
 }
