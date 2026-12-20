@@ -2,7 +2,7 @@ import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { photoPlaces } from "../src/photos/places.ts";
-import { jpeg } from "./fixtures/images.ts";
+import { commentSegment, intoJpeg, jpeg } from "./fixtures/images.ts";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -76,6 +76,22 @@ const rows = async () => ((await serviceCall(`/attachments?user_id=eq.${decodeJw
 const formOf = (reply: any) => reply.result.inputRequests.confirm.params;
 
 describe("add_photo over MCP", () => {
+  it("a photo over 48 KB as data gets the link advice", async () => {
+    const recipe = await liveRecipe(cook);
+    const big = intoJpeg(jpeg, ...Array.from({ length: Math.ceil(50_000 / commentSegment.length) }, () => commentSegment));
+    expect(big.length).toBeGreaterThan(48 * 1024);
+    const before = await rows();
+    const reply = await modernTool(cook, "add_photo", {
+      recipe_id: recipe,
+      photos: [{ data: btoa(String.fromCharCode(...big)), content_type: "image/jpeg" }],
+      place: ["gallery"],
+    });
+    expect(reply.error.message).toBe(
+      "This request is over 64 KiB. Send a smaller request, or fewer calls in one batch. A photo as data must be under about 45 KB: send a phone photo by link, or with upload_link: true for the cook to send their own.",
+    );
+    expect(await rows()).toBe(before);
+  });
+
   it("a stranger's step label is marked in the no-forms answer", async () => {
     const recipe = await liveRecipe(author, (step, i) => (i === 1 ? hostile : step.label));
     const id = crypto.randomUUID();

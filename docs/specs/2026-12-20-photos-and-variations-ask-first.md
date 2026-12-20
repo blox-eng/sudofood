@@ -14,7 +14,7 @@ Evidence: on 2026-12-18 an assistant did exactly this on sudo.food. It saved "Pa
 
 ## The experience
 
-**Adding photos.** The cook gives the assistant one or more photos for a recipe or for a cook. The assistant calls one tool, `add_photo`, with each photo as a link, or as the file itself (base64 in the call, up to the upload size limit). Or it asks for one upload link, which the cook opens on their phone to send several photos at once.
+**Adding photos.** The cook gives the assistant one or more photos for a recipe or for a cook. The assistant calls one tool, `add_photo`, with each photo as a link, or as the file itself (base64 in the call, only for a small image under about 45 KB: an MCP request holds 64 KiB). A phone photo goes by link, or by the upload link for the cook's own photos. Or it asks for one upload link, which the cook opens on their phone to send several photos at once.
 - One form shows, with one row per photo: its number and file name or link host, and a "Where does it go?" choice. For a recipe the choices are "Cover", "Gallery, on no step", then each step by number and label ("Step 2 — Cook sous vide"). For a cook they are "The cook", then each step; a step photo becomes that step's observation photo. The assistant's guess is filled in; the cook changes any row and accepts.
 - Two rows that both pick "Cover": the first is the cover, the other goes to the gallery, and the form says so before the cook accepts.
 - On the upload link's page, the cook picks the same "where" for each photo on the page itself, before sending.

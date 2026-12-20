@@ -31,7 +31,9 @@ const photo = z.union(
       name: photoName,
     }),
     z.strictObject({
-      data: z.base64({ error: "data is the file's bytes in base64." }).openapi({ description: "The file's bytes in base64." }),
+      data: z
+        .base64({ error: "data is the file's bytes in base64." })
+        .openapi({ description: "The file's bytes in base64, only for a small image under about 45 KB. Send a phone photo by link, or ask for upload_link." }),
       content_type: z.enum(photoTypes, { error: photoMessage }),
       name: photoName,
     }),
@@ -93,6 +95,7 @@ export const addPhoto = createRoute({
   summary: "Add photos to your recipe or your cook",
   description:
     `Adds photos to your recipe (recipe_id) or your cook (cook_id) in one call: each a link sudo.food fetches, or data, the file in base64. At most ${maxPhotos} photos, ${dataPhotos} of them as data. ` +
+    "data is only for small images under about 45 KB: an MCP request holds 64 KiB. A phone photo goes by link, or by upload_link: true for the cook's own photos. " +
     "sudo.food checks and stores each as confirm_attachment_upload does, without its GPS or other metadata. " +
     "place says where each goes. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. Without place, or with confirm: false, nothing is fetched or stored: " +
     "the answer lists the choices; ask the cook where each photo goes, then call again with place. " +
