@@ -318,7 +318,7 @@ describe("add_photo on a recipe", () => {
   // A cook writes 10 drafts a day at level 0, and each change here is one: two authors share the rounds.
   // The list's change and the new version took the row and the author's write-limit lock in opposite orders.
   it("update_recipe's photo list and a new version at once do not deadlock", async () => {
-    for (const author of [keeper, stranger]) {
+    for (const author of [keeper, cooker]) {
       const held = await storedPhotos(2, author);
       const id = `selfpub-add-photo-${Math.random().toString(16).slice(2, 10)}`;
       await serviceCall("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: decodeJwt(author).sub, attachment_ids: held }) });
