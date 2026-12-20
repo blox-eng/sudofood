@@ -37,7 +37,8 @@ import {
   readRows,
   slug,
 } from "./catalog.ts";
-import { checkRecipeDraft, freeSlug, publishError, swap } from "./recipes.ts";
+import { askFirst, checkRecipeDraft, freeSlug, publishError, swap, variationCheck, variationConfirm } from "./recipes.ts";
+import { variationDiff } from "../variation-diff.ts";
 
 const cooks: FieldList = {
   noun: "cooks",
@@ -682,6 +683,8 @@ export const saveCookAsRecipe = createRoute({
     "Your photos come along: each one on an observation onto its step, and your cook's own onto the recipe, the first the cover; a recipe holds 50, and photo_note says when some stayed behind. " +
     `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
+    "It checks first what changed from the version cooked: confirm: false writes nothing and answers the changes, to ask the cook; " +
+    "without confirm it saves, unless a step still names an ingredient the variation no longer has. " +
     "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
@@ -692,13 +695,17 @@ export const saveCookAsRecipe = createRoute({
           schema: z.strictObject({
             title: z.string().min(1).max(200).regex(/^[^<>]*$/, "A title holds no < or >.").optional(),
             note: z.string().min(1).max(4000).optional(),
+            confirm: variationConfirm,
           }),
         },
       },
     },
   },
   responses: {
-    200: { description: "The variation this cook already became.", content: { "application/json": { schema: variationAnswer } } },
+    200: {
+      description: "The variation this cook already became; or, with nothing written, what changed, to ask the cook.",
+      content: { "application/json": { schema: z.union([variationAnswer, variationCheck]) } },
+    },
     201: { description: "The variation, live.", content: { "application/json": { schema: variationAnswer } } },
     400: errorResponse("The title is not plain text of up to 200 characters, or the note is not 1 to 4000 characters."),
     404: errorResponse("No cook of yours has that id."),
@@ -1229,7 +1236,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(saveCookAsRecipe, async (c) => {
       const { id } = c.req.valid("param");
-      const { title, note } = c.req.valid("json");
+      const { title, note, confirm } = c.req.valid("json");
       const { userId, token } = c.get("cook");
       const cook = await ownCook(c.env, id, userId);
       if (cook === undefined) throw noCook(id);
@@ -1309,7 +1316,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         return goLive(draftId, []);
       };
 
-      if (made.recipe_draft_id) return resave(made.recipe_draft_id);
+      if (made.recipe_draft_id) return confirm === false ? c.json({ confirm_needed: false }, 200) : resave(made.recipe_draft_id);
 
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
       if (version === undefined) throw unavailable();
@@ -1334,6 +1341,8 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const built = photos.body;
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
+      const asked = askFirst(variationDiff(version.body, built), confirm, version.body.title);
+      if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", {
         method: "POST",
         body: JSON.stringify({ title: built.title, attachment_ids: photos.attachment_ids, body: built }),

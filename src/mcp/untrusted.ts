@@ -51,6 +51,10 @@ const recipeWords: Written = (key, row) => (byCookOrAny(row) && authorWords(key)
 // A list item's title is the only text it carries that its author wrote freely.
 const titleWords: Written = (key) => key === "title";
 const hasDraft = (row: Row) => Boolean(row.draft);
+// What a variation's save asks first names the ingredients and steps of the recipe it is based on: its author's words.
+const asks = (row?: Row) => row?.confirm_needed === true;
+const askWords: Written = (key) => key === "message" || key === "diff";
+const versionOrAsk: Marking = { written: (key, row) => (asks(row) ? askWords(key) : authorWords(key)), when: (row) => asks(row) || byCook(row) };
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
 // rows it picks are marked: a published row is not a stranger's.
@@ -76,15 +80,15 @@ const byOperation: Record<string, Marking> = {
   // A recipe's votes carry other cooks' handles and comments, on every recipe.
   get_recipe: { written: (key, row) => key === "votes" || recipeWords(key, row), sometimes: (key) => key !== "votes" },
   get_recipe_version: { written: authorWords, when: byCook },
-  create_recipe: { written: authorWords, when: byCook },
+  create_recipe: versionOrAsk,
   // A variation's title and note are its cook's words, and the recipe it came from may be a cook's too.
-  save_cook_as_recipe: { written: (key) => key === "title" || key === "note" || key === "based_on" },
+  save_cook_as_recipe: { written: (key) => key === "title" || key === "note" || key === "based_on" || askWords(key) },
   // A recipe's swap, offered for a cook of a cook-written recipe, is that recipe's author's words.
   list_replacements: { written: (key) => !offerServerSet.has(key), page: true, when: (row) => row.from === "swap" && recipeByCook(row) },
   // A cook-written recipe's author is its cook's handle, and its cover's alt is its title.
   list_recipes: { written: (key) => key === "title" || key === "by" || key === "cover", page: true, when: byCook },
   list_recipe_versions: { written: titleWords, page: true, when: byCook },
-  update_recipe: { written: authorWords, when: byCook },
+  update_recipe: versionOrAsk,
   get_technique: { written: authorWords, when: isDraft },
   create_technique: { written: authorWords, when: isDraft },
   update_technique: { written: authorWords, when: isDraft },

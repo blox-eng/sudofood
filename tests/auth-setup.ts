@@ -124,6 +124,8 @@ export type AuthFixture = {
   addPhotoCooks: string[];
   // Accounts of their own for tests/mcp-add-photo.test.ts: a cook who adds photos over MCP, and an author whose recipe that cook cooks.
   mcpAddPhotoCooks: string[];
+  // Accounts of their own for tests/mcp-what-changed.test.ts: a cook who saves variations over MCP, and an author whose recipes that cook cooks.
+  whatChangedCooks: string[];
   // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
   // browser's sign-in (the page's cookie); api is the same account's token for the API.
   photoLinkCooks: { session: string; api: string }[];
@@ -595,6 +597,16 @@ select current_setting('setup.id');`;
       });
       mcpAddPhotoCooks.push(await forResource(firstParty));
     }
+    const whatChangedCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `changed-${randomBytes(3).toString("hex")}` }),
+      });
+      whatChangedCooks.push(await forResource(firstParty));
+    }
     const photoLinkCooks: { session: string; api: string }[] = [];
     for (let i = 0; i < 2; i++) {
       const firstParty = await signIn(await newCook());
@@ -697,6 +709,7 @@ select current_setting('setup.id');`;
       photoPlaceCooks,
       addPhotoCooks,
       mcpAddPhotoCooks,
+      whatChangedCooks,
       photoLinkCooks,
       limits,
       secretKey: SECRET_KEY,

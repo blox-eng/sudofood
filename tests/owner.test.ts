@@ -368,7 +368,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}/ingredients/pancetta/replacement`, { name: "chicken thigh", tags: ["chicken"] })).status).toBe(200);
     expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5 })).status).toBe(200);
 
-    const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, { title: `Selfpub owner ${run} chicken` });
+    const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, { title: `Selfpub owner ${run} chicken`, confirm: true });
     expect(first.status, await first.clone().text()).toBe(201);
     const saved = (await first.json()) as { id: string };
     expect(saved.id).toBe(`${parent}-chicken`);

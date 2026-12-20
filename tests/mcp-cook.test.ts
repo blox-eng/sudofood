@@ -306,7 +306,7 @@ describe("a variation from a cook is live, and its words are the cook's", () => 
     const { id } = await call(client, "put_cook", { id: crypto.randomUUID(), recipe_id: parent.id, servings: 2 });
     await call(client, "replace_ingredient", { id, line: "pancetta", name, tags: ["chicken"] });
     await call(client, "update_cook", { id, status: "done", rating: 5 });
-    const variation = await call(client, "save_cook_as_recipe", { id, title: `Selfpub mcp ${run} chicken` });
+    const variation = await call(client, "save_cook_as_recipe", { id, title: `Selfpub mcp ${run} chicken`, confirm: true });
 
     const { client: other } = await connect(fixture.cookB);
     clients.push(other);

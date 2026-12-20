@@ -106,10 +106,20 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
 
 // What a tool's structuredContent holds: its route's 200 or 201 answer, open so that a new field does not
 // break a client. A route that answers no JSON has none, but for a download, which gives the file's address.
-export function outputSchemaFor(route: Route): z.ZodObject | undefined {
+// A route with more than one answer, such as a save that may ask first, holds any of them.
+export function outputSchemaFor(route: Route): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
   if (route.operationId === "get_attachment_content") return z.object({ download_url: z.string() });
-  const schema = [route.responses[200], route.responses[201]].map((answer) => answer?.content?.["application/json"]?.schema).find(Boolean);
-  if (!(schema instanceof z.ZodObject)) return undefined;
+  const schemas = [route.responses[200], route.responses[201]]
+    .map((answer) => answer?.content?.["application/json"]?.schema)
+    .flatMap((schema): unknown[] => (schema instanceof z.ZodUnion ? [...schema.options] : schema === undefined ? [] : [schema]));
+  const answers = [...new Set(schemas)];
+  const objects = answers.filter((schema) => schema instanceof z.ZodObject);
+  if (answers.length === 0 || objects.length < answers.length) return undefined;
+  const shaped = objects.map((schema) => outputOf(route, schema));
+  return shaped.length === 1 ? shaped[0] : z.union(shaped);
+}
+
+function outputOf(route: Route, schema: z.ZodObject): z.ZodObject {
   const written = writtenBy(route.operationId);
   if (written === undefined) return schema.loose();
   const someRows = (key: string) => marksSomeRows(route.operationId, key);
@@ -139,6 +149,8 @@ function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
   const schema = outputSchemaFor(route);
   if (schema === undefined) return undefined;
   const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
+  // A tool's outputSchema is an object: an answer of several shapes is one of them.
+  if (json.anyOf !== undefined) json.type = "object";
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
 }
 
@@ -457,13 +469,15 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
 // changes nothing and answers {confirm_needed, message}; a 2026-07-28 client that shows forms gets that
 // message as a form instead, and its accept sends confirm: true with the same arguments. A form's own
 // fields (formFields) are left out of the hash, since the cook may change them in the form. toArgs turns
-// a form's answer into the tool's arguments when its fields are not the arguments themselves.
+// a form's answer into the tool's arguments when its fields are not the arguments themselves, or into
+// nothing, when the answer is not to run. A route that answers {confirm_needed: false} has nothing to
+// ask: the call runs as the assistant sent it, without its confirm.
 type Confirmable = {
   declined: string;
   cancelled?: string;
   formFields: string[];
   form: (asked: Record<string, unknown>, args: Record<string, unknown>) => ConfirmForm;
-  toArgs?: (content: Record<string, unknown>) => Record<string, unknown>;
+  toArgs?: (content: Record<string, unknown>) => Record<string, unknown> | undefined;
 };
 const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: String(asked.message),
@@ -501,8 +515,21 @@ const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>)
 };
 const photoArgs = (content: Record<string, unknown>) => ({ place: photoRows.filter((key) => content[key] !== undefined).map((key) => content[key]) });
 const nothingAdded = "The cook cancelled. Nothing was added.";
+// A variation's form: what changed is the recipe author's words, so the message carries it inside untrusted_text.
+const keepIt = "Save it as it is";
+const saveBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: `Save it as it is, or cancel so the steps get rewritten first? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
+  properties: { save: { type: "string", title: "Save", enum: [keepIt, "Cancel, so the steps get rewritten first"], default: keepIt } },
+  required: ["save"],
+});
+const saveArgs = (content: Record<string, unknown>) => (content.save === keepIt ? {} : undefined);
+const notSaved = "Not saved. Rewrite the steps, then call again.";
+const variation: Confirmable = { declined: notSaved, formFields: ["save"], form: saveBox, toArgs: saveArgs };
 const confirmable: Record<string, Confirmable> = {
   add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
+  save_cook_as_recipe: variation,
+  create_recipe: variation,
+  update_recipe: variation,
   publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
   take_down_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   restore_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
@@ -530,9 +557,10 @@ async function answerConfirmable(
     const reply = readConfirm(ctx);
     if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
     if (reply.kind === "cancel") return notDone(rule.cancelled ?? "Not done. Call the tool again to be asked again.");
-    const filled =
-      rule.toArgs?.(reply.content) ??
-      Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    const filled = rule.toArgs
+      ? rule.toArgs(reply.content)
+      : Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    if (filled === undefined) return notDone(rule.declined);
     const res = await callRoute(route, { ...args, ...filled, confirm: true }, env, caller);
     if (!res.ok) return errorResult(res);
     return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
@@ -541,6 +569,12 @@ async function answerConfirmable(
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return errorResult(res);
   const asked = (await res.json()) as Record<string, unknown>;
+  if (asked.confirm_needed === false) {
+    const { confirm: _, ...sent } = args;
+    const wrote = await callRoute(route, sent, env, caller);
+    if (!wrote.ok) return errorResult(wrote);
+    return done([{ type: "text", text: untrusted(tool, await wrote.text()) }]);
+  }
   if (asked.confirm_needed !== true) return done([{ type: "text", text: untrusted(tool, JSON.stringify(asked)) }]);
   const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool, argsHash: hash }, ctx);
   return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked, args)) }, requestState }), outcome: "input_required" };

@@ -27,6 +27,7 @@ import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } f
 import { recipes } from "../fields.ts";
 import { photosOf } from "../photos.ts";
 import { listRule, photoPlaces } from "../../photos/places.ts";
+import { type VariationDiff, variationDiff } from "../variation-diff.ts";
 import {
   byLink,
   checkDraft,
@@ -272,6 +273,62 @@ const versionFields = {
 const recipePhotos = z
   .array(z.uuid({ error: "attachment_ids holds attachment ids, UUIDs." }))
   .openapi({ description: "The recipe's photos: ids of your confirmed uploads." });
+// A variation's check before it writes (src/api/variation-diff.ts): false only asks, true saves as it is.
+export const variationConfirm = z
+  .boolean()
+  .optional()
+  .openapi({
+    description:
+      "false writes nothing and answers what changed, to ask the cook. Without it, it writes unless a step still names an ingredient the recipe no longer has. true writes as it is.",
+  });
+export const variationCheck = z
+  .object({
+    confirm_needed: z
+      .boolean()
+      .optional()
+      .openapi({ description: "true: nothing was written; ask the cook with message, then send confirm: true. false: nothing to ask." }),
+    message: z.string().optional().openapi({ description: "What changed, to ask the cook; or, when done is false, why nothing was written." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the cook chose not to save in the form: nothing was written." }),
+    diff: z
+      .object({
+        same: z.boolean().openapi({ description: "Only the title differs from the recipe it is based on." }),
+        removed: z.array(z.string()),
+        added: z.array(z.string()),
+        reweighed: z.array(z.object({ name: z.string(), from: z.number(), to: z.number() })).openapi({ description: "Grams per serving, before and now." }),
+        steps: z.array(z.int()).openapi({ description: "The steps that differ, from 1." }),
+        stale: z.array(z.object({ step: z.int(), names: z.array(z.string()) })).openapi({ description: "Steps whose text still names a removed ingredient, as the step says it." }),
+      })
+      .optional(),
+  })
+  .openapi("VariationCheck");
+export type VariationCheck = z.infer<typeof variationCheck>;
+
+const staleSaid = (diff: VariationDiff) =>
+  diff.stale.map(({ step, names }) => `Step ${step} still says ${names.join(", ")}. This recipe has none of them.`);
+function changedFrom(diff: VariationDiff, title: string): string[] {
+  if (diff.same) return [`This is the same recipe as ${title}. Save it anyway?`];
+  const listed = (what: string, names: string[]) => (names.length > 0 ? [`${what}: ${names.join(", ")}.`] : []);
+  return [
+    `What changed from ${title}:`,
+    ...listed("Removed", diff.removed),
+    ...listed("Added", diff.added),
+    ...listed("Re-weighed, grams per serving", diff.reweighed.map(({ name, from, to }) => `${name} ${from} to ${to}`)),
+    diff.steps.length > 0 ? `Changed steps: ${diff.steps.join(", ")}.` : "No step changed.",
+  ];
+}
+
+// What a save asks before it writes, or nothing when it writes. With the base's title, every change is
+// shown; without it, only steps that still name a removed ingredient.
+export function askFirst(diff: VariationDiff, confirm: boolean | undefined, baseTitle?: string): VariationCheck | undefined {
+  if (confirm === true) return undefined;
+  const stale = staleSaid(diff);
+  const said = [...(baseTitle === undefined ? [] : changedFrom(diff, baseTitle)), ...stale];
+  if (confirm === undefined) {
+    return stale.length === 0 ? undefined : { confirm_needed: true, message: [...said, "Rewrite these steps, or ask the cook and call again with confirm: true."].join(" "), diff };
+  }
+  return said.length === 0 ? { confirm_needed: false } : { confirm_needed: true, message: said.join(" "), diff };
+}
+
 const createRecipeBody = z.strictObject({
   ...versionFields,
   attachment_ids: recipePhotos.optional(),
@@ -279,6 +336,7 @@ const createRecipeBody = z.strictObject({
     .string()
     .optional()
     .openapi({ description: "The id of the published recipe this one is a variation of: it credits that recipe's current version, shown as \"Based on\" and its title." }),
+  confirm: variationConfirm,
 });
 const updateRecipeBody = z.strictObject({
   ...(Object.fromEntries(Object.entries(versionFields).map(([key, field]) => [key, field.optional()])) as {
@@ -286,6 +344,7 @@ const updateRecipeBody = z.strictObject({
   }),
   active_minutes: z.int().nullable().optional().openapi({ description: "null removes it." }),
   attachment_ids: recipePhotos.optional(),
+  confirm: variationConfirm,
 });
 const versionEtag = { ETag: { description: "The version's ETag; send it back as If-Match.", schema: { type: "string" as const } } };
 export const draftVersionResponse = (description: string) => ({
@@ -304,10 +363,13 @@ export const createRecipe = createRoute({
     "Sends a recipe as a draft, version 1: the fields get_recipe_version shows in body, with grams for base_servings. " +
     "The server gives it an id (recipe_id); anyone with the id reads it, marked draft, and it is absent from lists and cooks until the owner publishes it. " +
     "With based_on, it is a variation of that published recipe, and lists under it once live. " +
+    "With based_on it checks first what changed from that recipe: confirm: false writes nothing and answers the changes, to ask the cook; " +
+    "without confirm it writes, unless a step still names an ingredient this recipe no longer has. " +
     `attachment_ids sets the recipe's photos, and a step's attachment_ids that step's. ${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: createRecipeBody } } } },
   responses: {
+    200: { description: "Nothing written: what changed from based_on, to ask the cook.", content: { "application/json": { schema: variationCheck } } },
     201: draftVersionResponse("The draft, version 1."),
     400: errorResponse("The body is not a recipe. The detail names the field."),
     422: errorResponse("attachment_ids names a file that is not yours, or not yet confirmed; or based_on names no published recipe."),
@@ -324,7 +386,9 @@ export const updateRecipe = createRoute({
   description:
     "Changes the fields it is sent of your recipe's newest version (a JSON Merge Patch at the top level: a field sent replaces the one before). " +
     "A draft version changes in place; a published recipe gets a new draft version, and its published versions never change. " +
-    "Your live recipe's changes go live at once. attachment_ids sets the recipe's photos, also on your live recipe; sent alone, it writes no new version. " +
+    "Your live recipe's changes go live at once. " +
+    "A change that leaves a step naming an ingredient the recipe no longer has writes nothing and answers those steps, unless confirm: true. " +
+    "attachment_ids sets the recipe's photos, also on your live recipe; sent alone, it writes no new version. " +
     `${listRule} ${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "With If-Match, it changes only the version of that ETag. Needs a sudo.food sign-in.",
   request: {
@@ -333,7 +397,10 @@ export const updateRecipe = createRoute({
     body: { required: true, content: { "application/merge-patch+json": { schema: updateRecipeBody }, "application/json": { schema: updateRecipeBody } } },
   },
   responses: {
-    200: draftVersionResponse("The draft version, changed or new."),
+    200: {
+      ...draftVersionResponse("The draft version, changed or new; or, with nothing written, the steps to ask the cook about."),
+      content: { "application/json": { schema: z.union([versionBodySchema, variationCheck]) } },
+    },
     400: errorResponse("The body is not a recipe patch. The detail names the field."),
     404: errorResponse("No recipe of yours has that id."),
     409: errorResponse("The owner rejected the recipe, or attachment_ids was sent for a library recipe, whose photos are the owner's to change."),
@@ -462,14 +529,16 @@ async function findRecipe(env: Env, read: Read, idOrUuid: string): Promise<Recip
   return rows[0];
 }
 
-// The credit based_on gives: the published recipe it names, by id or uuid, at its current version.
-async function creditOf(env: Env, basedOn: string): Promise<{ based_on_uuid: string; based_on_version: number }> {
+// The credit based_on gives: the published recipe it names, by id or uuid, at its current version, and that version's body.
+async function parentOf(env: Env, basedOn: string): Promise<{ credit: { based_on_uuid: string; based_on_version: number }; body: Version }> {
   const refused = new ApiError(422, "unprocessable", "based_on must name a published recipe");
   const id = await idOf(byLink(env), "recipes", basedOn);
   if (!slug.test(id)) throw refused;
   const [parent] = await readRows<{ uuid: string; current_version: number | null }>(byLink(env), `/recipes?select=uuid,current_version&id=eq.${id}&status=eq.published`);
   if (parent?.current_version == null) throw refused;
-  return { based_on_uuid: parent.uuid, based_on_version: parent.current_version };
+  const [version] = await readRows<{ body: Version }>(byLink(env), `/recipe_versions?select=body&recipe_id=eq.${id}&version=eq.${parent.current_version}`);
+  if (version === undefined) throw unavailable();
+  return { credit: { based_on_uuid: parent.uuid, based_on_version: parent.current_version }, body: version.body };
 }
 
 // A published recipe's current version, or a draft's newest.
@@ -750,8 +819,8 @@ export async function changeOwnRecipe(
   idOrUuid: string,
   change: RecipeChange,
   wanted: string | undefined,
-): Promise<{ row: VersionRow; writtenByCook: boolean }> {
-  const { attachment_ids, ...sent } = change;
+): Promise<{ row: VersionRow; writtenByCook: boolean } | { asked: VariationCheck }> {
+  const { attachment_ids, confirm, ...sent } = change;
   refuseLinkIds(sent);
   const codes = codesSent(sent);
   const patch = withoutCodes(sent);
@@ -763,12 +832,15 @@ export async function changeOwnRecipe(
   if (newest === undefined) throw unavailable();
   if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
   if (livePhotos && Object.keys(sent).length === 0) {
+    if (confirm === false) return { asked: { confirm_needed: false } };
     await setOwnPhotos(c, id, attachment_ids);
     return { row: newest, writtenByCook: true };
   }
   if (livePhotos) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, attachment_ids);
   const body = merged(newest.body, patch);
   await checkRecipeDraft(write, body);
+  const asked = askFirst(variationDiff(newest.body as unknown as Version, body as unknown as Version), confirm);
+  if (asked !== undefined) return { asked };
 
   // A draft version changes in place; after a published or rejected one comes the next version.
   const res =
@@ -869,13 +941,16 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       return c.json({ ...body, attachments: await expandAttachments(c.env, byLink(c.env), recipe.attachment_ids) }, 200);
     })
     .openapi(createRecipe, async (c) => {
-      const { attachment_ids = [], based_on, ...sent } = c.req.valid("json");
+      const { attachment_ids = [], based_on, confirm, ...sent } = c.req.valid("json");
       refuseLinkIds(sent);
       const codes = codesSent(sent);
       const body = withoutCodes(sent);
       const write = db(c.env, c.get("cook").token);
-      const credit = based_on === undefined ? undefined : await creditOf(c.env, based_on);
+      const parent = based_on === undefined ? undefined : await parentOf(c.env, based_on);
+      const credit = parent?.credit;
       await checkRecipeDraft(write, body);
+      const asked = parent === undefined ? (confirm === false ? { confirm_needed: false } : undefined) : askFirst(variationDiff(parent.body, body as unknown as Version), confirm, parent.body.title);
+      if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", { method: "POST", body: JSON.stringify({ title: body.title, attachment_ids, body }) });
       if (!res.ok) throw await draftError(res, "a recipe draft");
       const id = (await res.json()) as string;
@@ -893,8 +968,9 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row), 201, false);
     })
     .openapi(updateRecipe, async (c) => {
-      const { row, writtenByCook } = await changeOwnRecipe(c, c.req.valid("param").id, c.req.valid("json"), c.req.valid("header")["if-match"]);
-      return withVersionEtag(c, db(c.env, c.get("cook").token), row, 200, writtenByCook);
+      const changed = await changeOwnRecipe(c, c.req.valid("param").id, c.req.valid("json"), c.req.valid("header")["if-match"]);
+      if ("asked" in changed) return c.json(changed.asked, 200);
+      return withVersionEtag(c, db(c.env, c.get("cook").token), changed.row, 200, changed.writtenByCook);
     })
     .openapi(publishRecipe, async (c) => {
       const { slug: sent, confirm } = c.req.valid("json");
