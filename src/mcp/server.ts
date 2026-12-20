@@ -313,8 +313,10 @@ async function coverLink(env: Env, caller: Caller, recipe: RecipeRead): Promise<
 
 type CheckpointState = { kind: "checkpoint"; cookId: string; step: number };
 type VoteState = { kind: "vote"; cookId: string };
+// A state signed by sudo.food but past its 10 minutes: verify hands it on, so the tool answers in words.
+type ExpiredState = { kind: "expired" };
 // A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
-type State = CheckpointState | VoteState | ConfirmState;
+type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
@@ -590,6 +592,8 @@ async function answerTool(
   args: Record<string, unknown>,
   ctx: ServerContext,
 ): Promise<Answer> {
+  const state = ctx.mcpReq.requestState<State>();
+  if (state?.kind === "expired") return refused("This confirm form expired. Call the tool again to be asked again.");
   const parsed = parseInput(input, args);
   if (!parsed.success) return refused(parsed.error.issues[0]!.message);
   // A path value with a lone UTF-16 surrogate has no URL encoding.
@@ -597,7 +601,6 @@ async function answerTool(
   if (broken !== undefined) return refused(`${broken} is not valid.`);
   // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
-  const state = ctx.mcpReq.requestState<State>();
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
@@ -652,16 +655,19 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     {
       instructions,
       jsonSchemaValidator: validator,
-      // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. The SDK
-      // checks the state before it looks up the tool, so the row takes the Mcp-Name header's tool only
-      // when it is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body.
-      // Any other name, and every 2025-era request, leaves the method.
+      // A changed or foreign state gets -32602 before any tool runs, and a refused row. The SDK checks
+      // the state before it looks up the tool, so the row takes the Mcp-Name header's tool only when it
+      // is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body. Any other
+      // name, and every 2025-era request, leaves the method. The SDK answers every error thrown here with
+      // its bare "Invalid or expired requestState", so an expired state, whose signature the codec has
+      // already checked, goes on to the tool, which refuses it in words and writes the row.
       requestState: {
         verify: async (state, ctx) => {
           const started = Date.now();
           try {
             return await (await stateCodec(env)).verify(state, ctx);
           } catch (err) {
+            if (err instanceof Error && err.message === "expired") return { kind: "expired" } satisfies ExpiredState;
             const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
             const tool = toolRoutes.some((route) => route.operationId === named) ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));

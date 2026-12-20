@@ -152,7 +152,7 @@ describe("a checkpoint's echoed state", () => {
     expect(await checkpointRecorded(client, id)).toEqual([]);
   });
 
-  it("an expired requestState is refused", async () => {
+  it("an expired requestState is refused in words", async () => {
     const client = await open();
     const { id, reply } = await asked(client);
     // Past the state's 10 minutes on the clock the state reads, Date.now. The sign-in's check reads new Date():
@@ -161,7 +161,8 @@ describe("a checkpoint's echoed state", () => {
 
     const answer = await modernStep(fixture.cookP, { id, n: 7, state: "done" }, { requestState: reply.result.requestState, inputResponses: accepted("yes") });
     clock.mockRestore();
-    expect(answer.error?.code, JSON.stringify(answer)).toBe(-32602);
+    expect(answer.result?.isError, JSON.stringify(answer)).toBe(true);
+    expect(JSON.parse(answer.result.content[0].text).message).toBe("This confirm form expired. Call the tool again to be asked again.");
     expect(await checkpointRecorded(client, id)).toEqual([]);
   });
 

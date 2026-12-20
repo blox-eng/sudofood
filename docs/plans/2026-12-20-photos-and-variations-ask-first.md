@@ -226,10 +226,10 @@ Surface: an agent's tools.
 
 ### Task 12: an expired form says so
 
-- **Files:** `src/mcp/server.ts`, `tests/mcp-form-expiry.test.ts`.
-- **Test first:** `an answer after 10 minutes gets clear words`: mint a confirm state, move the clock 11 minutes, send the answer. The error message is "This confirm form expired. Call the tool again to be asked again." It does not contain "requestState". `a forged state keeps the refusal`: a changed state is still refused (-32602), with "This answer is for another call. Call the tool again."
-- **Run:** `pnpm vitest run tests/mcp-form-expiry.test.ts`. Before: fails, the bare SDK text. After: passes.
-- **Do:** in `requestState.verify`, tell expiry apart from a bad signature (the codec's error), and throw the protocol error with these words. The activity row stays "refused".
+- **Files:** `src/mcp/server.ts`, `tests/mcp-form-expiry.test.ts`, `tests/auth-setup.ts` (two accounts of its own), `tests/mcp-cook.test.ts` and `tests/activity.test.ts` (their expired-state cases now expect the words).
+- **Test first:** `an answer after 10 minutes gets clear words`: ask to publish a draft, move the clock 11 minutes, send the answer. The tool error's message is "This confirm form expired. Call the tool again to be asked again." It does not contain "requestState". The draft stays a draft, and one activity row says "refused", -32602. The hostile cases each get the SDK's bare -32602 "Invalid or expired requestState" and publish nothing: (a) a tampered state; (b) a fresh state echoed by another account; (c) a tampered state past its 10 minutes, which never gets the expiry words.
+- **Run:** `pnpm vitest run tests/mcp-form-expiry.test.ts`. Before: the expiry case fails on the bare SDK text; (a) to (c) pass, guarding today's refusal. After: all pass.
+- **Do:** in `requestState.verify`, when the codec throws "expired" (it checks the signature first), return `{ kind: "expired" }` and record nothing; every other error is rethrown unchanged with its refused row. The tool handler, before any other branch, answers that state with `refused(...)` and these words: a tool error, recorded as "refused", -32602, and nothing runs.
 - **Done when:** the tests pass, and `tests/mcp-state-key.test.ts` still passes.
 - **Commit:** `fix(mcp): an expired confirm form says to call the tool again`
 
@@ -305,11 +305,13 @@ Architecture lens:
 
 - 2026-12-20: added Task 12b, the owner-credit fix. The owner asked for it in the same PR: two polpettine have the owner as author but were never flagged as written by a cook, so they show no byline and `credit_recipe` refuses them.
 - 2026-12-20: Task 3's rule was too wide (21 matches, 13 of them read-only), and `save_cook_as_recipe` has no `attachment_ids`. The rule now reads request bodies plus a named list, and `technique` gets its own place sentence.
+- 2026-12-20: Task 12's words come from the tool handler, not from `requestState.verify`. The SDK replaces any error `verify` throws with its bare -32602 "Invalid or expired requestState" (`_verifyRequestState`), so `verify` hands a genuine expired state on as `{ kind: "expired" }` and the handler refuses it in words. A tampered or foreign state keeps the bare refusal: the old "This answer is for another call" test could not pass for a forged state.
 - 2026-12-20: the upload page writes as the signed-in cook, not with the service key, because add_photo's writes need the cook's live session. Decided by: the owner.
 
 ## Calls
 
 - Task 12 (the expired-form words) is not in the spec. The coordinator added it on 2026-12-20, after the owner hit the bare error twice that day.
+- Task 12: the codec checks the age before the account, so an expired state minted for another account gets the expiry words, not the bare refusal. Accepted: it runs nothing and says only that the form timed out.
 - If Task 2 finds that cooks do not see step photos while cooking, the words say so. Showing them during a cook is a separate spec.
 - Task 8: MCP enum options with per-option descriptions depend on the SDK's schema support; the fallback is the field description. Builder's call, recorded in the commit.
 
