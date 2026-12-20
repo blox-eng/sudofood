@@ -26,7 +26,7 @@ const attachments: FieldList = {
 };
 
 export const photoTypes = ["image/jpeg", "image/png", "image/webp"] as const;
-const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
+export const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
 
 const prepareBody = z.strictObject({
   content_type: z.enum(photoTypes, { error: photoMessage }).openapi({ description: "The file's type.", example: "image/jpeg" }),

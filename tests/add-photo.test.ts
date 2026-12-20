@@ -1,13 +1,15 @@
-import { env } from "cloudflare:workers";
+import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors.ts";
+import worker from "../src/index.ts";
 import { storePhoto } from "../src/photos/store.ts";
 import { fileKey, storageFetch } from "../src/storage.ts";
+import { photoPlaces } from "../src/photos/places.ts";
 import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized } from "./fixtures/images.ts";
 
 const fixture = inject("auth");
-const [token] = fixture.addPhotoCooks as [string];
+const [token, stranger, keeper] = fixture.addPhotoCooks as [string, string, string];
 const caller = { userId: decodeJwt(token).sub!, token };
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
 const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
@@ -30,7 +32,9 @@ async function refusal(bytes: Uint8Array, contentType: string): Promise<ApiError
 }
 
 afterAll(async () => {
-  await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${caller.userId}`, { method: "DELETE", headers: service });
+  for (const cook of [token, stranger, keeper]) {
+    await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${decodeJwt(cook).sub}`, { method: "DELETE", headers: service });
+  }
 });
 
 describe("storePhoto", () => {
@@ -54,5 +58,241 @@ describe("storePhoto", () => {
     const file = new Uint8Array(await stored.arrayBuffer());
     expect(hasText(file, fakeGps)).toBe(false);
     expect(await rows()).toEqual([{ id, status: "uploaded", content_type: "image/jpeg", bytes: file.length }]);
+  });
+});
+
+const api = "http://api.localhost:8787";
+const photoHost = "http://93.184.215.14";
+const plate = `${photoHost}/plate.jpg`;
+const notFetchable = "That link is not a photo sudo.food can fetch. Send the file, or ask for an upload link.";
+const data = { data: btoa(String.fromCharCode(...jpeg)), content_type: "image/jpeg" };
+const asked: string[] = [];
+const web: Record<string, () => Response> = {
+  [plate]: () => new Response(jpeg, { headers: { "content-type": "image/jpeg" } }),
+  [`${photoHost}/to-metadata`]: () => new Response(null, { status: 302, headers: { location: "http://169.254.169.254/latest/meta-data/" } }),
+};
+
+// The web a link reaches: the photo host's answers, and a refusal for anything else a link names.
+beforeAll(() => {
+  const real = globalThis.fetch;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    const host = new URL(url).hostname;
+    if (url.startsWith(photoHost) || host === "169.254.169.254") {
+      asked.push(url);
+      return web[url]?.() ?? new Response("", { status: 404 });
+    }
+    return real(input, init);
+  });
+});
+afterAll(() => vi.restoreAllMocks());
+
+async function addPhoto(cook: string, body: unknown, overrides: Partial<Env> = {}) {
+  const request = new Request(`${api}/photos`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${cook}`, "content-type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  const res = Object.keys(overrides).length === 0 ? await exports.default.fetch(request) : await worker.fetch(request, { ...env, ...overrides });
+  const text = await res.text();
+  return { status: res.status, text, body: (text ? JSON.parse(text) : null) as any };
+}
+
+async function serviceCall(path: string, init: RequestInit = {}) {
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1${path}`, {
+    ...init,
+    headers: { ...service, "content-type": "application/json", prefer: "return=representation" },
+  });
+  expect(res.ok, await res.clone().text()).toBe(true);
+  return res.json();
+}
+
+// A live recipe of the cook's, carbonara's 8 steps under a selfpub- id the setup's teardown removes.
+async function liveRecipe(photos: string[] = [], library = false): Promise<string> {
+  const id = `selfpub-add-photo-${Math.random().toString(16).slice(2, 10)}`;
+  const carbonara = (await (await exports.default.fetch(new Request(`${api}/recipes/carbonara/versions/1`))).json()) as { body: object };
+  await serviceCall("/recipes", { method: "POST", body: JSON.stringify({ id, title: id, author_id: caller.userId }) });
+  await serviceCall("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: id, version: 1, body: { ...carbonara.body, title: id, total_minutes: 70 } }) });
+  const published = await exports.default.fetch(
+    new Request(`${api}/recipes/${id}/publication`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ confirm: true }),
+    }),
+  );
+  expect(published.status, await published.clone().text()).toBe(200);
+  await serviceCall(`/recipes?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: photos, ...(library && { written_by_cook: false }) }) });
+  return id;
+}
+
+async function current(id: string) {
+  const res = await exports.default.fetch(new Request(`${api}/recipes/${id}`, { headers: { authorization: `Bearer ${token}` } }));
+  expect(res.status).toBe(200);
+  return (await res.json()) as { version: number; attachment_ids: string[]; steps: { attachment_ids?: string[] }[]; photos: { step: number | null }[] };
+}
+
+// Photos already on a recipe, stored as an upload leaves them, under another account so they count
+// against none of the cook's uploads today.
+async function storedPhotos(count: number): Promise<string[]> {
+  const ids = Array.from({ length: count }, () => crypto.randomUUID());
+  await serviceCall("/attachments", {
+    method: "POST",
+    body: JSON.stringify(ids.map((id) => ({ id, user_id: decodeJwt(keeper).sub, status: "uploaded", content_type: "image/jpeg", bytes: jpeg.length, storage_key: fileKey(id) }))),
+  });
+  for (const id of ids) expect((await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": "image/jpeg" }, body: jpeg })).ok).toBe(true);
+  return ids;
+}
+
+const rowsOf = async (cook: string) => (await serviceCall(`/attachments?user_id=eq.${decodeJwt(cook).sub}&select=id`)) as { id: string }[];
+
+async function readable(id: string): Promise<number> {
+  const res = await exports.default.fetch(new Request(`${api}/attachments/${id}/content`));
+  await res.body?.cancel();
+  return res.status;
+}
+
+describe("add_photo on a recipe", () => {
+  it("another cook's recipe is refused", async () => {
+    const recipe = await liveRecipe();
+    const before = asked.length;
+    const res = await addPhoto(stranger, { recipe_id: recipe, photos: [{ link: plate }, data], place: ["cover", "step:2"] });
+    expect(res.status, res.text).toBe(404);
+    expect(res.body).toMatchObject({ detail: "No recipe of yours has that id." });
+    expect(await rowsOf(stranger)).toEqual([]);
+    expect(asked.length).toBe(before);
+  });
+
+  it("a library recipe is refused", async () => {
+    const recipe = await liveRecipe([], true);
+    const rows = (await rowsOf(token)).length;
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data], place: ["cover"] });
+    expect(res.status, res.text).toBe(409);
+    expect(res.body).toMatchObject({ detail: "A library recipe's photos are the owner's to change." });
+    expect((await rowsOf(token)).length).toBe(rows);
+  });
+
+  it("a private link is refused, directly or through a redirect, and stores nothing", async () => {
+    const recipe = await liveRecipe();
+    const rows = (await rowsOf(token)).length;
+    for (const link of ["http://169.254.169.254/latest/meta-data/", "http://localhost/", `${photoHost}/to-metadata`]) {
+      const res = await addPhoto(token, { recipe_id: recipe, photos: [data, { link }], place: ["cover", "gallery"] });
+      expect(res.status, link).toBe(422);
+      expect(res.body, link).toMatchObject({ detail: notFetchable });
+    }
+    expect(asked).not.toContain("http://169.254.169.254/latest/meta-data/");
+    expect((await rowsOf(token)).length).toBe(rows);
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("a step past the last is refused", async () => {
+    const recipe = await liveRecipe();
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data], place: ["step:99"] });
+    expect(res.status, res.text).toBe(400);
+    expect(res.body).toMatchObject({ detail: "Step 99 does not exist. This recipe has 8 steps." });
+  });
+
+  it("too much data is refused", async () => {
+    const recipe = await liveRecipe();
+    const max = 100;
+    const sizes = [max, max, max, 1];
+    const photos = sizes.map((size) => ({ data: btoa("x".repeat(size)), content_type: "image/jpeg" }));
+    const res = await addPhoto(token, { recipe_id: recipe, photos, place: sizes.map(() => "gallery") }, { PHOTO_MAX_BYTES: String(max) });
+    expect(res.status, res.text).toBe(413);
+    expect(res.body).toMatchObject({ detail: "Send at most 3 photos as data in one call, or ask for an upload link." });
+    const atLimit = await addPhoto(token, { recipe_id: recipe, photos: photos.slice(0, 3), confirm: false }, { PHOTO_MAX_BYTES: String(max) });
+    expect(atLimit.status, atLimit.text).toBe(200);
+  });
+
+  it("no photos is refused", async () => {
+    const res = await addPhoto(token, { recipe_id: await liveRecipe(), photos: [] });
+    expect(res.status, res.text).toBe(400);
+    expect(res.body).toMatchObject({ detail: "Send at least one photo." });
+  });
+
+  it("confirm false stores nothing, even with place", async () => {
+    const recipe = await liveRecipe();
+    const [rows, fetched] = [(await rowsOf(token)).length, asked.length];
+
+    const preview = await addPhoto(token, { recipe_id: recipe, photos: [{ link: plate }, data], place: ["cover", "step:2"], confirm: false });
+    expect(preview.status, preview.text).toBe(200);
+    expect(preview.body).toMatchObject({ confirm_needed: true, place: ["cover", "step:2"] });
+    expect(preview.body.choices.map((choice: { place: string }) => choice.place)).toEqual(["cover", "gallery", ...Array.from({ length: 8 }, (_, i) => `step:${i + 1}`)]);
+    expect(preview.body.choices[0]).toMatchObject({ label: "Cover", shows: photoPlaces.cover });
+    expect(preview.body.choices[1]).toMatchObject({ label: "Gallery, on no step", shows: photoPlaces.gallery });
+    expect(preview.body.choices[2].label).toMatch(/^Step 1 — ./);
+    expect(preview.body.choices[2].shows).toBe(photoPlaces.step);
+
+    const unplaced = await addPhoto(token, { recipe_id: recipe, photos: [{ link: plate }, data] });
+    expect(unplaced.status, unplaced.text).toBe(200);
+    expect(unplaced.body).toMatchObject({
+      confirm_needed: true,
+      place: ["gallery", "gallery"],
+      message: "Ask the cook where each photo goes, then call add_photo again with place.",
+    });
+
+    const confirmed = await addPhoto(token, { recipe_id: recipe, photos: [data], confirm: true });
+    expect(confirmed.status, confirmed.text).toBe(400);
+    expect(confirmed.body).toMatchObject({ detail: "Send place for each photo." });
+
+    expect((await rowsOf(token)).length).toBe(rows);
+    expect(asked.length).toBe(fetched);
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("with place: each photo lands where named, a step photo readable by anyone", async () => {
+    const recipe = await liveRecipe();
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [{ link: plate }, data, data], place: ["cover", "step:2", "step:2"] });
+    expect(res.status, res.text).toBe(201);
+    const ids = res.body.added.map((photo: { id: string }) => photo.id);
+    expect(res.body.added.map((photo: { place: string }) => photo.place)).toEqual(["cover", "step:2", "step:2"]);
+    expect(res.body.message).toBe("Cover: 1. Step 2: 2 photos. Gallery: none.");
+
+    const after = await current(recipe);
+    expect(after.version).toBe(2);
+    expect(after.attachment_ids).toEqual(ids);
+    expect(after.steps[1]!.attachment_ids).toEqual(ids.slice(1));
+    expect(after.photos.map((photo) => photo.step)).toEqual([null, 2, 2]);
+    for (const id of ids) expect(await readable(id), id).toBe(200);
+  });
+
+  it("cover and gallery only write no version", async () => {
+    const old = await storedPhotos(1);
+    const recipe = await liveRecipe(old);
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data, { link: plate }], place: ["gallery", "cover"] });
+    expect(res.status, res.text).toBe(201);
+    const [gallery, cover] = res.body.added.map((photo: { id: string }) => photo.id);
+    expect(res.body.message).toBe("Cover: 1. Gallery: 1 photo. Photo 1 is in the gallery, on no step.");
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [cover, ...old, gallery] });
+  });
+
+  it("two covers: the first wins", async () => {
+    const recipe = await liveRecipe();
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data, data], place: ["cover", "cover"] });
+    expect(res.status, res.text).toBe(201);
+    const [first, second] = res.body.added.map((photo: { id: string }) => photo.id);
+    expect(res.body.added.map((photo: { place: string }) => photo.place)).toEqual(["cover", "gallery"]);
+    expect(res.body.message).toBe("Cover: 1. Gallery: 1 photo. Photo 2 was a second cover, so it is in the gallery, on no step.");
+    expect((await current(recipe)).attachment_ids).toEqual([first, second]);
+  });
+
+  it("adding keeps every photo already there", async () => {
+    const gallery = await storedPhotos(8);
+    const recipe = await liveRecipe(gallery);
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data], place: ["cover"] });
+    expect(res.status, res.text).toBe(201);
+    const [cover] = res.body.added.map((photo: { id: string }) => photo.id);
+    expect((await current(recipe)).attachment_ids).toEqual([cover, ...gallery]);
+    for (const id of [cover, ...gallery]) expect(await readable(id), id).toBe(200);
+  });
+
+  it("at the cap: refused before anything is fetched or stored", async () => {
+    const held = Array.from({ length: 49 }, () => crypto.randomUUID());
+    const recipe = await liveRecipe(held);
+    const [rows, fetched] = [(await rowsOf(token)).length, asked.length];
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [{ link: plate }, data], place: ["gallery", "gallery"] });
+    expect(res.status, res.text).toBe(422);
+    expect(res.body).toMatchObject({ detail: "This recipe holds 50 photos." });
+    expect((await rowsOf(token)).length).toBe(rows);
+    expect(asked.length).toBe(fetched);
   });
 });

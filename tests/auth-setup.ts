@@ -120,7 +120,7 @@ export type AuthFixture = {
   authorWordsCooks: string[];
   // Accounts of their own for tests/photo-words.test.ts: an author with a step photo, and a cook of that recipe.
   photoPlaceCooks: string[];
-  // Accounts of their own for tests/add-photo.test.ts: a cook who stores photos from bytes.
+  // Accounts of their own for tests/add-photo.test.ts: a cook who stores photos on their recipes, a stranger to them, and a keeper of the photos already there.
   addPhotoCooks: string[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
@@ -571,7 +571,7 @@ select current_setting('setup.id');`;
       photoPlaceCooks.push(await forResource(firstParty));
     }
     const addPhotoCooks: string[] = [];
-    for (let i = 0; i < 1; i++) {
+    for (let i = 0; i < 3; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",

@@ -722,6 +722,98 @@ export async function countPublished(env: Env, filter: string | undefined): Prom
   return total;
 }
 
+export type RecipeChange = z.infer<typeof updateRecipeBody>;
+type OwnRecipe = { id: string; title: string; status: string; written_by_cook: boolean; attachment_ids: string[] };
+
+// The cook's own recipe that update_recipe may change. With photos, a live recipe's photos are its
+// cook's when its words are; a taken-down one is not live.
+export async function ownRecipe(write: Read, userId: string, idOrUuid: string, photos: boolean): Promise<OwnRecipe> {
+  const id = await idOf(write, "recipes", idOrUuid);
+  const notYours = new ApiError(404, "not-found", "No recipe of yours has that id.");
+  if (!slug.test(id)) throw notYours;
+  const [recipe] = await readRows<Omit<OwnRecipe, "id"> & { author_id: string | null }>(
+    write,
+    `/recipes?select=title,status,author_id,written_by_cook,attachment_ids&id=eq.${id}`,
+  );
+  if (recipe === undefined || recipe.author_id !== userId) throw notYours;
+  if (recipe.status === "rejected") throw draftRejected();
+  if (photos && recipe.status !== "draft" && recipe.status !== "published") throw notYours;
+  if (photos && recipe.status !== "draft" && !recipe.written_by_cook) {
+    throw new ApiError(409, "published-recipe", "A library recipe's photos are the owner's to change.");
+  }
+  return { id, title: recipe.title, status: recipe.status, written_by_cook: recipe.written_by_cook, attachment_ids: recipe.attachment_ids };
+}
+
+// update_recipe's change, which add_photo also writes through.
+export async function changeOwnRecipe(
+  c: Context<ApiEnv>,
+  idOrUuid: string,
+  change: RecipeChange,
+  wanted: string | undefined,
+): Promise<{ row: VersionRow; writtenByCook: boolean }> {
+  const { attachment_ids, ...sent } = change;
+  refuseLinkIds(sent);
+  const codes = codesSent(sent);
+  const patch = withoutCodes(sent);
+  const write = db(c.env, c.get("cook").token);
+  const recipe = await ownRecipe(write, c.get("cook").userId, idOrUuid, attachment_ids !== undefined);
+  const { id } = recipe;
+  const livePhotos = attachment_ids !== undefined && recipe.status !== "draft";
+  const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&order=version.desc&limit=1`);
+  if (newest === undefined) throw unavailable();
+  if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
+  if (livePhotos && Object.keys(sent).length === 0) {
+    await setOwnPhotos(c, id, attachment_ids);
+    return { row: newest, writtenByCook: true };
+  }
+  if (livePhotos) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, attachment_ids);
+  const body = merged(newest.body, patch);
+  await checkRecipeDraft(write, body);
+
+  // A draft version changes in place; after a published or rejected one comes the next version.
+  const res =
+    newest.status === "draft"
+      ? await write(`/recipe_versions?recipe_id=eq.${id}&version=eq.${newest.version}&status=eq.draft&select=${versionColumns}`, {
+          method: "PATCH",
+          headers: { prefer: "return=representation" },
+          body: JSON.stringify({ body }),
+        })
+      : await write(`/recipe_versions?select=${versionColumns}`, {
+          method: "POST",
+          headers: { prefer: "return=representation" },
+          body: JSON.stringify({ recipe_id: id, version: newest.version + 1, body }),
+        });
+  if (!res.ok) {
+    // Another change wrote the next version first.
+    if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code === "23505") throw draftChanged();
+    throw await draftError(res, "a recipe change");
+  }
+  const [written] = (await res.json()) as VersionRow[];
+  if (written === undefined) throw draftChanged();
+  // Codes become links while the version is still a draft: a published version never changes.
+  let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
+  // The author's change to their live recipe goes live at once; the body was checked above. With a
+  // photo list, publish_own_change sets it in the same transaction, so a refusal puts nothing live.
+  if (recipe.status === "published" && row.status === "draft") {
+    const own = { author: c.get("cook").userId, recipe_id: id, checked_body: row.body };
+    const published = await privileged(c.env, livePhotos ? "/rpc/publish_own_change" : "/rpc/publish_own_recipe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(livePhotos ? { ...own, ids: attachment_ids } : { ...own, slug: id }),
+    });
+    if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
+    row = { ...row, status: "published" };
+  }
+
+  const title = body.title as string;
+  const recipePatch = recipe.status === "draft" ? { ...(title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) } : {};
+  if (Object.keys(recipePatch).length > 0) {
+    const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
+    if (!named.ok) throw await draftError(named, "a recipe's title or photos");
+  }
+  return { row, writtenByCook: row.status === "published" };
+}
+
 export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
   return app
     .openapi(listRecipes, async (c) => {
@@ -801,80 +893,8 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       return withVersionEtag(c, write, await linkDraft(c.env, c.get("cook").userId, sent, codes, row), 201, false);
     })
     .openapi(updateRecipe, async (c) => {
-      const { attachment_ids, ...sent } = c.req.valid("json");
-      refuseLinkIds(sent);
-      const codes = codesSent(sent);
-      const patch = withoutCodes(sent);
-      const wanted = c.req.valid("header")["if-match"];
-      const write = db(c.env, c.get("cook").token);
-      const id = await idOf(write, "recipes", c.req.valid("param").id);
-      const notYours = new ApiError(404, "not-found", "No recipe of yours has that id.");
-      if (!slug.test(id)) throw notYours;
-      const [recipe] = await readRows<{ title: string; status: string; author_id: string | null; written_by_cook: boolean; attachment_ids: string[] }>(
-        write,
-        `/recipes?select=title,status,author_id,written_by_cook,attachment_ids&id=eq.${id}`,
-      );
-      if (recipe === undefined || recipe.author_id !== c.get("cook").userId) throw notYours;
-      if (recipe.status === "rejected") throw draftRejected();
-      // A live recipe's photos are its cook's when its words are; a taken-down one is not live.
-      const livePhotos = attachment_ids !== undefined && recipe.status !== "draft";
-      if (livePhotos && recipe.status !== "published") throw notYours;
-      if (livePhotos && !recipe.written_by_cook) {
-        throw new ApiError(409, "published-recipe", "A library recipe's photos are the owner's to change.");
-      }
-      const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&order=version.desc&limit=1`);
-      if (newest === undefined) throw unavailable();
-      if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
-      if (livePhotos && Object.keys(sent).length === 0) {
-        await setOwnPhotos(c, id, attachment_ids);
-        return withVersionEtag(c, write, newest, 200, true);
-      }
-      if (livePhotos) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, attachment_ids);
-      const body = merged(newest.body, patch);
-      await checkRecipeDraft(write, body);
-
-      // A draft version changes in place; after a published or rejected one comes the next version.
-      const res =
-        newest.status === "draft"
-          ? await write(`/recipe_versions?recipe_id=eq.${id}&version=eq.${newest.version}&status=eq.draft&select=${versionColumns}`, {
-              method: "PATCH",
-              headers: { prefer: "return=representation" },
-              body: JSON.stringify({ body }),
-            })
-          : await write(`/recipe_versions?select=${versionColumns}`, {
-              method: "POST",
-              headers: { prefer: "return=representation" },
-              body: JSON.stringify({ recipe_id: id, version: newest.version + 1, body }),
-            });
-      if (!res.ok) {
-        // Another change wrote the next version first.
-        if (((await res.clone().json().catch(() => ({}))) as { code?: string }).code === "23505") throw draftChanged();
-        throw await draftError(res, "a recipe change");
-      }
-      const [written] = (await res.json()) as VersionRow[];
-      if (written === undefined) throw draftChanged();
-      // Codes become links while the version is still a draft: a published version never changes.
-      let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
-      // The author's change to their live recipe goes live at once; the body was checked above. With a
-      // photo list, publish_own_change sets it in the same transaction, so a refusal puts nothing live.
-      if (recipe.status === "published" && row.status === "draft") {
-        const change = { author: c.get("cook").userId, recipe_id: id, checked_body: row.body };
-        const published = await privileged(c.env, livePhotos ? "/rpc/publish_own_change" : "/rpc/publish_own_recipe", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify(livePhotos ? { ...change, ids: attachment_ids } : { ...change, slug: id }),
-        });
-        if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
-        row = { ...row, status: "published" };
-      }
-
-      const title = body.title as string;
-      const recipePatch = recipe.status === "draft" ? { ...(title !== recipe.title ? { title } : {}), ...(attachment_ids ? { attachment_ids } : {}) } : {};
-      if (Object.keys(recipePatch).length > 0) {
-        const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
-        if (!named.ok) throw await draftError(named, "a recipe's title or photos");
-      }
-      return withVersionEtag(c, write, row, 200, row.status === "published");
+      const { row, writtenByCook } = await changeOwnRecipe(c, c.req.valid("param").id, c.req.valid("json"), c.req.valid("header")["if-match"]);
+      return withVersionEtag(c, db(c.env, c.get("cook").token), row, 200, writtenByCook);
     })
     .openapi(publishRecipe, async (c) => {
       const { slug: sent, confirm } = c.req.valid("json");
