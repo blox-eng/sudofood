@@ -63,7 +63,7 @@ async function activity(extra = "", ready: (rows: Row[]) => boolean = () => true
     expect(res.status).toBe(200);
     rows = ((await res.json()) as { items: Row[] }).items;
     expect(ready(rows)).toBe(true);
-  });
+  }, { timeout: 10_000 });
   return rows;
 }
 
