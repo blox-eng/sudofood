@@ -473,7 +473,8 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
 // fields (formFields) are left out of the hash, since the cook may change them in the form. toArgs turns
 // a form's answer into the tool's arguments when its fields are not the arguments themselves, or into
 // nothing, when the answer is not to run. A route that answers {confirm_needed: false} has nothing to
-// ask: the call runs as the assistant sent it, without its confirm.
+// ask: the call runs as the assistant sent it, without its confirm. An assistant that sent confirm:
+// false asked for the preview: it gets the route's answer, with no form, and nothing is written.
 type Confirmable = {
   declined: string;
   cancelled?: string;
@@ -570,6 +571,7 @@ async function answerConfirmable(
   // The route checks the arguments first (a 404 before any form), and says what would change.
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return errorResult(res);
+  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
   const asked = (await res.json()) as Record<string, unknown>;
   if (asked.confirm_needed === false) {
     const { confirm: _, ...sent } = args;

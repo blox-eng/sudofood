@@ -128,6 +128,35 @@ describe("a variation shows what changed before it saves", () => {
     expect(answerOf(reply)).toMatchObject({ version: 2, status: "published" });
   });
 
+  it("confirm false from a forms client writes nothing", async () => {
+    // update_recipe on the cook's live recipe, with no stale step.
+    const made = answerOf(await modernTool(cook, "create_recipe", { ...base, title: `Selfpub changed ${run} preview` }));
+    const live = await send(cook, "POST", `/recipes/${made.recipe_id}/publication`, { confirm: true });
+    expect(live.status, live.text).toBe(200);
+    const update = await modernTool(cook, "update_recipe", { id: live.body.id, title: "Renamed by a preview", confirm: false });
+    expect(update.result.resultType, JSON.stringify(update)).not.toBe("input_required");
+    expect(answerOf(update)).toEqual({ confirm_needed: false });
+    expect((await send(cook, "GET", `/recipes/${live.body.id}`)).body).toMatchObject({ version: 1, title: `Selfpub changed ${run} preview` });
+
+    // save_cook_as_recipe on a cook whose draft waits: the preview leaves it a draft.
+    const id = await tamari();
+    const waiting = answerOf(await modernTool(cook, "create_recipe", { ...base, title: `Selfpub changed ${run} waiting` }));
+    await serviceCall(`/cooks?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ recipe_draft_id: waiting.recipe_id }) });
+    const save = await modernTool(cook, "save_cook_as_recipe", { id, confirm: false });
+    expect(save.result.resultType, JSON.stringify(save)).not.toBe("input_required");
+    expect(answerOf(save)).toMatchObject({ confirm_needed: false });
+    expect((await serviceCall(`/recipes?id=eq.${waiting.recipe_id}&select=status`))[0]).toEqual({ status: "draft" });
+
+    // create_recipe, with based_on and without: the preview, and no draft.
+    const before = await recipes();
+    const based = await modernTool(cook, "create_recipe", { ...base, title: `Selfpub changed ${run} based`, based_on: await ribsRecipe(), confirm: false });
+    expect(based.result.resultType, JSON.stringify(based)).not.toBe("input_required");
+    expect(answerOf(based)).toMatchObject({ confirm_needed: true });
+    const plain = await modernTool(cook, "create_recipe", { ...base, title: `Selfpub changed ${run} plain`, confirm: false });
+    expect(answerOf(plain)).toEqual({ confirm_needed: false });
+    expect(await recipes()).toBe(before);
+  });
+
   it("with forms, the save shows what changed", async () => {
     const id = await noMirin();
     const before = await recipes();
