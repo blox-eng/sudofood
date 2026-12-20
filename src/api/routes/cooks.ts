@@ -726,12 +726,13 @@ export const cookRoutes = [
   getShoppingList,
 ];
 
+export const cookFull = "This cook holds 50 photos already.";
 export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
 const notCooking = () => new ApiError(409, "cook-not-cooking", "A cook that is no longer cooking keeps its status and steps.");
 const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
 
-async function dbError(res: Response, where: string): Promise<ApiError> {
+export async function dbError(res: Response, where: string): Promise<ApiError> {
   const refused = (await writeRefusal(res)) ?? (await attachmentRefusal(res));
   if (refused) return refused;
   const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
@@ -741,6 +742,7 @@ async function dbError(res: Response, where: string): Promise<ApiError> {
   if (code === "23514" && message?.includes("cooks_vote_comment_check")) {
     return new ApiError(400, "bad-request", "A comment comes with a vote, up or down.");
   }
+  if (code === "23514" && message?.includes("attachment_ids")) return new ApiError(422, "attachment-limit", cookFull);
   if (code === "23505") return idInUse();
   console.error(`cooks: the database answered ${where}`, res.status, code, message);
   return unavailable();

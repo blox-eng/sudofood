@@ -9,7 +9,7 @@ import { photoPlaces } from "../src/photos/places.ts";
 import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized } from "./fixtures/images.ts";
 
 const fixture = inject("auth");
-const [token, stranger, keeper] = fixture.addPhotoCooks as [string, string, string];
+const [token, stranger, keeper, cooker] = fixture.addPhotoCooks as [string, string, string, string];
 const caller = { userId: decodeJwt(token).sub!, token };
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
 const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
@@ -32,7 +32,7 @@ async function refusal(bytes: Uint8Array, contentType: string): Promise<ApiError
 }
 
 afterAll(async () => {
-  for (const cook of [token, stranger, keeper]) {
+  for (const cook of [token, stranger, keeper, cooker]) {
     await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${decodeJwt(cook).sub}`, { method: "DELETE", headers: service });
   }
 });
@@ -131,13 +131,13 @@ async function current(id: string) {
   return (await res.json()) as { version: number; attachment_ids: string[]; steps: { attachment_ids?: string[] }[]; photos: { step: number | null }[] };
 }
 
-// Photos already on a recipe, stored as an upload leaves them, under another account so they count
-// against none of the cook's uploads today.
-async function storedPhotos(count: number): Promise<string[]> {
+// Photos already on a recipe or a cook, stored as an upload leaves them, by default under another
+// account so they count against none of the cook's uploads today.
+async function storedPhotos(count: number, owner = keeper): Promise<string[]> {
   const ids = Array.from({ length: count }, () => crypto.randomUUID());
   await serviceCall("/attachments", {
     method: "POST",
-    body: JSON.stringify(ids.map((id) => ({ id, user_id: decodeJwt(keeper).sub, status: "uploaded", content_type: "image/jpeg", bytes: jpeg.length, storage_key: fileKey(id) }))),
+    body: JSON.stringify(ids.map((id) => ({ id, user_id: decodeJwt(owner).sub, status: "uploaded", content_type: "image/jpeg", bytes: jpeg.length, storage_key: fileKey(id) }))),
   });
   for (const id of ids) expect((await storageFetch(env, "PUT", fileKey(id), { headers: { "content-type": "image/jpeg" }, body: jpeg })).ok).toBe(true);
   return ids;
@@ -293,6 +293,133 @@ describe("add_photo on a recipe", () => {
     expect(res.status, res.text).toBe(422);
     expect(res.body).toMatchObject({ detail: "This recipe holds 50 photos." });
     expect((await rowsOf(token)).length).toBe(rows);
+    expect(asked.length).toBe(fetched);
+  });
+});
+
+describe("add_photo on a cook", () => {
+  const cookerId = decodeJwt(cooker).sub!;
+  afterAll(() => serviceCall(`/cooks?user_id=eq.${cookerId}`, { method: "DELETE" }));
+
+  async function asCooker(method: string, path: string, body?: unknown) {
+    const res = await exports.default.fetch(
+      new Request(`${api}${path}`, { method, headers: { authorization: `Bearer ${cooker}`, "content-type": "application/json" }, body: JSON.stringify(body) }),
+    );
+    const text = await res.text();
+    return { status: res.status, text, body: JSON.parse(text) };
+  }
+
+  // A cook of carbonara's 8 steps.
+  async function started(): Promise<string> {
+    const id = crypto.randomUUID();
+    const res = await asCooker("PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+    expect(res.status, res.text).toBe(201);
+    return id;
+  }
+
+  const observation = async (cook: string, id: string) => ((await serviceCall(`/observations?cook_id=eq.${cook}&id=eq.${id}&select=*`)) as object[])[0];
+  const photosOfCook = async (cook: string) => ((await serviceCall(`/cooks?id=eq.${cook}&select=attachment_ids`)) as { attachment_ids: string[] }[])[0]!.attachment_ids;
+
+  it("another cook's cook is refused", async () => {
+    const cook = await started();
+    const before = asked.length;
+    const res = await addPhoto(stranger, { cook_id: cook, photos: [{ link: plate }, data], place: ["cook", "step:3"] });
+    expect(res.status, res.text).toBe(404);
+    expect(res.body).toMatchObject({ detail: `No cook '${cook}'.` });
+    expect(await rowsOf(stranger)).toEqual([]);
+    expect(asked.length).toBe(before);
+    expect(await photosOfCook(cook)).toEqual([]);
+  });
+
+  it("one target only, and a recipe's places are refused on a cook", async () => {
+    const cook = await started();
+    const rows = (await rowsOf(cooker)).length;
+    for (const body of [{ photos: [data], place: ["cook"] }, { recipe_id: await liveRecipe(), cook_id: cook, photos: [data], place: ["cook"] }]) {
+      const res = await addPhoto(cooker, body);
+      expect(res.status, res.text).toBe(400);
+      expect(res.body.detail).toContain("Send recipe_id or cook_id, one of them.");
+    }
+    const cover = await addPhoto(cooker, { cook_id: cook, photos: [data], place: ["cover"] });
+    expect(cover.status, cover.text).toBe(400);
+    expect(cover.body).toMatchObject({ detail: "Each place is cook or step:N, such as step:2." });
+    const past = await addPhoto(cooker, { cook_id: cook, photos: [data], place: ["step:99"] });
+    expect(past.status, past.text).toBe(400);
+    expect(past.body).toMatchObject({ detail: "Step 99 does not exist. This cook has 8 steps." });
+    expect((await rowsOf(cooker)).length).toBe(rows);
+  });
+
+  it("an abandoned cook is refused", async () => {
+    const cook = await started();
+    expect((await asCooker("PATCH", `/cooks/${cook}`, { status: "abandoned" })).status).toBe(200);
+    const rows = (await rowsOf(cooker)).length;
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [data], place: ["cook"] });
+    expect(res.status, res.text).toBe(409);
+    expect(res.body).toMatchObject({ detail: "An abandoned cook takes no photo." });
+    expect((await rowsOf(cooker)).length).toBe(rows);
+  });
+
+  it("without place: the cook's choices, nothing stored", async () => {
+    const cook = await started();
+    const rows = (await rowsOf(cooker)).length;
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [data, data] });
+    expect(res.status, res.text).toBe(200);
+    expect(res.body).toMatchObject({ confirm_needed: true, place: ["cook", "cook"], message: "Ask the cook where each photo goes, then call add_photo again with place." });
+    expect(res.body.choices.map((choice: { place: string }) => choice.place)).toEqual(["cook", ...Array.from({ length: 8 }, (_, i) => `step:${i + 1}`)]);
+    expect(res.body.choices[0]).toMatchObject({ label: "The cook", shows: photoPlaces.cook });
+    expect(res.body.choices[3].label).toMatch(/^Step 3 — ./);
+    expect(res.body.choices[3].shows).toBe(photoPlaces.observation);
+    expect((await rowsOf(cooker)).length).toBe(rows);
+  });
+
+  it("a step photo is a new observation on that step, the checkpoint's untouched", async () => {
+    const cook = await started();
+    expect((await asCooker("PUT", `/cooks/${cook}/observations/checkpoint-3`, { step: 3, answer: "yes" })).status).toBe(201);
+    const checkpoint = await observation(cook, "checkpoint-3");
+
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [data], place: ["step:3"] });
+    expect(res.status, res.text).toBe(201);
+    const [{ id }] = res.body.added;
+    expect(res.body.added).toEqual([{ id, place: "step:3" }]);
+    expect(res.body.message).toBe("The cook: none. Step 3: 1 observation photo.");
+
+    expect(await observation(cook, `photo-${id}`)).toMatchObject({ step: 3, attachment_ids: [id], answer: null, note: null });
+    expect(await observation(cook, "checkpoint-3")).toEqual(checkpoint);
+    expect(await photosOfCook(cook)).toEqual([]);
+  });
+
+  it("the same photo twice is one observation", async () => {
+    const cook = await started();
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [data], place: ["step:2"] });
+    expect(res.status, res.text).toBe(201);
+    const [{ id }] = res.body.added;
+    const again = await asCooker("PUT", `/cooks/${cook}/observations/photo-${id}`, { step: 2, attachment_ids: [id] });
+    expect(again.status, again.text).toBe(200);
+    expect(again.body).toEqual(await observation(cook, `photo-${id}`));
+    expect(await serviceCall(`/observations?cook_id=eq.${cook}&select=id`)).toEqual([{ id: `photo-${id}` }]);
+  });
+
+  it("cook: the photo joins the cook's own, and those there stay", async () => {
+    const cook = await started();
+    const [old] = await storedPhotos(1, cooker);
+    expect((await asCooker("PATCH", `/cooks/${cook}`, { attachment_ids: [old] })).status).toBe(200);
+
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [data, data], place: ["cook", "step:2"] });
+    expect(res.status, res.text).toBe(201);
+    const [onCook, onStep] = res.body.added.map((photo: { id: string }) => photo.id);
+    expect(res.body.message).toBe("The cook: 1 photo. Step 2: 1 observation photo.");
+    expect(await photosOfCook(cook)).toEqual([old, onCook]);
+    expect(await observation(cook, `photo-${onStep}`)).toMatchObject({ step: 2, attachment_ids: [onStep] });
+  });
+
+  it("at 50: refused before anything is fetched or stored", async () => {
+    const cook = await started();
+    const [old] = await storedPhotos(1, cooker);
+    await serviceCall(`/cooks?id=eq.${cook}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: Array.from({ length: 50 }, () => old) }) });
+    const [rows, fetched] = [(await rowsOf(cooker)).length, asked.length];
+    const res = await addPhoto(cooker, { cook_id: cook, photos: [{ link: plate }], place: ["cook"] });
+    expect(res.status, res.text).toBe(422);
+    expect(res.body).toMatchObject({ detail: "This cook holds 50 photos already." });
+    expect((await rowsOf(cooker)).length).toBe(rows);
     expect(asked.length).toBe(fetched);
   });
 });
