@@ -435,6 +435,19 @@ async function setOwnPhotos(c: Context<ApiEnv>, recipe: string, ids: string[]) {
   if (!res.ok) throw (await attachmentRefusal(res)) ?? (await publishError(res));
 }
 
+// Photos add_photo adds to a recipe's list as it stands: covers first, the rest after the photos it holds.
+export type PhotosAdded = { covers: string[]; rest: string[] };
+
+// add_own_recipe_photos (0055) adds them with the row locked, so photos added at the same moment all stay.
+export async function addOwnPhotos(c: Context<ApiEnv>, recipe: string, added: PhotosAdded) {
+  const res = await db(c.env, c.get("cook").token)("/rpc/add_own_recipe_photos", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ recipe, ...added }),
+  });
+  if (!res.ok) throw (await attachmentRefusal(res)) ?? (await publishError(res));
+}
+
 const publicationBody = z.object({
   slug: z.string().optional().openapi({ description: "The address to publish a new recipe at; a live recipe keeps its own. Without it, one from the title." }),
   confirm: z.boolean().optional().openapi({ description: "true to publish; without it nothing is published, and the answer says the address." }),
@@ -813,30 +826,34 @@ export async function ownRecipe(write: Read, userId: string, idOrUuid: string, p
   return { id, title: recipe.title, status: recipe.status, written_by_cook: recipe.written_by_cook, attachment_ids: recipe.attachment_ids };
 }
 
-// update_recipe's change, which add_photo also writes through.
+// update_recipe's change, which add_photo also writes through: its step photos come as added, which
+// joins the list as it stands when the change is written, not as it was read.
 export async function changeOwnRecipe(
   c: Context<ApiEnv>,
   idOrUuid: string,
   change: RecipeChange,
   wanted: string | undefined,
+  added?: PhotosAdded,
 ): Promise<{ row: VersionRow; writtenByCook: boolean } | { asked: VariationCheck }> {
   const { attachment_ids, confirm, ...sent } = change;
   refuseLinkIds(sent);
   const codes = codesSent(sent);
   const patch = withoutCodes(sent);
   const write = db(c.env, c.get("cook").token);
-  const recipe = await ownRecipe(write, c.get("cook").userId, idOrUuid, attachment_ids !== undefined);
+  const listed = attachment_ids !== undefined || added !== undefined;
+  const recipe = await ownRecipe(write, c.get("cook").userId, idOrUuid, listed);
   const { id } = recipe;
-  const livePhotos = attachment_ids !== undefined && recipe.status !== "draft";
+  const livePhotos = listed && recipe.status !== "draft";
   const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&order=version.desc&limit=1`);
   if (newest === undefined) throw unavailable();
   if (wanted !== undefined && !ifMatches(wanted, await etagOf(newest))) throw draftChanged();
-  if (livePhotos && Object.keys(sent).length === 0) {
+  if (attachment_ids !== undefined && livePhotos && Object.keys(sent).length === 0) {
     if (confirm === false) return { asked: { confirm_needed: false } };
     await setOwnPhotos(c, id, attachment_ids);
     return { row: newest, writtenByCook: true };
   }
-  if (livePhotos) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, attachment_ids);
+  const ids = attachment_ids ?? (added && [...added.covers, ...recipe.attachment_ids, ...added.rest]);
+  if (livePhotos && ids) await checkOwnPhotos(c.env, c.get("cook").userId, recipe.attachment_ids, ids);
   const body = merged(newest.body, patch);
   await checkRecipeDraft(write, body);
   const asked = askFirst(variationDiff(newest.body as unknown as Version, body as unknown as Version), confirm);
@@ -865,13 +882,19 @@ export async function changeOwnRecipe(
   // Codes become links while the version is still a draft: a published version never changes.
   let row = await linkDraft(c.env, c.get("cook").userId, sent, codes, written, newest.body as Record<string, unknown>);
   // The author's change to their live recipe goes live at once; the body was checked above. With a
-  // photo list, publish_own_change sets it in the same transaction, so a refusal puts nothing live.
+  // photo list, publish_own_change sets it in the same transaction, and publish_own_photos adds
+  // add_photo's, so a refusal puts nothing live.
   if (recipe.status === "published" && row.status === "draft") {
     const own = { author: c.get("cook").userId, recipe_id: id, checked_body: row.body };
-    const published = await privileged(c.env, livePhotos ? "/rpc/publish_own_change" : "/rpc/publish_own_recipe", {
+    const [rpc, args] = added
+      ? ["publish_own_photos", { ...own, ...added }]
+      : livePhotos
+        ? ["publish_own_change", { ...own, ids: attachment_ids }]
+        : ["publish_own_recipe", { ...own, slug: id }];
+    const published = await privileged(c.env, `/rpc/${rpc}`, {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify(livePhotos ? { ...own, ids: attachment_ids } : { ...own, slug: id }),
+      body: JSON.stringify(args),
     });
     if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
     row = { ...row, status: "published" };
@@ -883,6 +906,7 @@ export async function changeOwnRecipe(
     const named = await write(`/recipes?id=eq.${id}&status=eq.draft`, { method: "PATCH", body: JSON.stringify(recipePatch) });
     if (!named.ok) throw await draftError(named, "a recipe's title or photos");
   }
+  if (recipe.status === "draft" && added) await addOwnPhotos(c, id, added);
   return { row, writtenByCook: row.status === "published" };
 }
 

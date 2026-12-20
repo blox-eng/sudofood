@@ -130,7 +130,7 @@ Surface: authentication. Surface: uploads.
   - `confirm` absent, no `place`: the same answer, with the message "Ask the cook where each photo goes, then call add_photo again with place." Nothing fetched or stored.
   - `confirm` absent with `place`, or `confirm: true` with `place`: fetch, store, place. `confirm: true` with no `place` → 400, "Send place for each photo."
   - `upload_link: true`: no photos needed; answers Task 9's link.
-- **Writing the list:** read the recipe's `attachment_ids`, append the new ids (the cover is moved to the front), and write the whole list. Never send a list that drops a photo already there. Over 50 photos: refuse the whole call with today's words "This recipe holds 50 photos.", and store nothing (check before fetching).
+- **Writing the list:** add the new ids in one database step with the recipe's row locked (`add_own_recipe_photos`, 0055): the cover first, then the photos held at that moment, then the rest. A step photo's version goes live in the same transaction (`publish_own_photos`). Never send a list that drops a photo already there, and never one read before another call wrote. Over 50 photos: refuse the whole call with today's words "This recipe holds 50 photos.", and store nothing (check before fetching).
 - **Hostile test first:** `another cook's recipe is refused`: cook B on cook A's recipe → 404, and no attachment stored. `a library recipe is refused` with today's words. `a step past the last is refused`: `step:99` → 400, "Step 99 does not exist. This recipe has 8 steps." `too much data is refused` at 3 × `PHOTO_MAX_BYTES` + 1.
 - **Then:**
   - `no photos is refused`: `photos: []` → 400, "Send at least one photo."
@@ -307,6 +307,7 @@ Architecture lens:
 - 2026-12-20: Task 3's rule was too wide (21 matches, 13 of them read-only), and `save_cook_as_recipe` has no `attachment_ids`. The rule now reads request bodies plus a named list, and `technique` gets its own place sentence.
 - 2026-12-20: Task 12's words come from the tool handler, not from `requestState.verify`. The SDK replaces any error `verify` throws with its bare -32602 "Invalid or expired requestState" (`_verifyRequestState`), so `verify` hands a genuine expired state on as `{ kind: "expired" }` and the handler refuses it in words. A tampered or foreign state keeps the bare refusal: the old "This answer is for another call" test could not pass for a forged state.
 - 2026-12-20: the upload page writes as the signed-in cook, not with the service key, because add_photo's writes need the cook's live session. Decided by: the owner.
+- 2026-12-20, review: parallel `add_photo` calls on one recipe kept only the last call's photos. The version ETag in If-Match does not change when only the photo list changes, so each call passed it and `set_own_recipe_photos` set the list each one had read. The list is now added to in one locked step (`add_own_recipe_photos`, 0055). The cook's own photos already used a compare-and-swap with retries, and a test now holds both.
 
 ## Calls
 

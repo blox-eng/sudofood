@@ -285,6 +285,18 @@ describe("add_photo on a recipe", () => {
     for (const id of [cover, ...gallery]) expect(await readable(id), id).toBe(200);
   });
 
+  it("three calls at once keep every photo", async () => {
+    const recipe = await liveRecipe();
+    const places = ["gallery", "cover", "step:2"];
+    const answers = await Promise.all(places.map((place) => addPhoto(token, { recipe_id: recipe, photos: [data], place: [place] })));
+    for (const res of answers) expect(res.status, res.text).toBe(201);
+    const [gallery, cover, step] = answers.map((res) => res.body.added[0].id as string);
+    const after = await current(recipe);
+    expect(after.attachment_ids[0]).toBe(cover);
+    expect([...after.attachment_ids].sort()).toEqual([gallery, cover, step].sort());
+    expect(after.steps[1]!.attachment_ids).toEqual([step]);
+  });
+
   it("at the cap: refused before anything is fetched or stored", async () => {
     const held = Array.from({ length: 49 }, () => crypto.randomUUID());
     const recipe = await liveRecipe(held);
@@ -409,6 +421,14 @@ describe("add_photo on a cook", () => {
     expect(res.body.message).toBe("The cook: 1 photo. Step 2: 1 observation photo.");
     expect(await photosOfCook(cook)).toEqual([old, onCook]);
     expect(await observation(cook, `photo-${onStep}`)).toMatchObject({ step: 2, attachment_ids: [onStep] });
+  });
+
+  it("three calls at once keep every photo", async () => {
+    const cook = await started();
+    const answers = await Promise.all([1, 2, 3].map(() => addPhoto(cooker, { cook_id: cook, photos: [data], place: ["cook"] })));
+    for (const res of answers) expect(res.status, res.text).toBe(201);
+    const ids = answers.map((res) => res.body.added[0].id as string);
+    expect([...(await photosOfCook(cook))].sort()).toEqual(ids.sort());
   });
 
   it("at 50: refused before anything is fetched or stored", async () => {

@@ -12,7 +12,7 @@ import { ApiError, errorResponse, unavailable } from "../errors.ts";
 import { photoMessage, photoTypes } from "./attachments.ts";
 import { draftResponses, draftWrite, type Read, readRows } from "./catalog.ts";
 import { cookFull, dbError, noCook, ownCook } from "./cooks.ts";
-import { changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
+import { addOwnPhotos, changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
 
 export const maxPhotos = 10;
 const maxRecipePhotos = 50;
@@ -211,16 +211,15 @@ async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string, p
     unplaced: "gallery",
     full: () => (recipe.attachment_ids.length + photos > maxRecipePhotos ? new ApiError(422, "attachment-limit", `This recipe holds ${maxRecipePhotos} photos.`) : undefined),
     write: async (added, place) => {
-      // Read again after the fetches, so a photo added meanwhile stays on the list.
-      const held = (await ownRecipe(write, c.get("cook").userId, recipe.id, true)).attachment_ids;
+      // Added to the list as it stands when written, so photos added at the same moment all stay.
       const on = (where: string) => added.filter((_, i) => place[i] === where);
-      const attachment_ids = [...on("cover"), ...held, ...added.filter((_, i) => place[i] !== "cover")];
-      const stepped = place.some((each) => each.startsWith("step:"));
+      const photos = { covers: on("cover"), rest: added.filter((_, i) => place[i] !== "cover") };
+      if (!place.some((each) => each.startsWith("step:"))) return addOwnPhotos(c, recipe.id, photos);
       const withPhotos = steps.map((step, i) => {
         const more = on(`step:${i + 1}`);
         return more.length === 0 ? step : { ...step, attachment_ids: [...((step.attachment_ids as string[] | undefined) ?? []), ...more] };
       });
-      await changeOwnRecipe(c, recipe.id, stepped ? { attachment_ids, steps: withPhotos } : { attachment_ids }, etag);
+      await changeOwnRecipe(c, recipe.id, { steps: withPhotos }, etag, photos);
     },
     message: (placed, secondCovers) => {
       const gallery = placed.flatMap((each, i) => (each.place === "gallery" ? [i] : []));
