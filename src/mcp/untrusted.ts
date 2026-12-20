@@ -97,6 +97,8 @@ const byOperation: Record<string, Marking> = {
   take_down_recipe: { written: (key) => key === "title" || key === "message" },
   restore_recipe: { written: (key) => key === "title" || key === "message" },
   credit_recipe: { written: (key) => key === "title" || key === "message" },
+  // A step's choice is labelled with the step's own words: on a cook of another cook's recipe, theirs.
+  add_photo: { written: (key) => key === "choices" },
 };
 
 // The keys of an operation's answer, or of its page's items, that strangers can write.

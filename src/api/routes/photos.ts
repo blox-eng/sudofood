@@ -13,7 +13,7 @@ import { draftResponses, draftWrite, type Read, readRows } from "./catalog.ts";
 import { cookFull, dbError, noCook, ownCook } from "./cooks.ts";
 import { changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
 
-const maxPhotos = 10;
+export const maxPhotos = 10;
 const maxRecipePhotos = 50;
 const maxCookPhotos = 50;
 const dataPhotos = 3;
@@ -64,10 +64,11 @@ const addPhotoAnswer = z
       .array(z.object({ id: z.uuid(), place: z.string() }))
       .optional()
       .openapi({ description: "Each photo stored, in the order sent, with the place it took." }),
-    message: z.string().openapi({ description: "Every photo by place; or, when confirm_needed, what to ask the cook." }),
+    message: z.string().openapi({ description: "Every photo by place; or, when confirm_needed, what to ask the cook; or, when done is false, why nothing was added." }),
     confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing was fetched or stored: ask the cook, then send place." }),
     choices: z.array(choice).optional().openapi({ description: "The places this recipe or cook offers." }),
     place: z.array(z.string()).optional().openapi({ description: "The place each photo would take: the one sent, or else gallery on a recipe and cook on a cook." }),
+    done: z.literal(false).optional().openapi({ description: "Present when the cook declined or closed the form: nothing was added." }),
   })
   .openapi("PhotosAdded");
 
@@ -82,6 +83,7 @@ export const addPhoto = createRoute({
     "sudo.food checks and stores each as confirm_attachment_upload does, without its GPS or other metadata. " +
     "place says where each goes. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. Without place, or with confirm: false, nothing is fetched or stored: " +
     "the answer lists the choices; ask the cook where each photo goes, then call again with place. " +
+    "A client that shows forms gets one form instead, place as its starting answers: the cook picks each photo's place, and that is what is stored. " +
     "The photos already there stay; the new ones are added. " +
     "On a recipe, a second cover goes to the gallery, a step photo makes a new version of your live recipe at once, and a cover or gallery photo makes none. A library recipe is refused. " +
     "On a cook, a step photo is a new observation of that step, whose id is photo- followed by the photo's id; the step's other observations, its checkpoint answer included, stay as they are. " +

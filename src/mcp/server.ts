@@ -18,6 +18,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { declineVote } from "../api/routes/cooks.ts";
+import { maxPhotos } from "../api/routes/photos.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
@@ -455,8 +456,15 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
 // The tools that act only after a confirm (their routes take confirm: true). Without it a route
 // changes nothing and answers {confirm_needed, message}; a 2026-07-28 client that shows forms gets that
 // message as a form instead, and its accept sends confirm: true with the same arguments. A form's own
-// fields (formFields) are left out of the hash, since the cook may change them in the form.
-type Confirmable = { declined: string; formFields: string[]; form: (asked: Record<string, unknown>) => ConfirmForm };
+// fields (formFields) are left out of the hash, since the cook may change them in the form. toArgs turns
+// a form's answer into the tool's arguments when its fields are not the arguments themselves.
+type Confirmable = {
+  declined: string;
+  cancelled?: string;
+  formFields: string[];
+  form: (asked: Record<string, unknown>, args: Record<string, unknown>) => ConfirmForm;
+  toArgs?: (content: Record<string, unknown>) => Record<string, unknown>;
+};
 const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: String(asked.message),
   properties: { confirm: { type: "boolean", title: "Confirm", default: true } },
@@ -471,7 +479,30 @@ const publishBox = (asked: Record<string, unknown>): ConfirmForm => ({
   },
   required: ["slug", "confirm"],
 });
+// add_photo's form: one row per photo, named by its file or its link's host, each choosing among the
+// places the route offers, the route's pick filled in. The rows hold no image: MCP forms carry none.
+type PhotoChoice = { place: string; label: string; shows: string };
+const photoRows = Array.from({ length: maxPhotos }, (_, i) => `photo_${i + 1}`);
+const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>): ConfirmForm => {
+  const choices = asked.choices as PhotoChoice[];
+  const place = asked.place as string[];
+  const photos = args.photos as { link?: string; name?: string }[];
+  const oneOf = choices.map((choice) => ({ const: choice.place, title: choice.label }));
+  const rows = photos.map((photo, i) => {
+    const name = photo.name ?? (photo.link === undefined ? undefined : URL.parse(photo.link)?.host);
+    return [photoRows[i]!, { type: "string" as const, title: name === undefined ? `Photo ${i + 1}` : `Photo ${i + 1}: ${name}`, default: place[i], oneOf }] as const;
+  });
+  const twoCovers = photos.length > 1 && choices.some((choice) => choice.place === "cover") ? ["Only the first Cover is the cover. Any other goes to the gallery."] : [];
+  return {
+    message: [String(asked.message), ...new Set(choices.map((choice) => choice.shows)), ...twoCovers].join(" "),
+    properties: Object.fromEntries(rows),
+    required: rows.map(([key]) => key),
+  };
+};
+const photoArgs = (content: Record<string, unknown>) => ({ place: photoRows.filter((key) => content[key] !== undefined).map((key) => content[key]) });
+const nothingAdded = "The cook cancelled. Nothing was added.";
 const confirmable: Record<string, Confirmable> = {
+  add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
   publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
   take_down_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   restore_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
@@ -498,8 +529,10 @@ async function answerConfirmable(
     if (state.tool !== tool || state.argsHash !== hash) return refused("This answer is for another call. Call the tool again.");
     const reply = readConfirm(ctx);
     if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
-    if (reply.kind === "cancel") return notDone("Not done. Call the tool again to be asked again.");
-    const filled = Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    if (reply.kind === "cancel") return notDone(rule.cancelled ?? "Not done. Call the tool again to be asked again.");
+    const filled =
+      rule.toArgs?.(reply.content) ??
+      Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
     const res = await callRoute(route, { ...args, ...filled, confirm: true }, env, caller);
     if (!res.ok) return errorResult(res);
     return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
@@ -510,7 +543,7 @@ async function answerConfirmable(
   const asked = (await res.json()) as Record<string, unknown>;
   if (asked.confirm_needed !== true) return done([{ type: "text", text: untrusted(tool, JSON.stringify(asked)) }]);
   const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool, argsHash: hash }, ctx);
-  return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked)) }, requestState }), outcome: "input_required" };
+  return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked, args)) }, requestState }), outcome: "input_required" };
 }
 
 // One tool call: the input checked, the route called in-process, a checkpoint asked when one is due.
