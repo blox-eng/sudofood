@@ -541,6 +541,8 @@ describe("the owner credits a library recipe to their own account", () => {
   const authored = `credit-${run}-authored`;
   // A cook's recipe whose account is gone: its author went null on the delete, its words stay the cook's.
   const gone = `credit-${run}-gone`;
+  // One the owner wrote that does not yet read as their words.
+  const own = `credit-${run}-own`;
   const photo = crypto.randomUUID();
   const credit = (token: string, id: string, body: Record<string, unknown>) => send(token, "POST", `http://api.localhost:8787/admin/recipes/${id}/credit`, body);
   type Row = { uuid: string; author_id: string | null; written_by_cook: boolean; status: string; current_version: number; attachment_ids: string[] };
@@ -566,11 +568,12 @@ describe("the owner credits a library recipe to their own account", () => {
     await liveRecipe(library, null);
     await liveRecipe(authored, authorId);
     await liveRecipe(gone, null);
+    await liveRecipe(own, (await ownerId(env))!);
     const marked = await rest(`/recipes?id=eq.${gone}`, { method: "PATCH", body: JSON.stringify({ written_by_cook: true }) });
     expect(marked.ok, await marked.text()).toBe(true);
   });
   afterAll(async () => {
-    for (const id of [library, authored, gone]) {
+    for (const id of [library, authored, gone, own]) {
       await fetch(`${fixture.setupUrl}/versions/${id}/1`, { method: "DELETE" });
       await rest(`/recipes?id=eq.${id}`, { method: "DELETE" });
     }
@@ -608,6 +611,14 @@ describe("the owner credits a library recipe to their own account", () => {
     }
     expect(await row(gone)).toEqual(before);
     expect(before).toMatchObject({ author_id: null, written_by_cook: true });
+  });
+
+  it("the owner credits a recipe they already wrote: it reads as their words then", async () => {
+    const before = await row(own);
+    const res = await credit(fixture.owner, own, { confirm: true });
+    expect(res.status, await res.clone().text()).toBe(200);
+    expect(await res.json()).toMatchObject({ id: own, author_id: before.author_id, written_by_cook: true });
+    expect(await row(own)).toEqual({ ...before, written_by_cook: true });
   });
 
   it("a request that names an account is refused: the credit goes only to the owner's own account", async () => {
