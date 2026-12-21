@@ -435,8 +435,9 @@ async function changeLive(env: Env, id: string, confirm: boolean | undefined, do
   return { id: recipe.id, title: recipe.title, status: down ? ("taken_down" as const) : ("published" as const) };
 }
 
-// The owner credits a library recipe to their own account (0052): the account is the owner's sign-in,
-// never one the request names, so the body refuses any other key.
+// The owner credits a library recipe, or one they wrote that does not yet read as theirs, to their own
+// account (0052, 0054): the account is the owner's sign-in, never one the request names, so the body
+// refuses any other key.
 const creditAnswer = z
   .object({
     id: z.string().optional(),
@@ -454,7 +455,7 @@ export const creditRecipe = createRoute({
   operationId: "credit_recipe",
   summary: "Credit a library recipe to the owner",
   description:
-    "Makes the owner the author of a library recipe, one with no author that no cook wrote: it reads as the owner's own then, with their handle, and they edit it as its author. " +
+    "Makes the owner the author of a library recipe, one with no author that no cook wrote, or of one the owner wrote that does not yet read as theirs: it reads as the owner's own then, with their handle, and they edit it as its author. " +
     "Its address, versions, photos and status stay. It credits only the owner's own account. " +
     "Send confirm: true to act; without it nothing changes. Only sudo.food's owner can do this.",
   request: { params: z.object({ id: recipeSlug }), body: { required: true, content: { "application/json": { schema: confirmOnly.strict() } } } },
@@ -475,7 +476,7 @@ async function credit(env: Env, ownerAccount: string, id: string, confirm: boole
   );
   if (recipe === undefined) throw new ApiError(404, "not-found", "No recipe has that id.");
   // A cook's recipe keeps written_by_cook after their account is gone and its author_id went null.
-  if (recipe.author_id !== null || recipe.written_by_cook) throw new ApiError(409, "conflict", authored);
+  if (recipe.written_by_cook || (recipe.author_id !== null && recipe.author_id !== ownerAccount)) throw new ApiError(409, "conflict", authored);
   if (confirm !== true) {
     const message = `Credit "${recipe.title}" to your own account? It reads as yours then, with your handle.`;
     return { confirm_needed: true as const, message, id: recipe.id, title: recipe.title };

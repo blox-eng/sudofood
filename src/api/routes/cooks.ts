@@ -12,6 +12,7 @@ import { forDisplay, servingsMessage } from "../../domain/scale.ts";
 import type { Capability, Equipment, Ingredient, Technique, Version } from "../../domain/version.ts";
 import { writeRefusal } from "../../limits.ts";
 import { photoLink } from "../../photos/link.ts";
+import { longWay, photoPlaces } from "../../photos/places.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
@@ -36,7 +37,8 @@ import {
   readRows,
   slug,
 } from "./catalog.ts";
-import { checkRecipeDraft, freeSlug, publishError, swap } from "./recipes.ts";
+import { askFirst, checkRecipeDraft, freeSlug, publishError, swap, variationCheck, variationConfirm } from "./recipes.ts";
+import { variationDiff } from "../variation-diff.ts";
 
 const cooks: FieldList = {
   noun: "cooks",
@@ -301,6 +303,7 @@ export const updateCook = createRoute({
   description:
     "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes, " +
     "attachment_ids (your confirmed uploads), and on a done cook of someone else's recipe a vote, up or down, with a vote_comment. " +
+    `${photoPlaces.cook} ${photoPlaces.observation} ` +
     "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
@@ -388,7 +391,8 @@ export const getPhotoLink = createRoute({
   description:
     "Returns a private web page address where the cook adds one photo of this cook from their phone or computer. " +
     "It works for 24 hours or one photo, whichever comes first, even after the cook signs out. " +
-    "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). Needs a sudo.food sign-in.",
+    "Give it to the cook when you cannot send the file's bytes yourself (prepare_attachment_upload). " +
+    `${longWay} Needs a sudo.food sign-in.`,
   request: { params: z.object({ id: cookId }) },
   responses: {
     200: {
@@ -614,6 +618,10 @@ const variationAnswer = z
     based_on: z.object({ id: z.string(), title: z.string() }).openapi({ description: "The recipe the cook cooked." }),
     kept: z.array(z.string()).openapi({ description: "Where the recipe's core temperature stayed, as the cook's was below the safe one." }),
     photo_note: z.string().optional().openapi({ description: "How many of the cook's photos the variation kept, when it could not take them all." }),
+    rewrite: z
+      .string()
+      .optional()
+      .openapi({ description: "The steps that still name an ingredient the variation no longer has, and that update_recipe rewrites them." }),
   })
   .openapi("Variation");
 
@@ -677,7 +685,10 @@ export const saveCookAsRecipe = createRoute({
     "Saves your done cook as your own variation of its recipe, live at once for everyone at its own address, credited to your handle: " +
     "each replaced ingredient as its replacement, each time, temperature or number you recorded with put_observation, and your note. " +
     "Your photos come along: each one on an observation onto its step, and your cook's own onto the recipe, the first the cover; a recipe holds 50, and photo_note says when some stayed behind. " +
+    `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
+    "It checks first what changed from the version cooked: confirm: false writes nothing and answers the changes, to ask the cook; " +
+    "without confirm it saves, unless a step still names an ingredient the variation no longer has. " +
     "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),
@@ -688,13 +699,17 @@ export const saveCookAsRecipe = createRoute({
           schema: z.strictObject({
             title: z.string().min(1).max(200).regex(/^[^<>]*$/, "A title holds no < or >.").optional(),
             note: z.string().min(1).max(4000).optional(),
+            confirm: variationConfirm,
           }),
         },
       },
     },
   },
   responses: {
-    200: { description: "The variation this cook already became.", content: { "application/json": { schema: variationAnswer } } },
+    200: {
+      description: "The variation this cook already became; or, with nothing written, what changed, to ask the cook.",
+      content: { "application/json": { schema: z.union([variationAnswer, variationCheck]) } },
+    },
     201: { description: "The variation, live.", content: { "application/json": { schema: variationAnswer } } },
     400: errorResponse("The title is not plain text of up to 200 characters, or the note is not 1 to 4000 characters."),
     404: errorResponse("No cook of yours has that id."),
@@ -722,12 +737,13 @@ export const cookRoutes = [
   getShoppingList,
 ];
 
+export const cookFull = "This cook holds 50 photos already.";
 export const noCook = (id: string) => new ApiError(404, "not-found", `No cook '${id}'.`);
 const idInUse = () => new ApiError(409, "id-in-use", "Another cook has this id. Start this cook under a new UUID.");
 const notCooking = () => new ApiError(409, "cook-not-cooking", "A cook that is no longer cooking keeps its status and steps.");
 const changed = () => new ApiError(412, "precondition-failed", "Your cook changed since you read it. Read it again and send the change again.");
 
-async function dbError(res: Response, where: string): Promise<ApiError> {
+export async function dbError(res: Response, where: string): Promise<ApiError> {
   const refused = (await writeRefusal(res)) ?? (await attachmentRefusal(res));
   if (refused) return refused;
   const { code, message } = (await res.json().catch(() => ({}))) as { code?: string; message?: string };
@@ -737,6 +753,7 @@ async function dbError(res: Response, where: string): Promise<ApiError> {
   if (code === "23514" && message?.includes("cooks_vote_comment_check")) {
     return new ApiError(400, "bad-request", "A comment comes with a vote, up or down.");
   }
+  if (code === "23514" && message?.includes("attachment_ids")) return new ApiError(422, "attachment-limit", cookFull);
   if (code === "23505") return idInUse();
   console.error(`cooks: the database answered ${where}`, res.status, code, message);
   return unavailable();
@@ -1223,7 +1240,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(saveCookAsRecipe, async (c) => {
       const { id } = c.req.valid("param");
-      const { title, note } = c.req.valid("json");
+      const { title, note, confirm } = c.req.valid("json");
       const { userId, token } = c.get("cook");
       const cook = await ownCook(c.env, id, userId);
       if (cook === undefined) throw noCook(id);
@@ -1242,7 +1259,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (parent === undefined) throw unavailable();
       const [current] = await readRows<{ title: string }>(service, `/recipes_current?select=title&id=eq.${cook.recipe_id}`);
       const origin = readConfig(c.env).publicOrigin;
-      const variation = (recipeId: string, body: Version, kept: string[], photoNote?: string) => ({
+      const variation = (recipeId: string, body: Version, kept: string[], photoNote?: string, stale: number[] = []) => ({
         id: recipeId,
         url: `${origin}/recipes/${recipeId}`,
         title: body.title,
@@ -1250,6 +1267,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         based_on: { id: cook.recipe_id, title: current?.title ?? parent.title },
         kept,
         ...(photoNote !== undefined && { photo_note: photoNote }),
+        ...(stale.length > 0 && {
+          rewrite: `Steps that still name an ingredient this recipe no longer has: ${stale.join(", ")}. update_recipe on ${recipeId} rewrites them.`,
+        }),
       });
       const write = db(c.env, token);
       const patch = (path: string, body: unknown, prefer?: string) =>
@@ -1261,16 +1281,17 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (row === undefined) throw unavailable();
         return row.body;
       };
-      const live = async (recipeId: string, kept: string[] = [], photoNote?: string) => c.json(variation(recipeId, await liveBody(recipeId), kept, photoNote), 200);
-      const goLive = async (draftId: string, kept: string[], photoNote?: string) => {
+      const live = async (recipeId: string, kept: string[] = [], photoNote?: string, stale?: number[]) =>
+        c.json(variation(recipeId, await liveBody(recipeId), kept, photoNote, stale), 200);
+      const goLive = async (draftId: string, kept: string[], photoNote?: string, stale?: number[]) => {
         const published = await publishVariation(c.env, write, userId, draftId);
-        if (published !== undefined) return c.json(variation(published.id, published.body, kept, photoNote), 201);
+        if (published !== undefined) return c.json(variation(published.id, published.body, kept, photoNote, stale), 201);
         // Another save of this cook published it first: answer that one. The cook links one draft only,
         // so after this save linked its own the one published is this save's body, and its kept and photo note hold.
         const { recipe_draft_id: now } = await linkOf();
         const [recipe] = now ? await readRows<{ status: string }>(service, `/recipes?select=status&id=eq.${now}`) : [];
         if (now === null || recipe?.status !== "published") throw unavailable();
-        return live(now, kept, photoNote);
+        return live(now, kept, photoNote, stale);
       };
       // The variation an earlier save of this cook made: answered as it is, or published now. A new
       // title or note is refused, never dropped: a save does not change a live variation.
@@ -1303,7 +1324,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         return goLive(draftId, []);
       };
 
-      if (made.recipe_draft_id) return resave(made.recipe_draft_id);
+      if (made.recipe_draft_id) return confirm === false ? c.json({ confirm_needed: false }, 200) : resave(made.recipe_draft_id);
 
       const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
       if (version === undefined) throw unavailable();
@@ -1328,6 +1349,10 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const built = photos.body;
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
+      const diff = variationDiff(version.body, built);
+      // This tool takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
+      const asked = askFirst(diff, confirm, version.body.title, "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.");
+      if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", {
         method: "POST",
         body: JSON.stringify({ title: built.title, attachment_ids: photos.attachment_ids, body: built }),
@@ -1355,7 +1380,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         return resave(winner);
       }
       // A draft that fails to go live stays linked: the cook's next save publishes it.
-      return goLive(draftId, kept, photos.note);
+      return goLive(draftId, kept, photos.note, diff.stale.map(({ step }) => step));
     })
     .openapi(getPhotoLink, async (c) => {
       const { id } = c.req.valid("param");

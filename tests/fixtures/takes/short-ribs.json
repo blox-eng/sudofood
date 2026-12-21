@@ -1,0 +1,45 @@
+{
+  "base": {
+    "title": "Teriyaki-Agrodolce Short Ribs",
+    "base_servings": 4,
+    "main": "beef-short-ribs",
+    "level": "medium",
+    "total_minutes": 240,
+    "active_minutes": 40,
+    "verify_fields": [],
+    "ingredients": [
+      { "id": "beef-short-ribs", "name": "Beef short ribs", "tags": ["beef", "short ribs"], "grams": 1600, "part": "main", "role": "main" },
+      { "id": "soy-sauce", "name": "Soy sauce", "tags": ["soy sauce"], "grams": 120, "part": "glaze", "role": "seasoning" },
+      { "id": "mirin", "name": "Mirin", "tags": ["mirin"], "grams": 80, "part": "glaze", "role": "liquid" },
+      { "id": "marsala", "name": "Marsala", "tags": ["marsala"], "grams": 100, "part": "glaze", "role": "liquid" },
+      { "id": "honey", "name": "Honey", "tags": ["honey"], "grams": 40, "part": "glaze", "role": "seasoning" }
+    ],
+    "steps": [
+      { "label": "Sear the ribs", "text": "Sear the short ribs on every side until deep brown.", "technique": "sear", "equipment_ids": [], "ingredient_ids": ["beef-short-ribs"] },
+      { "label": "Braise", "text": "Braise the ribs, covered, until a skewer slides in.", "technique": "braise", "equipment_ids": [], "ingredient_ids": ["beef-short-ribs"] },
+      { "label": "Rest", "text": "Lift the ribs out and keep them warm.", "technique": "rest", "equipment_ids": [], "ingredient_ids": [] },
+      { "label": "Glaze", "text": "Reduce the soy, mirin, Marsala and honey to a glaze.", "technique": "reduce", "equipment_ids": [], "ingredient_ids": ["soy-sauce", "mirin", "marsala", "honey"] }
+    ]
+  },
+  "next": {
+    "title": "Pantry Short Ribs",
+    "base_servings": 2,
+    "main": "beef-short-ribs",
+    "level": "medium",
+    "total_minutes": 240,
+    "active_minutes": 40,
+    "verify_fields": [],
+    "ingredients": [
+      { "id": "beef-short-ribs", "name": "Beef short ribs", "tags": ["beef", "short ribs"], "grams": 900, "part": "main", "role": "main" },
+      { "id": "soy-sauce", "name": "Soy sauce", "tags": ["soy sauce"], "grams": 60, "part": "glaze", "role": "seasoning" },
+      { "id": "oyster-sauce", "name": "Oyster sauce", "tags": ["oyster sauce"], "grams": 40, "part": "glaze", "role": "seasoning" },
+      { "id": "agave", "name": "Agave syrup", "tags": ["agave"], "grams": 20, "part": "glaze", "role": "seasoning" }
+    ],
+    "steps": [
+      { "label": "Sear the ribs", "text": "Sear the short ribs on every side until deep brown.", "technique": "sear", "equipment_ids": [], "ingredient_ids": ["beef-short-ribs"] },
+      { "label": "Braise", "text": "Braise the ribs, covered, until a skewer slides in.", "technique": "braise", "equipment_ids": [], "ingredient_ids": ["beef-short-ribs"] },
+      { "label": "Rest", "text": "Lift the ribs out and keep them warm.", "technique": "rest", "equipment_ids": [], "ingredient_ids": [] },
+      { "label": "Glaze", "text": "Reduce the soy, mirin, Marsala and honey to a glaze.", "technique": "reduce", "equipment_ids": [], "ingredient_ids": ["soy-sauce", "oyster-sauce", "agave"] }
+    ]
+  }
+}
