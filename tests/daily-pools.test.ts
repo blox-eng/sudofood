@@ -96,7 +96,7 @@ describe("the daily pools for everyone", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_cooks_per_day");
     const { client } = await connect(fixture.cookQ);
-    const result: any = await client.callTool({ name: "put_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
+    const result: any = await client.callTool({ name: "start_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "DAILY_LIMIT", message: breather, retryable: false });
   });

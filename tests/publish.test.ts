@@ -181,7 +181,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
 
   it("holds the recipe's words in untrusted_text in a cook of it, its steps and its list", async () => {
     const id = crypto.randomUUID();
-    const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 }));
+    const started = answerOf(await modernTool(cookB, "start_cook", { id, recipe_id: live, servings: 2 }));
     expect(started.recipe_written_by_cook).toBe(true);
     expect(started.body).toBeUndefined();
     expect(started.untrusted_text.body.title).toBe(injected);
@@ -194,7 +194,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const listed = answerOf(await modernTool(cookB, "find_cooks", { filter: `recipe_id:${live}` }));
     expect(listed.items[0].title).toBeUndefined();
     expect(listed.items[0].untrusted_text.title).toBe(injected);
-    await modernTool(cookB, "delete_cook", { id });
+    await modernTool(cookB, "delete", { kind: "cook", id });
   });
 
   it("holds a checkpoint's question in untrusted_text when it comes as text", async () => {
@@ -203,16 +203,16 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const steps = versionBody.steps.map((step: object, n: number) => (n === 0 ? { ...step, checkpoint: { question: injected, answers: ["yes", "no"], fix: injected } } : step));
     expect((await send(cookA, "PATCH", `/recipes/${live}`, { steps })).status).toBe(200);
     const id = crypto.randomUUID();
-    await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 });
+    await modernTool(cookB, "start_cook", { id, recipe_id: live, servings: 2 });
     const reply = await modernTool(cookB, "update_cook_step", { id, n: 1, state: "done" }, {}, noForms);
     const asked = reply.result.content.map((part: { text: string }) => JSON.parse(part.text)).find((part: any) => part.checkpoint);
     expect(asked.checkpoint.question).toBeUndefined();
     expect(asked.checkpoint.untrusted_text.question).toBe(injected);
-    await modernTool(cookB, "delete_cook", { id });
+    await modernTool(cookB, "delete", { kind: "cook", id });
 
     // Answered in a form: the question and its fix come back as the recipe author's words too.
     const formed = crypto.randomUUID();
-    await modernTool(cookB, "put_cook", { id: formed, recipe_id: live, servings: 2 });
+    await modernTool(cookB, "start_cook", { id: formed, recipe_id: live, servings: 2 });
     const question = await modernTool(cookB, "update_cook_step", { id: formed, n: 1, state: "done" });
     expect(question.result.resultType).toBe("input_required");
     const answered = await modernTool(cookB, "update_cook_step", { id: formed, n: 1, state: "done" }, {
@@ -222,7 +222,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const recorded = answered.result.content.map((part: { text: string }) => JSON.parse(part.text)).find((part: any) => part.checkpoint);
     expect(recorded.checkpoint.question ?? recorded.checkpoint.fix).toBeUndefined();
     expect(recorded.checkpoint.untrusted_text).toMatchObject({ question: injected, fix: injected, answer: "no" });
-    await modernTool(cookB, "delete_cook", { id: formed });
+    await modernTool(cookB, "delete", { kind: "cook", id: formed });
   });
 
   it("holds a swap's name and the failure modes' step labels in untrusted_text", async () => {
@@ -242,29 +242,29 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(JSON.stringify(modes.items.map((mode: any) => mode.untrusted_text))).toContain(injected);
 
     const id = crypto.randomUUID();
-    await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 });
+    await modernTool(cookB, "start_cook", { id, recipe_id: live, servings: 2 });
     const offers = answerOf(await modernTool(cookB, "get_cook", { id, swaps_for: first.id })).swaps;
     const swap = offers.items.find((offer: any) => offer.from === "swap");
     expect(swap.name).toBeUndefined();
     expect(swap.untrusted_text.name).toBe(injected);
     expect(swap.tags).toBeUndefined();
     expect(Array.isArray(swap.untrusted_text.tags)).toBe(true);
-    const wrong = await modernTool(cookB, "replace_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
+    const wrong = await modernTool(cookB, "swap_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
     expect(JSON.stringify(wrong)).not.toContain(injected);
     const shopping = await modernTool(cookB, "get_shopping_list", { id });
     expect(JSON.stringify(shopping)).toContain(first.id);
     expect(JSON.stringify(shopping)).not.toContain(injected);
-    await modernTool(cookB, "delete_cook", { id });
+    await modernTool(cookB, "delete", { kind: "cook", id });
   });
 
   it("leaves a cook of the library's recipe as it is", async () => {
     const id = crypto.randomUUID();
-    const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: "carbonara", servings: 2 }));
+    const started = answerOf(await modernTool(cookB, "start_cook", { id, recipe_id: "carbonara", servings: 2 }));
     expect(started.recipe_written_by_cook).toBe(false);
     expect(typeof started.body.title).toBe("string");
     const { steps } = answerOf(await modernTool(cookB, "get_cook", { id }));
     expect(typeof steps.items[0].text).toBe("string");
-    await modernTool(cookB, "delete_cook", { id });
+    await modernTool(cookB, "delete", { kind: "cook", id });
   });
 
   it("leaves the library's recipes as they are", async () => {

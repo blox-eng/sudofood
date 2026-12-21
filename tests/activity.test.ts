@@ -112,18 +112,18 @@ describe("the activity record holds no personal data", () => {
     const notes = "call me at alice@example.com";
     const id = crypto.randomUUID();
     const client = await open(cook);
-    // Notes are an update_cook field: put_cook refuses them, and both calls leave a row.
-    expect((await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2, notes })).isError).toBe(true);
-    const put = await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2 });
+    // Notes are a finish_cook field: start_cook refuses them, and both calls leave a row.
+    expect((await text(client, "start_cook", { id, recipe_id: "carbonara", servings: 2, notes })).isError).toBe(true);
+    const put = await text(client, "start_cook", { id, recipe_id: "carbonara", servings: 2 });
     expect(put.isError, put.text).toBe(false);
-    const update = await text(client, "update_cook", { id, notes });
+    const update = await text(client, "finish_cook", { id, notes });
     expect(update.isError, update.text).toBe(false);
 
-    const rows = await activity("tool:put_cook OR tool:update_cook", (found) => found.length === 3);
+    const rows = await activity("tool:start_cook OR tool:finish_cook", (found) => found.length === 3);
     for (const row of rows) expect(Object.keys(row).sort()).toEqual(["at", "client", "code", "era", "handle", "id", "ms", "outcome", "tool", "user_id"]);
     const stored = JSON.stringify(rows);
     for (const secret of [notes, "alice@example.com", "call me", cook, cook.split(".")[1]!, id, "carbonara"]) expect(stored).not.toContain(secret);
-    expect(rows.map((row) => `${row.tool}:${row.outcome}`).sort()).toEqual(["put_cook:ok", "put_cook:refused", "update_cook:ok"]);
+    expect(rows.map((row) => `${row.tool}:${row.outcome}`).sort()).toEqual(["finish_cook:ok", "start_cook:ok", "start_cook:refused"]);
     for (const row of rows) expect(row).toMatchObject({ user_id: cookId, era: "legacy" });
   });
 
@@ -217,7 +217,7 @@ describe("the activity record of a checkpoint question", () => {
   async function ask(): Promise<{ id: string; requestState: string }> {
     const client = await open(cook);
     const id = crypto.randomUUID();
-    expect((await text(client, "put_cook", { id, recipe_id: "carbonara", servings: 2 })).isError).toBe(false);
+    expect((await text(client, "start_cook", { id, recipe_id: "carbonara", servings: 2 })).isError).toBe(false);
     for (let n = 1; n <= 6; n++) expect((await text(client, "update_cook_step", { id, n, state: "done" })).isError).toBe(false);
     const res = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, forms);
     const reply = (await res.json()) as { result: { resultType: string; requestState: string } };

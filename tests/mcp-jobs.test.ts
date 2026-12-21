@@ -10,7 +10,7 @@ import { untrusted } from "../src/mcp/untrusted.ts";
 import { answerOf, connect, mcpUrl, modernTool, noForms, workerFetch } from "./mcp-client.ts";
 
 const fixture = inject("auth");
-const [withKitchen, noKitchen] = fixture.jobsCooks as [string, string];
+const [withKitchen, noKitchen, writer] = fixture.jobsCooks as [string, string, string];
 const readsPerMinute = inject("readsPerMinute");
 
 const rest = async (token: string, method: string, path: string, body?: unknown) => {
@@ -500,5 +500,238 @@ describe("get_cook", () => {
     const tool = (await client.listTools()).tools.find((listed) => listed.name === "get_cook");
 
     expect(tool?.annotations).toEqual({ readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+const annotationsOf = async (token: string, name: string) => (await (await connect(token)).client.listTools()).tools.find((tool) => tool.name === name)?.annotations;
+const restRead = async (token: string, path: string) => workerFetch(`http://api.localhost:8787${path}`, { headers: { authorization: `Bearer ${token}` } });
+
+// Surface: an agent's tools. Each write reaches the signed-in cook's own rows only, and a refused call writes nothing.
+describe("start_cook", () => {
+  it("answers as put_cook, and the same id and body twice give the same cook", async () => {
+    const id = crypto.randomUUID();
+    const first = await modernTool(writer, "start_cook", { id, recipe_id: "carbonara", servings: 2 }, {}, noForms);
+    const again = await modernTool(writer, "start_cook", { id, recipe_id: "carbonara", servings: 2 }, {}, noForms);
+    expect(first.result.isError, first.result.content[0].text).toBeFalsy();
+
+    expect(answerOf(again)).toEqual(answerOf(first));
+    expect(answerOf(first)).toEqual(JSON.parse(untrusted("put_cook", JSON.stringify(await rest(writer, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })))));
+    await service(`/cooks?id=eq.${id}`, { method: "DELETE" });
+  });
+
+  it("refuses an id another cook's cook has, and leaves that cook as it was", async () => {
+    const id = crypto.randomUUID();
+    await rest(noKitchen, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+
+    const reply = await modernTool(writer, "start_cook", { id, recipe_id: "carbonara", servings: 4 }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).code).toBe("CONFLICT");
+    expect(await rest(noKitchen, "GET", `/cooks/${id}`)).toMatchObject({ servings: 2, status: "cooking" });
+    await service(`/cooks?id=eq.${id}`, { method: "DELETE" });
+  });
+
+  it("is a write that repeats safely", async () => {
+    expect(await annotationsOf(writer, "start_cook")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+describe("swap_ingredient", () => {
+  let id: string;
+  const line = (cook: { body: { ingredients: { id: string; replacement?: unknown }[] } }) => cook.body.ingredients.find((one) => one.id === "guanciale");
+
+  beforeAll(async () => {
+    id = crypto.randomUUID();
+    await rest(writer, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+  });
+
+  afterAll(async () => {
+    await service(`/cooks?id=eq.${id}`, { method: "DELETE" });
+  });
+
+  it("sets a swap, and clear: true puts the recipe's ingredient back", async () => {
+    const swapped = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", ingredient_id: "pork" }, {}, noForms);
+    expect(swapped.result.isError, swapped.result.content[0].text).toBeFalsy();
+    expect(answerOf(swapped)).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
+    expect(line(answerOf(swapped))?.replacement).toMatchObject({ id: "pork" });
+
+    const cleared = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", clear: true }, {}, noForms);
+    expect(cleared.result.isError, cleared.result.content[0].text).toBeFalsy();
+    expect(answerOf(cleared)).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
+    expect(line(answerOf(cleared))?.replacement).toBeUndefined();
+  });
+
+  it("refuses clear with a replacement, and changes nothing", async () => {
+    const before = await rest(writer, "GET", `/cooks/${id}`);
+    const reply = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", clear: true, ingredient_id: "pork" }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).message).toBe('clear puts the recipe\'s own ingredient back: send it without swap_id, ingredient_id or name. Example: { id, line: "guanciale", clear: true }.');
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
+  });
+
+  it("answers another cook's cook with replace_ingredient's not-found error, and changes nothing", async () => {
+    const before = await rest(writer, "GET", `/cooks/${id}`);
+    const res = await workerFetch(`http://api.localhost:8787/cooks/${id}/ingredients/guanciale/replacement`, {
+      method: "PUT",
+      headers: { authorization: `Bearer ${noKitchen}`, "content-type": "application/json" },
+      body: JSON.stringify({ ingredient_id: "pork" }),
+    });
+    expect(res.status).toBe(404);
+    const { detail } = (await res.json()) as { detail: string };
+
+    for (const args of [{ ingredient_id: "pork" }, { clear: true }]) {
+      const reply = await modernTool(noKitchen, "swap_ingredient", { id, line: "guanciale", ...args }, {}, noForms);
+      expect(answerOf(reply), JSON.stringify(args)).toEqual({ code: "NOT_FOUND", message: detail, retryable: false });
+    }
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
+  });
+
+  it("is a write that repeats safely", async () => {
+    expect(await annotationsOf(writer, "swap_ingredient")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+describe("finish_cook", () => {
+  const started = async () => {
+    const id = crypto.randomUUID();
+    await rest(writer, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+    return id;
+  };
+  const asked = (reply: any) => reply.result?.resultType === "input_required";
+  const cooks: string[] = [];
+
+  afterAll(async () => {
+    await service(`/cooks?id=in.(${cooks.join(",")})`, { method: "DELETE" });
+  });
+
+  it("asks for the vote on a recipe of someone else in a form, and stores it on accept", async () => {
+    const id = await started();
+    cooks.push(id);
+    const reply = await modernTool(writer, "finish_cook", { id, status: "done", rating: 5 });
+    expect(asked(reply), JSON.stringify(reply)).toBe(true);
+    expect(Object.keys(reply.result.inputRequests.vote.params.requestedSchema.properties).sort()).toEqual(["comment", "vote"]);
+
+    const voted = await modernTool(writer, "finish_cook", { id, status: "done", rating: 5 }, {
+      requestState: reply.result.requestState,
+      inputResponses: { vote: { action: "accept", content: { vote: "up", comment: "Silky." } } },
+    });
+    expect(answerOf(voted)).toMatchObject({ status: "done", rating: 5, vote: "up", untrusted_text: { vote_comment: "Silky." } });
+  });
+
+  it("asks a client with no forms in words that name finish_cook", async () => {
+    const id = await started();
+    cooks.push(id);
+    const reply = await modernTool(writer, "finish_cook", { id, status: "done", rating: 5 }, {}, noForms);
+
+    expect(asked(reply)).toBe(false);
+    expect(answerOf(reply)).toMatchObject({ status: "done", rating: 5, can_vote: true });
+    expect(JSON.parse(reply.result.content[1].text).vote.message).toContain("send them with finish_cook as vote and vote_comment");
+  });
+
+  it("refuses attachment_ids, says where photos go, and changes nothing", async () => {
+    const id = await started();
+    cooks.push(id);
+    const reply = await modernTool(writer, "finish_cook", { id, status: "done", attachment_ids: [crypto.randomUUID()] }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).message).toBe("Add photos with add_photo.");
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toMatchObject({ status: "cooking", attachment_ids: [] });
+  });
+
+  it("answers another cook's cook with update_cook's not-found error, and changes nothing", async () => {
+    const id = await started();
+    cooks.push(id);
+    const reply = await modernTool(noKitchen, "finish_cook", { id, status: "done", rating: 1 }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).code).toBe("NOT_FOUND");
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toMatchObject({ status: "cooking", rating: null });
+  });
+
+  it("is a write", async () => {
+    expect(await annotationsOf(writer, "finish_cook")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+  });
+});
+
+describe("delete", () => {
+  const user = decodeJwt(writer).sub!;
+  const photo = async () => {
+    const id = crypto.randomUUID();
+    await service("/attachments", { method: "POST", body: JSON.stringify([{ id, user_id: user, status: "uploaded", content_type: "image/png" }]) });
+    return id;
+  };
+
+  it("deletes a cook of the cook's own", async () => {
+    const id = crypto.randomUUID();
+    await rest(writer, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+
+    const reply = await modernTool(writer, "delete", { kind: "cook", id }, {}, noForms);
+
+    expect(reply.result.isError, reply.result.content[0]?.text).toBeFalsy();
+    expect((await restRead(writer, `/cooks/${id}`)).status).toBe(404);
+  });
+
+  it("deletes a photo of the cook's own", async () => {
+    const id = await photo();
+
+    const reply = await modernTool(writer, "delete", { kind: "photo", id }, {}, noForms);
+
+    expect(reply.result.isError, reply.result.content[0]?.text).toBeFalsy();
+    expect((await restRead(writer, `/attachments/${id}`)).status).toBe(404);
+  });
+
+  it("answers another cook's cook or photo as not found, and deletes neither", async () => {
+    const cook = crypto.randomUUID();
+    await rest(writer, "PUT", `/cooks/${cook}`, { recipe_id: "carbonara", servings: 2 });
+    const file = await photo();
+
+    for (const [kind, id] of [["cook", cook], ["photo", file]]) {
+      const reply = await modernTool(noKitchen, "delete", { kind, id }, {}, noForms);
+      expect(reply.result.isError, kind).toBe(true);
+      expect(answerOf(reply).code, kind).toBe("NOT_FOUND");
+    }
+    expect((await restRead(writer, `/cooks/${cook}`)).status).toBe(200);
+    expect((await restRead(writer, `/attachments/${file}`)).status).toBe(200);
+    await service(`/cooks?id=eq.${cook}`, { method: "DELETE" });
+    await service(`/attachments?id=eq.${file}`, { method: "DELETE" });
+  });
+
+  it("refuses a kind it does not know, and names the ones it takes", async () => {
+    const reply = await modernTool(writer, "delete", { kind: "recipe", id: "carbonara" }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).message).toBe("kind is one of: cook, photo.");
+  });
+
+  it("is destructive, and repeats safely", async () => {
+    expect(await annotationsOf(writer, "delete")).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+// Last in the file: until here, this account has no kitchen.
+describe("save_kitchen", () => {
+  it("refuses an id the catalog does not have, and saves no kitchen", async () => {
+    const reply = await modernTool(writer, "save_kitchen", { equipment_ids: ["oven", "grll"] }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).code).toBe("INVALID_INPUT");
+    expect((await restRead(writer, "/kitchens/me")).status).toBe(404);
+  });
+
+  it("creates the kitchen when none is saved, then changes only the lists it is sent", async () => {
+    const pantry = [{ ingredient_id: "egg" }];
+    const created = await modernTool(writer, "save_kitchen", { equipment_ids: ["oven"], pantry }, {}, noForms);
+    expect(created.result.isError, created.result.content[0].text).toBeFalsy();
+    expect(answerOf(created)).toMatchObject({ equipment_ids: ["oven"], pantry, avoided_technique_ids: [] });
+
+    const changed = await modernTool(writer, "save_kitchen", { equipment_ids: ["oven", "cast-iron-pan"] }, {}, noForms);
+    expect(changed.result.isError, changed.result.content[0].text).toBeFalsy();
+    expect(answerOf(changed)).toMatchObject({ equipment_ids: ["oven", "cast-iron-pan"], pantry, avoided_technique_ids: [] });
+    expect(answerOf(changed)).toEqual(await rest(writer, "GET", "/kitchens/me"));
+  });
+
+  it("is a write", async () => {
+    expect(await annotationsOf(writer, "save_kitchen")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
   });
 });

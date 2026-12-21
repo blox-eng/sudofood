@@ -413,7 +413,7 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
 const voteText = {
   type: "text" as const,
   text: JSON.stringify({
-    vote: { message: "Ask the cook for a 👍 or 👎 on this recipe, and a comment if they like, and send them with update_cook as vote and vote_comment." },
+    vote: { message: "Ask the cook for a 👍 or 👎 on this recipe, and a comment if they like, and send them with finish_cook as vote and vote_comment." },
   }),
 };
 
@@ -447,13 +447,13 @@ async function askForVote(
 // decline stores declined, so the cook is never asked again; cancel stores nothing, so the next
 // update_cook asks again. The call's own arguments already ran: the cook is answered as it stands.
 async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Record<string, unknown>, state: VoteState): Promise<Answer> {
-  if (state.cookId !== String(args.id)) return refused("This answer is for another cook. Call update_cook again to be asked.");
+  if (state.cookId !== String(args.id)) return refused("This answer is for another cook. Call finish_cook again to be asked.");
   const route = toolRoute("update_cook");
   const reply = inputResponse(ctx.mcpReq.inputResponses, "vote");
   let change: Record<string, unknown> = {};
   if (reply.kind === "elicit" && reply.action === "accept") {
     const { vote, comment } = (reply.content ?? {}) as Record<string, unknown>;
-    if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call update_cook again to be asked.");
+    if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call finish_cook again to be asked.");
     change = { vote, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) };
   } else if (reply.kind === "elicit" && reply.action === "decline") {
     // Straight to the database: the route refuses declined, since only the server may store it.

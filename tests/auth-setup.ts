@@ -128,7 +128,7 @@ export type AuthFixture = {
   whatChangedCooks: string[];
   // Accounts of their own for tests/mcp-form-expiry.test.ts: an author asked to publish, and another account that echoes the form.
   formExpiryCooks: string[];
-  // Accounts of their own for tests/mcp-jobs.test.ts: a cook with a kitchen, and a cook without one.
+  // Accounts of their own for tests/mcp-jobs.test.ts: a cook with a kitchen, a cook without one, and a cook whose writes the file tests.
   jobsCooks: string[];
   // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
   // browser's sign-in (the page's cookie); api is the same account's token for the API.
@@ -622,7 +622,7 @@ select current_setting('setup.id');`;
       formExpiryCooks.push(await forResource(firstParty));
     }
     const jobsCooks: string[] = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",

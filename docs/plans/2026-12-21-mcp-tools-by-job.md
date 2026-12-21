@@ -312,6 +312,12 @@ These override the task text above where they differ.
 - Task 4: `include: ["photos"]` reads `get_cook` and `list_observations` with `expand=attachments`, so the photos come as the route answers them, under `attachments`, each with its `download_url`. `get_attachment_content`'s tests in `api-attachments` and `mcp-cook` read the address from `get_cook`'s photos; `photos-off`'s case stays on `get_attachment_content` until Task 9, as `get_cook` has no photos-off error to check.
 - Task 4: `steps` and `observations` are each the first page of up to 100, as `get_recipe`'s includes are. `next_step` is the first step of `steps` in state todo, or null. `Job.parts` takes a schema for a key the job works out itself (`next_step`), beside a route.
 - Task 4: `get_cook`'s access is public (answer 3), but `list_replacements` is a cook route: `swaps_for` without a sign-in answers that route's sign-in error. Task 9's parity check of access must allow this, or `swaps_for` moves to a cook job.
+- Task 5: `delete` takes `kind: "cook" | "photo"` (answer 12), and `swap_ingredient` and `finish_cook` take the cook as `id`, as their test lines and `get_cook` do. `swap_ingredient` refuses `clear: true` with a replacement field, with an example, as the refusal words of the Design lens ask.
+- Task 5: `strictInput` takes the words for a key another tool takes (`elsewhere`): `finish_cook`'s `attachment_ids` gets "Add photos with add_photo." Task 6's `record_step` can use it for its own photo words. `fieldsOf` reads a route's JSON body fields too.
+- Task 5: `save_kitchen` calls `update_kitchen` through `answer`, and on its NOT_FOUND calls `put_kitchen` with the lists sent, whose defaults are empty lists (answer 15). Its description keeps `update_kitchen`'s barcode flow; `tests/mcp-read.test.ts` checks it on `save_kitchen`.
+- Task 5: `tests/auth-setup.ts` gives `tests/mcp-jobs.test.ts` a third account (`writer`), whose kitchen `save_kitchen` creates, so `get_me`'s cook with no kitchen keeps none.
+- Task 5: `tests/mcp-cook.test.ts`'s photo case keeps `update_cook` with `attachment_ids` until Task 7 moves it to `add_photo`, as `finish_cook` takes no photos. `tests/mcp-read.test.ts`'s instructions flow keeps the old names until Task 9 rewrites the instructions.
+- Task 5: the vote's refusal words ("Call finish_cook again to be asked.") name `finish_cook` too, beside `voteText`.
 
 ## Cold read
 

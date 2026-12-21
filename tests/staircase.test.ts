@@ -81,11 +81,11 @@ describe("the staircase, end to end", () => {
   it("a second account finishes a cook, picks 👍 with a comment in the form, and the page shows 1 👍 and the comment", async () => {
     const { handle } = await tool(voter, "me", {});
     const id = crypto.randomUUID();
-    await tool(voter, "put_cook", { id, recipe_id: live, servings: 2 });
-    const asked = await modernTool(voter, "update_cook", { id, status: "done" });
+    await tool(voter, "start_cook", { id, recipe_id: live, servings: 2 });
+    const asked = await modernTool(voter, "finish_cook", { id, status: "done" });
     expect(asked.result.resultType).toBe("input_required");
     expect(Object.keys(asked.result.inputRequests.vote.params.requestedSchema.properties).sort()).toEqual(["comment", "vote"]);
-    const voted = await tool(voter, "update_cook", { id, status: "done" }, {
+    const voted = await tool(voter, "finish_cook", { id, status: "done" }, {
       requestState: asked.result.requestState,
       inputResponses: { vote: { action: "accept", content: { vote: "up", comment: "Silky and quick" } } },
     });
@@ -102,9 +102,9 @@ describe("the staircase, end to end", () => {
 
   it("the author's vote on their own recipe is refused", async () => {
     const id = crypto.randomUUID();
-    await tool(author, "put_cook", { id, recipe_id: live, servings: 2 });
-    await tool(author, "update_cook", { id, status: "done" });
-    const refused = await modernTool(author, "update_cook", { id, vote: "up" });
+    await tool(author, "start_cook", { id, recipe_id: live, servings: 2 });
+    await tool(author, "finish_cook", { id, status: "done" });
+    const refused = await modernTool(author, "finish_cook", { id, vote: "up" });
     expect(refused.result.isError).toBe(true);
     expect(answerOf(refused).message).toBe("You can't vote on your own recipe.");
     expect(await tool(author, "me", {})).toMatchObject({ score: 2 });
@@ -118,8 +118,8 @@ describe("the staircase, end to end", () => {
     expect((await page(slug)).status).toBe(200);
 
     const cook = crypto.randomUUID();
-    await tool(wordsOnly, "put_cook", { id: cook, recipe_id: live, servings: 2 }, {}, noForms);
-    const voted = await modernTool(wordsOnly, "update_cook", { id: cook, status: "done", vote: "up" }, {}, noForms);
+    await tool(wordsOnly, "start_cook", { id: cook, recipe_id: live, servings: 2 }, {}, noForms);
+    const voted = await modernTool(wordsOnly, "finish_cook", { id: cook, status: "done", vote: "up" }, {}, noForms);
     expect(voted.result.resultType).not.toBe("input_required");
     expect(answerOf(voted)).toMatchObject({ status: "done", vote: "up" });
     // Score 3 from real 👍 of two other accounts: level 1.

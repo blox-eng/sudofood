@@ -243,7 +243,7 @@ describe("a stored photo", () => {
     expect((await download(download_url)).headers.get("x-cache")).toBe("hit");
 
     const { client } = await connect(fixture.cookI);
-    const result: any = await client.callTool({ name: "delete_attachment", arguments: { id } });
+    const result: any = await client.callTool({ name: "delete", arguments: { kind: "photo", id } });
     expect(result.isError, result.content[0]?.text).toBeFalsy();
 
     expect((await download(download_url)).status).toBe(404);

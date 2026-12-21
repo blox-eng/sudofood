@@ -34,13 +34,17 @@ export type Job = {
   run: (args: Args, tools: JobTools) => Promise<Answer>;
 };
 
-// A tool's input: a strict object, so a misspelt key is refused with the names the tool takes.
-export function strictInput(tool: string, shape: Record<string, z.ZodType>): z.ZodObject {
+// A tool's input: a strict object, so a misspelt key is refused with the names the tool takes. elsewhere
+// gives the words for a key another tool takes, such as attachment_ids, which only add_photo takes.
+export function strictInput(tool: string, shape: Record<string, z.ZodType>, elsewhere: Record<string, string> = {}): z.ZodObject {
   const names = Object.keys(shape);
   const takes = names.length === 0 ? "takes no input" : `takes: ${names.join(", ")}`;
   return z.strictObject(shape, {
-    error: (issue) =>
-      issue.code === "unrecognized_keys" ? `Unknown input ${issue.keys.map((key) => `'${clip(key)}'`).join(", ")}. ${tool} ${takes}.` : undefined,
+    error: (issue) => {
+      if (issue.code !== "unrecognized_keys") return undefined;
+      const moved = issue.keys.find((key) => Object.hasOwn(elsewhere, key));
+      return moved !== undefined ? elsewhere[moved] : `Unknown input ${issue.keys.map((key) => `'${clip(key)}'`).join(", ")}. ${tool} ${takes}.`;
+    },
   });
 }
 
@@ -71,11 +75,13 @@ export function withParts(answer: Answer, parts: Args): Answer {
   return done([{ type: "text", text: JSON.stringify({ ...json, ...parts }) }, ...rest]);
 }
 
-// A route's path or query fields, for a job that takes them as its own. Through app.ts, which loads the
-// route modules in an order their imports of each other allow.
-function fieldsOf(operationId: string, where: "params" | "query"): Record<string, z.ZodType> {
-  const route = apiRoutes.find((candidate) => candidate.operationId === operationId) as { request?: Partial<Record<typeof where, z.ZodObject>> };
-  return route.request?.[where]?.shape ?? {};
+// A route's path, query or JSON body fields, for a job that takes them as its own. Through app.ts, which
+// loads the route modules in an order their imports of each other allow.
+function fieldsOf(operationId: string, where: "params" | "query" | "body"): Record<string, z.ZodType> {
+  type Request = Partial<Record<"params" | "query", z.ZodObject>> & { body?: { content: Record<string, { schema: z.ZodObject }> } };
+  const { request } = apiRoutes.find((candidate) => candidate.operationId === operationId) as { request?: Request };
+  const fields = where === "body" ? request?.body?.content["application/json"]?.schema : request?.[where];
+  return fields?.shape ?? {};
 }
 
 // A part's JSON with strangers' words under untrusted_text, as its route's own tool marks them.
@@ -284,4 +290,110 @@ const getCook: Job = {
   },
 };
 
-export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook];
+const saveKitchen: Job = {
+  name: "save_kitchen",
+  title: "Save my kitchen",
+  description:
+    "Saves the cook's kitchen: equipment, pantry and avoided techniques, by look_up's ids. Each list sent replaces that list and the others stay, " +
+    "so send the whole new list, such as every equipment id with the new one added; the first save creates the kitchen, with a list left out empty. " +
+    "For a barcode, read the product yourself from https://world.openfoodfacts.org/api/v2/product/ followed by the barcode, at most 15 requests a minute. " +
+    "When Open Food Facts does not know it, say so, ask the cook what it is, and change nothing. Match its categories to the ingredients' codes (look_up kind ingredients): " +
+    "when several kinds match, ask which; when none, ask, and if no kind fits say sudo.food doesn't have that ingredient yet. " +
+    "Take a grade only from a label that matches grade_codes; else save no grade and say: no grade on the label. " +
+    "Save the kind, the grade and the barcode in the pantry item's codes. sudo.food stores codes only. " +
+    "Show 'Open Food Facts codes © Open Food Facts contributors, ODbL' wherever you show a code. Needs a sudo.food sign-in.",
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("save_kitchen", fieldsOf("update_kitchen", "body")),
+  routes: ["update_kitchen", "put_kitchen"],
+  run: async (args, { answer }) => {
+    const changed = await answer("update_kitchen", args);
+    // No kitchen saved yet: the first save creates it, with the lists not sent empty (put_kitchen's defaults).
+    return changed.code === "NOT_FOUND" ? answer("put_kitchen", args) : changed;
+  },
+};
+
+const startCook: Job = {
+  name: "start_cook",
+  title: "Start a cook",
+  description:
+    "Starts a cook of a published recipe for the cook's kitchen and servings, under an id you choose: a new UUID. " +
+    "The same id and body again return the same cook, so a retry is safe. When the kitchen lacks what the recipe needs, the cook does not start: " +
+    "the answer names what is missing and up to two recipes that fit. Without a saved kitchen the recipe is cooked as written. " +
+    'Example: { id: "<new UUID>", recipe_id: "carbonara", servings: 2 }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: true,
+  access: "cook",
+  input: strictInput("start_cook", { ...fieldsOf("put_cook", "params"), ...fieldsOf("put_cook", "body") }),
+  routes: ["put_cook"],
+  run: (args, { answer }) => answer("put_cook", args),
+};
+
+const replacements = ["swap_id", "ingredient_id", "name", "tags", "codes", "grams"];
+
+const swapIngredient: Job = {
+  name: "swap_ingredient",
+  title: "Swap an ingredient",
+  description:
+    "Sets what stands in for one ingredient line of the cook's cook while it cooks: a swap_id (get_cook's swaps_for lists them), an ingredient_id, " +
+    "or the cook's own name with tags. Each step of that ingredient then says what to use, and a step that heats it takes the safe target of a hotter food: " +
+    "read the steps' replacement_notes to the cook. clear: true puts the recipe's own ingredient back. Returns the cook. " +
+    'Example: { id: "<cook id>", line: "guanciale", ingredient_id: "pork" }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: true,
+  access: "cook",
+  input: strictInput("swap_ingredient", {
+    ...fieldsOf("replace_ingredient", "params"),
+    clear: z.literal(true, { error: "clear is true, or left out." }).optional().openapi({ description: "true puts the recipe's own ingredient back." }),
+    ...fieldsOf("replace_ingredient", "body"),
+  }),
+  routes: ["replace_ingredient", "clear_replacement"],
+  run: async (args, { answer }) => {
+    const { id, line, clear, ...replacement } = args;
+    if (clear !== true) return answer("replace_ingredient", { id, line, ...replacement });
+    if (replacements.some((field) => replacement[field] !== undefined)) {
+      return refused('clear puts the recipe\'s own ingredient back: send it without swap_id, ingredient_id or name. Example: { id, line: "guanciale", clear: true }.');
+    }
+    return answer("clear_replacement", { id, line });
+  },
+};
+
+const { attachment_ids: _photos, ...finishFields } = fieldsOf("update_cook", "body");
+
+const finishCook: Job = {
+  name: "finish_cook",
+  title: "Finish a cook",
+  description:
+    "Finishes the cook's cook: status done (the cook becomes public) or abandoned, a rating of 1 to 5, and notes. On a done cook it also adds or changes " +
+    "the rating, the notes and, on someone else's recipe, a vote (up or down) with a vote_comment, public with the cook's handle. " +
+    'Example: { id: "<cook id>", status: "done", rating: 5, notes: "a bit salty" }. Add photos with add_photo. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("finish_cook", { ...fieldsOf("update_cook", "params"), ...finishFields }, { attachment_ids: "Add photos with add_photo." }),
+  routes: ["update_cook"],
+  run: (args, { answer }) => answer("update_cook", args),
+};
+
+const deletes = { cook: "delete_cook", photo: "delete_attachment" } as const;
+type Deletable = keyof typeof deletes;
+
+const deleteJob: Job = {
+  name: "delete",
+  title: "Delete my cook or my photo",
+  description:
+    "Deletes one of the cook's own cooks, done or not, with its observations (kind cook), or one of their photos, whose download addresses stop working at once (kind photo). " +
+    'It cannot be undone: ask the cook first. Example: { kind: "cook", id: "<cook id>" }. Needs a sudo.food sign-in.',
+  effect: "destroy",
+  idempotent: true,
+  access: "cook",
+  input: strictInput("delete", {
+    kind: z.enum(Object.keys(deletes) as Deletable[], { error: `kind is one of: ${Object.keys(deletes).join(", ")}.` }).openapi({ description: "What to delete." }),
+    id: z.string().openapi({ description: "The cook's or the photo's id, a UUID." }),
+  }),
+  routes: Object.values(deletes),
+  run: (args, { answer }) => answer(deletes[args.kind as Deletable], { id: args.id }),
+};
+
+export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook, saveKitchen, startCook, swapIngredient, finishCook, deleteJob];
