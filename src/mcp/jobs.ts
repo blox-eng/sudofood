@@ -376,6 +376,107 @@ const finishCook: Job = {
   run: (args, { answer }) => answer("update_cook", args),
 };
 
+// The words for an answer that is not one of a checkpoint's: a cook-written checkpoint's answers are its author's words.
+export const notAnAnswer = (answers: string[], byCook: boolean) =>
+  refused(`That is not one of this checkpoint's answers. Ask the cook again, and record ${byCook ? "one of the checkpoint's answers" : answers.join(", ")} with record_step as answer.`);
+
+const { step: _step, attachment_ids: _stepPhotos, ...seenFields } = fieldsOf("put_observation", "body");
+type CookRead = { recipe_id: string; recipe_written_by_cook: boolean; body: { steps: { checkpoint?: { answers: string[] } }[] } };
+
+// A checkpoint's answer has the checkpoint's id. Any other observation's id comes from its body, so the
+// same body sent again is the same observation.
+async function observationId(n: number, body: Args): Promise<string> {
+  if (body.answer !== undefined) return `checkpoint-${n}`;
+  const hash = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify(body))));
+  return `step-${n}-${[...hash.slice(0, 6)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+const recordStep: Job = {
+  name: "record_step",
+  title: "Record a step",
+  description:
+    "Records one step of the cook's cook: state done moves the cook on, todo goes back to the step. answer is the cook's answer to the step's checkpoint; " +
+    "actual (measures such as core_c), failure_mode_id (get_recipe's include failure_modes lists them) and note record what the cook measured or saw. " +
+    "Returns the cook, next_step (the step to do next, or null once all are done), and the failure mode with its fix. " +
+    "Marking a step with a checkpoint done asks its question: as a form your client shows, or as text; then send the cook's answer with record_step as answer. " +
+    'Example: { cook_id: "<cook id>", n: 3, state: "done" }. Add photos with add_photo. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: true,
+  access: "cook",
+  input: strictInput(
+    "record_step",
+    {
+      cook_id: fieldsOf("update_cook_step", "params").id!,
+      n: fieldsOf("update_cook_step", "params").n!,
+      state: fieldsOf("update_cook_step", "body").state!.optional(),
+      ...seenFields,
+    },
+    { attachment_ids: "Add photos with add_photo, with this step as place." },
+  ),
+  routes: ["get_cook", "put_observation", "update_cook_step", "list_cook_steps", "list_failure_modes"],
+  // next_step is one step of list_cook_steps, and failure_mode one failure mode of list_failure_modes.
+  parts: { observation: "put_observation", next_step: "list_cook_steps", failure_mode: "list_failure_modes" },
+  run: async (args, { state: retry, answer, read }) => {
+    const { cook_id: id, n, state: mark } = args;
+    const step = Number(n);
+    const withNext = async (cook: Answer, parts: Args = {}) => {
+      if (cook.outcome !== "ok") return cook;
+      const res = await read("list_cook_steps", { id, filter: "state:todo", limit: 1 });
+      if (!res.ok) return errorResult(res);
+      return withParts(cook, { ...parts, next_step: ((await marked("list_cook_steps", res)).items as Args[])[0] ?? null });
+    };
+    // The retry of a checkpoint's form: its answer is recorded where the step is marked.
+    if (retry !== undefined) return withNext(await answer("update_cook_step", { id, n, state: mark }));
+
+    const body = Object.fromEntries(Object.keys(seenFields).flatMap((key) => (args[key] === undefined ? [] : [[key, args[key]]])));
+    if (body.answer !== undefined && mark === "todo") {
+      return refused(`answer is for a step you mark done. Mark step ${step} done, then answer. Example: { cook_id: "<cook id>", n: ${step}, state: "done", answer: "yes" }.`);
+    }
+    if (mark === undefined && Object.keys(body).length === 0) {
+      return refused(`Send state, or what the cook saw: answer, actual, failure_mode_id or note. Example: { cook_id: "<cook id>", n: ${step}, state: "done" }.`);
+    }
+
+    // The cook as it stands: the answer without a mark, and the checkpoint and the recipe an observation names.
+    let cookText: string | undefined;
+    if (mark === undefined || body.answer !== undefined || body.failure_mode_id !== undefined) {
+      const res = await read("get_cook", { id });
+      if (!res.ok) return errorResult(res);
+      cookText = await res.text();
+    }
+    const cook = cookText === undefined ? undefined : (JSON.parse(cookText) as CookRead);
+    if (cook !== undefined && body.answer !== undefined) {
+      const checkpoint = cook.body.steps[step - 1]?.checkpoint;
+      if (checkpoint === undefined) return refused(`Step ${step} has no checkpoint to answer. Record what the cook saw as note.`);
+      if (!checkpoint.answers.includes(String(body.answer))) return notAnAnswer(checkpoint.answers, cook.recipe_written_by_cook);
+    }
+
+    const parts: Args = {};
+    if (Object.keys(body).length > 0) {
+      const observation = { id, obsId: await observationId(step, body), step, ...body };
+      if (mark === undefined && body.answer !== undefined) {
+        const stored = await answer("put_observation", observation);
+        if (stored.outcome !== "ok") return stored;
+        const [first] = (stored.result as CallToolResult).content;
+        parts.observation = first?.type === "text" ? JSON.parse(first.text) : null;
+      } else {
+        const res = await read("put_observation", observation);
+        if (!res.ok) return errorResult(res);
+        parts.observation = await marked("put_observation", res);
+      }
+    }
+    if (cook !== undefined && body.failure_mode_id !== undefined) {
+      const res = await read("list_failure_modes", { id: cook.recipe_id, limit: 100 });
+      if (!res.ok) return errorResult(res);
+      const { items } = (await res.json()) as { items: Args[] };
+      const mode = items.find((item) => item.step === step && item.id === body.failure_mode_id);
+      parts.failure_mode = mode === undefined ? null : (JSON.parse(untrusted("list_failure_modes", JSON.stringify({ items: [mode] }))) as { items: Args[] }).items[0];
+    }
+
+    if (mark !== undefined) return withNext(await answer("update_cook_step", { id, n, state: mark }), parts);
+    return withNext(done([{ type: "text", text: untrusted("get_cook", cookText!) }]), parts);
+  },
+};
+
 const deletes = { cook: "delete_cook", photo: "delete_attachment" } as const;
 type Deletable = keyof typeof deletes;
 
@@ -396,4 +497,4 @@ const deleteJob: Job = {
   run: (args, { answer }) => answer(deletes[args.kind as Deletable], { id: args.id }),
 };
 
-export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook, saveKitchen, startCook, swapIngredient, finishCook, deleteJob];
+export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook, saveKitchen, startCook, recordStep, swapIngredient, finishCook, deleteJob];

@@ -25,7 +25,7 @@ import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { type Answer, badShape, done, errorMessage, errorResult, failed, refused } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
-import { type Job, jobs, ownRoutes, strictInput } from "./jobs.ts";
+import { type Job, jobs, notAnAnswer, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
@@ -343,13 +343,15 @@ export async function stateCodec(env: Env) {
 // A checkpoint of a cook-written recipe is that cook's words: its question, answers and fix go inside untrusted_text.
 const questionText = (step: number, checkpoint: Checkpoint, byCook: boolean) => ({
   type: "text" as const,
-  text: JSON.stringify({ checkpoint: { step, observation_id: `checkpoint-${step}`, ...(byCook ? { untrusted_text: checkpoint } : checkpoint) } }),
+  text: JSON.stringify({
+    checkpoint: { step, observation_id: `checkpoint-${step}`, ...(byCook ? { untrusted_text: checkpoint } : checkpoint), message: "Ask the cook, and record the answer with record_step as answer." },
+  }),
 });
 
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
 // recorded yet. The step is already marked done. A 2026-07-28 client that shows forms gets the question
 // as input_required, with a signed state to echo with the answer (answerCheckpoint). Any other client
-// gets the question as text, for the assistant to ask in chat and record with put_observation.
+// gets the question as text, for the assistant to ask in chat and record with record_step.
 async function askAtCheckpoint(
   env: Env,
   ctx: ServerContext,
@@ -398,10 +400,7 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
   if (reply.kind !== "elicit" || reply.action !== "accept") return done([...cook, questionText(step, checkpoint, read.recipe_written_by_cook)]);
   const answer = reply.content?.answer;
   const observationId = `checkpoint-${step}`;
-  if (typeof answer !== "string" || !checkpoint.answers.includes(answer)) {
-    const answers = read.recipe_written_by_cook ? "one of the checkpoint's answers" : checkpoint.answers.join(", ");
-    return refused(`That is not one of this checkpoint's answers. Ask the cook again, and record ${answers} with put_observation under the id ${observationId}.`);
-  }
+  if (typeof answer !== "string" || !checkpoint.answers.includes(answer)) return notAnAnswer(checkpoint.answers, read.recipe_written_by_cook);
   const recorded = await callRoute(toolRoute("put_observation"), { id: state.cookId, obsId: observationId, step, answer }, env, caller);
   if (!recorded.ok) return errorResult(recorded);
   await recorded.body?.cancel();

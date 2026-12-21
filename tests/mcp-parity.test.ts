@@ -16,6 +16,9 @@ const extraReasons: Record<string, string> = {
   find_cooks: "A job tool: finds cooks, over list_cooks (tests/mcp-jobs.test.ts).",
   save_kitchen: "A job tool: changes the lists it is sent, and creates the kitchen on the first save, over update_kitchen and put_kitchen (tests/mcp-jobs.test.ts).",
   start_cook: "A job tool: starts a cook, over put_cook (tests/mcp-jobs.test.ts).",
+  record_step:
+    "A job tool: marks a step, records its checkpoint answer, measures, failure mode and note, and gives the next step, " +
+    "over put_observation, update_cook_step, get_cook, list_cook_steps and list_failure_modes (tests/mcp-jobs.test.ts).",
   swap_ingredient: "A job tool: sets or clears a swap, over replace_ingredient and clear_replacement (tests/mcp-jobs.test.ts).",
   finish_cook: "A job tool: finishes a cook and takes its vote, over update_cook, with no attachment_ids (tests/mcp-jobs.test.ts).",
   delete: "A job tool: deletes a cook or a photo by kind, over delete_cook and delete_attachment (tests/mcp-jobs.test.ts).",

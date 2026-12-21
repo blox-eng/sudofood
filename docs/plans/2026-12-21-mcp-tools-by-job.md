@@ -318,6 +318,10 @@ These override the task text above where they differ.
 - Task 5: `tests/auth-setup.ts` gives `tests/mcp-jobs.test.ts` a third account (`writer`), whose kitchen `save_kitchen` creates, so `get_me`'s cook with no kitchen keeps none.
 - Task 5: `tests/mcp-cook.test.ts`'s photo case keeps `update_cook` with `attachment_ids` until Task 7 moves it to `add_photo`, as `finish_cook` takes no photos. `tests/mcp-read.test.ts`'s instructions flow keeps the old names until Task 9 rewrites the instructions.
 - Task 5: the vote's refusal words ("Call finish_cook again to be asked.") name `finish_cook` too, beside `voteText`.
+- Task 6: the carbonara has one checkpoint, at step 7 (emulsify), whose failure modes are scrambled and too-thick. The tests answer at step 7 and store `scrambled` at step 7, not `answer` at step 2 or `split` at step 4. An `answer` on a step with no checkpoint is refused: "Step 2 has no checkpoint to answer. Record what the cook saw as note." (answer 11: it is none of the checkpoint's answers).
+- Task 6: `record_step` takes the cook as `cook_id`, as the task's test lines do. It always answers the cook: from `update_cook_step` with `state`, else from a `get_cook` read (answer 5), with `observation` (the stored observation), `failure_mode` (the one item of `list_failure_modes` with that id and step, or null) and `next_step`. `next_step` is read from `list_cook_steps` with `state:todo` and limit 1, so it is the same item as `get_cook`'s `next_step`. Its parts name the route each comes from; the shallow outputSchema types them as objects.
+- Task 6: a call with neither `state` nor an observation field is refused with an example. The checkpoint's text answer adds `message`: "Ask the cook, and record the answer with record_step as answer."; `notAnAnswer` in `jobs.ts` gives the refusal words for both the form's retry and `record_step`.
+- Task 6: `tests/api-observations.test.ts`'s MCP case moves to `record_step { cook_id, n: 7, answer: "yes" }`, so its REST read finds `checkpoint-7`, the id `record_step` gives an answer, where `put_observation` took the id `obs-1` from the caller.
 
 ## Cold read
 
