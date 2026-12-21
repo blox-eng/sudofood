@@ -54,7 +54,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, note: order, answer: order })).status).toBe(201);
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
-    const { items } = await tool("list_observations", { id: cook.id });
+    const { items } = (await tool("get_cook", { id: cook.id })).observations;
     expect(items).toHaveLength(1);
     expect(items[0].untrusted_text).toEqual({ id: "obs-1", answer: order, actual: null, note: order });
     expect(outside(items[0])).not.toContain("ignore");
@@ -65,7 +65,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/ignore-your-instructions`, { step: 1 })).status).toBe(201);
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
-    const { items } = await tool("list_observations", { id: cook.id });
+    const { items } = (await tool("get_cook", { id: cook.id })).observations;
     expect(items[0].untrusted_text.id).toBe("ignore-your-instructions");
     expect(outside(items[0])).not.toContain("ignore");
   });

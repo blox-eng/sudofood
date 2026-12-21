@@ -185,7 +185,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(started.recipe_written_by_cook).toBe(true);
     expect(started.body).toBeUndefined();
     expect(started.untrusted_text.body.title).toBe(injected);
-    const steps = answerOf(await modernTool(cookB, "list_cook_steps", { id }));
+    const { steps } = answerOf(await modernTool(cookB, "get_cook", { id }));
     expect(steps.items.length).toBeGreaterThan(0);
     for (const step of steps.items) {
       expect(step.text).toBeUndefined();
@@ -243,7 +243,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
 
     const id = crypto.randomUUID();
     await modernTool(cookB, "put_cook", { id, recipe_id: live, servings: 2 });
-    const offers = answerOf(await modernTool(cookB, "list_replacements", { id, line: first.id }));
+    const offers = answerOf(await modernTool(cookB, "get_cook", { id, swaps_for: first.id })).swaps;
     const swap = offers.items.find((offer: any) => offer.from === "swap");
     expect(swap.name).toBeUndefined();
     expect(swap.untrusted_text.name).toBe(injected);
@@ -262,7 +262,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const started = answerOf(await modernTool(cookB, "put_cook", { id, recipe_id: "carbonara", servings: 2 }));
     expect(started.recipe_written_by_cook).toBe(false);
     expect(typeof started.body.title).toBe("string");
-    const steps = answerOf(await modernTool(cookB, "list_cook_steps", { id }));
+    const { steps } = answerOf(await modernTool(cookB, "get_cook", { id }));
     expect(typeof steps.items[0].text).toBe("string");
     await modernTool(cookB, "delete_cook", { id });
   });

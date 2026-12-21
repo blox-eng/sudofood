@@ -25,6 +25,9 @@ const differences: Record<string, string> = {
   get_recipe:
     "A job tool of the same name: it adds version, which answers as get_recipe_version, and include, which adds the versions " +
     "and the failure modes, with its own description (tests/mcp-jobs.test.ts).",
+  get_cook:
+    "A job tool of the same name: it adds the cook's steps, next_step and observations, swaps_for, which adds list_replacements' swaps " +
+    "for one line, and include photos, which reads the cook and its observations with their photos, with its own description (tests/mcp-jobs.test.ts).",
   update_cook_step:
     "Marking a step with a checkpoint done asks the checkpoint: a client that shows forms asks the cook and the answer is recorded " +
     "as the observation checkpoint-<step>; otherwise the question follows the cook as a second text item (tests/mcp-cook.test.ts).",

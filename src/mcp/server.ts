@@ -152,7 +152,8 @@ function jobOutput(job: Job): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefine
   const answers = job.routes.filter((operationId) => !partRoutes.includes(operationId)).map((operationId) => outputSchemaFor(toolRoute(operationId)));
   if (answers.every((schema) => schema === undefined)) return undefined;
   if (answers.includes(undefined)) throw new Error(`${job.name}: a job answers JSON from all its routes or from none`);
-  const parts = Object.entries(job.parts ?? {}).map(([key, operationId]) => [key, (outputSchemaFor(toolRoute(operationId)) ?? z.unknown()).nullable().optional()]);
+  const partSchema = (part: string | z.ZodType) => (typeof part === "string" ? (outputSchemaFor(toolRoute(part)) ?? z.unknown()) : part);
+  const parts = Object.entries(job.parts ?? {}).map(([key, part]) => [key, partSchema(part).nullable().optional()]);
   const shaped = answers.flatMap((schema) => (schema instanceof z.ZodUnion ? schema.options : [schema!])).map((schema) => schema.extend(Object.fromEntries(parts)));
   return shaped.length === 1 ? shaped[0] : z.union(shaped);
 }

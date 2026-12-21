@@ -18,7 +18,8 @@ export type JobTools = {
 };
 
 // One tool for one thing a cook asks, over one or more routes. routes names every route it may call;
-// parts names the keys it adds to its answer, by route. Any route that is not a part may give the answer.
+// parts names the keys it adds to its answer, by route, or by schema for a key the job works out itself.
+// Any route that is not a part may give the answer.
 export type Job = {
   name: string;
   title: string;
@@ -29,7 +30,7 @@ export type Job = {
   access: "public" | "cook" | "owner";
   input: z.ZodObject;
   routes: string[];
-  parts?: Record<string, string>;
+  parts?: Record<string, string | z.ZodType>;
   run: (args: Args, tools: JobTools) => Promise<Answer>;
 };
 
@@ -234,4 +235,53 @@ const findCooks: Job = {
   run: (args, { answer }) => answer("list_cooks", args),
 };
 
-export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks];
+const cookIncludeError = "include takes photos.";
+
+const getCook: Job = {
+  name: "get_cook",
+  title: "Open a cook",
+  description:
+    "Opens a cook: the cook, its steps with each state, next_step (the first step still to do, or null when all are done) and its observations. " +
+    "Use it for next step and what is left. swaps_for adds swaps, what can stand in for that ingredient line; include photos adds the cook's photos " +
+    'and each observation\'s, with their download_url. Example: { id: "<cook id>", swaps_for: "guanciale" }. ' +
+    "A done cook is anyone's to read; one in progress is its cook's alone.",
+  effect: "read",
+  idempotent: true,
+  access: "public",
+  input: strictInput("get_cook", {
+    id: fieldsOf("get_cook", "params").id!,
+    swaps_for: fieldsOf("list_replacements", "params")
+      .line!.optional()
+      .openapi({ description: "An ingredient line's id, such as guanciale: adds what can replace it in this kitchen. Needs a sudo.food sign-in." }),
+    include: z
+      .array(z.enum(["photos"], { error: cookIncludeError }), { error: cookIncludeError })
+      .optional()
+      .openapi({ description: "photos: the cook's photos and each observation's, with their download_url." }),
+  }),
+  routes: ["get_cook", "list_cook_steps", "list_observations", "list_replacements"],
+  parts: { steps: "list_cook_steps", next_step: z.looseObject({}).nullable(), observations: "list_observations", swaps: "list_replacements" },
+  run: async (args, { answer, read }) => {
+    const { id, swaps_for } = args;
+    const expand = (args.include as string[] | undefined)?.includes("photos") ? "attachments" : undefined;
+    const cook = await answer("get_cook", { id, expand });
+    if (cook.outcome !== "ok") return cook;
+    // The first page of each, as long as a page goes: a recipe has fewer steps.
+    const reads = await Promise.all([
+      read("list_cook_steps", { id, limit: 100 }),
+      read("list_observations", { id, limit: 100, expand }),
+      ...(swaps_for === undefined ? [] : [read("list_replacements", { id, line: swaps_for, limit: 100 })]),
+    ]);
+    const failure = reads.find((res) => !res.ok);
+    if (failure !== undefined) return errorResult(failure);
+    const [steps, observations, swaps] = reads;
+    const stepPage = await marked("list_cook_steps", steps!);
+    return withParts(cook, {
+      steps: stepPage,
+      next_step: (stepPage.items as Args[]).find((step) => step.state === "todo") ?? null,
+      observations: await marked("list_observations", observations!),
+      ...(swaps !== undefined && { swaps: await marked("list_replacements", swaps) }),
+    });
+  },
+};
+
+export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook];

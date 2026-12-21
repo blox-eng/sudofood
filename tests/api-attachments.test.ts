@@ -323,7 +323,7 @@ describe("a download_url is the API's own address, never Storage's", () => {
     expect((await download(`${api}/attachments/${id}/content`, undefined, address)).status).toBe(429);
   });
 
-  it("hands out no Storage address: not in get_attachment, list_attachments, expand=attachments or get_attachment_content", async () => {
+  it("hands out no Storage address: not in get_attachment, list_attachments, expand=attachments or get_cook's photos", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
     expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
@@ -337,9 +337,9 @@ describe("a download_url is the API's own address, never Storage's", () => {
       expect(res.text, path).not.toMatch(/X-Amz-/);
     }
     const { client } = await connect(fixture.cookS);
-    const result: any = await client.callTool({ name: "get_attachment_content", arguments: { id } });
+    const result: any = await client.callTool({ name: "get_cook", arguments: { id: cook.id, include: ["photos"] } });
     expect(result.isError, result.content[0]?.text).toBeFalsy();
-    expect(JSON.parse(result.content[0].text)).toEqual({ download_url: want });
+    expect(JSON.parse(result.content[0].text).attachments.map((file: { download_url: string }) => file.download_url)).toEqual([want]);
   });
 });
 
