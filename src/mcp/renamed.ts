@@ -8,6 +8,7 @@ const replacedBy: Record<string, string> = {
   update_recipe: "save_recipe",
   create_technique: "save_technique",
   update_technique: "save_technique",
+  list_drafts: "review_queue",
 };
 const oldName = new RegExp(`\\b(${Object.keys(replacedBy).join("|")})\\b`, "g");
 

@@ -27,6 +27,14 @@ const extraReasons: Record<string, string> = {
 };
 const extras = Object.keys(extraReasons);
 
+// The owner's job tools, listed to the owner alone. Each needs a reason here.
+const ownerExtraReasons: Record<string, string> = {
+  review_queue: "A job tool: the drafts, the reports or the activity by kind, over list_drafts, list_reports and list_activity (tests/mcp-jobs.test.ts).",
+  decide_draft: "A job tool: publishes, rejects or credits by decision, over publish_draft, reject_draft and credit_recipe, with credit's form (tests/mcp-jobs.test.ts).",
+  moderate: "A job tool: hides a cook, or takes a recipe down or restores it, by action, over hide_cook, take_down_recipe and restore_recipe, with their form (tests/mcp-jobs.test.ts).",
+  set_grant: "A job tool: gives or takes back limitless or the pool pass, over the four grant routes, with their form (tests/mcp-jobs.test.ts).",
+};
+
 // Tools that answer otherwise than their operation. Each needs a reason here and a test of it.
 const differences: Record<string, string> = {
   get_attachment_content:
@@ -35,6 +43,8 @@ const differences: Record<string, string> = {
   get_recipe:
     "A job tool of the same name: it adds version, which answers as get_recipe_version, and include, which adds the versions " +
     "and the failure modes, with its own description (tests/mcp-jobs.test.ts).",
+  remove_cook:
+    "A job tool of the same name, the owner's alone: it removes any cook as the operation does, with its own description, which names delete for a cook's own (tests/mcp-jobs.test.ts).",
   get_cook:
     "A job tool of the same name: it adds the cook's steps, next_step and observations, swaps_for, which adds list_replacements' swaps " +
     "for one line, and include photos, which reads the cook and its observations with their photos, with its own description (tests/mcp-jobs.test.ts).",
@@ -105,8 +115,15 @@ describe("MCP tools and the API", () => {
       expect(reason.length, name).toBeGreaterThan(0);
     }
 
+    const owners = (await tools(fixture.owner)).map((tool) => tool.name);
     for (const [name, reason] of Object.entries(differences)) {
-      expect(names).toContain(name);
+      expect(owners).toContain(name);
+      expect(reason.length, name).toBeGreaterThan(0);
+    }
+
+    for (const [name, reason] of Object.entries(ownerExtraReasons)) {
+      expect(owners).toContain(name);
+      expect(names).not.toContain(name);
       expect(reason.length, name).toBeGreaterThan(0);
     }
   });

@@ -1002,6 +1002,186 @@ describe("save_technique", () => {
   });
 });
 
+// Surface: authentication; an agent's tools. The owner's five tools are the owner's alone, and each
+// route that asks the owner first still asks.
+describe("the owner's five tools", () => {
+  const owner = fixture.owner;
+  const author = noKitchen;
+  const ownerJobs = ["review_queue", "decide_draft", "moderate", "remove_cook", "set_grant"];
+  const ownerOnly = { code: "FORBIDDEN", message: "Only sudo.food's owner can do this.", retryable: false };
+  const run = crypto.randomUUID().slice(0, 8);
+  const made: string[] = [];
+  const live: string[] = [];
+  const cooks: string[] = [];
+  const names = async (token: string) => (await (await connect(token)).client.listTools()).tools.map((tool) => tool.name);
+  const accepted = (asked: any) => ({ requestState: asked.result.requestState, inputResponses: { confirm: { action: "accept", content: { confirm: true } } } });
+  const draft = async (title: string) => {
+    const { body } = (await rest(author, "GET", "/recipes/carbonara/versions/1")) as { body: Record<string, unknown> };
+    const { recipe_id } = (await rest(author, "POST", "/recipes", { ...body, title })) as { recipe_id: string };
+    made.push(recipe_id);
+    return recipe_id;
+  };
+  const doneCook = async () => {
+    const id = crypto.randomUUID();
+    cooks.push(id);
+    await rest(author, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+    await rest(author, "PATCH", `/cooks/${id}`, { status: "done", notes: "Silky." });
+    return id;
+  };
+  const asList = async (operationId: string, path: string) => JSON.parse(untrusted(operationId, await (await restRead(owner, path)).text()));
+  const grantsOf = async (account: string) => (await fetch(`${fixture.setupUrl}/grants/${account}`)).text();
+
+  afterAll(async () => {
+    for (const slug of live) await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+    // A rejected version never changes, so a rejected draft stays.
+    await service(`/recipes?id=in.(${[...made, ...live].join(",")})&status=neq.rejected`, { method: "DELETE" });
+    await service(`/cooks?id=in.(${cooks.join(",")})`, { method: "DELETE" });
+  });
+
+  it("a cook's tools/list holds none of the five, and the owner's holds all five", async () => {
+    const cookTools = await names(author);
+    const owners = await names(owner);
+
+    for (const name of ownerJobs) {
+      expect(cookTools, name).not.toContain(name);
+      expect(owners, name).toContain(name);
+    }
+  });
+
+  it("a cook's decide_draft gets the owner-only words, and changes nothing", async () => {
+    const id = await draft(`Jobs owner hostile ${run}`);
+
+    const publish = await modernTool(author, "decide_draft", { id, decision: "publish", kind: "recipe", version: 1, sha256: "0".repeat(64), slug: `hostile-${run}` }, {}, noForms);
+    const credit = await modernTool(author, "decide_draft", { id: "carbonara", decision: "credit", confirm: true });
+
+    for (const reply of [publish, credit]) {
+      expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+      expect(answerOf(reply)).toEqual(ownerOnly);
+    }
+    expect(await service(`/recipe_versions?select=status&recipe_id=eq.${id}`)).toEqual([{ status: "draft" }]);
+    expect(await service("/recipes?select=author_id&id=eq.carbonara")).toEqual([{ author_id: null }]);
+  });
+
+  it("review_queue answers each kind as its list", async () => {
+    const id = await draft(`Jobs owner queue ${run}`);
+    const cook = await doneCook();
+    await service("/reports", { method: "POST", body: JSON.stringify({ cook_id: cook, reason: `Jobs owner report ${run}.` }) });
+    // A row is written after its answer: the rows up to this one stay the same while the test reads them.
+    await modernTool(author, "get_me", {}, {}, noForms);
+    let newest = 0;
+    await vi.waitFor(async () => {
+      const [row] = (await asList("list_activity", `/admin/activity?limit=1&filter=${encodeURIComponent("tool:get_me")}`)).items as { id: number }[];
+      expect(row).toBeDefined();
+      newest = row!.id;
+    });
+    const activity = `tool:get_me AND id:[* TO ${newest}]`;
+
+    for (const [kind, operationId, path, filter] of [
+      ["drafts", "list_drafts", "/admin/drafts", `id:"${id}"`],
+      ["reports", "list_reports", "/admin/reports", `cook_id:${cook}`],
+      ["activity", "list_activity", "/admin/activity", activity],
+    ]) {
+      const reply = await modernTool(owner, "review_queue", { kind, filter, limit: 3 }, {}, noForms);
+      expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
+      const expected = await asList(operationId!, `${path}?limit=3&filter=${encodeURIComponent(filter!)}`);
+      expect(expected.items.length, kind).toBeGreaterThan(0);
+      expect(answerOf(reply), kind).toEqual(expected);
+    }
+  });
+
+  it("decide_draft publishes a draft as publish_draft, and rejects one as reject_draft", async () => {
+    const kept = await draft(`Jobs owner kept ${run}`);
+    const dropped = await draft(`Jobs owner dropped ${run}`);
+    const [shown] = answerOf(await modernTool(owner, "review_queue", { kind: "drafts", filter: `id:"${kept}"` }, {}, noForms)).items;
+    const slug = `jobs-owner-${run}`;
+
+    const published = await modernTool(owner, "decide_draft", { id: kept, decision: "publish", kind: "recipe", version: 1, sha256: shown.sha256, slug }, {}, noForms);
+    expect(published.result.isError, JSON.stringify(published)).toBeFalsy();
+    live.push(slug);
+    expect(answerOf(published)).toEqual({ kind: "recipe", id: slug, status: "published" });
+    expect(await rest(author, "GET", `/recipes/${slug}`)).toMatchObject({ status: "published" });
+
+    const rejected = await modernTool(owner, "decide_draft", { id: dropped, decision: "reject", kind: "recipe", version: 1 }, {}, noForms);
+    expect(answerOf(rejected)).toEqual({ kind: "recipe", id: dropped, status: "rejected" });
+    expect(await service(`/recipes?select=status&id=eq.${dropped}`)).toEqual([{ status: "rejected" }]);
+  });
+
+  it("decide_draft credit asks in its confirm form, even with confirm: true, and a decline credits nothing", async () => {
+    for (const args of [{}, { confirm: true }]) {
+      const asked = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "credit", ...args });
+      expect(asked.result.resultType, JSON.stringify(asked)).toBe("input_required");
+      expect(asked.result.inputRequests.confirm.params.message).toContain("Spaghetti alla Carbonara");
+
+      const declined = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "credit", ...args }, {
+        requestState: asked.result.requestState,
+        inputResponses: { confirm: { action: "decline" } },
+      });
+      expect(answerOf(declined)).toEqual({ done: false, message: "Not done. Nothing changed." });
+    }
+    expect(await service("/recipes?select=author_id&id=eq.carbonara")).toEqual([{ author_id: null }]);
+  });
+
+  it("refuses a field another decision or action takes, and names where it goes", async () => {
+    const credit = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "credit", sha256: "0".repeat(64) }, {}, noForms);
+    expect(answerOf(credit).message).toBe("sha256 is for decision publish.");
+    const reject = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "reject", kind: "recipe", version: 1, slug: "carbonara" }, {}, noForms);
+    expect(answerOf(reject).message).toBe("slug is for decision publish.");
+    const hide = await modernTool(owner, "moderate", { action: "hide", id: crypto.randomUUID(), confirm: true }, {}, noForms);
+    expect(answerOf(hide).message).toBe("confirm is for action take_down or restore.");
+  });
+
+  it("moderate hides a cook, and takes a recipe down and restores it with their form", async () => {
+    const cook = await doneCook();
+    const hidden = await modernTool(owner, "moderate", { action: "hide", id: cook }, {}, noForms);
+    expect(answerOf(hidden)).toEqual({ id: cook, hidden: true });
+    expect((await workerFetch(`http://api.localhost:8787/cooks/${cook}`)).status).toBe(404);
+
+    const down = `jobs-owner-down-${run}`;
+    await rest(author, "POST", `/recipes/${await draft(`Jobs owner down ${run}`)}/publication`, { slug: down, confirm: true });
+    live.push(down);
+    const asked = await modernTool(owner, "moderate", { action: "take_down", id: down });
+    expect(asked.result.resultType, JSON.stringify(asked)).toBe("input_required");
+    expect(asked.result.inputRequests.confirm.params.message).toContain(`Jobs owner down ${run}`);
+    const taken = await modernTool(owner, "moderate", { action: "take_down", id: down }, accepted(asked));
+    expect(answerOf(taken)).toMatchObject({ id: down, status: "taken_down" });
+
+    const restored = await modernTool(owner, "moderate", { action: "restore", id: down, confirm: true }, {}, noForms);
+    expect(answerOf(restored)).toMatchObject({ id: down, status: "published" });
+  });
+
+  it("remove_cook is destructive, repeats safely, and removes any cook", async () => {
+    expect(await annotationsOf(owner, "remove_cook")).toEqual({ readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false });
+    const cook = await doneCook();
+
+    const removed = await modernTool(owner, "remove_cook", { id: cook }, {}, noForms);
+
+    expect(removed.result.isError, JSON.stringify(removed)).toBeFalsy();
+    expect(await service(`/cooks?select=id&id=eq.${cook}`)).toEqual([]);
+  });
+
+  it("set_grant gives and takes back limitless and the pool pass, as the four grant routes, with their form", async () => {
+    const account_id = decodeJwt(author).sub!;
+    try {
+      const asked = await modernTool(owner, "set_grant", { grant: "limitless", action: "add", account_id });
+      expect(asked.result.resultType, JSON.stringify(asked)).toBe("input_required");
+      expect(JSON.stringify(asked.result.inputRequests.confirm)).toMatch(/limitless\?/);
+      expect(answerOf(await modernTool(owner, "set_grant", { grant: "limitless", action: "add", account_id }, accepted(asked)))).toMatchObject({ grant: "limitless", granted: true });
+
+      const pass = await modernTool(owner, "set_grant", { grant: "pool_pass", action: "add", account_id, confirm: true }, {}, noForms);
+      expect(answerOf(pass)).toMatchObject({ grant: "pool_pass", granted: true });
+      expect(await grantsOf(account_id)).toBe("limitless,pool_pass");
+
+      for (const grant of ["pool_pass", "limitless"]) {
+        const taken = await modernTool(owner, "set_grant", { grant, action: "remove", account_id, confirm: true }, {}, noForms);
+        expect(answerOf(taken), grant).toMatchObject({ grant, granted: false });
+      }
+      expect(await grantsOf(account_id)).toBe("");
+    } finally {
+      await fetch(`${fixture.setupUrl}/grants/${account_id}/limitless`, { method: "DELETE" });
+    }
+  });
+});
+
 // Last in the file: until here, this account has no kitchen.
 describe("save_kitchen", () => {
   it("refuses an id the catalog does not have, and saves no kitchen", async () => {

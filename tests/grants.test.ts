@@ -77,23 +77,28 @@ describe("limitless and the per-minute limits", () => {
 
 describe("the owner's grant tools", () => {
   const account_id = idOf(cookGranted);
-  const tools = ["add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass"];
+  const grants = [
+    { grant: "limitless", action: "add" },
+    { grant: "limitless", action: "remove" },
+    { grant: "pool_pass", action: "add" },
+    { grant: "pool_pass", action: "remove" },
+  ];
 
   it("are the owner's alone", async () => {
-    for (const name of tools) {
-      const reply = await modernTool(cookOrdinary, name, { account_id, confirm: true });
+    for (const grant of grants) {
+      const reply = await modernTool(cookOrdinary, "set_grant", { ...grant, account_id, confirm: true });
       expect(JSON.stringify(reply)).toMatch(/Only sudo.food's owner can do this|not found|Unknown tool/i);
     }
     expect(await grantsOf(account_id)).toBe("");
   });
 
   it("ask the owner to confirm in a form that names the account, and grant on accept", async () => {
-    const asked = await modernTool(fixture.owner, "add_exemption", { account_id });
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id });
     expect(asked.result.resultType).toBe("input_required");
     const form = asked.result.inputRequests.confirm;
     expect(JSON.stringify(form)).toMatch(/Make grants-[0-9a-f]+ limitless\?/);
 
-    const granted = await modernTool(fixture.owner, "add_exemption", { account_id }, {
+    const granted = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
@@ -102,13 +107,13 @@ describe("the owner's grant tools", () => {
   });
 
   it("change nothing on decline or cancel", async () => {
-    const asked = await modernTool(fixture.owner, "add_pool_pass", { account_id });
-    const declined = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id });
+    const declined = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "decline" } },
     });
     expect(answerOf(declined)).toMatchObject({ done: false, message: "Not done. Nothing changed." });
-    const cancelled = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {
+    const cancelled = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "cancel" } },
     });
@@ -117,8 +122,8 @@ describe("the owner's grant tools", () => {
   });
 
   it("refuse an answer meant for another call", async () => {
-    const asked = await modernTool(fixture.owner, "add_pool_pass", { account_id });
-    const other = await modernTool(fixture.owner, "add_pool_pass", { account_id: idOf(cookOrdinary) }, {
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id });
+    const other = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id: idOf(cookOrdinary) }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
@@ -128,8 +133,8 @@ describe("the owner's grant tools", () => {
 
   it("refuse an answer meant for another tool", async () => {
     const ordinary = idOf(cookOrdinary);
-    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary });
-    const other = await modernTool(fixture.owner, "remove_exemption", { account_id: ordinary }, {
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id: ordinary });
+    const other = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "remove", account_id: ordinary }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
@@ -139,12 +144,12 @@ describe("the owner's grant tools", () => {
 
   it("refuse an answer that comes after ten minutes", async () => {
     const ordinary = idOf(cookOrdinary);
-    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary });
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id: ordinary });
     const now = Date.now();
     vi.spyOn(Date, "now").mockReturnValue(now + 601_000);
     let late: unknown;
     try {
-      late = await modernTool(fixture.owner, "add_exemption", { account_id: ordinary }, {
+      late = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id: ordinary }, {
         requestState: asked.result.requestState,
         inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
       });
@@ -156,13 +161,13 @@ describe("the owner's grant tools", () => {
   });
 
   it("ask in a form even when the call already says confirm: true", async () => {
-    const asked = await modernTool(fixture.owner, "add_exemption", { account_id: idOf(cookOrdinary), confirm: true });
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id: idOf(cookOrdinary), confirm: true });
     expect(asked.result.resultType).toBe("input_required");
     expect(await grantsOf(idOf(cookOrdinary))).toBe("");
   });
 
   it("say only what will happen: no pool pass to take back with limitless", async () => {
-    const asked = await modernTool(fixture.owner, "remove_exemption", { account_id });
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "remove", account_id });
     const form = JSON.stringify(asked.result.inputRequests.confirm);
     expect(form).toMatch(/Take limitless back from grants-[0-9a-f]+\?/);
     expect(form).not.toContain("pool pass");
@@ -170,38 +175,38 @@ describe("the owner's grant tools", () => {
 
   it("refuse a change that cannot happen before any form", async () => {
     const ordinary = idOf(cookOrdinary);
-    const first = await modernTool(fixture.owner, "add_pool_pass", { account_id: ordinary });
+    const first = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id: ordinary });
     expect(first.result?.resultType).not.toBe("input_required");
     expect(JSON.stringify(first)).toContain("Make the account limitless first.");
-    for (const name of ["remove_pool_pass", "remove_exemption"]) {
-      const none = await modernTool(fixture.owner, name, { account_id: ordinary });
-      expect(none.result?.resultType, name).not.toBe("input_required");
-      expect(JSON.stringify(none), name).toContain("That account has no such grant.");
+    for (const grant of ["pool_pass", "limitless"]) {
+      const none = await modernTool(fixture.owner, "set_grant", { grant, action: "remove", account_id: ordinary });
+      expect(none.result?.resultType, grant).not.toBe("input_required");
+      expect(JSON.stringify(none), grant).toContain("That account has no such grant.");
     }
   });
 
   it("take confirm: true from a client with no forms, and ask in words without it", async () => {
-    const words = await modernTool(fixture.owner, "add_pool_pass", { account_id }, {}, noForms);
+    const words = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id }, {}, noForms);
     expect(answerOf(words)).toMatchObject({ confirm_needed: true, account_id });
     expect(await grantsOf(account_id)).toBe("limitless");
-    const done = await modernTool(fixture.owner, "add_pool_pass", { account_id, confirm: true }, {}, noForms);
+    const done = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id, confirm: true }, {}, noForms);
     expect(answerOf(done)).toMatchObject({ grant: "pool_pass", granted: true });
     expect(await grantsOf(account_id)).toBe("limitless,pool_pass");
   });
 
   it("say what to fix: no such account, limitless first, no such grant", async () => {
-    const nobody = await modernTool(fixture.owner, "add_exemption", { account_id: "00000000-0000-4000-8000-000000000000", confirm: true }, {}, noForms);
+    const nobody = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "add", account_id: "00000000-0000-4000-8000-000000000000", confirm: true }, {}, noForms);
     expect(JSON.stringify(nobody)).toContain("No account has that id.");
-    const first = await modernTool(fixture.owner, "add_pool_pass", { account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
+    const first = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "add", account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
     expect(JSON.stringify(first)).toContain("Make the account limitless first.");
-    const none = await modernTool(fixture.owner, "remove_pool_pass", { account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
+    const none = await modernTool(fixture.owner, "set_grant", { grant: "pool_pass", action: "remove", account_id: idOf(cookOrdinary), confirm: true }, {}, noForms);
     expect(JSON.stringify(none)).toContain("That account has no such grant.");
   });
 
   it("take limitless back with the pool pass", async () => {
-    const asked = await modernTool(fixture.owner, "remove_exemption", { account_id }, {}, noForms);
+    const asked = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "remove", account_id }, {}, noForms);
     expect(answerOf(asked).message).toMatch(/Take limitless back from grants-[0-9a-f]+\? Their pool pass goes too\./);
-    const removed = await modernTool(fixture.owner, "remove_exemption", { account_id, confirm: true }, {}, noForms);
+    const removed = await modernTool(fixture.owner, "set_grant", { grant: "limitless", action: "remove", account_id, confirm: true }, {}, noForms);
     expect(answerOf(removed)).toMatchObject({ grant: "limitless", granted: false });
     expect(await grantsOf(account_id)).toBe("");
   });

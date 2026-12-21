@@ -149,13 +149,13 @@ describe("the activity record of odd input", () => {
   });
 
   it("a cook's probe of an owner tool leaves one refused row", async () => {
-    const res = await modernCall("list_drafts", {}, "probe");
+    const res = await modernCall("review_queue", { kind: "drafts" }, "probe");
     expect(res.status).toBe(200);
     const answer = ((await res.json()) as { result: { isError: boolean; content: { text: string }[] } }).result;
     expect(answer.isError).toBe(true);
     expect(JSON.parse(answer.content[0]!.text)).toEqual({ code: "FORBIDDEN", message: "Only sudo.food's owner can do this.", retryable: false });
-    const rows = await activity("tool:list_drafts", (found) => found.length === 1);
-    expect(rows[0]).toMatchObject({ user_id: cookId, tool: "list_drafts", outcome: "refused", code: "403", era: "modern", client: "probe" });
+    const rows = await activity("tool:review_queue", (found) => found.length === 1);
+    expect(rows[0]).toMatchObject({ user_id: cookId, tool: "review_queue", outcome: "refused", code: "403", era: "modern", client: "probe" });
   });
 });
 
@@ -163,23 +163,23 @@ describe("a cook's refused owner calls", () => {
   const ownerWords = "Only sudo.food's owner can do this.";
 
   it("a null clientInfo still gets the 403 words and a row with no client", async () => {
-    const res = await modernCall("list_reports", {}, null);
+    const res = await modernCall("set_grant", { grant: "limitless", action: "add", account_id: cookId }, null);
     expect(res.status).toBe(200);
     const body = JSON.stringify(await res.json());
     expect(body).toContain("FORBIDDEN");
     expect(body).toContain(ownerWords);
-    const rows = await activity("tool:list_reports", (found) => found.length === 1);
+    const rows = await activity("tool:set_grant", (found) => found.length === 1);
     expect(rows[0]).toMatchObject({ outcome: "refused", code: "403", client: null });
   });
 
   it("a batch of owner calls writes one row", async () => {
-    const call = (id: number, name: string) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+    const call = (id: number, name: string, args: Record<string, unknown>) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: args } });
     const ctx = createExecutionContext();
     const res = await worker.fetch(
       new Request("http://localhost/mcp", {
         method: "POST",
         headers: { ...accept, authorization: `Bearer ${cook}` },
-        body: JSON.stringify([call(1, "hide_cook"), call(2, "hide_cook"), call(3, "remove_cook")]),
+        body: JSON.stringify([call(1, "moderate", { action: "hide", id: cookId }), call(2, "moderate", { action: "hide", id: cookId }), call(3, "remove_cook", { id: cookId })]),
       }),
       env,
       ctx,
@@ -187,9 +187,9 @@ describe("a cook's refused owner calls", () => {
     expect(res.status).toBe(403);
     await res.body?.cancel();
     await waitOnExecutionContext(ctx);
-    const rows = await activity("tool:hide_cook OR tool:remove_cook");
+    const rows = await activity("tool:moderate OR tool:remove_cook");
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ tool: "hide_cook", outcome: "refused", code: "403" });
+    expect(rows[0]).toMatchObject({ tool: "moderate", outcome: "refused", code: "403" });
   });
 
   it("past the read limit a refused owner call answers 429 and writes no row", async () => {
@@ -199,11 +199,11 @@ describe("a cook's refused owner calls", () => {
       await read.body?.cancel();
     }
     const ctx = createExecutionContext();
-    const res = await modernCall("list_drafts", {}, "over", fixture.cookV, "198.51.100.200", { ctx });
+    const res = await modernCall("review_queue", { kind: "drafts" }, "over", fixture.cookV, "198.51.100.200", { ctx });
     expect(res.status).toBe(429);
     await res.body?.cancel();
     await waitOnExecutionContext(ctx);
-    const viaOwner = await ownerGet(`http://api.localhost:8787/admin/activity?filter=${encodeURIComponent("tool:list_drafts")}`);
+    const viaOwner = await ownerGet(`http://api.localhost:8787/admin/activity?filter=${encodeURIComponent("tool:review_queue")}`);
     const items = ((await viaOwner.json()) as { items: Row[] }).items;
     expect(items.filter((row) => row.user_id === decodeJwt(fixture.cookV).sub)).toEqual([]);
   });
@@ -370,7 +370,7 @@ describe("the activity record", () => {
     expect(latest[0]!.handle).toBe(await handle);
 
     const owner = await open(fixture.owner);
-    const viaChat = await text(owner, "list_activity", { filter: `handle:"${await handle}"`, limit: 2 });
+    const viaChat = await text(owner, "review_queue", { kind: "activity", filter: `handle:"${await handle}"`, limit: 2 });
     expect(viaChat.isError).toBe(false);
     const page = JSON.parse(viaChat.text) as { items: Row[]; next: string };
     expect(page.items).toHaveLength(2);

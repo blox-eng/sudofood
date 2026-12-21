@@ -749,7 +749,8 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
       const state = ctx.mcpReq.requestState<State>();
       if (state?.kind === "expired") return refused(expiredForm);
       const parsed = parseInput(job.input, args);
-      if (!parsed.success) return refused(parsed.error.issues[0]!.message);
+      // A field a job takes from its route may name the route's tool in its words.
+      if (!parsed.success) return answerInNewNames(refused(parsed.error.issues[0]!.message));
       if (state !== undefined && !job.routes.some(asksForm)) return refused(foreignState);
       const tools = ownRoutes(job, {
         state,

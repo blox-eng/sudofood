@@ -231,7 +231,7 @@ describe("saving a variation, hostile first", () => {
 
   it("refuses a cook of a recipe that was taken down", async () => {
     const id = await doneCook(cookA, downParent);
-    const down = await modernTool(fixture.owner, "take_down_recipe", { id: downParent, confirm: true }, {}, noForms);
+    const down = await modernTool(fixture.owner, "moderate", { action: "take_down", id: downParent, confirm: true }, {}, noForms);
     expect(answerOf(down), JSON.stringify(down)).toMatchObject({ id: downParent, status: "taken_down" });
     const res = await save(cookA, id, { title: `Selfpub var ${run} gone` });
     expect(res.status).toBe(409);
@@ -566,7 +566,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     expect((await tool(cookB, "get_recipe", { id: saved.id })).untrusted_text.steps[2].target.core_c).toBe(63);
   });
 
-  it("suggest_swap is gone from the tools and the OpenAPI document, and list_drafts has no swap kind", async () => {
+  it("suggest_swap is gone from the tools and the OpenAPI document, and review_queue has no swap kind", async () => {
     const { client } = await connect(cookE, "modern");
     try {
       const { tools } = await client.listTools();
@@ -578,7 +578,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     const operations = Object.values(doc.paths).flatMap((methods) => Object.values(methods).map((operation) => operation.operationId));
     expect(operations).toContain("save_cook_as_recipe");
     expect(operations).not.toContain("suggest_swap");
-    expect((await tool(fixture.owner, "list_drafts", { filter: "kind:swap" })).items).toEqual([]);
+    expect((await tool(fixture.owner, "review_queue", { kind: "drafts", filter: "kind:swap" })).items).toEqual([]);
   });
 
   it("leaves the original's versions and text as they were", async () => {
@@ -738,7 +738,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
     expect(made.status, made.text).toBe(201);
     draftOfG = made.body.recipe_id;
     await publish(cookG, `Selfpub var ${run} scratch down`, scratchDown);
-    const down = await modernTool(fixture.owner, "take_down_recipe", { id: scratchDown, confirm: true }, {}, noForms);
+    const down = await modernTool(fixture.owner, "moderate", { action: "take_down", id: scratchDown, confirm: true }, {}, noForms);
     expect(answerOf(down), JSON.stringify(down)).toMatchObject({ id: scratchDown, status: "taken_down" });
   }, 60_000);
 

@@ -615,6 +615,151 @@ const reportCook: Job = {
   run: (args, { answer }) => answer("report_cook", args),
 };
 
+const ownerOnly = "Only sudo.food's owner can do this.";
+
+// A field sent for another choice of the job: named with the choices that take it.
+function strayField(args: Args, choice: string, chosen: string, fields: Record<string, string[]>): Answer | undefined {
+  const stray = Object.keys(args).find((key) => args[key] !== undefined && Object.values(fields).some((taken) => taken.includes(key)) && !fields[chosen]!.includes(key));
+  if (stray === undefined) return undefined;
+  return refused(`${stray} is for ${choice} ${either(Object.keys(fields).filter((other) => fields[other]!.includes(stray)))}.`);
+}
+
+const queues = { drafts: "list_drafts", reports: "list_reports", activity: "list_activity" } as const;
+type Queue = keyof typeof queues;
+const queueQuery = fieldsOf("list_drafts", "query");
+
+const reviewQueue: Job = {
+  name: "review_queue",
+  title: "Review the owner's queue",
+  description:
+    "Lists what waits for the owner, by kind. drafts: the recipes, techniques and equipment cooks sent, oldest first, each with its kind, id, version, " +
+    "sha256 and a suggested slug, which decide_draft takes. reports: the reported cooks, newest first, each with the reason and whether the cook is hidden; " +
+    "act on one with moderate or remove_cook. activity: who called which tool, newest first, how it went and how long it took; it holds no arguments, tokens or emails. " +
+    `Example: { kind: "drafts", filter: "kind:recipe" }. ${ownerOnly}`,
+  effect: "read",
+  idempotent: true,
+  access: "owner",
+  input: strictInput("review_queue", {
+    kind: z.enum(Object.keys(queues) as Queue[], { error: `kind is one of: ${Object.keys(queues).join(", ")}.` }).openapi({ description: "What to list." }),
+    filter: queueQuery.filter!.openapi({
+      description:
+        "A Lucene filter. drafts on kind, id, version, title, sha256, created_at; reports on id, cook_id, reason, handle, status, hidden, created_at; " +
+        "activity on id, handle, tool, outcome, at.",
+    }),
+    sort: queueQuery.sort!.openapi({ description: "Fields to sort by, comma-separated; a leading - sorts descending. drafts by version, title, created_at; reports by created_at; activity by at." }),
+    limit: queueQuery.limit!,
+    next: queueQuery.next!,
+  }),
+  routes: Object.values(queues),
+  run: (args, { answer }) => {
+    const { kind, ...query } = args as Args & { kind: Queue };
+    return answer(queues[kind], query);
+  },
+};
+
+const decisions = { publish: "publish_draft", reject: "reject_draft", credit: "credit_recipe" } as const;
+type Decision = keyof typeof decisions;
+const decisionFields: Record<Decision, string[]> = { publish: ["kind", "version", "sha256", "slug"], reject: ["kind", "version"], credit: ["confirm"] };
+const draftFields = fieldsOf("publish_draft", "body");
+
+const decideDraft: Job = {
+  name: "decide_draft",
+  title: "Decide on a draft",
+  description:
+    "The owner's decision on a draft from review_queue. publish puts it live under slug, when its content still has the sha256 review_queue gave: send kind, id, version, sha256 and slug. " +
+    "reject rejects it, with kind, id and version: a recipe never published goes with it; a published recipe keeps its published versions. " +
+    "credit makes the owner the author of a library recipe (id is the recipe's id), or of one the owner wrote that does not yet read as theirs; it asks first: " +
+    "a client that shows forms asks the owner; without forms the answer says what would change, then call again with confirm: true. " +
+    `Example: { decision: "publish", kind: "recipe", id: "<draft id>", version: 1, sha256: "<sha256>", slug: "tomato-soup" }. ${ownerOnly}`,
+  effect: "write",
+  idempotent: false,
+  access: "owner",
+  input: strictInput("decide_draft", {
+    decision: z.enum(Object.keys(decisions) as Decision[], { error: `decision is one of: ${Object.keys(decisions).join(", ")}.` }).openapi({ description: "What to do with the draft." }),
+    id: z.string().openapi({ description: "The draft's id, as review_queue gives it; for credit, the recipe's id." }),
+    kind: draftFields.kind!.optional(),
+    version: draftFields.version!.optional().openapi({ description: "The draft's version, as review_queue gives it: null for a technique or equipment." }),
+    sha256: draftFields.sha256!.optional().openapi({ description: "The draft's sha256, as review_queue gives it." }),
+    slug: draftFields.slug!.optional().openapi({ description: "The address to publish it at: lowercase words joined by hyphens, such as tomato-soup." }),
+    confirm: fieldsOf("credit_recipe", "body").confirm!,
+  }),
+  routes: Object.values(decisions),
+  run: async (args, { answer }) => {
+    const { decision, ...fields } = args as Args & { decision: Decision };
+    return strayField(fields, "decision", decision, decisionFields) ?? answer(decisions[decision], fields);
+  },
+};
+
+const moderations = { hide: "hide_cook", take_down: "take_down_recipe", restore: "restore_recipe" } as const;
+type Moderation = keyof typeof moderations;
+
+const moderate: Job = {
+  name: "moderate",
+  title: "Hide a cook, or take a recipe down",
+  description:
+    "The owner moderates. hide hides any cook from everyone but its cook, at once (id is the cook's id). take_down takes a live recipe down: nobody but its author sees it then, " +
+    "it leaves every list, search and page, and its 👍 stop counting. restore puts a taken-down recipe back live. take_down and restore ask first: a client that shows forms asks the owner; " +
+    `without forms the answer says what would change, then call again with confirm: true. Example: { action: "take_down", id: "<recipe id>" }. ${ownerOnly}`,
+  effect: "write",
+  idempotent: false,
+  access: "owner",
+  input: strictInput("moderate", {
+    action: z.enum(Object.keys(moderations) as Moderation[], { error: `action is one of: ${Object.keys(moderations).join(", ")}.` }).openapi({ description: "What to do." }),
+    id: z.string().openapi({ description: "For hide, the cook's id, a UUID; for take_down and restore, the recipe's id." }),
+    confirm: fieldsOf("take_down_recipe", "body").confirm!,
+  }),
+  routes: Object.values(moderations),
+  run: async (args, { answer }) => {
+    const { action, ...fields } = args as Args & { action: Moderation };
+    return strayField(fields, "action", action, { hide: [], take_down: ["confirm"], restore: ["confirm"] }) ?? answer(moderations[action], fields);
+  },
+};
+
+const removeCook: Job = {
+  name: "remove_cook",
+  title: "Remove a cook",
+  description:
+    "The owner removes any cook, with its observations; its reports stay. It cannot be undone: ask the owner first. A cook deletes their own cook with delete. " +
+    `Example: { id: "<cook id>" }. ${ownerOnly}`,
+  effect: "destroy",
+  idempotent: true,
+  access: "owner",
+  input: strictInput("remove_cook", fieldsOf("remove_cook", "params")),
+  routes: ["remove_cook"],
+  run: (args, { answer }) => answer("remove_cook", args),
+};
+
+const grants = {
+  limitless: { add: "add_exemption", remove: "remove_exemption" },
+  pool_pass: { add: "add_pool_pass", remove: "remove_pool_pass" },
+} as const;
+type Grant = keyof typeof grants;
+type GrantAction = keyof (typeof grants)[Grant];
+
+const setGrant: Job = {
+  name: "set_grant",
+  title: "Give or take back a grant",
+  description:
+    "The owner gives an account a grant (action add) or takes it back (remove). limitless: the account skips its own daily and hourly caps and the per-minute limits; " +
+    "the pools for everyone and the storage ceiling still apply. Taking it back takes the pool pass too. pool_pass: a limitless account also skips the daily pools for everyone; " +
+    "only the storage ceiling still applies. It asks first: a client that shows forms asks the owner; without forms the answer says what would change, then call again with confirm: true. " +
+    `Example: { grant: "limitless", action: "add", account_id: "<account id>" }. ${ownerOnly}`,
+  effect: "write",
+  idempotent: false,
+  access: "owner",
+  input: strictInput("set_grant", {
+    grant: z.enum(Object.keys(grants) as Grant[], { error: `grant is one of: ${Object.keys(grants).join(", ")}.` }).openapi({ description: "Which grant." }),
+    action: z.enum(["add", "remove"], { error: "action is add or remove." }).openapi({ description: "add gives the grant; remove takes it back." }),
+    account_id: z.uuid({ error: "account_id is the account's id, a UUID: the person's get_me gives it." }).openapi({ description: "The account's id: the person's get_me gives it." }),
+    confirm: fieldsOf("add_exemption", "body").confirm!,
+  }),
+  routes: Object.values(grants).flatMap((routes) => Object.values(routes)),
+  run: (args, { answer }) => {
+    const { grant, action, ...fields } = args as Args & { grant: Grant; action: GrantAction };
+    return answer(grants[grant][action], fields);
+  },
+};
+
 export const jobs: Job[] = [
   getMe,
   findRecipes,
@@ -634,4 +779,9 @@ export const jobs: Job[] = [
   saveTechnique,
   reportCook,
   deleteJob,
+  reviewQueue,
+  decideDraft,
+  moderate,
+  removeCook,
+  setGrant,
 ];

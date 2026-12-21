@@ -146,12 +146,12 @@ describe("the staircase, end to end", () => {
     expect(await tool(owner, "me", {})).toMatchObject({ id: idOf(owner) });
   });
 
-  it("the owner runs add_exemption on their own account, confirms the form, and publishes 30 recipes in a day", { timeout: 120_000 }, async () => {
+  it("the owner runs set_grant limitless on their own account, confirms the form, and publishes 30 recipes in a day", { timeout: 120_000 }, async () => {
     const account_id = idOf(owner);
     try {
-      const asked = await modernTool(owner, "add_exemption", { account_id });
+      const asked = await modernTool(owner, "set_grant", { grant: "limitless", action: "add", account_id });
       expect(asked.result.resultType).toBe("input_required");
-      const granted = await tool(owner, "add_exemption", { account_id }, {
+      const granted = await tool(owner, "set_grant", { grant: "limitless", action: "add", account_id }, {
         requestState: asked.result.requestState,
         inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
       });
@@ -171,7 +171,7 @@ describe("the staircase, end to end", () => {
 
   it("with the pool of drafts set low, a limitless account is refused at its 6th recipe, and with the pool pass it is not", async () => {
     const account_id = idOf(limitless);
-    expect(await tool(owner, "add_exemption", { account_id, confirm: true }, {}, noForms)).toMatchObject({ granted: true });
+    expect(await tool(owner, "set_grant", { grant: "limitless", action: "add", account_id, confirm: true }, {}, noForms)).toMatchObject({ granted: true });
     // "Set to 5" on a fresh day's stack: today's pool already holds every other test's drafts, so the
     // pool is set to those plus 5. This file runs alone, so nobody else writes meanwhile.
     const before = Number(await (await fetch(`${fixture.setupUrl}/ledger/everyone/draft`)).text());
@@ -182,7 +182,7 @@ describe("the staircase, end to end", () => {
       expect(refused.result.isError).toBe(true);
       expect(answerOf(refused)).toMatchObject({ code: "DAILY_LIMIT", message: breather });
 
-      expect(await tool(owner, "add_pool_pass", { account_id, confirm: true }, {}, noForms)).toMatchObject({ grant: "pool_pass", granted: true });
+      expect(await tool(owner, "set_grant", { grant: "pool_pass", action: "add", account_id, confirm: true }, {}, noForms)).toMatchObject({ grant: "pool_pass", granted: true });
       await draft(limitless, `Selfpub stair ${run} pool 6`);
     } finally {
       await fetch(`${fixture.setupUrl}/settings/limit_drafts_per_day/${saved}`, { method: "POST" });
@@ -190,15 +190,15 @@ describe("the staircase, end to end", () => {
     }
   });
 
-  it("the owner takes a recipe down: gone from find_recipes and its page, and its author's score drops; restore_recipe brings it back", async () => {
+  it("the owner takes a recipe down: gone from find_recipes and its page, and its author's score drops; moderate restore brings it back", async () => {
     const listed = async () => (await tool(voter, "find_recipes", { filter: `id:${live}` })).items.length;
     expect(await listed()).toBe(1);
     // A reader's view puts the page in the edge cache; the take-down must clear it.
     expect((await page(live)).status).toBe(200);
 
-    const asked = await modernTool(owner, "take_down_recipe", { id: live });
+    const asked = await modernTool(owner, "moderate", { action: "take_down", id: live });
     expect(asked.result.inputRequests.confirm.params.message).toContain(`Selfpub stair ${run}`);
-    const down = await tool(owner, "take_down_recipe", { id: live }, {
+    const down = await tool(owner, "moderate", { action: "take_down", id: live }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
@@ -207,7 +207,7 @@ describe("the staircase, end to end", () => {
     expect((await page(live, false)).status).toBe(404);
     expect(await tool(author, "me", {})).toMatchObject({ level: 0, score: 0 });
 
-    expect(await tool(owner, "restore_recipe", { id: live, confirm: true }, {}, noForms)).toMatchObject({ id: live, status: "published" });
+    expect(await tool(owner, "moderate", { action: "restore", id: live, confirm: true }, {}, noForms)).toMatchObject({ id: live, status: "published" });
     expect(await listed()).toBe(1);
     expect((await page(live)).status).toBe(200);
     expect(await tool(author, "me", {})).toMatchObject({ level: 1, score: 3 });

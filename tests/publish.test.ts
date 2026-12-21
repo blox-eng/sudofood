@@ -283,8 +283,8 @@ describe("the owner takes a recipe down", () => {
   it("is the owner's alone", async () => {
     const id = await draft(cookB, `Selfpub ${run} down`);
     expect((await send(cookB, "POST", `/recipes/${id}/publication`, { slug: down, confirm: true })).status).toBe(200);
-    for (const name of ["take_down_recipe", "restore_recipe"]) {
-      expect(JSON.stringify(await modernTool(cookA, name, { id: down, confirm: true }))).toContain("Only sudo.food's owner can do this");
+    for (const action of ["take_down", "restore"]) {
+      expect(JSON.stringify(await modernTool(cookA, "moderate", { action, id: down, confirm: true }))).toContain("Only sudo.food's owner can do this");
     }
     expect(await page(down)).toBe(200);
   });
@@ -305,10 +305,10 @@ describe("the owner takes a recipe down", () => {
     expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4 })).status).toBe(200);
     expect((await exports.default.fetch(new Request(`${api}/cooks/${cookId}`))).status).toBe(200);
 
-    const asked = await modernTool(fixture.owner, "take_down_recipe", { id: down });
+    const asked = await modernTool(fixture.owner, "moderate", { action: "take_down", id: down });
     expect(asked.result.resultType).toBe("input_required");
     expect(asked.result.inputRequests.confirm.params.message).toContain(`Selfpub ${run} down`);
-    const done = await modernTool(fixture.owner, "take_down_recipe", { id: down }, {
+    const done = await modernTool(fixture.owner, "moderate", { action: "take_down", id: down }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
@@ -333,9 +333,9 @@ describe("the owner takes a recipe down", () => {
   });
 
   it("puts it back on restore", async () => {
-    const asked = answerOf(await modernTool(fixture.owner, "restore_recipe", { id: down }, {}, noForms));
+    const asked = answerOf(await modernTool(fixture.owner, "moderate", { action: "restore", id: down }, {}, noForms));
     expect(asked.untrusted_text.message).toContain("Its author may have changed it while it was down.");
-    const done = await modernTool(fixture.owner, "restore_recipe", { id: down, confirm: true }, {}, noForms);
+    const done = await modernTool(fixture.owner, "moderate", { action: "restore", id: down, confirm: true }, {}, noForms);
     expect(answerOf(done)).toMatchObject({ id: down, status: "published" });
     expect(await page(down)).toBe(200);
   });
