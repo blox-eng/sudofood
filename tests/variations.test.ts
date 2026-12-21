@@ -284,6 +284,13 @@ describe("saving a variation", () => {
     expect((await send(undefined, "GET", `/recipes/${plain}`)).body).not.toHaveProperty("note");
   });
 
+  it("over MCP, the refusal names save_recipe, the tool that changes a title or note", async () => {
+    const reply = await modernTool(cookA, "save_cook_as_recipe", { id: plainCook, note: "The gouda must be aged." }, {}, noForms);
+
+    expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+    expect(answerOf(reply).message).toBe(`This cook is already the variation '${plain}'. Change its title or note with save_recipe.`);
+  });
+
   it("takes the next free address when the title's is taken", async () => {
     const saved = await save(cookA, await doneCook(cookA), { title: `Selfpub var ${run} plain` });
     expect(saved.status, saved.text).toBe(201);

@@ -171,6 +171,8 @@ const putBody = z.strictObject({
 const ratingMessage = "rating is a whole number from 1 to 5.";
 const voteMessage = "vote is up or down.";
 const voteCommentMessage = "vote_comment is at most 500 characters.";
+// save_cook_as_recipe takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
+export const rewriteAfterSave = "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.";
 
 const patchBody = z.strictObject({
   status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),
@@ -1350,8 +1352,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
       const diff = variationDiff(version.body, built);
-      // This tool takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
-      const asked = askFirst(diff, confirm, version.body.title, "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.");
+      const asked = askFirst(diff, confirm, version.body.title, rewriteAfterSave);
       if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", {
         method: "POST",

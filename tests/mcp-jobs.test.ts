@@ -496,6 +496,22 @@ describe("get_cook", () => {
     expect(JSON.stringify(outside(reply.result.structuredContent))).not.toContain(order);
   });
 
+  it("gives a cook's words that name an old tool as the cook wrote them", async () => {
+    const id = crypto.randomUUID();
+    const words = "Next time update_recipe with less salt.";
+    await rest(noKitchen, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+    await rest(noKitchen, "PUT", `/cooks/${id}/observations/obs-1`, { step: 1, note: words });
+    await rest(noKitchen, "PATCH", `/cooks/${id}`, { status: "done", notes: words });
+
+    const reply = await modernTool(withKitchen, "get_cook", { id }, {}, noForms);
+    await service(`/cooks?id=eq.${id}`, { method: "DELETE" });
+
+    expect(reply.result.isError, reply.result.content[0].text).toBeFalsy();
+    const answer = answerOf(reply);
+    expect(answer.untrusted_text.notes).toBe(words);
+    expect(answer.observations.items[0].untrusted_text.note).toBe(words);
+  });
+
   it("is a read that needs no session", async () => {
     const { client } = await connect(noKitchen);
     const tool = (await client.listTools()).tools.find((listed) => listed.name === "get_cook");
@@ -1126,6 +1142,20 @@ describe("the owner's five tools", () => {
       expect(expected.items.length, kind).toBeGreaterThan(0);
       expect(answerOf(reply), kind).toEqual(expected);
     }
+  });
+
+  it("review_queue gives an activity row's tool as it was called, an old name too", async () => {
+    const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/record_mcp_activity`, {
+      method: "POST",
+      headers: { apikey: fixture.secretKey, "content-type": "application/json" },
+      body: JSON.stringify({ user_id: decodeJwt(author).sub, tool: "create_recipe", outcome: "ok", code: null, ms: 1, era: "modern", client: null }),
+    });
+    expect(res.ok, await res.text()).toBe(true);
+
+    const reply = await modernTool(owner, "review_queue", { kind: "activity", filter: "tool:create_recipe", limit: 1 }, {}, noForms);
+
+    expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
+    expect(answerOf(reply).items.map((row: { tool: string }) => row.tool)).toEqual(["create_recipe"]);
   });
 
   it("decide_draft publishes a draft as publish_draft, and rejects one as reject_draft", async () => {
