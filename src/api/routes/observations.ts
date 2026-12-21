@@ -1,6 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { ApiEnv } from "../../auth/verify.ts";
 import { writeRefusal } from "../../limits.ts";
+import { photoPlaces } from "../../photos/places.ts";
 import { db } from "../../store/db.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
@@ -94,6 +95,7 @@ export const putObservation = createRoute({
   description:
     "Records what happened at one step of your cook, cooking or done: the answer to its checkpoint, what you measured, " +
     "a failure mode of the step's technique, a note, photos. You choose the id, so sending the same body again returns the same observation. " +
+    `${photoPlaces.cook} ${photoPlaces.observation} ` +
     "Needs a sudo.food sign-in.",
   request: { params, body: { required: true, content: { "application/json": { schema: putBody } } } },
   responses: {

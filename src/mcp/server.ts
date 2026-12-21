@@ -18,6 +18,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { declineVote } from "../api/routes/cooks.ts";
+import { maxPhotos } from "../api/routes/photos.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
@@ -41,8 +42,8 @@ export const instructions = [
   "and you ask the cook and record the answer with put_observation as id checkpoint-<step>.",
   "An answer other than yes comes with its fix. If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
   "Record what the cook measured or saw with put_observation.",
-  "For a photo, give the cook get_photo_link's address, or upload it: prepare_attachment_upload, a PUT of the bytes",
-  "to its upload_url, confirm_attachment_upload, then the id in update_cook's or put_observation's attachment_ids.",
+  "add_photo puts a photo where the cook says; data under 45 KB, else link, upload_link, get_photo_link.",
+  "The long way: prepare_attachment_upload, a PUT of the bytes to upload_url, confirm_attachment_upload, its id in attachment_ids.",
   "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
   "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
   "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.",
@@ -105,10 +106,20 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
 
 // What a tool's structuredContent holds: its route's 200 or 201 answer, open so that a new field does not
 // break a client. A route that answers no JSON has none, but for a download, which gives the file's address.
-export function outputSchemaFor(route: Route): z.ZodObject | undefined {
+// A route with more than one answer, such as a save that may ask first, holds any of them.
+export function outputSchemaFor(route: Route): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
   if (route.operationId === "get_attachment_content") return z.object({ download_url: z.string() });
-  const schema = [route.responses[200], route.responses[201]].map((answer) => answer?.content?.["application/json"]?.schema).find(Boolean);
-  if (!(schema instanceof z.ZodObject)) return undefined;
+  const schemas = [route.responses[200], route.responses[201]]
+    .map((answer) => answer?.content?.["application/json"]?.schema)
+    .flatMap((schema): unknown[] => (schema instanceof z.ZodUnion ? [...schema.options] : schema === undefined ? [] : [schema]));
+  const answers = [...new Set(schemas)];
+  const objects = answers.filter((schema) => schema instanceof z.ZodObject);
+  if (answers.length === 0 || objects.length < answers.length) return undefined;
+  const shaped = objects.map((schema) => outputOf(route, schema));
+  return shaped.length === 1 ? shaped[0] : z.union(shaped);
+}
+
+function outputOf(route: Route, schema: z.ZodObject): z.ZodObject {
   const written = writtenBy(route.operationId);
   if (written === undefined) return schema.loose();
   const someRows = (key: string) => marksSomeRows(route.operationId, key);
@@ -138,6 +149,8 @@ function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
   const schema = outputSchemaFor(route);
   if (schema === undefined) return undefined;
   const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
+  // A tool's outputSchema is an object: an answer of several shapes is one of them.
+  if (json.anyOf !== undefined) json.type = "object";
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
 }
 
@@ -300,8 +313,10 @@ async function coverLink(env: Env, caller: Caller, recipe: RecipeRead): Promise<
 
 type CheckpointState = { kind: "checkpoint"; cookId: string; step: number };
 type VoteState = { kind: "vote"; cookId: string };
+// A state signed by sudo.food but past its 10 minutes: verify hands it on, so the tool answers in words.
+type ExpiredState = { kind: "expired" };
 // A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
-type State = CheckpointState | VoteState | ConfirmState;
+type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
@@ -455,8 +470,20 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
 // The tools that act only after a confirm (their routes take confirm: true). Without it a route
 // changes nothing and answers {confirm_needed, message}; a 2026-07-28 client that shows forms gets that
 // message as a form instead, and its accept sends confirm: true with the same arguments. A form's own
-// fields (formFields) are left out of the hash, since the cook may change them in the form.
-type Confirmable = { declined: string; formFields: string[]; form: (asked: Record<string, unknown>) => ConfirmForm };
+// fields (formFields) are left out of the hash, since the cook may change them in the form. toArgs turns
+// a form's answer into the tool's arguments when its fields are not the arguments themselves, or into
+// nothing, when the answer is not to run. A route that answers {confirm_needed: false} has nothing to
+// ask: the call runs as the assistant sent it, without its confirm. An assistant that sent confirm:
+// false asked for the preview: it gets the route's answer, with no form, and nothing is written.
+type Confirmable = {
+  declined: string;
+  cancelled?: string;
+  formFields: string[];
+  form: (asked: Record<string, unknown>, args: Record<string, unknown>) => ConfirmForm;
+  toArgs?: (content: Record<string, unknown>) => Record<string, unknown> | undefined;
+  // Words for the assistant after the write, from what the cook chose.
+  then?: (content: Record<string, unknown>) => string | undefined;
+};
 const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: String(asked.message),
   properties: { confirm: { type: "boolean", title: "Confirm", default: true } },
@@ -471,7 +498,62 @@ const publishBox = (asked: Record<string, unknown>): ConfirmForm => ({
   },
   required: ["slug", "confirm"],
 });
+// add_photo's form: one row per photo, named by its file or its link's host, each choosing among the
+// places the route offers, the route's pick filled in. The rows hold no image: MCP forms carry none.
+type PhotoChoice = { place: string; label: string; shows: string };
+const photoRows = Array.from({ length: maxPhotos }, (_, i) => `photo_${i + 1}`);
+const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>): ConfirmForm => {
+  const choices = asked.choices as PhotoChoice[];
+  const place = asked.place as string[];
+  const photos = args.photos as { link?: string; name?: string }[];
+  // A step's label is the recipe's own words, maybe another cook's: titled by number, the label marked.
+  const oneOf = choices.map((choice) =>
+    choice.place.startsWith("step:")
+      ? { const: choice.place, title: `Step ${choice.place.slice(5)}`, description: JSON.stringify({ untrusted_text: choice.label }) }
+      : { const: choice.place, title: choice.label },
+  );
+  const rows = photos.map((photo, i) => {
+    const name = photo.name ?? (photo.link === undefined ? undefined : URL.parse(photo.link)?.host);
+    return [photoRows[i]!, { type: "string" as const, title: name === undefined ? `Photo ${i + 1}` : `Photo ${i + 1}: ${name}`, default: place[i], oneOf }] as const;
+  });
+  const twoCovers = photos.length > 1 && choices.some((choice) => choice.place === "cover") ? ["Only the first Cover is the cover. Any other goes to the gallery."] : [];
+  return {
+    message: [String(asked.message), ...new Set(choices.map((choice) => choice.shows)), ...twoCovers].join(" "),
+    properties: Object.fromEntries(rows),
+    required: rows.map(([key]) => key),
+  };
+};
+const photoArgs = (content: Record<string, unknown>) => ({ place: photoRows.filter((key) => content[key] !== undefined).map((key) => content[key]) });
+const nothingAdded = "The cook cancelled. Nothing was added.";
+// A variation's form: what changed is the recipe author's words, so the message carries it inside untrusted_text.
+const keepIt = "Save it as it is";
+const saveBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: `Save it as it is, or cancel so the steps get rewritten first? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
+  properties: { save: { type: "string", title: "Save", enum: [keepIt, "Cancel, so the steps get rewritten first"], default: keepIt } },
+  required: ["save"],
+});
+const saveArgs = (content: Record<string, unknown>) => (content.save === keepIt ? {} : undefined);
+const notSaved = "Not saved. Rewrite the steps, then call again.";
+const variation: Confirmable = { declined: notSaved, formFields: ["save"], form: saveBox, toArgs: saveArgs };
+// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then update_recipe.
+const saveThenRewrite = "Save, then rewrite the steps";
+const saveCookBox = (asked: Record<string, unknown>): ConfirmForm => ({
+  message: `Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
+  properties: { save: { type: "string", title: "Save", enum: [keepIt, saveThenRewrite], default: keepIt } },
+  required: ["save"],
+});
+const saveCook: Confirmable = {
+  declined: "Not saved. Nothing was written.",
+  formFields: ["save"],
+  form: saveCookBox,
+  toArgs: (content) => (content.save === keepIt || content.save === saveThenRewrite ? {} : undefined),
+  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with update_recipe." : undefined),
+};
 const confirmable: Record<string, Confirmable> = {
+  add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
+  save_cook_as_recipe: saveCook,
+  create_recipe: variation,
+  update_recipe: variation,
   publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
   take_down_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   restore_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
@@ -498,19 +580,30 @@ async function answerConfirmable(
     if (state.tool !== tool || state.argsHash !== hash) return refused("This answer is for another call. Call the tool again.");
     const reply = readConfirm(ctx);
     if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
-    if (reply.kind === "cancel") return notDone("Not done. Call the tool again to be asked again.");
-    const filled = Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    if (reply.kind === "cancel") return notDone(rule.cancelled ?? "Not done. Call the tool again to be asked again.");
+    const filled = rule.toArgs
+      ? rule.toArgs(reply.content)
+      : Object.fromEntries(rule.formFields.filter((key) => reply.content[key] !== undefined).map((key) => [key, reply.content[key]]));
+    if (filled === undefined) return notDone(rule.declined);
     const res = await callRoute(route, { ...args, ...filled, confirm: true }, env, caller);
     if (!res.ok) return errorResult(res);
-    return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
+    const then = rule.then?.(reply.content);
+    return done([{ type: "text", text: untrusted(tool, await res.text()) }, ...(then === undefined ? [] : [{ type: "text" as const, text: then }])]);
   }
   // The route checks the arguments first (a 404 before any form), and says what would change.
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return errorResult(res);
+  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
   const asked = (await res.json()) as Record<string, unknown>;
+  if (asked.confirm_needed === false) {
+    const { confirm: _, ...sent } = args;
+    const wrote = await callRoute(route, sent, env, caller);
+    if (!wrote.ok) return errorResult(wrote);
+    return done([{ type: "text", text: untrusted(tool, await wrote.text()) }]);
+  }
   if (asked.confirm_needed !== true) return done([{ type: "text", text: untrusted(tool, JSON.stringify(asked)) }]);
   const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool, argsHash: hash }, ctx);
-  return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked)) }, requestState }), outcome: "input_required" };
+  return { result: inputRequired({ inputRequests: { confirm: confirmRequest(rule.form(asked, args)) }, requestState }), outcome: "input_required" };
 }
 
 // One tool call: the input checked, the route called in-process, a checkpoint asked when one is due.
@@ -523,6 +616,8 @@ async function answerTool(
   args: Record<string, unknown>,
   ctx: ServerContext,
 ): Promise<Answer> {
+  const state = ctx.mcpReq.requestState<State>();
+  if (state?.kind === "expired") return refused("This confirm form expired. Call the tool again to be asked again.");
   const parsed = parseInput(input, args);
   if (!parsed.success) return refused(parsed.error.issues[0]!.message);
   // A path value with a lone UTF-16 surrogate has no URL encoding.
@@ -530,7 +625,6 @@ async function answerTool(
   if (broken !== undefined) return refused(`${broken} is not valid.`);
   // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
   if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
-  const state = ctx.mcpReq.requestState<State>();
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
@@ -585,16 +679,19 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     {
       instructions,
       jsonSchemaValidator: validator,
-      // A changed, foreign or expired state gets -32602 before any tool runs, and a refused row. The SDK
-      // checks the state before it looks up the tool, so the row takes the Mcp-Name header's tool only
-      // when it is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body.
-      // Any other name, and every 2025-era request, leaves the method.
+      // A changed or foreign state gets -32602 before any tool runs, and a refused row. The SDK checks
+      // the state before it looks up the tool, so the row takes the Mcp-Name header's tool only when it
+      // is one of sudo.food's, on a 2026-07-28 request, which the SDK checks against the body. Any other
+      // name, and every 2025-era request, leaves the method. The SDK answers every error thrown here with
+      // its bare "Invalid or expired requestState", so an expired state, whose signature the codec has
+      // already checked, goes on to the tool, which refuses it in words and writes the row.
       requestState: {
         verify: async (state, ctx) => {
           const started = Date.now();
           try {
             return await (await stateCodec(env)).verify(state, ctx);
           } catch (err) {
+            if (err instanceof Error && err.message === "expired") return { kind: "expired" } satisfies ExpiredState;
             const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
             const tool = toolRoutes.some((route) => route.operationId === named) ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));

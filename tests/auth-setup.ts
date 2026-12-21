@@ -118,6 +118,19 @@ export type AuthFixture = {
   staircaseCooks: string[];
   // Accounts of their own for tests/author-words.test.ts: an author with hostile ids, and a cook of it with a kitchen of its own.
   authorWordsCooks: string[];
+  // Accounts of their own for tests/photo-words.test.ts: an author with a step photo, and a cook of that recipe.
+  photoPlaceCooks: string[];
+  // Accounts of their own for tests/add-photo.test.ts: a cook who stores photos on their recipes, a stranger to them, a keeper of the photos already there, and a cook who stores photos on their cooks.
+  addPhotoCooks: string[];
+  // Accounts of their own for tests/mcp-add-photo.test.ts: a cook who adds photos over MCP, and an author whose recipe that cook cooks.
+  mcpAddPhotoCooks: string[];
+  // Accounts of their own for tests/mcp-what-changed.test.ts: a cook who saves variations over MCP, and an author whose recipes that cook cooks.
+  whatChangedCooks: string[];
+  // Accounts of their own for tests/mcp-form-expiry.test.ts: an author asked to publish, and another account that echoes the form.
+  formExpiryCooks: string[];
+  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
+  // browser's sign-in (the page's cookie); api is the same account's token for the API.
+  photoLinkCooks: { session: string; api: string }[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
   limits: Record<string, number>;
   // The stack's secret key (the Worker's privileged client) and its mail catcher.
@@ -556,6 +569,66 @@ select current_setting('setup.id');`;
       });
       authorWordsCooks.push(await forResource(firstParty));
     }
+    const photoPlaceCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `place-${randomBytes(3).toString("hex")}` }),
+      });
+      photoPlaceCooks.push(await forResource(firstParty));
+    }
+    const addPhotoCooks: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `adds-${randomBytes(3).toString("hex")}` }),
+      });
+      addPhotoCooks.push(await forResource(firstParty));
+    }
+    const mcpAddPhotoCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `mcp-adds-${randomBytes(3).toString("hex")}` }),
+      });
+      mcpAddPhotoCooks.push(await forResource(firstParty));
+    }
+    const whatChangedCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `changed-${randomBytes(3).toString("hex")}` }),
+      });
+      whatChangedCooks.push(await forResource(firstParty));
+    }
+    const formExpiryCooks: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `expiry-${randomBytes(3).toString("hex")}` }),
+      });
+      formExpiryCooks.push(await forResource(firstParty));
+    }
+    const photoLinkCooks: { session: string; api: string }[] = [];
+    for (let i = 0; i < 2; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `link-${randomBytes(3).toString("hex")}` }),
+      });
+      photoLinkCooks.push({ session: firstParty, api: await forResource(firstParty) });
+    }
     const firstPartyWithHandle = async (handle: string) => {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
@@ -645,6 +718,12 @@ select current_setting('setup.id');`;
       variationCooks,
       staircaseCooks,
       authorWordsCooks,
+      photoPlaceCooks,
+      addPhotoCooks,
+      mcpAddPhotoCooks,
+      whatChangedCooks,
+      formExpiryCooks,
+      photoLinkCooks,
       limits,
       secretKey: SECRET_KEY,
       publishableKey: PUBLISHABLE_KEY,
