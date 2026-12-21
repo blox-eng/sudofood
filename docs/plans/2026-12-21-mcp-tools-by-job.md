@@ -195,7 +195,7 @@ Cut the build branch `build/mcp-tools-by-job` from `main` after `spec/mcp-tools-
 
 - **Files:** `docs/evals/tools-*-after.json`, `docs/evals/after.md`.
 - **Test first:** none new; `tests/eval-grade.test.ts` holds the grading.
-- **Run:** `sh scripts/dump-tools.sh after`, then `node scripts/eval-tools.ts docs/evals/tools-cook-after.json docs/evals/after.md`. Before: no report. After: 12 graded rows.
+- **Run:** `sh scripts/dump-tools.sh after`, then `node scripts/eval-tools.ts new docs/evals/tools-cook-after.json docs/evals/instructions-after.json docs/evals/after.md`. Before: no report. After: 12 graded rows.
 - **Do:** save the new cook `tools/list` and run the eval. Compare with `before.md` in the PR text.
 - **Done when:** `after.md` has at least as many right first tools as `before.md`, with fewer total calls. If not, stop and bring both reports to the owner.
 - **Commit:** `docs: eval the job tools against the baseline`
@@ -225,7 +225,11 @@ Each request runs with no earlier turns, so a first call that looks up the cook 
 
 ## Baseline
 
-Written in Task 1: the cook's and the owner's `tools/list` byte sizes on main.
+Written in Task 1: the cook's and the owner's `tools/list` byte sizes, measured on the build branch before Task 2 (answer 9) with `sh scripts/dump-tools.sh before` on 2026-12-21.
+
+- Cook (`fixture.cookA`): 46 tools, **129,634 bytes** (`docs/evals/tools-cook-before.json`).
+- Owner (`fixture.owner`): 60 tools, **147,806 bytes** (`docs/evals/tools-owner-before.json`).
+- Task 10's size line: the cook's answer is at most 64,817 bytes.
 
 ## Lens findings
 
@@ -285,6 +289,12 @@ These override the task text above where they differ.
 15. `save_kitchen`'s fallback sends `put_kitchen` the lists the call gave, and empty lists for the rest.
 16. Upload link: `add_photo`'s upload link stays as today (sign-in needed, places each photo on a step); `get_photo_link` leaves MCP with no replacement. This changes the spec's answer 5.
 17. No `ANTHROPIC_API_KEY` is set. Tasks 1 and 11 build and test the eval and save the tool lists; the two eval runs wait for the owner to set the key. The eval done-when line stays open until then.
+
+## Changes during build
+
+- Task 1: `scripts/eval-tools.ts` takes `<old|new> <tools.json> <instructions.json> <report.md>`. The list to grade against (answer 10) and the instructions to send as system text (answer 7) are files and choices the script cannot guess from the tools file. `scripts/dump-tools.sh` saves the instructions as `docs/evals/instructions-<label>.json`. Task 11's Run line names the new arguments.
+- Task 1: `tests/eval-grade.test.ts` runs in the node project of `vitest.config.ts`, because it tests pure code and a script that reads files.
+- Task 1: the dump runs Vitest with `--silent=false`, because Vitest hides a passed test's console lines otherwise.
 
 ## Cold read
 
