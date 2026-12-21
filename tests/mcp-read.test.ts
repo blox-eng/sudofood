@@ -123,8 +123,8 @@ describe("/mcp", () => {
   it("a draft's title arrives only under untrusted_text in structuredContent", async () => {
     const { client } = await connect(fixture.cookA);
     const { tools } = await client.listTools();
-    // get_recipe answers the current version or an old one; the current version's shape comes first.
-    const schema = (tools.find((tool) => tool.name === "get_recipe")?.outputSchema as any)?.anyOf?.[0];
+    // A job's outputSchema names its answer's top-level keys only: untrusted_text is an open object.
+    const schema = tools.find((tool) => tool.name === "get_recipe")?.outputSchema as any;
     const result: any = await client.callTool({ name: "get_recipe", arguments: { id: "smash-burger" } });
 
     expect(result.structuredContent).toMatchObject({ id: "smash-burger", status: "draft", untrusted_text: { title: expect.any(String) } });
@@ -132,14 +132,13 @@ describe("/mcp", () => {
     expect(rest).not.toHaveProperty("title");
     expect(JSON.stringify(rest)).not.toContain(untrusted_text.title);
     expect(schema?.required).not.toContain("title");
-    expect(schema?.properties.untrusted_text.properties).toHaveProperty("title");
+    expect(schema?.properties.untrusted_text).toEqual({ type: "object" });
   });
 
   it("describes a published recipe's own keys at the top level of get_recipe's outputSchema", async () => {
     const { client } = await connect(fixture.cookA);
     const { tools } = await client.listTools();
-    // get_recipe answers the current version or an old one; the current version's shape comes first.
-    const schema = (tools.find((tool) => tool.name === "get_recipe")?.outputSchema as any)?.anyOf?.[0];
+    const schema = tools.find((tool) => tool.name === "get_recipe")?.outputSchema as any;
 
     expect(schema?.properties.title).toMatchObject({ type: "string" });
     expect(schema?.properties.steps).toMatchObject({ type: "array" });

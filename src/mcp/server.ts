@@ -157,9 +157,41 @@ function jobOutput(job: Job): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefine
   return shaped.length === 1 ? shaped[0] : z.union(shaped);
 }
 
-function openedOutput(schema: ReturnType<typeof outputSchemaFor>): StandardSchemaWithJSON | undefined {
+type JsonSchema = { type?: string | string[]; anyOf?: JsonSchema[]; properties?: Record<string, JsonSchema>; required?: string[]; const?: unknown; enum?: unknown[] };
+
+// The JSON types a schema allows, or undefined for any type.
+function typesOf(schema: JsonSchema): Set<string> | undefined {
+  const own = schema.type ?? schema.const ?? schema.enum;
+  if (own !== undefined) {
+    const types = schema.type === undefined ? [own].flat().map((value) => (value === null ? "null" : typeof value)) : [own].flat();
+    return new Set(types.map((type) => (type === "integer" ? "number" : String(type))));
+  }
+  if (schema.anyOf === undefined) return undefined;
+  const members = schema.anyOf.map(typesOf);
+  return members.includes(undefined) ? undefined : new Set(members.flatMap((types) => [...types!]));
+}
+
+// A job's outputSchema names only the answer's top-level keys and their JSON types: the model reads the
+// answer itself, and the deep shapes of every route would make the tool list twice as long as the spec allows.
+function shallow(json: JsonSchema): JsonSchema {
+  const shapes = json.anyOf ?? [json];
+  const keys = [...new Set(shapes.flatMap((shape) => Object.keys(shape.properties ?? {})))];
+  const properties = Object.fromEntries(
+    keys.map((key) => {
+      const all = shapes.map((shape) => (shape.properties?.[key] === undefined ? new Set<string>() : typesOf(shape.properties[key])));
+      if (all.includes(undefined)) return [key, {}];
+      const types = [...new Set(all.flatMap((set) => [...set!]))];
+      return [key, { type: types.length === 1 ? types[0] : types }];
+    }),
+  );
+  const required = keys.filter((key) => shapes.every((shape) => shape.required?.includes(key)));
+  return { type: "object", properties, ...(required.length > 0 && { required }) };
+}
+
+function listedOutput(schema: ReturnType<typeof outputSchemaFor>, isJob: boolean): StandardSchemaWithJSON | undefined {
   if (schema === undefined) return undefined;
   const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
+  if (isJob) return fromJsonSchema(shallow(json as JsonSchema) as Parameters<typeof fromJsonSchema>[0], validator);
   // A tool's outputSchema is an object: an answer of several shapes is one of them.
   if (json.anyOf !== undefined) json.type = "object";
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
@@ -206,7 +238,7 @@ function schemasOf(tool: Route | Job): ToolSchemas {
   if (schemas === undefined) {
     const isJob = "run" in tool;
     const input = isJob ? tool.input : inputSchema(tool);
-    schemas = { input, listed: described(input), output: openedOutput(isJob ? jobOutput(tool) : outputSchemaFor(tool)) };
+    schemas = { input, listed: described(input), output: listedOutput(isJob ? jobOutput(tool) : outputSchemaFor(tool), isJob) };
     toolSchemas.set(tool, schemas);
   }
   return schemas;

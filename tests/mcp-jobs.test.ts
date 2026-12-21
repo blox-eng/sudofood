@@ -229,6 +229,31 @@ describe("get_recipe", () => {
   });
 });
 
+// The spec's size line: the cook's tools/list is at most half the baseline, with 18 tools.
+describe("a job's outputSchema", () => {
+  it("names only the answer's top-level keys and their types, so a tool stays short", async () => {
+    const { client } = await connect(noKitchen);
+    const { tools } = await client.listTools();
+
+    for (const name of ["get_recipe", "look_up"]) {
+      const tool = tools.find((listed) => listed.name === name);
+      expect(new TextEncoder().encode(JSON.stringify(tool)).length, name).toBeLessThan(3_000);
+    }
+  });
+
+  it("holds a real get_recipe answer", async () => {
+    const { client } = await connect(noKitchen);
+    const schema = (await client.listTools()).tools.find((tool) => tool.name === "get_recipe")?.outputSchema;
+    const result: any = await client.callTool({ name: "get_recipe", arguments: { id: "carbonara", servings: 2, include: ["versions", "failure_modes"] } });
+
+    expect(result.isError, result.content[0].text).toBeFalsy();
+    const check = new CfWorkerJsonSchemaValidator().getValidator(schema!)(result.structuredContent);
+    expect(check.valid, check.errorMessage).toBe(true);
+    expect((schema?.properties as any)?.steps).toEqual({ type: "array" });
+    expect((schema?.properties as any)?.untrusted_text).toEqual({ type: "object" });
+  });
+});
+
 describe("look_up", () => {
   it("lists safe temperatures as list_standards did", async () => {
     const reply = await modernTool(noKitchen, "look_up", { kind: "standards", filter: "kind:pork" }, {}, noForms);
