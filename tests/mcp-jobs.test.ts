@@ -1,5 +1,11 @@
+import { env } from "cloudflare:workers";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
-import { beforeAll, describe, expect, inject, it } from "vitest";
+import { inputRequired, type ServerContext } from "@modelcontextprotocol/server";
+import { decodeJwt } from "jose";
+import { beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { done, failed } from "../src/mcp/errors.ts";
+import { type Job, type JobTools, ownRoutes, strictInput, withParts } from "../src/mcp/jobs.ts";
+import { stateCodec } from "../src/mcp/server.ts";
 import { answerOf, connect, mcpUrl, modernTool, workerFetch } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -15,6 +21,77 @@ const rest = async (token: string, method: string, path: string, body?: unknown)
   expect(res.ok, `${method} ${path}: ${res.status}`).toBe(true);
   return (await res.json()) as Record<string, unknown>;
 };
+
+// A state signed for this account, as the retry of a form echoes it.
+const signedState = async (token: string) => {
+  const ctx = { mcpReq: { method: "tools/call" }, http: { authInfo: { extra: { caller: { cookId: decodeJwt(token).sub } } } } };
+  return (await stateCodec(env)).mint({ kind: "confirm", tool: "publish_recipe", argsHash: "x" }, ctx as unknown as ServerContext);
+};
+
+describe("a job's request state", () => {
+  it("refuses an expired state in the words of an expired form", async () => {
+    const requestState = await signedState(noKitchen);
+    // Past the state's 10 minutes on the clock the state reads, Date.now. The sign-in's check reads new Date(), so it stays real.
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 660_000);
+    const reply = await modernTool(noKitchen, "get_me", {}, { requestState });
+    clock.mockRestore();
+
+    expect(reply.result?.isError, JSON.stringify(reply)).toBe(true);
+    expect(answerOf(reply).message).toBe("This confirm form expired. Call the tool again to be asked again.");
+  });
+
+  it("refuses a state on a job that asks no form, as the state is for another call", async () => {
+    const reply = await modernTool(noKitchen, "get_me", {}, { requestState: await signedState(noKitchen) });
+
+    expect(reply.result?.isError, JSON.stringify(reply)).toBe(true);
+    expect(answerOf(reply).message).toBe("This answer is for another call. Call the tool again.");
+  });
+});
+
+describe("a job's tools", () => {
+  const job: Job = {
+    name: "tiny",
+    title: "Tiny",
+    description: "A job for this test.",
+    effect: "read",
+    idempotent: true,
+    access: "public",
+    input: strictInput("tiny", {}),
+    routes: ["list_recipes"],
+    run: async () => done([]),
+  };
+  const tools: JobTools = { state: undefined, answer: async () => done([]), read: async () => new Response("{}") };
+
+  it("call only the routes the job names", async () => {
+    const own = ownRoutes(job, tools);
+
+    expect(() => own.answer("delete_cook", {})).toThrow("tiny calls delete_cook, which its routes do not name");
+    expect(() => own.read("delete_cook", {})).toThrow("tiny calls delete_cook, which its routes do not name");
+    expect((await own.answer("list_recipes", {})).outcome).toBe("ok");
+    expect((await own.read("list_recipes", {})).ok).toBe(true);
+  });
+});
+
+describe("withParts", () => {
+  it("adds the parts to the answer's JSON and keeps its other content, such as a cover link", () => {
+    const link = { type: "resource_link" as const, uri: "https://example.test/cover", name: "cover of carbonara" };
+    const answer = withParts(done([{ type: "text", text: JSON.stringify({ id: "carbonara" }) }, link]), { versions: { items: [] } });
+
+    expect(answer.outcome).toBe("ok");
+    expect(answer.result).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ id: "carbonara", versions: { items: [] } }) }, link],
+      structuredContent: { id: "carbonara", versions: { items: [] } },
+    });
+  });
+
+  it("passes a tool error and a form through untouched", () => {
+    const error = failed(404, "No recipe has that id.");
+    const form = { result: inputRequired({ inputRequests: {}, requestState: "s" }), outcome: "input_required" as const };
+
+    expect(withParts(error, { versions: null })).toBe(error);
+    expect(withParts(form, { versions: null })).toBe(form);
+  });
+});
 
 describe("get_me", () => {
   let kitchen: unknown;
@@ -81,3 +158,4 @@ describe("get_me", () => {
     }
   });
 });
+

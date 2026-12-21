@@ -25,7 +25,7 @@ import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { type Answer, badShape, done, errorMessage, errorResult, failed, toolErrorFor } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
-import { type Job, type JobTools, jobs, strictInput } from "./jobs.ts";
+import { type Job, jobs, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
@@ -222,6 +222,9 @@ function parseInput(input: z.ZodObject, args: unknown) {
 // A protocol error, so the SDK sends the message as it is.
 const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.InvalidParams, message);
 
+const expiredForm = "This confirm form expired. Call the tool again to be asked again.";
+const foreignState = "This answer is for another call. Call the tool again.";
+
 const refused = (message: string): Answer => ({
   result: toolErrorFor(400, undefined, message),
   outcome: "refused",
@@ -281,7 +284,7 @@ type VoteState = { kind: "vote"; cookId: string };
 // A state signed by sudo.food but past its 10 minutes: verify hands it on, so the tool answers in words.
 type ExpiredState = { kind: "expired" };
 // A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
-type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
+export type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
@@ -528,6 +531,8 @@ const confirmable: Record<string, Confirmable> = {
   add_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   remove_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
 };
+// The routes that ask a form or a question, and so take a state on its retry.
+const asksForm = (operationId: string) => operationId === "update_cook_step" || operationId === "update_cook" || confirmable[operationId] !== undefined;
 const notDone = (message: string) => done([{ type: "text", text: JSON.stringify({ done: false, message }) }]);
 
 async function answerConfirmable(
@@ -542,7 +547,7 @@ async function answerConfirmable(
   const rule = confirmable[tool]!;
   const hash = await argsHash(args, rule.formFields);
   if (state !== undefined) {
-    if (state.tool !== tool || state.argsHash !== hash) return refused("This answer is for another call. Call the tool again.");
+    if (state.tool !== tool || state.argsHash !== hash) return refused(foreignState);
     const reply = readConfirm(ctx);
     if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
     if (reply.kind === "cancel") return notDone(rule.cancelled ?? "Not done. Call the tool again to be asked again.");
@@ -582,7 +587,7 @@ async function answerTool(
   ctx: ServerContext,
 ): Promise<Answer> {
   const state = ctx.mcpReq.requestState<State>();
-  if (state?.kind === "expired") return refused("This confirm form expired. Call the tool again to be asked again.");
+  if (state?.kind === "expired") return refused(expiredForm);
   const parsed = parseInput(input, args);
   if (!parsed.success) return refused(parsed.error.issues[0]!.message);
   // A path value with a lone UTF-16 surrogate has no URL encoding.
@@ -593,7 +598,7 @@ async function answerTool(
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
-    return refused("This answer is for another call. Call the tool again.");
+    return refused(foreignState);
   }
   // A client that shows forms always asks the person: a confirm: true the model wrote does not count.
   if (confirmable[route.operationId] !== undefined && era === "modern" && offersForms(ctx)) {
@@ -711,15 +716,20 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
   for (const job of jobs.filter((candidate) => mayCall(candidate.access))) {
     const annotations = { readOnlyHint: job.effect === "read", destructiveHint: job.effect === "destroy", idempotentHint: job.idempotent, openWorldHint: false };
     register(job, { title: job.title, description: job.description, annotations }, async (args, ctx) => {
+      // As answerTool checks a route tool's state: a job whose routes ask no form takes none.
+      const state = ctx.mcpReq.requestState<State>();
+      if (state?.kind === "expired") return refused(expiredForm);
       const parsed = parseInput(job.input, args);
       if (!parsed.success) return refused(parsed.error.issues[0]!.message);
-      const tools: JobTools = {
+      if (state !== undefined && !job.routes.some(asksForm)) return refused(foreignState);
+      const tools = ownRoutes(job, {
+        state,
         answer: (operationId, routeArgs) => {
           const route = toolRoute(operationId);
           return answerTool(env, context.era, caller, route, schemasOf(route).input, routeArgs, ctx);
         },
         read: (operationId, routeArgs) => callRoute(toolRoute(operationId), routeArgs, env, caller),
-      };
+      });
       return job.run(parsed.data, tools);
     });
   }
