@@ -27,6 +27,7 @@ import { type Answer, badShape, done, errorMessage, errorResult, failed, refused
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { type Job, jobs, notAnAnswer, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
+import { answerInNewNames } from "./renamed.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
 export const instructions = [
@@ -531,7 +532,7 @@ const saveBox = (asked: Record<string, unknown>): ConfirmForm => ({
 const saveArgs = (content: Record<string, unknown>) => (content.save === keepIt ? {} : undefined);
 const notSaved = "Not saved. Rewrite the steps, then call again.";
 const variation: Confirmable = { declined: notSaved, formFields: ["save"], form: saveBox, toArgs: saveArgs };
-// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then update_recipe.
+// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then save_recipe.
 const saveThenRewrite = "Save, then rewrite the steps";
 const saveCookBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: `Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
@@ -543,7 +544,7 @@ const saveCook: Confirmable = {
   formFields: ["save"],
   form: saveCookBox,
   toArgs: (content) => (content.save === keepIt || content.save === saveThenRewrite ? {} : undefined),
-  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with update_recipe." : undefined),
+  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with save_recipe." : undefined),
 };
 const confirmable: Record<string, Confirmable> = {
   add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
@@ -758,7 +759,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
         },
         read: (operationId, routeArgs) => callRoute(toolRoute(operationId), routeArgs, env, caller),
       });
-      return job.run(parsed.data, tools);
+      return answerInNewNames(await job.run(parsed.data, tools));
     });
   }
 

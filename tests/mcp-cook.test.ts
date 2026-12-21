@@ -245,20 +245,18 @@ describe("a checkpoint over 2026-07-28", () => {
   });
 });
 
-describe("a photo through MCP alone, but for the bytes", () => {
+describe("a photo through MCP alone", () => {
   const gpsJpeg = intoJpeg(jpeg, exifWithGps());
   const hasGps = (data: Uint8Array) => new TextDecoder("latin1").decode(data).includes(fakeGps);
 
-  it("is prepared, sent, confirmed, linked to a cook, and served without its GPS data", async () => {
+  it("is added to a cook as data, and served without its GPS data", async () => {
     expect(hasGps(gpsJpeg)).toBe(true);
     const client = await open();
-    const { id, upload_url } = await call(client, "prepare_attachment_upload", { content_type: "image/jpeg", bytes: gpsJpeg.length });
-    const sent = await fetch(upload_url, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: gpsJpeg });
-    expect(sent.status).toBe(200);
-    expect(await call(client, "confirm_attachment_upload", { id, status: "uploaded" })).toMatchObject({ id, status: "uploaded" });
-
     const cook = await call(client, "start_cook", { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 });
-    expect((await call(client, "update_cook", { id: cook.id, attachment_ids: [id] })).attachment_ids).toEqual([id]);
+    const photo = { data: btoa(String.fromCharCode(...gpsJpeg)), content_type: "image/jpeg" };
+    const { added } = await call(client, "add_photo", { cook_id: cook.id, photos: [photo], place: ["cook"] });
+    const [{ id }] = added;
+    expect(added).toEqual([{ id, place: "cook" }]);
 
     const { attachments } = await call(client, "get_cook", { id: cook.id, include: ["photos"] });
     expect(attachments).toEqual([expect.objectContaining({ id, download_url: `http://api.localhost:8787/attachments/${id}/content` })]);
@@ -302,7 +300,7 @@ describe("a variation from a cook is live, and its words are the cook's", () => 
     const client = await open();
     // A live recipe of its own, never the library's: a variation of it joins no list other files read.
     const { body: template } = await call(client, "get_recipe", { id: "carbonara", version: 1 });
-    const { recipe_id } = await call(client, "create_recipe", { ...template, title: `Selfpub mcp ${run}`, total_minutes: 70 });
+    const { recipe_id } = await call(client, "save_recipe", { ...template, title: `Selfpub mcp ${run}`, total_minutes: 70 });
     const parent = await call(client, "publish_recipe", { id: recipe_id, slug: `selfpub-mcp-${run}`, confirm: true });
     expect(parent).toMatchObject({ published: true, id: `selfpub-mcp-${run}` });
     const { id } = await call(client, "start_cook", { id: crypto.randomUUID(), recipe_id: parent.id, servings: 2 });

@@ -22,6 +22,8 @@ const extraReasons: Record<string, string> = {
   swap_ingredient: "A job tool: sets or clears a swap, over replace_ingredient and clear_replacement (tests/mcp-jobs.test.ts).",
   finish_cook: "A job tool: finishes a cook and takes its vote, over update_cook, with no attachment_ids (tests/mcp-jobs.test.ts).",
   delete: "A job tool: deletes a cook or a photo by kind, over delete_cook and delete_attachment (tests/mcp-jobs.test.ts).",
+  save_recipe: "A job tool: sends a new recipe without id, or changes one with it, over create_recipe and update_recipe, with their ask-first form (tests/mcp-jobs.test.ts).",
+  save_technique: "A job tool: sends a new technique draft without id, or changes one with it, over create_technique and update_technique (tests/mcp-jobs.test.ts).",
 };
 const extras = Object.keys(extraReasons);
 

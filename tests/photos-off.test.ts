@@ -5,6 +5,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/server";
 import { describe, expect, inject, it } from "vitest";
 import worker from "../src/index.ts";
 import { createServer } from "../src/mcp/server.ts";
+import { jpeg } from "./fixtures/images.ts";
 
 const fixture = inject("auth");
 const words = "Photos aren't switched on yet. Everything else works.";
@@ -69,7 +70,7 @@ describe.each(settings)("with %s", (_, overrides) => {
     const client = new Client({ name: "test", version: "1" });
     await client.connect(clientSide);
     for (const [name, args] of [
-      ["prepare_attachment_upload", { content_type: "image/jpeg", bytes: 1000 }],
+      ["add_photo", { cook_id: id, photos: [{ data: btoa(String.fromCharCode(...jpeg)), content_type: "image/jpeg" }], place: ["cook"] }],
       ["get_attachment_content", { id }],
     ] as const) {
       const result = await client.callTool({ name, arguments: args });

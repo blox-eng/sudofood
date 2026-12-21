@@ -26,7 +26,7 @@ async function recipeBody(title: string): Promise<Record<string, unknown>> {
 // A tool's answer; an error answers {code, message, retryable}.
 const tool = async (token: string, name: string, args: Record<string, unknown>, retry: Retry = {}, capabilities?: object) => answerOf(await modernTool(token, name, args, retry, capabilities));
 async function draft(token: string, title: string): Promise<string> {
-  const made = await tool(token, "create_recipe", await recipeBody(title));
+  const made = await tool(token, "save_recipe", await recipeBody(title));
   expect(made.recipe_id, `${title}: ${JSON.stringify(made)}`).toEqual(expect.any(String));
   return made.recipe_id;
 }
@@ -131,13 +131,13 @@ describe("the staircase, end to end", () => {
     const slug = `selfpub-stair-${run}-25th`;
     const id = await draft(author, `Selfpub stair ${run} 25th`);
     expect(await publishInWords(author, id, slug)).toMatchObject({ published: true, id: slug });
-    const over = await modernTool(author, "create_recipe", await recipeBody(`Selfpub stair ${run} 26th`));
+    const over = await modernTool(author, "save_recipe", await recipeBody(`Selfpub stair ${run} 26th`));
     expect(over.result.isError).toBe(true);
     expect(answerOf(over)).toMatchObject({ code: "RATE_LIMITED", message: `${daily} You're at level 1; 7 more 👍 on your recipes reach level 2.` });
 
     await draftsUpTo(levelZero, 9);
     await draft(levelZero, `Selfpub stair ${run} 10th`);
-    const refused = await modernTool(levelZero, "create_recipe", await recipeBody(`Selfpub stair ${run} 11th`));
+    const refused = await modernTool(levelZero, "save_recipe", await recipeBody(`Selfpub stair ${run} 11th`));
     expect(refused.result.isError).toBe(true);
     expect(answerOf(refused)).toMatchObject({ code: "RATE_LIMITED", message: `${daily} You're at level 0; 3 more 👍 on your recipes reach level 1.` });
   });
@@ -157,7 +157,7 @@ describe("the staircase, end to end", () => {
       });
       expect(granted).toMatchObject({ account_id, grant: "limitless", granted: true });
 
-      // Thirty real create_recipe and publish_recipe calls: past the daily cap of 10 and the per-minute tool calls.
+      // Thirty real save_recipe and publish_recipe calls: past the daily cap of 10 and the per-minute tool calls.
       for (let n = 1; n <= 30; n++) {
         const slug = `selfpub-stair-${run}-owner-${n}`;
         const id = await draft(owner, `Selfpub stair ${run} owner ${n}`);
@@ -178,7 +178,7 @@ describe("the staircase, end to end", () => {
     const saved = await (await fetch(`${fixture.setupUrl}/settings/limit_drafts_per_day/${before + 5}`, { method: "POST" })).text();
     try {
       for (let n = 1; n <= 5; n++) await draft(limitless, `Selfpub stair ${run} pool ${n}`);
-      const refused = await modernTool(limitless, "create_recipe", await recipeBody(`Selfpub stair ${run} pool 6`));
+      const refused = await modernTool(limitless, "save_recipe", await recipeBody(`Selfpub stair ${run} pool 6`));
       expect(refused.result.isError).toBe(true);
       expect(answerOf(refused)).toMatchObject({ code: "DAILY_LIMIT", message: breather });
 

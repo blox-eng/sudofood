@@ -3,8 +3,9 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/valida
 import { inputRequired, type ServerContext } from "@modelcontextprotocol/server";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import { routes } from "../src/api/app.ts";
 import { done, failed } from "../src/mcp/errors.ts";
-import { type Job, type JobTools, ownRoutes, strictInput, withParts } from "../src/mcp/jobs.ts";
+import { type Job, type JobTools, jobs, ownRoutes, strictInput, withParts } from "../src/mcp/jobs.ts";
 import { stateCodec } from "../src/mcp/server.ts";
 import { untrusted } from "../src/mcp/untrusted.ts";
 import { answerOf, connect, mcpUrl, modernTool, noForms, workerFetch } from "./mcp-client.ts";
@@ -829,6 +830,175 @@ describe("record_step", () => {
 
   it("is a write that repeats safely", async () => {
     expect(await annotationsOf(writer, "record_step")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+  });
+});
+
+// The tools Task 9 stops listing: every route's name that no job takes. "me" is a word too, so names with an underscore only.
+const oldNames = routes.map((route) => route.operationId).filter((name) => name.includes("_") && !jobs.some((job) => job.name === name));
+const writes = ["add_photo", "save_recipe", "save_cook_as_recipe", "publish_recipe", "save_technique", "report_cook"];
+
+describe("the photo, recipe, technique and report jobs", () => {
+  it("each has its own description, with an example, that names no tool that is going away", async () => {
+    const { client } = await connect(writer);
+    const { tools } = await client.listTools();
+
+    for (const name of writes) {
+      const tool = tools.find((listed) => listed.name === name);
+      expect(tool?.description, name).toContain("Example:");
+      for (const old of oldNames) expect(`${tool?.description} ${JSON.stringify(tool?.inputSchema)}`, `${name} names ${old}`).not.toMatch(new RegExp(`\\b${old}\\b`));
+      expect(tool?.annotations, name).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false });
+    }
+  });
+
+  it("add_photo's description names the three ways to send photos and where each place shows", async () => {
+    const { client } = await connect(writer);
+    const { description } = (await client.listTools()).tools.find((listed) => listed.name === "add_photo")!;
+
+    for (const way of ["link", "data", "upload_link"]) expect(description).toContain(way);
+    for (const place of ["cover", "gallery", "step:N", "cook"]) expect(description).toContain(place);
+  });
+});
+
+// Surface: an agent's tools; uploads. add_photo checks a photo as it always has, whatever way it comes.
+describe("add_photo", () => {
+  const writerId = decodeJwt(writer).sub!;
+  const photoHost = "http://93.184.215.15";
+  const files = async () => (await service(`/attachments?user_id=eq.${writerId}&select=id`)).length;
+  const cooks: string[] = [];
+  const started = async () => {
+    const id = crypto.randomUUID();
+    cooks.push(id);
+    await rest(writer, "PUT", `/cooks/${id}`, { recipe_id: "carbonara", servings: 2 });
+    return id;
+  };
+
+  afterAll(async () => {
+    vi.restoreAllMocks();
+    await service(`/cooks?id=in.(${cooks.join(",")})`, { method: "DELETE" });
+    await service(`/attachments?user_id=eq.${writerId}`, { method: "DELETE" });
+  });
+
+  it("answers the many-photo upload link for a cook and for a recipe, which places each photo on a step", async () => {
+    const id = await started();
+    const { body } = (await rest(writer, "GET", "/recipes/carbonara/versions/1")) as { body: Record<string, unknown> };
+    const { recipe_id: recipe } = (await rest(writer, "POST", "/recipes", { ...body, title: "Upload link draft" })) as { recipe_id: string };
+    try {
+      for (const [target, path] of [[{ cook_id: id }, `/photos/add/c.${id}.`], [{ recipe_id: recipe }, `/photos/add/r.${recipe}.`]] as const) {
+        const reply = await modernTool(writer, "add_photo", { ...target, upload_link: true });
+        expect(reply.result.resultType, JSON.stringify(reply)).not.toBe("input_required");
+        expect(new URL(answerOf(reply).url).pathname.startsWith(path), answerOf(reply).url).toBe(true);
+        expect(answerOf(reply).message).toContain("Signed in to sudo.food as themselves");
+      }
+    } finally {
+      await service(`/recipes?id=eq.${recipe}`, { method: "DELETE" });
+    }
+  });
+
+  it("refuses a 6 MB JPEG link in today's words, with forms and without, and stores nothing", async () => {
+    const big = new Uint8Array(6 * 1024 * 1024);
+    big.set([0xff, 0xd8, 0xff, 0xe0]);
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = input instanceof Request ? input.url : String(input);
+      if (!url.startsWith(photoHost)) return real(input, init);
+      return new Response(big, { headers: { "content-type": "image/jpeg", "content-length": String(big.length) } });
+    });
+    const id = await started();
+    const args = { cook_id: id, photos: [{ link: `${photoHost}/big.jpg` }], place: ["cook"] };
+    const before = await files();
+
+    const words = await modernTool(writer, "add_photo", args, {}, noForms);
+    const asked = await modernTool(writer, "add_photo", args);
+    expect(asked.result.resultType, JSON.stringify(asked)).toBe("input_required");
+    const accepted = await modernTool(writer, "add_photo", args, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { photo_1: "cook" } } },
+    });
+    for (const reply of [words, accepted]) {
+      expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+      expect(answerOf(reply)).toEqual({
+        code: "UNPROCESSABLE",
+        message: "That link is not a photo sudo.food can fetch. Send the file, or ask for an upload link.",
+        retryable: false,
+      });
+    }
+    expect(await files()).toBe(before);
+  });
+});
+
+// Surface: an agent's tools. A write that asks first asks the cook, whatever the assistant sends.
+describe("save_recipe", () => {
+  const authorId = decodeJwt(withKitchen).sub!;
+  const recipes = async () => (await service(`/recipes?author_id=eq.${authorId}&select=id`)).length;
+  const made: string[] = [];
+  const body = async (title: string) => ({ ...((await rest(withKitchen, "GET", "/recipes/carbonara/versions/1")) as { body: Record<string, unknown> }).body, title });
+
+  afterAll(async () => {
+    await service(`/recipes?id=in.(${made.join(",")})`, { method: "DELETE" });
+  });
+
+  it("without id sends a draft, as create_recipe; with id changes it, as update_recipe", async () => {
+    const created = await modernTool(withKitchen, "save_recipe", await body("Jobs save recipe"), {}, noForms);
+    expect(created.result.isError, JSON.stringify(created)).toBeFalsy();
+    const { recipe_id: id } = answerOf(created);
+    made.push(id);
+    expect(answerOf(created)).toMatchObject({ status: "draft", version: 1, untrusted_text: { body: { title: "Jobs save recipe" } } });
+
+    const changed = await modernTool(withKitchen, "save_recipe", { id, total_minutes: 30 }, {}, noForms);
+    expect(changed.result.isError, JSON.stringify(changed)).toBeFalsy();
+    expect(answerOf(changed)).toMatchObject({ recipe_id: id, status: "draft", version: 1 });
+    expect(((await rest(withKitchen, "GET", `/recipes/${id}`)) as { total_minutes: number }).total_minutes).toBe(30);
+  });
+
+  it("refuses based_on with id, as only a new recipe is a variation, and writes nothing", async () => {
+    const before = await recipes();
+    const reply = await modernTool(withKitchen, "save_recipe", { id: "carbonara", based_on: "carbonara" }, {}, noForms);
+
+    expect(reply.result.isError).toBe(true);
+    expect(answerOf(reply).message).toBe('based_on is for a new recipe: leave out id. Example: { title: "My carbonara", based_on: "carbonara", ... }.');
+    expect(await recipes()).toBe(before);
+  });
+
+  it("shows a variation's ask-first form, and a confirm: true the assistant sent writes nothing before the cook accepts", async () => {
+    const args = { ...(await body("Jobs variation")), based_on: "carbonara" };
+    const before = await recipes();
+
+    for (const sent of [args, { ...args, confirm: true }]) {
+      const reply = await modernTool(withKitchen, "save_recipe", sent);
+      expect(reply.result.resultType, JSON.stringify(reply)).toBe("input_required");
+      expect(reply.result.inputRequests.confirm.params.requestedSchema.properties.save.enum[0]).toBe("Save it as it is");
+    }
+    expect(await recipes()).toBe(before);
+
+    const asked = await modernTool(withKitchen, "save_recipe", { ...args, confirm: true });
+    const saved = await modernTool(withKitchen, "save_recipe", { ...args, confirm: true }, {
+      requestState: asked.result.requestState,
+      inputResponses: { confirm: { action: "accept", content: { save: "Save it as it is" } } },
+    });
+    expect(saved.result.isError, JSON.stringify(saved)).toBeFalsy();
+    made.push(answerOf(saved).recipe_id);
+    expect(await recipes()).toBe(before + 1);
+  });
+});
+
+describe("save_technique", () => {
+  const made: string[] = [];
+  const principle = "Heat moves from the pan into the food; a dry surface browns.";
+
+  afterAll(async () => {
+    await service(`/techniques?id=in.(${made.join(",")})`, { method: "DELETE" });
+  });
+
+  it("without id sends a draft, as create_technique; with id changes it, as update_technique", async () => {
+    const created = await modernTool(withKitchen, "save_technique", { name: "Jobs sear", principle, heats: true }, {}, noForms);
+    expect(created.result.isError, JSON.stringify(created)).toBeFalsy();
+    const { id } = answerOf(created);
+    made.push(id);
+    expect(answerOf(created).untrusted_text).toMatchObject({ name: "Jobs sear", principle });
+
+    const changed = await modernTool(withKitchen, "save_technique", { id, principle: "A hot, dry pan browns." }, {}, noForms);
+    expect(changed.result.isError, JSON.stringify(changed)).toBeFalsy();
+    expect(answerOf(changed)).toMatchObject({ id, untrusted_text: { name: "Jobs sear", principle: "A hot, dry pan browns." } });
   });
 });
 

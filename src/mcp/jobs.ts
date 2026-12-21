@@ -497,4 +497,141 @@ const deleteJob: Job = {
   run: (args, { answer }) => answer(deletes[args.kind as Deletable], { id: args.id }),
 };
 
-export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks, getCook, saveKitchen, startCook, recordStep, swapIngredient, finishCook, deleteJob];
+const addPhoto: Job = {
+  name: "add_photo",
+  title: "Add photos",
+  description:
+    "Adds photos to the cook's own cook (cook_id) or own recipe (recipe_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
+    "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, which answers an address for the cook to open on their phone, " +
+    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. A phone photo goes by link or by upload_link. " +
+    "place says where each photo goes. On a recipe: cover shows first on the recipe page and in lists; gallery shows only on the recipe page; step:N shows under step N " +
+    "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. " +
+    "A cook's photos are its cook's alone until it is done, then show on the recipe page it cooked. Without place, a client that shows forms asks the cook; " +
+    "else the answer lists the places to ask the cook about. Photos already there stay. At most 10 photos and 20 MB in one call, each JPEG, PNG or WebP under 5 MB, " +
+    'stored without GPS or other metadata. Example: { cook_id: "<cook id>", photos: [{ link: "https://example.com/pan.jpg" }], place: ["step:2"] }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("add_photo", fieldsOf("add_photo", "body")),
+  routes: ["add_photo"],
+  run: (args, { answer }) => answer("add_photo", args),
+};
+
+const saveRecipe: Job = {
+  name: "save_recipe",
+  title: "Write a recipe",
+  description:
+    "Writes the cook's own recipe. Without id it sends a new recipe as a draft, version 1: the fields of get_recipe's body, in grams for base_servings; " +
+    "based_on names the published recipe it is a variation of. With id it changes the fields sent (each replaces the one before): a draft changes in place, " +
+    "and a live recipe's change goes live at once as a new version. attachment_ids replaces the whole list of the recipe's photos; to add a photo, use add_photo. " +
+    "A variation asks first: a client that shows forms asks the cook what changed. Without forms, a step that still names an ingredient the recipe no longer has " +
+    "writes nothing and is named: rewrite it, or ask the cook and call again with confirm: true; confirm: false only previews. Put a new recipe live with publish_recipe. " +
+    'Example: { id: "<recipe id>", total_minutes: 30 }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("save_recipe", {
+    id: fieldsOf("update_recipe", "params").id!.optional().openapi({ description: "Your recipe's id, to change it. Leave it out to send a new recipe." }),
+    ...fieldsOf("update_recipe", "body"),
+    based_on: fieldsOf("create_recipe", "body").based_on!,
+  }),
+  routes: ["create_recipe", "update_recipe"],
+  run: async (args, { answer }) => {
+    const { id, ...recipe } = args;
+    if (id === undefined) return answer("create_recipe", recipe);
+    if (recipe.based_on !== undefined) return refused('based_on is for a new recipe: leave out id. Example: { title: "My carbonara", based_on: "carbonara", ... }.');
+    return answer("update_recipe", args);
+  },
+};
+
+const saveCookAsRecipe: Job = {
+  name: "save_cook_as_recipe",
+  title: "Save my cook as my version",
+  description:
+    "Saves the cook's done cook as their own variation of its recipe, live at once at its own address, credited to their handle: each swapped ingredient as its swap, " +
+    "each time, temperature or number recorded with record_step, and their note. Their photos come along: a step's under that step, the cook's own on the recipe, " +
+    "the first as the cover; a recipe holds 50, and photo_note says when some stayed behind. A core temperature below the safe one is never published: kept says where. " +
+    "A client that shows forms asks the cook first, with what changed from the version cooked. Without forms it saves at once, unless a step still names an ingredient " +
+    "the variation no longer has: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
+    "Saving the same cook again answers the same variation; change its title or note with save_recipe. Uses one of the cook's daily drafts. Give the cook the url. " +
+    'Example: { id: "<cook id>", title: "Carbonara with bacon" }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("save_cook_as_recipe", { ...fieldsOf("save_cook_as_recipe", "params"), ...fieldsOf("save_cook_as_recipe", "body") }),
+  routes: ["save_cook_as_recipe"],
+  run: (args, { answer }) => answer("save_cook_as_recipe", args),
+};
+
+const publishRecipe: Job = {
+  name: "publish_recipe",
+  title: "Put my recipe live",
+  description:
+    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. A new recipe goes live at slug, its address, made from the title " +
+    "when left out; a live recipe keeps its address. It asks first: a client that shows forms asks the cook, who may change the address; without forms, " +
+    "confirm_needed gives the address to ask the cook about, then call again with confirm: true. Uses none of the cook's daily drafts. " +
+    'Example: { id: "<recipe id>", slug: "my-carbonara", confirm: true }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("publish_recipe", { ...fieldsOf("publish_recipe", "params"), ...fieldsOf("publish_recipe", "body") }),
+  routes: ["publish_recipe"],
+  run: (args, { answer }) => answer("publish_recipe", args),
+};
+
+const saveTechnique: Job = {
+  name: "save_technique",
+  title: "Write a technique",
+  description:
+    "Writes the cook's own technique draft. Without id it sends a new one: its name, principle, parameters, the capabilities it needs, whether it heats food, " +
+    "its failure modes and grade hints; anyone with its id reads it, marked draft, and the owner publishes or rejects it. With id it changes the fields sent of the draft; " +
+    "a published technique is the owner's to change. attachment_ids sets its photos, which show on the technique (look_up kind techniques with its id and expand attachments). " +
+    'Example: { name: "Reverse sear", principle: "A low oven, then a hot pan: the inside cooks evenly and the outside browns.", heats: true }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("save_technique", {
+    id: fieldsOf("update_technique", "params").id!.optional().openapi({ description: "Your technique draft's id, to change it. Leave it out to send a new one." }),
+    ...fieldsOf("update_technique", "body"),
+  }),
+  routes: ["create_technique", "update_technique"],
+  run: async (args, { answer }) => {
+    const { id, ...technique } = args;
+    return id === undefined ? answer("create_technique", technique) : answer("update_technique", args);
+  },
+};
+
+const reportCook: Job = {
+  name: "report_cook",
+  title: "Report a cook",
+  description:
+    "Reports another cook's done, public cook that is abusive or unsafe to sudo.food's owner, who may hide or delete it. Once per cook for each account, 10 a day. " +
+    'Example: { id: "<cook id>", reason: "It tells you to serve the chicken pink." }. Needs a sudo.food sign-in.',
+  effect: "write",
+  idempotent: false,
+  access: "cook",
+  input: strictInput("report_cook", { ...fieldsOf("report_cook", "params"), ...fieldsOf("report_cook", "body") }),
+  routes: ["report_cook"],
+  run: (args, { answer }) => answer("report_cook", args),
+};
+
+export const jobs: Job[] = [
+  getMe,
+  findRecipes,
+  getRecipe,
+  lookUp,
+  findCooks,
+  getCook,
+  saveKitchen,
+  startCook,
+  recordStep,
+  swapIngredient,
+  finishCook,
+  addPhoto,
+  saveCookAsRecipe,
+  saveRecipe,
+  publishRecipe,
+  saveTechnique,
+  reportCook,
+  deleteJob,
+];

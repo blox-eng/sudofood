@@ -768,7 +768,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
   });
 
   it("refuses based_on over MCP with the same words, and saves nothing", async () => {
-    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch mcp refused`)), based_on: scratchDown }, {}, noForms);
+    const reply = await modernTool(cookG, "save_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch mcp refused`)), based_on: scratchDown }, {}, noForms);
     expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
     expect(JSON.stringify(reply.result.content)).toContain(refused);
     expect(await byG()).toEqual([]);
@@ -776,7 +776,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
 
   it("a draft based on carbonara, over MCP, credits carbonara's current version", async () => {
     const carbonara = (await send(undefined, "GET", "/recipes/carbonara")).body as { uuid: string; version: number; title: string };
-    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch of carbonara`)), based_on: "carbonara" }, {}, noForms);
+    const reply = await modernTool(cookG, "save_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch of carbonara`)), based_on: "carbonara" }, {}, noForms);
     expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
     const { recipe_id: id } = answerOf(reply) as { recipe_id: string };
     const read = await send(cookG, "GET", `/recipes/${id}`);

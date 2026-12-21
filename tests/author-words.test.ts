@@ -117,7 +117,7 @@ describe("an error about a cook-written recipe", () => {
     const answer = await send(cook, "PATCH", `/recipes/${uuid}`, { title: "x" });
     expect(answer.status).toBe(404);
     expect(answer.body.detail).toBe("No recipe of yours has that id.");
-    const message = messageOf(await modernTool(cook, "update_recipe", { id: uuid, title: "x" }));
+    const message = messageOf(await modernTool(cook, "save_recipe", { id: uuid, title: "x" }));
     expect(message).toBe("No recipe of yours has that id.");
   });
 
