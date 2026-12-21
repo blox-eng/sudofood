@@ -3,7 +3,7 @@
 Spec: docs/specs/2026-12-21-mcp-tools-by-job.md
 Spec approved: 2026-12-21
 Test command: pnpm check
-Plan approved: no
+Plan approved: 2026-12-21 by the owner
 Next: builder:build
 
 Cut the build branch `build/mcp-tools-by-job` from `main` after `spec/mcp-tools-by-job` is merged, or from that branch's head when it is not. Run one file while you work: `pnpm vitest run tests/<file>.test.ts`. Run `pnpm check` before each commit. The machine is slow: when one file times out, run it again alone and quote both runs.
@@ -263,6 +263,28 @@ Written in Task 1: the cook's and the owner's `tools/list` byte sizes on main.
 | Anti-goal: a write without its form | Task 7 hostile test |
 | Anti-goal: "next step" takes more than one call | Tasks 4 and 6 |
 | Surface uploads: the checks of the old path hold on add_photo | Task 7 |
+
+## Second-read answers (approved by the owner, 2026-12-21)
+
+These override the task text above where they differ.
+
+1. Parity (Task 2): until Task 9 the parity test compares only the route tools still registered; job tools are exempt from the order and description checks. Task 9 rewrites the test.
+2. A cook who calls an old owner name, or an owner job, gets today's owner-only words from `http.ts`, not the unknown-tool error. Task 9's test says so.
+3. `Job.access` is `"public" | "cook" | "owner"`. A job whose routes are all public (`find_recipes`, `get_recipe`, `look_up`, `find_cooks`, `get_cook`) counts as a read and needs no session, as today. `http.ts` reads the access from the job.
+4. The route whose MCP layers or cover apply goes through `answer`, wherever it sits in the job; every other part goes through `read`. `get_recipe` and `get_cook` call their main route through `answer` first. `record_step` writes its observation through `read`, except an `answer` with no `state`, which goes through `answer` on `put_observation`.
+5. `record_step` with only observation fields reads the cook once more for `next_step`. A `failure_mode_id` reads `list_failure_modes` with the cook's `recipe_id` from that read.
+6. Old tool names in inherited text (schema field descriptions, REST answer words, `http.ts:30` `listenMessage`) are swapped for the new names in what MCP sends, through `renamed.ts`, at registration and in each answer. REST text does not change. Task 10 checks tool descriptions, schema descriptions and the instructions for old names.
+7. The dump test prints the instructions too (`INSTRUCTIONS_JSON <json>`), and the eval sends them as system text.
+8. `vitest.config.ts` passes `DUMP_TOOLS` from the shell environment into the Workers pool as a binding; the dump test reads it from `env`.
+9. Task 1 step 3 runs on the build branch, before Task 2 changes any tool.
+10. `grade(transcript, expected, list: "old" | "new")`.
+11. `record_step`'s `answer` is checked against the checkpoint's answers, as `answerCheckpoint` does, and refused with the same words.
+12. `delete` takes `kind`, as `look_up` does: `kind: "cook" | "photo"`.
+13. `requestState.verify` is at about `server.ts:692`.
+14. The end-date test moves the clock with `vi.setSystemTime`, as `tests/mcp-auth.test.ts:149` does.
+15. `save_kitchen`'s fallback sends `put_kitchen` the lists the call gave, and empty lists for the rest.
+16. Upload link: `add_photo`'s upload link stays as today (sign-in needed, places each photo on a step); `get_photo_link` leaves MCP with no replacement. This changes the spec's answer 5.
+17. No `ANTHROPIC_API_KEY` is set. Tasks 1 and 11 build and test the eval and save the tool lists; the two eval runs wait for the owner to set the key. The eval done-when line stays open until then.
 
 ## Cold read
 

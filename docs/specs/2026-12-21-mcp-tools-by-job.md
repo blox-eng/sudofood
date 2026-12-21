@@ -34,7 +34,7 @@ The cook sees no change except that the assistant gets it right. The assistant s
 | Do a step | `record_step` (write): mark it done or todo, answer its checkpoint, record what was measured or seen, or a note. Its answer includes the next step, so "next step" is one call. This is the one new behaviour in this work | `update_cook_step`, `put_observation` |
 | Swap an ingredient | `swap_ingredient` (write): set or clear the swap | `replace_ingredient`, `clear_replacement` |
 | Finish a cook | `finish_cook` (write): status done or abandoned, rating, notes. On a done cook it also adds or changes the rating, notes and vote | `update_cook` |
-| Add photos | `add_photo` (write): the only photo path. Its upload link works for 24 hours and after the cook signs out, as `get_photo_link`'s does today | `add_photo`, `get_photo_link`, `prepare_/confirm_attachment_upload` |
+| Add photos | `add_photo` (write): the only photo path. Its upload link stays as today: 24 hours, the cook signed in, each photo placed on a step (changed 2026-12-21 by the owner: a link that works signed out could not place photos on steps) | `add_photo`, `get_photo_link`, `prepare_/confirm_attachment_upload` |
 | Save my version of a cook | `save_cook_as_recipe` (write): unchanged, with its ask-first form | `save_cook_as_recipe` |
 | Write a recipe | `save_recipe` (write): create, or change my own, with its ask-first form | `create_recipe`, `update_recipe` |
 | Put a recipe live | `publish_recipe` (write): unchanged, with its confirm | `publish_recipe` |
