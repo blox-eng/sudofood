@@ -924,6 +924,45 @@ describe("add_photo", () => {
     }
     expect(await files()).toBe(before);
   });
+
+  it("adds a photo to the cook's technique draft through the form, which offers only the technique", async () => {
+    const { id } = (await rest(writer, "POST", "/techniques", { name: "Jobs photo sear", principle: "A dry surface browns.", heats: true })) as { id: string };
+    try {
+      const args = { technique_id: id, photos: [{ data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8UaHBwMDAxMDAwMDAAAARqgFsecZ2JgAAAABJRU5ErkJggg==", content_type: "image/png" }] };
+      const before = await files();
+      const asked = await modernTool(writer, "add_photo", args);
+      expect(asked.result.resultType, JSON.stringify(asked)).toBe("input_required");
+      const row = asked.result.inputRequests.confirm.params.requestedSchema.properties.photo_1;
+      expect(row.oneOf).toEqual([{ const: "technique", title: "The technique" }]);
+      expect(await files()).toBe(before);
+
+      const added = await modernTool(writer, "add_photo", args, {
+        requestState: asked.result.requestState,
+        inputResponses: { confirm: { action: "accept", content: { photo_1: "technique" } } },
+      });
+      expect(added.result.isError, JSON.stringify(added)).toBeFalsy();
+      expect(answerOf(added).message).toBe("The technique: 1 photo.");
+      const [photo] = answerOf(added).added as { id: string }[];
+      expect(((await rest(writer, "GET", `/techniques/${id}`)) as { attachment_ids: string[] }).attachment_ids).toEqual([photo!.id]);
+    } finally {
+      await service(`/techniques?id=eq.${id}`, { method: "DELETE" });
+    }
+  });
+
+  it("refuses another cook's technique draft as save_technique refuses its attachment_ids, and stores nothing", async () => {
+    const { id } = (await rest(withKitchen, "POST", "/techniques", { name: "Jobs not yours", principle: "A dry surface browns.", heats: true })) as { id: string };
+    try {
+      const before = await files();
+      const photos = [{ data: "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGM8UaHBwMDAxMDAwMDAAAARqgFsecZ2JgAAAABJRU5ErkJggg==", content_type: "image/png" }];
+      const refused = await modernTool(writer, "add_photo", { technique_id: id, photos, place: ["technique"] }, {}, noForms);
+      const saved = await modernTool(writer, "save_technique", { id, attachment_ids: [] }, {}, noForms);
+      expect(refused.result.isError, JSON.stringify(refused)).toBe(true);
+      expect(answerOf(refused)).toEqual(answerOf(saved));
+      expect(await files()).toBe(before);
+    } finally {
+      await service(`/techniques?id=eq.${id}`, { method: "DELETE" });
+    }
+  });
 });
 
 // Surface: an agent's tools. A write that asks first asks the cook, whatever the assistant sends.

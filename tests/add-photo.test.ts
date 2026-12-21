@@ -504,3 +504,115 @@ describe("add_photo on a cook", () => {
     expect(asked.length).toBe(fetched);
   });
 });
+
+// Surface: uploads; authentication. A technique takes photos on the terms update_technique's
+// attachment_ids takes them: the author's own draft only. Each change of a draft counts against the
+// author's 10 a day, so the author is the account no other case here writes with.
+describe("add_photo on a technique", () => {
+  const author = stranger;
+  afterAll(() => serviceCall(`/techniques?author_id=eq.${decodeJwt(author).sub}`, { method: "DELETE" }));
+  const pngData = { data: btoa(String.fromCharCode(...png)), content_type: "image/png" };
+  let shared: { id: string; uuid: string };
+
+  async function asCook(cook: string, method: string, path: string, body?: unknown) {
+    const res = await exports.default.fetch(
+      new Request(`${api}${path}`, { method, headers: { authorization: `Bearer ${cook}`, "content-type": "application/json" }, body: JSON.stringify(body) }),
+    );
+    const text = await res.text();
+    return { status: res.status, text, body: JSON.parse(text) };
+  }
+
+  async function draft(): Promise<{ id: string; uuid: string }> {
+    const res = await asCook(author, "POST", "/techniques", { name: `Photo sear ${crypto.randomUUID()}`, principle: "A dry surface browns.", heats: true });
+    expect(res.status, res.text).toBe(201);
+    return res.body;
+  }
+
+  beforeAll(async () => {
+    shared = await draft();
+  });
+
+  const photosOfTechnique = async (id: string) => ((await serviceCall(`/techniques?id=eq.${id}&select=attachment_ids`)) as { attachment_ids: string[] }[])[0]!.attachment_ids;
+
+  it("another cook's draft, or a published technique, is refused as update_technique refuses it, and nothing is stored", async () => {
+    for (const [cook, technique] of [[token, shared.id], [token, shared.uuid], [author, "sear"]] as const) {
+      const [rows, fetched] = [(await rowsOf(cook)).length, asked.length];
+      const changed = await asCook(cook, "PATCH", `/techniques/${technique}`, { attachment_ids: [] });
+      const res = await addPhoto(cook, { technique_id: technique, photos: [{ link: plate }, pngData], place: ["technique", "technique"] });
+      expect(changed.status, changed.text).toBeGreaterThanOrEqual(400);
+      expect([res.status, res.body.detail], res.text).toEqual([changed.status, changed.body.detail]);
+      expect((await rowsOf(cook)).length).toBe(rows);
+      expect(asked.length).toBe(fetched);
+    }
+    expect(await photosOfTechnique(shared.id)).toEqual([]);
+  });
+
+  it("one target only, named among the three", async () => {
+    const rows = (await rowsOf(author)).length;
+    for (const other of [{ recipe_id: "carbonara" }, { cook_id: crypto.randomUUID() }]) {
+      const res = await addPhoto(author, { technique_id: shared.id, ...other, photos: [pngData], place: ["technique"] });
+      expect(res.status, res.text).toBe(400);
+      for (const name of ["recipe_id", "cook_id", "technique_id"]) expect(res.body.detail).toContain(name);
+    }
+    expect((await rowsOf(author)).length).toBe(rows);
+    expect(await photosOfTechnique(shared.id)).toEqual([]);
+  });
+
+  it("offers only the technique as a place, and refuses a recipe's or a cook's", async () => {
+    const rows = (await rowsOf(author)).length;
+    const res = await addPhoto(author, { technique_id: shared.id, photos: [pngData] });
+    expect(res.status, res.text).toBe(200);
+    expect(res.body).toEqual({
+      confirm_needed: true,
+      message: "Ask the cook where each photo goes, then call add_photo again with place.",
+      choices: [{ place: "technique", label: "The technique", shows: photoPlaces.technique }],
+      place: ["technique"],
+    });
+    for (const place of ["cover", "gallery", "cook", "step:1"]) {
+      const refused = await addPhoto(author, { technique_id: shared.id, photos: [pngData], place: [place] });
+      expect(refused.status, refused.text).toBe(400);
+      expect(refused.body).toMatchObject({ detail: "Each place is technique." });
+    }
+    expect((await rowsOf(author)).length).toBe(rows);
+  });
+
+  it("upload_link is refused: the upload page places photos on a recipe or a cook", async () => {
+    const res = await addPhoto(author, { technique_id: shared.id, upload_link: true });
+    expect(res.status, res.text).toBe(400);
+    expect(res.body).toMatchObject({ detail: "upload_link is for a recipe or a cook. Send a technique's photos as link or data." });
+  });
+
+  it("the author's photo joins the draft's, those there stay, and the technique shows it", async () => {
+    const { id } = await draft();
+    const [old] = await storedPhotos(1, author);
+    expect((await asCook(author, "PATCH", `/techniques/${id}`, { attachment_ids: [old] })).status).toBe(200);
+
+    const res = await addPhoto(author, { technique_id: id, photos: [pngData, { link: plate }], place: ["technique", "technique"] });
+    expect(res.status, res.text).toBe(201);
+    const added = res.body.added.map((photo: { id: string }) => photo.id);
+    expect(res.body).toEqual({ added: added.map((each: string) => ({ id: each, place: "technique" })), message: "The technique: 2 photos." });
+    expect(await photosOfTechnique(id)).toEqual([old, ...added]);
+    const shown = await asCook(author, "GET", `/techniques/${id}?expand=attachments`);
+    expect(shown.body.attachments.map((each: { id: string }) => each.id)).toEqual([old, ...added]);
+    const [stored] = (await serviceCall(`/attachments?id=eq.${added[0]}&select=status,content_type`)) as object[];
+    expect(stored).toEqual({ status: "uploaded", content_type: "image/png" });
+  });
+
+  it("three calls at once keep every photo", async () => {
+    const { id } = await draft();
+    const answers = await Promise.all([1, 2, 3].map(() => addPhoto(author, { technique_id: id, photos: [pngData], place: ["technique"] })));
+    for (const res of answers) expect(res.status, res.text).toBe(201);
+    expect([...(await photosOfTechnique(id))].sort()).toEqual(answers.map((res) => res.body.added[0].id as string).sort());
+  });
+
+  it("at 50: refused before anything is fetched or stored", async () => {
+    const [old] = await storedPhotos(1, author);
+    await serviceCall(`/techniques?id=eq.${shared.id}`, { method: "PATCH", body: JSON.stringify({ attachment_ids: Array.from({ length: 50 }, () => old) }) });
+    const [rows, fetched] = [(await rowsOf(author)).length, asked.length];
+    const res = await addPhoto(author, { technique_id: shared.id, photos: [{ link: plate }], place: ["technique"] });
+    expect(res.status, res.text).toBe(422);
+    expect(res.body).toMatchObject({ detail: "This technique holds 50 photos." });
+    expect((await rowsOf(author)).length).toBe(rows);
+    expect(asked.length).toBe(fetched);
+  });
+});

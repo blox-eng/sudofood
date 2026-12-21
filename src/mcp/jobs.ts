@@ -501,11 +501,11 @@ const addPhoto: Job = {
   name: "add_photo",
   title: "Add photos",
   description:
-    "Adds photos to the cook's own cook (cook_id) or own recipe (recipe_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
-    "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, which answers an address for the cook to open on their phone, " +
+    "Adds photos to the cook's own cook (cook_id), own recipe (recipe_id) or own technique draft (technique_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
+    "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, for a cook or a recipe, which answers an address for the cook to open on their phone, " +
     "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. A phone photo goes by link or by upload_link. " +
     "place says where each photo goes. On a recipe: cover shows first on the recipe page and in lists; gallery shows only on the recipe page; step:N shows under step N " +
-    "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. " +
+    "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. On a technique: technique. " +
     "A cook's photos are its cook's alone until it is done, then show on the recipe page it cooked. Without place, a client that shows forms asks the cook; " +
     "else the answer lists the places to ask the cook about. Photos already there stay. At most 10 photos and 20 MB in one call, each JPEG, PNG or WebP under 5 MB, " +
     'stored without GPS or other metadata. Example: { cook_id: "<cook id>", photos: [{ link: "https://example.com/pan.jpg" }], place: ["step:2"] }. Needs a sudo.food sign-in.',
@@ -585,7 +585,7 @@ const saveTechnique: Job = {
   description:
     "Writes the cook's own technique draft. Without id it sends a new one: its name, principle, parameters, the capabilities it needs, whether it heats food, " +
     "its failure modes and grade hints; anyone with its id reads it, marked draft, and the owner publishes or rejects it. With id it changes the fields sent of the draft; " +
-    "a published technique is the owner's to change. attachment_ids sets its photos, which show on the technique (look_up kind techniques with its id and expand attachments). " +
+    "a published technique is the owner's to change. attachment_ids sets its photos, which show on the technique (look_up kind techniques with its id and expand attachments); to add a photo, use add_photo. " +
     'Example: { name: "Reverse sear", principle: "A low oven, then a hot pan: the inside cooks evenly and the outside browns.", heats: true }. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: false,
