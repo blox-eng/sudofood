@@ -97,9 +97,10 @@ describe("MCP errors", () => {
           await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`, {
             headers: { authorization: `Bearer ${fixture.cookA}` },
           })
-        ).json();
+        ).text();
 
-        expect(JSON.parse(result.content[0].text)).toEqual(rest);
+        // Other test files publish cook-written recipes that match this filter: the tool moves their words into untrusted_text.
+        expect(JSON.parse(result.content[0].text)).toEqual(JSON.parse(untrustedModule.untrusted("list_recipes", rest)));
       },
       { timeout: 15_000, interval: 250 },
     );
