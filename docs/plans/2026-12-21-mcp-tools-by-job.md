@@ -295,6 +295,12 @@ These override the task text above where they differ.
 - Task 1: `scripts/eval-tools.ts` takes `<old|new> <tools.json> <instructions.json> <report.md>`. The list to grade against (answer 10) and the instructions to send as system text (answer 7) are files and choices the script cannot guess from the tools file. `scripts/dump-tools.sh` saves the instructions as `docs/evals/instructions-<label>.json`. Task 11's Run line names the new arguments.
 - Task 1: `tests/eval-grade.test.ts` runs in the node project of `vitest.config.ts`, because it tests pure code and a script that reads files.
 - Task 1: the dump runs Vitest with `--silent=false`, because Vitest hides a passed test's console lines otherwise.
+- Task 2: `get_me` answers `id`, not `account_id`: the `me` route names the account `id`, and a composed answer is `{ ...first part, <name>: <part> }` (step 2).
+- Task 2: a tool with no inputs refuses an unknown key with "Unknown input 'foo'. get_me takes no input.", because "takes: ." names nothing. Routes and jobs share `strictInput` in `jobs.ts`.
+- Task 2: `Job` has `parts` (the key each added part goes under, by route), because the output schema needs the part's name. A part may be `null` (no kitchen saved), so each added key is nullable and optional.
+- Task 2: `Answer`, `done`, `failed` and `errorResult` move from `server.ts` to `errors.ts`, so `jobs.ts` builds its answers without an import cycle with `server.ts`.
+- Task 2: `tests/auth-setup.ts` gives `tests/mcp-jobs.test.ts` two accounts of its own (`jobsCooks`): with a kitchen and without one. The access test sends CF-Connecting-IP, because only a request from outside is counted.
+- Task 2: `tests/mcp-transport.test.ts` counts the cook's tools as the route and job names together, because `get_me` is a 47th tool.
 
 ## Cold read
 

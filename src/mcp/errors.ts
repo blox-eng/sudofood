@@ -1,5 +1,6 @@
-import type { CallToolResult } from "@modelcontextprotocol/server";
+import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
 import { downMessage, problemType } from "../api/errors.ts";
+import type { Activity } from "./activity.ts";
 
 export type Problem = { type?: string; detail?: string; missing?: unknown; resets?: string };
 
@@ -48,4 +49,43 @@ export function toolErrorFor(status: number, problem?: Problem, message?: string
   if (code === "CHANGED") words = `${words} Read it again first, then make the change.`.trim();
   const body = { code, message: words, retryable, ...(code === "NOT_BUILT" && problem?.missing !== undefined && { untrusted_text: { missing: problem.missing } }) };
   return { isError: true, content: [{ type: "text", text: JSON.stringify(body) }] };
+}
+
+// What a tool answers, and how the call went for the activity record. code is the tool error's code, or
+// the JSON-RPC error code of a refused call, as text.
+export type Answer = { result: CallToolResult | InputRequiredResult; outcome: Activity["outcome"]; code?: string };
+
+export const failed = (status: number, message: string, problem?: Problem): Answer => {
+  const result = toolErrorFor(status, problem, message);
+  return { result, outcome: "tool_error", code: JSON.parse((result.content[0] as { text: string }).text).code };
+};
+
+// A server error reads as the down words, except the daily limit, the storage ceiling and photos not
+// switched on yet, whose words say when to come back, and a 501, whose words say what is not built yet.
+async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
+  const text = await res.text();
+  let problem: Problem | undefined;
+  try {
+    problem = JSON.parse(text) as Problem;
+  } catch {
+    problem = undefined;
+  }
+  const ownWords = [problemType("daily-limit"), problemType("storage-full"), problemType("photos-not-ready")];
+  if (res.status >= 500 && res.status !== 501 && !ownWords.includes(problem?.type ?? "")) return { message: downMessage };
+  return { message: problem?.detail ?? text, problem };
+}
+
+export const errorMessage = async (res: Response) => (await readProblem(res)).message;
+
+export async function errorResult(res: Response): Promise<Answer> {
+  const { message, problem } = await readProblem(res);
+  return failed(res.status, message, problem);
+}
+
+// A tool's answer: its first text is the JSON it gives again as structuredContent. A route that answers
+// no content gives neither.
+export function done(content: CallToolResult["content"]): Answer {
+  const [first] = content;
+  const json = first?.type === "text" && first.text !== "" ? { structuredContent: JSON.parse(first.text) } : {};
+  return { result: { content, ...json }, outcome: "ok" };
 }

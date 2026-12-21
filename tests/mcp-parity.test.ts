@@ -8,7 +8,10 @@ import { connect, workerFetch } from "./mcp-client.ts";
 const fixture = inject("auth");
 
 // Tools with no REST operation of their own. Each needs a reason here.
-const extras: string[] = [];
+const extraReasons: Record<string, string> = {
+  get_me: "A job tool: who is signed in and their kitchen in one call, over me and get_kitchen (tests/mcp-jobs.test.ts).",
+};
+const extras = Object.keys(extraReasons);
 
 // Tools that answer otherwise than their operation. Each needs a reason here and a test of it.
 const differences: Record<string, string> = {
@@ -74,8 +77,13 @@ describe("MCP tools and the API", () => {
     for (const name of attachmentOperations) expect(names).toContain(name);
   });
 
-  it("names each difference of a tool from its operation, and only tools that exist", async () => {
+  it("names each extra and each difference of a tool from its operation, and only tools that exist", async () => {
     const names = (await tools()).map((tool) => tool.name);
+
+    for (const [name, reason] of Object.entries(extraReasons)) {
+      expect(names).toContain(name);
+      expect(reason.length, name).toBeGreaterThan(0);
+    }
 
     for (const [name, reason] of Object.entries(differences)) {
       expect(names).toContain(name);
@@ -165,10 +173,12 @@ describe("MCP tools and the API", () => {
     }
   });
 
-  it("lists tools in a fixed order that follows the routes, for a cook and for the owner", async () => {
+  // Job tools are not routes: until the route tools go, only the route tools' order is checked.
+  it("lists the route tools in a fixed order that follows the routes, for a cook and for the owner", async () => {
+    const routeTools = (listed: Tool[]) => listed.map((tool) => tool.name).filter((name) => routes.some((route) => route.operationId === name));
     for (const [token, owner] of [[undefined, false], [fixture.owner, true]] as const) {
-      const first = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
-      const second = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
+      const first = routeTools(await tools(token ?? fixture.cookA));
+      const second = routeTools(await tools(token ?? fixture.cookA));
       const expected = routes.filter((route) => owner || route["x-access"] !== "owner").map((route) => route.operationId);
 
       expect(second).toEqual(first);

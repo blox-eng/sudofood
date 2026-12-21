@@ -8,6 +8,7 @@ import { readHosts } from "../config.ts";
 import { batchMessage, cookCallsAllowed, cookReadMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
 import { recordActivity } from "./activity.ts";
 import { toolErrorFor } from "./errors.ts";
+import { jobs } from "./jobs.ts";
 import { createServer } from "./server.ts";
 
 // Who is calling, from the token the Worker has checked, and whether that account is the owner's. The
@@ -32,24 +33,25 @@ const listenMessage = "sudo.food sends no notifications, so there is nothing to 
 const isListen = (message: unknown) =>
   typeof message === "object" && message !== null && (message as { method?: unknown }).method === "subscriptions/listen";
 
-const toolRoutes = new Map(routes.map((route) => [route.operationId, route]));
+// Each tool's access, a job's before a route's of the same name.
+const toolAccess = new Map<string, string>([...routes.map((route) => [route.operationId, route["x-access"]] as const), ...jobs.map((job) => [job.name, job.access] as const)]);
 
-function calledRoute(message: unknown) {
+function calledAccess(message: unknown) {
   if (typeof message !== "object" || message === null) return undefined;
   const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
   if (method !== "tools/call" || typeof params?.name !== "string") return undefined;
-  return toolRoutes.get(params.name);
+  return toolAccess.get(params.name);
 }
 
 // A call to a cook's or the owner's tool needs a live session, and counts against the cook's own
 // minute (COOK_LIMIT), not the minute's reads.
-const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledRoute(message)?.["x-access"] ?? "");
+const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledAccess(message) ?? "");
 
 // A message that echoes a requestState counts as a read, cook call or not: the SDK checks the state
 // before any route's own limit, so a flood of bad states meets the minute's limit first.
 const echoesState = (message: unknown) =>
   typeof message === "object" && message !== null && (message as { params?: { requestState?: unknown } }).params?.requestState !== undefined;
-const isOwnerCall = (message: unknown) => calledRoute(message)?.["x-access"] === "owner";
+const isOwnerCall = (message: unknown) => calledAccess(message) === "owner";
 
 // A cook's server lists no owner tool, so a call to one by name gets the owner-only words here, as the
 // REST route answers, not the SDK's "not found". A batch that holds one is refused whole.

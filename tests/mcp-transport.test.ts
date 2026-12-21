@@ -5,6 +5,7 @@ import { routes } from "../src/api/app.ts";
 import { authenticate } from "../src/auth/verify.ts";
 import worker from "../src/index.ts";
 import { readAllowed } from "../src/limits.ts";
+import { jobs } from "../src/mcp/jobs.ts";
 import { connect } from "./mcp-client.ts";
 
 vi.mock("../src/auth/verify.ts", async (importOriginal) => {
@@ -21,7 +22,8 @@ const fixture = inject("auth");
 const modern = "2026-07-28";
 const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 const bearer = { authorization: `Bearer ${fixture.cookA}` };
-const toolCount = routes.filter((route) => route["x-access"] !== "owner").length;
+// A job of a route's name replaces that route's tool.
+const toolCount = new Set([...routes.filter((route) => route["x-access"] !== "owner").map((route) => route.operationId), ...jobs.filter((job) => job.access !== "owner").map((job) => job.name)]).size;
 
 const send = (init: RequestInit) => worker.fetch(new Request("http://localhost/mcp", init), env, createExecutionContext());
 const rpc = (body: unknown, headers: Record<string, string> = {}) =>

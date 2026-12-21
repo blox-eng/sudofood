@@ -3,7 +3,6 @@ import {
   type CallToolResult,
   createRequestStateCodec,
   fromJsonSchema,
-  type InputRequiredResult,
   inputRequired,
   inputResponse,
   McpServer,
@@ -22,10 +21,11 @@ import { maxPhotos } from "../api/routes/photos.ts";
 import { downMessage, photosMessage, problemType } from "../api/errors.ts";
 import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
-import { type Activity, recordActivity } from "./activity.ts";
+import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
-import { badShape, toolErrorFor, type Problem } from "./errors.ts";
+import { type Answer, badShape, done, errorMessage, errorResult, failed, toolErrorFor } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
+import { type Job, type JobTools, jobs, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
@@ -145,8 +145,17 @@ function opened(schema: unknown): unknown {
 
 const validator = new CfWorkerJsonSchemaValidator();
 
-function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
-  const schema = outputSchemaFor(route);
+// A job's answer is its first route's, with each part it adds as an optional key. A part the caller
+// has none of, such as a kitchen not saved yet, is null.
+function jobOutput(job: Job): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
+  const first = outputSchemaFor(toolRoute(job.routes[0]!));
+  if (job.parts === undefined) return first;
+  if (!(first instanceof z.ZodObject)) throw new Error(`${job.name}: a job with parts needs an object answer`);
+  const parts = Object.entries(job.parts).map(([key, operationId]) => [key, (outputSchemaFor(toolRoute(operationId)) ?? z.unknown()).nullable().optional()]);
+  return first.extend(Object.fromEntries(parts));
+}
+
+function openedOutput(schema: ReturnType<typeof outputSchemaFor>): StandardSchemaWithJSON | undefined {
   if (schema === undefined) return undefined;
   const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
   // A tool's outputSchema is an object: an answer of several shapes is one of them.
@@ -165,14 +174,7 @@ function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape 
 // One input object for a tool: the route's path, query and body fields together.
 function inputSchema(route: Route): z.ZodObject {
   const { params, query, body } = shapes(route);
-  const shape: Shape = { ...params, ...query, ...body };
-  const names = Object.keys(shape).join(", ");
-  return z.strictObject(shape, {
-    error: (issue) =>
-      issue.code === "unrecognized_keys"
-        ? `Unknown input ${issue.keys.map((key) => `'${clip(key)}'`).join(", ")}. ${route.operationId} takes: ${names}.`
-        : undefined,
-  });
+  return strictInput(route.operationId, { ...params, ...query, ...body });
 }
 
 // What the SDK gets: the input's JSON Schema, on a schema that takes anything. The SDK would put
@@ -194,15 +196,16 @@ function described(input: z.ZodObject): StandardSchemaWithJSON<Args, Args> {
 // A tool's schemas: the strict input the tool checks, the input's JSON Schema the SDK lists, and the
 // outputSchema the SDK lists and checks structuredContent with.
 type ToolSchemas = { input: z.ZodObject; listed: StandardSchemaWithJSON<Args, Args>; output?: StandardSchemaWithJSON };
-const toolSchemas = new Map<string, ToolSchemas>();
+const toolSchemas = new WeakMap<Route | Job, ToolSchemas>();
 
 // Built once per isolate: every request builds a server, and zod's conversions would cost most of its CPU.
-function schemasOf(route: Route): ToolSchemas {
-  let schemas = toolSchemas.get(route.operationId);
+function schemasOf(tool: Route | Job): ToolSchemas {
+  let schemas = toolSchemas.get(tool);
   if (schemas === undefined) {
-    const input = inputSchema(route);
-    schemas = { input, listed: described(input), output: openedOutput(route) };
-    toolSchemas.set(route.operationId, schemas);
+    const isJob = "run" in tool;
+    const input = isJob ? tool.input : inputSchema(tool);
+    schemas = { input, listed: described(input), output: openedOutput(isJob ? jobOutput(tool) : outputSchemaFor(tool)) };
+    toolSchemas.set(tool, schemas);
   }
   return schemas;
 }
@@ -219,14 +222,6 @@ function parseInput(input: z.ZodObject, args: unknown) {
 // A protocol error, so the SDK sends the message as it is.
 const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.InvalidParams, message);
 
-// What a tool answers, and how the call went for the activity record. code is the tool error's code, or
-// the JSON-RPC error code of a refused call, as text.
-type Answer = { result: CallToolResult | InputRequiredResult; outcome: Activity["outcome"]; code?: string };
-
-const failed = (status: number, message: string, problem?: Problem): Answer => {
-  const result = toolErrorFor(status, problem, message);
-  return { result, outcome: "tool_error", code: JSON.parse((result.content[0] as { text: string }).text).code };
-};
 const refused = (message: string): Answer => ({
   result: toolErrorFor(400, undefined, message),
   outcome: "refused",
@@ -251,36 +246,6 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
     init.body = JSON.stringify(Object.fromEntries(pick(body)));
   }
   return api.request(url, init, env);
-}
-
-// A server error reads as the down words, except the daily limit, the storage ceiling and photos not
-// switched on yet, whose words say when to come back, and a 501, whose words say what is not built yet.
-async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
-  const text = await res.text();
-  let problem: Problem | undefined;
-  try {
-    problem = JSON.parse(text) as Problem;
-  } catch {
-    problem = undefined;
-  }
-  const ownWords = [problemType("daily-limit"), problemType("storage-full"), problemType("photos-not-ready")];
-  if (res.status >= 500 && res.status !== 501 && !ownWords.includes(problem?.type ?? "")) return { message: downMessage };
-  return { message: problem?.detail ?? text, problem };
-}
-
-const errorMessage = async (res: Response) => (await readProblem(res)).message;
-
-async function errorResult(res: Response): Promise<Answer> {
-  const { message, problem } = await readProblem(res);
-  return failed(res.status, message, problem);
-}
-
-// A tool's answer: its first text is the JSON it gives again as structuredContent. A route that answers
-// no content gives neither.
-function done(content: CallToolResult["content"]): Answer {
-  const [first] = content;
-  const json = first?.type === "text" && first.text !== "" ? { structuredContent: JSON.parse(first.text) } : {};
-  return { result: { content, ...json }, outcome: "ok" };
 }
 
 type Checkpoint = { question: string; answers: string[]; fix: string };
@@ -693,7 +658,8 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           } catch (err) {
             if (err instanceof Error && err.message === "expired") return { kind: "expired" } satisfies ExpiredState;
             const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
-            const tool = toolRoutes.some((route) => route.operationId === named) ? named! : ctx.mcpReq.method;
+            const known = toolRoutes.some((route) => route.operationId === named) || jobs.some((job) => job.name === named);
+            const tool = known ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));
             throw err;
           }
@@ -702,41 +668,60 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     },
   );
 
-  // The owner's tools only for the owner's account; each route checks the token again.
-  for (const route of toolRoutes.filter((candidate) => caller.owner === true || candidate["x-access"] !== "owner")) {
-    const { input, listed, output } = schemasOf(route);
+  const register = (tool: Route | Job, config: { title?: string; description?: string; annotations: ToolAnnotations }, run: (args: Args, ctx: ServerContext) => Promise<Answer>) => {
+    const name = "run" in tool ? tool.name : tool.operationId;
+    const { listed, output } = schemasOf(tool);
     server.registerTool(
-      route.operationId,
-      {
-        title: route.summary,
-        description: route.description,
-        inputSchema: listed,
-        outputSchema: output,
-        annotations: annotationsFor(route),
-        // ChatGPT reads the sign-in scheme from each tool.
-        _meta: { securitySchemes: [{ type: "oauth2" }] },
-      },
+      name,
+      // ChatGPT reads the sign-in scheme from each tool.
+      { ...config, inputSchema: listed, outputSchema: output, _meta: { securitySchemes: [{ type: "oauth2" }] } },
       async (args, ctx) => {
         const started = Date.now();
         let answer: Answer;
         try {
-          answer = await answerTool(env, context.era, caller, route, input, args, ctx);
+          answer = await run(args, ctx);
         } catch {
           // The SDK would send the exception's own words, which may name what failed inside.
-          console.error(`mcp: ${route.operationId} threw`);
+          console.error(`mcp: ${name} threw`);
           answer = failed(500, downMessage);
         }
         // The SDK checks the answer against the output schema after this handler returns, and would
         // send its own words for a mismatch: the same check runs here, so the row and the answer agree.
         const structured = (answer.result as CallToolResult).structuredContent;
         if (answer.outcome === "ok" && output !== undefined && (structured === undefined || (await output["~standard"].validate(structured)).issues !== undefined)) {
-          console.error(`mcp: ${route.operationId} answered outside its output schema`);
+          console.error(`mcp: ${name} answered outside its output schema`);
           answer = { result: badShape(), outcome: "tool_error", code: "SERVICE_ERROR" };
         }
-        record(ctx, route.operationId, started, answer.outcome, answer.code);
+        record(ctx, name, started, answer.outcome, answer.code);
         return answer.result;
       },
     );
+  };
+  const mayCall = (access: string) => caller.owner === true || access !== "owner";
+
+  // The owner's tools only for the owner's account; each route checks the token again. A job of the
+  // same name replaces its route's tool.
+  for (const route of toolRoutes.filter((candidate) => mayCall(candidate["x-access"]) && !jobs.some((job) => job.name === candidate.operationId))) {
+    const { input } = schemasOf(route);
+    register(route, { title: route.summary, description: route.description, annotations: annotationsFor(route) }, (args, ctx) =>
+      answerTool(env, context.era, caller, route, input, args, ctx),
+    );
+  }
+
+  for (const job of jobs.filter((candidate) => mayCall(candidate.access))) {
+    const annotations = { readOnlyHint: job.effect === "read", destructiveHint: job.effect === "destroy", idempotentHint: job.idempotent, openWorldHint: false };
+    register(job, { title: job.title, description: job.description, annotations }, async (args, ctx) => {
+      const parsed = parseInput(job.input, args);
+      if (!parsed.success) return refused(parsed.error.issues[0]!.message);
+      const tools: JobTools = {
+        answer: (operationId, routeArgs) => {
+          const route = toolRoute(operationId);
+          return answerTool(env, context.era, caller, route, schemasOf(route).input, routeArgs, ctx);
+        },
+        read: (operationId, routeArgs) => callRoute(toolRoute(operationId), routeArgs, env, caller),
+      };
+      return job.run(parsed.data, tools);
+    });
   }
 
   // Resources read as the signed-in caller, as tools do: each read counts as the cook's, never in the
