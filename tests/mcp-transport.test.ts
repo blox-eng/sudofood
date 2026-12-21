@@ -129,7 +129,7 @@ describe("MCP over HTTP, with no sessions", () => {
   });
 
   it("refuses a 2026-07-28 tools/call whose Mcp-Name is not the tool it calls", async () => {
-    const body = modernRequest("tools/call", { name: "list_recipes", arguments: {} });
+    const body = modernRequest("tools/call", { name: "find_recipes", arguments: {} });
     const res = await rpc(body, modernHeaders("tools/call", modern, "get_recipe"));
 
     expect(res.status).toBe(400);
@@ -161,7 +161,7 @@ describe("MCP over HTTP, with no sessions", () => {
 
   it("answers a body over 64 KiB 413, with CORS and the security headers, before it checks the token", async () => {
     vi.mocked(authenticate).mockClear();
-    const big = JSON.stringify(legacyCall(1, "list_recipes", { filter: "x".repeat(65_536) }));
+    const big = JSON.stringify(legacyCall(1, "find_recipes", { filter: "x".repeat(65_536) }));
 
     const res = await send({ method: "POST", headers: { ...accept, origin: "https://claude.ai" }, body: big });
 
@@ -245,7 +245,7 @@ describe("modern reads", () => {
 
 describe("legacy batches", () => {
   it("refuses a batch of 21 calls with the batch words", async () => {
-    const batch = Array.from({ length: 21 }, (_, i) => legacyCall(i + 1, "list_recipes"));
+    const batch = Array.from({ length: 21 }, (_, i) => legacyCall(i + 1, "find_recipes"));
 
     const res = await rpc(batch);
 

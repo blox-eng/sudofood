@@ -79,7 +79,7 @@ describe("every MCP request needs a checked sign-in", () => {
     const { authorization, ...anonymous } = session;
 
     for (const headers of [{}, anonymous]) {
-      const res = await rpc(call(1, "list_recipes"), headers);
+      const res = await rpc(call(1, "find_recipes"), headers);
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toBe(challenge);
     }
@@ -257,7 +257,7 @@ describe("cross-origin requests to MCP", () => {
       await rpc(initialize),
       await rpc(initialize, { origin: "https://evil.example" }),
       await rpc(initialize, bearer(fixture.cookA)),
-      await rpc(call(1, "list_recipes"), session),
+      await rpc(call(1, "find_recipes"), session),
       await withEnv({})(new Request("http://localhost/mcp", { method: "GET", headers: session })),
       await preflight("https://claude.ai"),
       await preflight("https://evil.example"),

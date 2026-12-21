@@ -23,7 +23,7 @@ import { photosReady, readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
-import { type Answer, badShape, done, errorMessage, errorResult, failed, toolErrorFor } from "./errors.ts";
+import { type Answer, badShape, done, errorMessage, errorResult, failed, refused } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { type Job, jobs, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
@@ -145,14 +145,16 @@ function opened(schema: unknown): unknown {
 
 const validator = new CfWorkerJsonSchemaValidator();
 
-// A job's answer is its first route's, with each part it adds as an optional key. A part the caller
-// has none of, such as a kitchen not saved yet, is null.
+// A job answers as any of its routes that is not a part, with each part it adds as an optional key. A
+// part the caller has none of, such as a kitchen not saved yet, is null.
 function jobOutput(job: Job): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
-  const first = outputSchemaFor(toolRoute(job.routes[0]!));
-  if (job.parts === undefined) return first;
-  if (!(first instanceof z.ZodObject)) throw new Error(`${job.name}: a job with parts needs an object answer`);
-  const parts = Object.entries(job.parts).map(([key, operationId]) => [key, (outputSchemaFor(toolRoute(operationId)) ?? z.unknown()).nullable().optional()]);
-  return first.extend(Object.fromEntries(parts));
+  const partRoutes = Object.values(job.parts ?? {});
+  const answers = job.routes.filter((operationId) => !partRoutes.includes(operationId)).map((operationId) => outputSchemaFor(toolRoute(operationId)));
+  if (answers.every((schema) => schema === undefined)) return undefined;
+  if (answers.includes(undefined)) throw new Error(`${job.name}: a job answers JSON from all its routes or from none`);
+  const parts = Object.entries(job.parts ?? {}).map(([key, operationId]) => [key, (outputSchemaFor(toolRoute(operationId)) ?? z.unknown()).nullable().optional()]);
+  const shaped = answers.flatMap((schema) => (schema instanceof z.ZodUnion ? schema.options : [schema!])).map((schema) => schema.extend(Object.fromEntries(parts)));
+  return shaped.length === 1 ? shaped[0] : z.union(shaped);
 }
 
 function openedOutput(schema: ReturnType<typeof outputSchemaFor>): StandardSchemaWithJSON | undefined {
@@ -224,12 +226,6 @@ const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.I
 
 const expiredForm = "This confirm form expired. Call the tool again to be asked again.";
 const foreignState = "This answer is for another call. Call the tool again.";
-
-const refused = (message: string): Answer => ({
-  result: toolErrorFor(400, undefined, message),
-  outcome: "refused",
-  code: String(ProtocolErrorCode.InvalidParams),
-});
 
 // Calls the route in-process, so a tool answers exactly what the REST API answers.
 async function callRoute(route: Route, args: Record<string, unknown>, env: Env, caller: Caller): Promise<Response> {

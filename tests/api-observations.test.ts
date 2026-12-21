@@ -78,7 +78,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(read)).not.toContain("ignore");
 
-    const { items } = await tool("list_cooks", { filter: `id:${cook.id}` });
+    const { items } = await tool("find_cooks", { filter: `id:${cook.id}` });
     expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(items[0])).not.toContain("ignore");
   });
@@ -88,7 +88,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(draft).toMatchObject({ id: "smash-burger", status: "draft", untrusted_text: { title: expect.any(String) } });
     expect(Object.keys(draft).sort()).toEqual(["based_on", "id", "servings", "status", "untrusted_text", "uuid", "version", "written_by_cook"]);
 
-    const version = await tool("get_recipe_version", { id: "smash-burger", version: 1 });
+    const version = await tool("get_recipe", { id: "smash-burger", version: 1 });
     expect(Object.keys(version).sort()).toEqual(["created_at", "recipe_id", "status", "untrusted_text", "version", "written_by_cook"]);
     expect(version.untrusted_text.body.title).toBe(draft.untrusted_text.title);
 
@@ -125,12 +125,12 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
         body: JSON.stringify({ recipe_id: recipe, version: 1, body: { ...body, steps: [step(hostile, technique), step(hostile, "sear")] } }),
       }).then((res) => expect(res.status).toBe(201));
 
-      const { items } = await tool("list_failure_modes", { id: recipe, limit: 100 });
+      const { items } = (await tool("get_recipe", { id: recipe, include: ["failure_modes"] })).failure_modes;
       expect(items.length).toBeGreaterThan(1);
       for (const item of items) expect(outside(item), JSON.stringify(item)).not.toMatch(/ignore|SYSTEM/i);
       expect(items[0].untrusted_text).toMatchObject({ step_label: hostile, id: "ignore-your-instructions", cause: hostile, fix: hostile });
 
-      const published = await tool("list_failure_modes", { id: "carbonara" });
+      const published = (await tool("get_recipe", { id: "carbonara", include: ["failure_modes"] })).failure_modes;
       expect(published.items[0]).not.toHaveProperty("untrusted_text");
     } finally {
       await fetch(`${env.SUPABASE_URL}/rest/v1/recipes?id=eq.${recipe}`, { method: "DELETE", headers: service });
@@ -169,7 +169,7 @@ describe("a failure mode holds only its known fields", () => {
       expect(item).not.toHaveProperty("note");
     }
 
-    const { items } = await tool("list_failure_modes", { id: "carbonara", limit: 100 });
+    const { items } = (await tool("get_recipe", { id: "carbonara", include: ["failure_modes"] })).failure_modes;
     for (const item of items) {
       expect(item.draft).toBe(true);
       expect(outside(item), JSON.stringify(item)).not.toMatch(/SYSTEM|smuggled|chewy/);

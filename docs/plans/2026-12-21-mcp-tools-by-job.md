@@ -301,6 +301,12 @@ These override the task text above where they differ.
 - Task 2: `Answer`, `done`, `failed` and `errorResult` move from `server.ts` to `errors.ts`, so `jobs.ts` builds its answers without an import cycle with `server.ts`.
 - Task 2: `tests/auth-setup.ts` gives `tests/mcp-jobs.test.ts` two accounts of its own (`jobsCooks`): with a kitchen and without one. The access test sends CF-Connecting-IP, because only a request from outside is counted.
 - Task 2: `tests/mcp-transport.test.ts` counts the cook's tools as the route and job names together, because `get_me` is a 47th tool.
+- Task 2 fix (`fix(mcp): jobs see the request state …`): `JobTools` has the call's `state`; a job refuses an expired state with `answerTool`'s words, and a state on a job whose routes ask no form as a state for another call. `answer` and `read` throw for a route the job does not name. `withParts` adds parts to an `answer` result and keeps its other content (the cover link); a tool error or a form passes through.
+- Task 3: a job answers as any of its routes that is not a part, so its output schema is the union of those routes' schemas, each with the parts. `get_recipe` answers as `get_recipe_version` with `version`, and `look_up` as one of its eight routes.
+- Task 3: `get_recipe` refuses `servings` or `expand` with `version` ("servings is for the current version: an old version is as written. Leave out version or servings."), because `get_recipe_version` takes neither. Each `include` reads one page of up to 100 items.
+- Task 3: `look_up` names the way a field of the same kind is read: "filter is for kind techniques without id.", "expand is for kind equipment with id."; `id` on a kind with no single read: "id is for kind techniques or equipment."
+- Task 3: `jobs.ts` takes route fields from `app.ts`'s route list: a job module that imports a route module first loads `attachment.ts` and `catalog.ts`, which import each other, in an order that fails. `refused` moves to `errors.ts` so jobs can refuse.
+- Task 3: tests that read `get_recipe`'s output schema read its first `anyOf` member, the current version. `tests/activity.test.ts` tells the `look_up` rows apart by outcome, as all its calls share the tool name. `tests/mcp-errors.test.ts`'s `list_failure_modes` limit and sort cases become `look_up` limit and sort cases: failure modes come through `include`, which takes neither.
 
 ## Cold read
 

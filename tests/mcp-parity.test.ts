@@ -2,6 +2,7 @@ import type { Tool } from "@modelcontextprotocol/client";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { describe, expect, inject, it } from "vitest";
 import { routes } from "../src/api/app.ts";
+import { jobs } from "../src/mcp/jobs.ts";
 import { instructions } from "../src/mcp/server.ts";
 import { connect, workerFetch } from "./mcp-client.ts";
 
@@ -10,6 +11,9 @@ const fixture = inject("auth");
 // Tools with no REST operation of their own. Each needs a reason here.
 const extraReasons: Record<string, string> = {
   get_me: "A job tool: who is signed in and their kitchen in one call, over me and get_kitchen (tests/mcp-jobs.test.ts).",
+  find_recipes: "A job tool: finds recipes, over list_recipes (tests/mcp-jobs.test.ts).",
+  look_up: "A job tool: techniques, equipment, capabilities, ingredients, standards and conversions by kind (tests/mcp-jobs.test.ts).",
+  find_cooks: "A job tool: finds cooks, over list_cooks (tests/mcp-jobs.test.ts).",
 };
 const extras = Object.keys(extraReasons);
 
@@ -18,6 +22,9 @@ const differences: Record<string, string> = {
   get_attachment_content:
     "The operation answers with the file's bytes. A tool returns no bytes, so it returns {download_url}, the operation's own address, " +
     "after get_attachment's check (tests/mcp-cook.test.ts).",
+  get_recipe:
+    "A job tool of the same name: it adds version, which answers as get_recipe_version, and include, which adds the versions " +
+    "and the failure modes, with its own description (tests/mcp-jobs.test.ts).",
   update_cook_step:
     "Marking a step with a checkpoint done asks the checkpoint: a client that shows forms asks the cook and the answer is recorded " +
     "as the observation checkpoint-<step>; otherwise the question follows the cook as a second text item (tests/mcp-cook.test.ts).",
@@ -134,10 +141,11 @@ describe("MCP tools and the API", () => {
     }
   });
 
-  it("gives each tool the operation's description, title and inputs", async () => {
+  // A job of an operation's name has its own description and inputs.
+  it("gives each route tool the operation's description, title and inputs", async () => {
     const listed = await tools();
 
-    for (const op of await operations()) {
+    for (const op of (await operations()).filter((candidate) => !jobs.some((job) => job.name === candidate.operationId))) {
       const tool = toolFor(listed, op);
       expect(tool.description, op.operationId).toBe(op.description);
       expect(tool.title, op.operationId).toBe(op.summary);
@@ -175,11 +183,12 @@ describe("MCP tools and the API", () => {
 
   // Job tools are not routes: until the route tools go, only the route tools' order is checked.
   it("lists the route tools in a fixed order that follows the routes, for a cook and for the owner", async () => {
-    const routeTools = (listed: Tool[]) => listed.map((tool) => tool.name).filter((name) => routes.some((route) => route.operationId === name));
+    const isJob = (name: string) => jobs.some((job) => job.name === name);
+    const routeTools = (listed: Tool[]) => listed.map((tool) => tool.name).filter((name) => !isJob(name) && routes.some((route) => route.operationId === name));
     for (const [token, owner] of [[undefined, false], [fixture.owner, true]] as const) {
       const first = routeTools(await tools(token ?? fixture.cookA));
       const second = routeTools(await tools(token ?? fixture.cookA));
-      const expected = routes.filter((route) => owner || route["x-access"] !== "owner").map((route) => route.operationId);
+      const expected = routes.filter((route) => (owner || route["x-access"] !== "owner") && !isJob(route.operationId)).map((route) => route.operationId);
 
       expect(second).toEqual(first);
       expect(first).toEqual(expected);

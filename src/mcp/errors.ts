@@ -1,4 +1,4 @@
-import type { CallToolResult, InputRequiredResult } from "@modelcontextprotocol/server";
+import { type CallToolResult, type InputRequiredResult, ProtocolErrorCode } from "@modelcontextprotocol/server";
 import { downMessage, problemType } from "../api/errors.ts";
 import type { Activity } from "./activity.ts";
 
@@ -59,6 +59,13 @@ export const failed = (status: number, message: string, problem?: Problem): Answ
   const result = toolErrorFor(status, problem, message);
   return { result, outcome: "tool_error", code: JSON.parse((result.content[0] as { text: string }).text).code };
 };
+
+// Input the tool refuses before any route runs.
+export const refused = (message: string): Answer => ({
+  result: toolErrorFor(400, undefined, message),
+  outcome: "refused",
+  code: String(ProtocolErrorCode.InvalidParams),
+});
 
 // A server error reads as the down words, except the daily limit, the storage ceiling and photos not
 // switched on yet, whose words say when to come back, and a 501, whose words say what is not built yet.

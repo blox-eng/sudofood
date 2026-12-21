@@ -40,23 +40,24 @@ describe("MCP errors", () => {
       ["get_recipe", { id: "porchetta", servings: "many" }],
       ["get_recipe", { id: "porchetta", serves: 4 }],
       ["get_recipe", { id: "\ud800" }],
-      ["list_recipes", { filter: "secret:1" }],
-      ["list_recipes", { filter: "total_minutes:1.5" }],
-      ["list_recipes", { filter: "level:" }],
-      ["list_recipes", { filter: "a)" }],
-      ["list_recipes", { filter: "total_minutes:[1 40]" }],
-      ["list_recipes", { filter: ["pasta"] }],
-      ["list_recipes", { sort: "secret" }],
-      ["list_recipes", { limit: 1000 }],
-      ["list_recipes", { next: 5 }],
-      ["get_recipe_version", { id: "carbonara", version: 0 }],
-      ["list_standards", { filter: "colour:red" }],
-      ["list_standards", { food: "pork" }],
-      ["get_conversion", {}],
-      ["get_conversion", { from: 2 }],
-      ["get_conversion", { from: "x".repeat(201) }],
-      ["list_failure_modes", { id: "porchetta", limit: 0 }],
-      ["list_failure_modes", { id: "porchetta", sort: "cause" }],
+      ["get_recipe", { id: "porchetta", include: ["steps"] }],
+      ["find_recipes", { filter: "secret:1" }],
+      ["find_recipes", { filter: "total_minutes:1.5" }],
+      ["find_recipes", { filter: "level:" }],
+      ["find_recipes", { filter: "a)" }],
+      ["find_recipes", { filter: "total_minutes:[1 40]" }],
+      ["find_recipes", { filter: ["pasta"] }],
+      ["find_recipes", { sort: "secret" }],
+      ["find_recipes", { limit: 1000 }],
+      ["find_recipes", { next: 5 }],
+      ["get_recipe", { id: "carbonara", version: 0 }],
+      ["look_up", { kind: "standards", filter: "colour:red" }],
+      ["look_up", { kind: "standards", food: "pork" }],
+      ["look_up", { kind: "conversions" }],
+      ["look_up", { kind: "conversions", from: 2 }],
+      ["look_up", { kind: "conversions", from: "x".repeat(201) }],
+      ["look_up", { kind: "techniques", limit: 0 }],
+      ["look_up", { kind: "techniques", sort: "cause" }],
     ];
 
     for (const [name, args] of cases) {
@@ -77,10 +78,10 @@ describe("MCP errors", () => {
     expect(await toolError("get_recipe", {})).toBe("id is required.");
     expect(await toolError("get_recipe", { id: "porchetta", servings: 0 })).toBe("Servings must be between 1 and 100.");
     expect(await toolError("get_recipe", { id: "porchetta", serves: 4 })).toMatch(/^Unknown input 'serves'\. get_recipe takes: id, servings/);
-    expect(await toolError("list_recipes", { filter: "total_minutes:1.5" })).toBe("`total_minutes` takes a whole number, not `1.5`.");
-    expect(await toolError("list_recipes", { filter: "level:" })).toBe("The filter `level:` is not valid Lucene: a value is missing at position 6.");
+    expect(await toolError("find_recipes", { filter: "total_minutes:1.5" })).toBe("`total_minutes` takes a whole number, not `1.5`.");
+    expect(await toolError("find_recipes", { filter: "level:" })).toBe("The filter `level:` is not valid Lucene: a value is missing at position 6.");
     expect(await toolError("get_recipe", { id: "a\udc00" })).toBe("id is not valid.");
-    expect(await toolError("list_failure_modes", { id: "\ud800b" })).toBe("id is not valid.");
+    expect(await toolError("get_recipe", { id: "\ud800b", include: ["failure_modes"] })).toBe("id is not valid.");
   });
 
   it("takes a filter as the REST API does", async () => {
@@ -90,7 +91,7 @@ describe("MCP errors", () => {
     // two reads. Compare them again until they come from one moment.
     await vi.waitFor(
       async () => {
-        const result: any = await client.callTool({ name: "list_recipes", arguments: { filter } });
+        const result: any = await client.callTool({ name: "find_recipes", arguments: { filter } });
         // The same cook on both sides: another test file may save this cook a kitchen meanwhile, and a kitchen changes the answer.
         const rest = await (
           await exports.default.fetch(`http://api.localhost:8787/recipes?filter=${encodeURIComponent(filter)}`, {
@@ -115,7 +116,7 @@ describe("MCP errors", () => {
     const { client } = await connect(fixture.cookA);
     vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response("the database broke", { status: 500 }));
 
-    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    const result: any = await client.callTool({ name: "find_recipes", arguments: {} });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
   });
@@ -126,7 +127,7 @@ describe("MCP errors", () => {
     vi.spyOn(untrustedModule, "untrusted").mockImplementation(() => {
       throw new Error("secret detail");
     });
-    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    const result: any = await client.callTool({ name: "find_recipes", arguments: {} });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
   });
@@ -136,7 +137,7 @@ describe("MCP errors", () => {
     const problem = { type: "https://sudo.food/problems/unavailable", title: "Unavailable", status: 503, detail: "The database is down." };
     vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(problem, { status: 503 }));
 
-    const result: any = await client.callTool({ name: "list_recipes", arguments: {} });
+    const result: any = await client.callTool({ name: "find_recipes", arguments: {} });
     expect(result.isError).toBe(true);
     expect(result.content).toHaveLength(1);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });

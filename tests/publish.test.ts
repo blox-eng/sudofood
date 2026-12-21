@@ -148,8 +148,9 @@ describe("a cook-written recipe, as an assistant reads it", () => {
 
   it("holds the author's words in untrusted_text", async () => {
     expect((await send(cookA, "PATCH", `/recipes/${live}`, { title: injected })).status).toBe(200);
-    for (const [name, args] of [["get_recipe", { id: live }], ["get_recipe_version", { id: live, version: 4 }]] as const) {
-      const answer = answerOf(await modernTool(cookB, name, args));
+    for (const args of [{ id: live }, { id: live, version: 4 }]) {
+      const answer = answerOf(await modernTool(cookB, "get_recipe", args));
+      const name = JSON.stringify(args);
       expect(answer.written_by_cook, name).toBe(true);
       expect(answer.title ?? answer.body, name).toBeUndefined();
       expect(JSON.stringify(answer.untrusted_text), name).toContain(injected);
@@ -157,11 +158,11 @@ describe("a cook-written recipe, as an assistant reads it", () => {
   });
 
   it("holds its title in untrusted_text in lists", async () => {
-    const listed = answerOf(await modernTool(cookB, "list_recipes", { filter: `id:${live}` }));
+    const listed = answerOf(await modernTool(cookB, "find_recipes", { filter: `id:${live}` }));
     expect(listed.items).toHaveLength(1);
     expect(listed.items[0].title).toBeUndefined();
     expect(listed.items[0].untrusted_text.title).toBe(injected);
-    const versions = answerOf(await modernTool(cookB, "list_recipe_versions", { id: live }));
+    const { versions } = answerOf(await modernTool(cookB, "get_recipe", { id: live, include: ["versions"] }));
     expect(versions.items.every((item: any) => item.title === undefined && typeof item.untrusted_text?.title === "string")).toBe(true);
   });
 
@@ -190,7 +191,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
       expect(step.text).toBeUndefined();
       expect(typeof step.untrusted_text.text).toBe("string");
     }
-    const listed = answerOf(await modernTool(cookB, "list_cooks", { filter: `recipe_id:${live}` }));
+    const listed = answerOf(await modernTool(cookB, "find_cooks", { filter: `recipe_id:${live}` }));
     expect(listed.items[0].title).toBeUndefined();
     expect(listed.items[0].untrusted_text.title).toBe(injected);
     await modernTool(cookB, "delete_cook", { id });
@@ -235,7 +236,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     const changed = await send(cookA, "PATCH", `/recipes/${live}`, { ingredients, steps });
     expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 
-    const modes = answerOf(await modernTool(cookB, "list_failure_modes", { id: live }));
+    const modes = answerOf(await modernTool(cookB, "get_recipe", { id: live, include: ["failure_modes"] })).failure_modes;
     expect(modes.items.length).toBeGreaterThan(0);
     expect(JSON.stringify(modes.items.map((mode: any) => mode.step_label))).not.toContain(injected);
     expect(JSON.stringify(modes.items.map((mode: any) => mode.untrusted_text))).toContain(injected);

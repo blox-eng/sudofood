@@ -190,8 +190,8 @@ describe("the staircase, end to end", () => {
     }
   });
 
-  it("the owner takes a recipe down: gone from list_recipes and its page, and its author's score drops; restore_recipe brings it back", async () => {
-    const listed = async () => (await tool(voter, "list_recipes", { filter: `id:${live}` })).items.length;
+  it("the owner takes a recipe down: gone from find_recipes and its page, and its author's score drops; restore_recipe brings it back", async () => {
+    const listed = async () => (await tool(voter, "find_recipes", { filter: `id:${live}` })).items.length;
     expect(await listed()).toBe(1);
     // A reader's view puts the page in the edge cache; the take-down must clear it.
     expect((await page(live)).status).toBe(200);

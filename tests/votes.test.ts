@@ -72,7 +72,7 @@ describe("a vote, hostile first", () => {
     expect(read.vote).toBe("up");
     expect(read.untrusted_text.vote_comment).toBe(injection);
     expect(read.vote_comment).toBeUndefined();
-    const listed = answerOf(await modernTool(voter, "list_cooks", { filter: `id:${id}` }, {}, noForms));
+    const listed = answerOf(await modernTool(voter, "find_cooks", { filter: `id:${id}` }, {}, noForms));
     expect(listed.items[0].untrusted_text.vote_comment).toBe(injection);
     expect(listed.items[0].vote_comment).toBeUndefined();
   });

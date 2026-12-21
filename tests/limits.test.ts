@@ -133,7 +133,7 @@ describe("limits per minute", () => {
 
   it("count a signed-in cook's public tool calls in a batch per cook; the cook's own tools are not counted", async () => {
     const session = await open({ authorization: `Bearer ${cookF}`, "cf-connecting-ip": newAddress() });
-    await inBatches(Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "list_recipes", { filter: "total_minutes:[* TO 40]" })), session);
+    await inBatches(Array.from({ length: readsPerMinute - 2 }, (_, i) => tool(i + 1, "find_recipes", { filter: "total_minutes:[* TO 40]" })), session);
     const over = await rpc([tool(500, "get_recipe", { id: "carbonara" }), tool(501, "me")], session);
     expect(over.status).toBe(429);
     expect((await over.json()) as unknown).toMatchObject({ error: { message: words.cookReads } });
@@ -157,7 +157,7 @@ describe("limits per minute", () => {
     expect((await over.json()) as unknown).toMatchObject({ error: { message: words.cookReads } });
 
     // The cook's tool calls spend none of the minute's reads.
-    const read = await rpc(tool(2000, "list_recipes", {}), session);
+    const read = await rpc(tool(2000, "find_recipes", {}), session);
     expect(read.status).toBe(200);
     expect((await messages(read))[0].result.isError).toBeFalsy();
   });
@@ -174,7 +174,7 @@ describe("limits per minute", () => {
     expect((await res.json()) as unknown).toMatchObject({ error: { message: "Send at most 20 calls in one batch." } });
 
     // Past 64 KiB the body is refused before it is parsed.
-    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "list_recipes", {})), session);
+    const flood = await rpc(Array.from({ length: 5000 }, (_, i) => tool(i + 1, "find_recipes", {})), session);
     expect(flood.status).toBe(413);
     expect((await flood.json()) as unknown).toMatchObject({ error: { message: expect.stringContaining("64 KiB") } });
   });

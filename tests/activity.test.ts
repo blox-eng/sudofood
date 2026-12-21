@@ -128,10 +128,10 @@ describe("the activity record holds no personal data", () => {
   });
 
   it("clips the client's name to 64 characters", async () => {
-    const res = await modernCall("list_recipes", {}, "c".repeat(100));
+    const res = await modernCall("find_recipes", {}, "c".repeat(100));
     expect(res.status, await res.clone().text()).toBe(200);
     await res.body?.cancel();
-    const rows = await activity("tool:list_recipes", (found) => found.some((row) => row.era === "modern"));
+    const rows = await activity("tool:find_recipes", (found) => found.some((row) => row.era === "modern"));
     expect(rows.find((row) => row.era === "modern")!.client).toBe("c".repeat(64));
   });
 });
@@ -140,11 +140,11 @@ describe("the activity record of odd input", () => {
   it("writes a row for a client name that ends in an emoji or holds a NUL", async () => {
     const emoji = `${"e".repeat(63)}\u{1F373}`;
     for (const name of [emoji, `nul\u0000name`]) {
-      const res = await modernCall("list_cooks", {}, name);
+      const res = await modernCall("find_cooks", {}, name);
       expect(res.status).toBe(200);
       await res.body?.cancel();
     }
-    const rows = await activity("tool:list_cooks", (found) => found.length === 2);
+    const rows = await activity("tool:find_cooks", (found) => found.length === 2);
     expect(rows.map((row) => row.client).sort()).toEqual([emoji, "nulname"].sort());
   });
 
@@ -301,15 +301,15 @@ describe("the activity record of a checkpoint question", () => {
 describe("the activity record", () => {
   it("each tool call writes one row with its outcome", async () => {
     const client = await open(cook);
-    expect((await text(client, "list_equipment")).isError).toBe(false);
-    expect((await text(client, "get_technique", { id: "no-such-technique" })).isError).toBe(true);
-    expect((await text(client, "get_technique", {})).isError).toBe(true);
+    expect((await text(client, "look_up", { kind: "equipment" })).isError).toBe(false);
+    expect((await text(client, "look_up", { kind: "techniques", id: "no-such-technique" })).isError).toBe(true);
+    expect((await text(client, "look_up", {})).isError).toBe(true);
 
-    const ok = await activity("tool:list_equipment", (rows) => rows.length === 1);
+    const ok = await activity("tool:look_up AND outcome:ok", (rows) => rows.length === 1);
     expect(ok[0]).toMatchObject({ outcome: "ok", code: null, era: "legacy" });
     expect(ok[0]!.ms).toBeGreaterThanOrEqual(0);
 
-    const failed = await activity("tool:get_technique", (rows) => rows.length === 2);
+    const failed = await activity("tool:look_up AND (outcome:refused OR outcome:tool_error)", (rows) => rows.length === 2);
     expect(failed.map(({ outcome, code }) => ({ outcome, code })).sort((a, b) => a.outcome.localeCompare(b.outcome))).toEqual([
       { outcome: "refused", code: "-32602" },
       { outcome: "tool_error", code: "NOT_FOUND" },
@@ -319,13 +319,13 @@ describe("the activity record", () => {
   it("an answer that fails the tool's output schema is a tool error, not ok", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     vi.spyOn(untrustedModule, "untrusted").mockReturnValue(JSON.stringify({ items: "not a list" }));
-    const answer = await text(await open(cook), "list_techniques");
+    const answer = await text(await open(cook), "look_up", { kind: "techniques" });
     expect(answer.isError).toBe(true);
     // The mismatch repeats on every call, and a retried write would make a second draft.
     expect(JSON.parse(answer.text)).toEqual({ code: "SERVICE_ERROR", message: badShapeMessage, retryable: false });
 
-    const rows = await activity("tool:list_techniques", (found) => found.length === 1);
-    expect(rows[0]).toMatchObject({ outcome: "tool_error", code: "SERVICE_ERROR" });
+    const rows = await activity("tool:look_up AND outcome:tool_error", (found) => found.some((row) => row.code === "SERVICE_ERROR"));
+    expect(rows.filter((row) => row.code === "SERVICE_ERROR")).toHaveLength(1);
   });
 
   it("the owner's tools/list holds fourteen tools, and a cook's holds none of them", async () => {
@@ -351,20 +351,20 @@ describe("the activity record", () => {
       return real(input, init);
     });
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
-    const answer = await text(await open(cook), "list_equipment");
+    const answer = await text(await open(cook), "look_up", { kind: "equipment" });
     expect(answer.isError).toBe(false);
 
     await vi.waitFor(() => expect(inserts).toBe(1));
     await vi.waitFor(() => expect(error.mock.calls.filter(([message]) => String(message).startsWith("activity:"))).toHaveLength(1));
     const logged = JSON.stringify(error.mock.calls);
-    for (const secret of [cookId, cook, "list_equipment"]) expect(logged).not.toContain(secret);
+    for (const secret of [cookId, cook, "look_up"]) expect(logged).not.toContain(secret);
   });
 
   it("list_activity shows the handle, newest first", async () => {
     const client = await open(cook);
-    await text(client, "list_recipes", { limit: 1 });
-    await text(client, "get_technique", { id: "no-such-technique" });
-    const latest = await activity("", (rows) => rows[0]?.tool === "get_technique" && rows.some((row) => row.tool === "list_recipes"));
+    await text(client, "find_recipes", { limit: 1 });
+    await text(client, "look_up", { kind: "techniques", id: "no-such-technique" });
+    const latest = await activity("", (rows) => rows[0]?.tool === "look_up" && rows.some((row) => row.tool === "find_recipes"));
     const times = latest.map((row) => Date.parse(row.at));
     expect(times).toEqual([...times].sort((a, b) => b - a));
     expect(latest[0]!.handle).toBe(await handle);
@@ -394,7 +394,7 @@ describe("the activity record", () => {
     await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), { ...env, SUPABASE_S3_ACCESS_KEY_ID: "" });
     expect(await activity()).toEqual([]);
 
-    expect((await text(await open(cook), "list_equipment")).isError).toBe(false);
+    expect((await text(await open(cook), "look_up", { kind: "equipment" })).isError).toBe(false);
     expect(await activity("", (rows) => rows.length === 1)).toHaveLength(1);
   });
 });

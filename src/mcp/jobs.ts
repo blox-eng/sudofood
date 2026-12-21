@@ -1,7 +1,8 @@
 import { z } from "@hono/zod-openapi";
 import type { CallToolResult } from "@modelcontextprotocol/server";
+import { routes as apiRoutes } from "../api/app.ts";
 import { clip } from "../domain/text.ts";
-import { type Answer, done, errorResult } from "./errors.ts";
+import { type Answer, done, errorResult, refused } from "./errors.ts";
 import type { State } from "./server.ts";
 import { untrusted } from "./untrusted.ts";
 
@@ -16,8 +17,8 @@ export type JobTools = {
   read: (operationId: string, args: Args) => Promise<Response>;
 };
 
-// One tool for one thing a cook asks, over one or more routes. routes names every route it may call,
-// the first being the one whose answer it gives; parts names the keys it adds to that answer, by route.
+// One tool for one thing a cook asks, over one or more routes. routes names every route it may call;
+// parts names the keys it adds to its answer, by route. Any route that is not a part may give the answer.
 export type Job = {
   name: string;
   title: string;
@@ -69,6 +70,13 @@ export function withParts(answer: Answer, parts: Args): Answer {
   return done([{ type: "text", text: JSON.stringify({ ...json, ...parts }) }, ...rest]);
 }
 
+// A route's path or query fields, for a job that takes them as its own. Through app.ts, which loads the
+// route modules in an order their imports of each other allow.
+function fieldsOf(operationId: string, where: "params" | "query"): Record<string, z.ZodType> {
+  const route = apiRoutes.find((candidate) => candidate.operationId === operationId) as { request?: Partial<Record<typeof where, z.ZodObject>> };
+  return route.request?.[where]?.shape ?? {};
+}
+
 // A part's JSON with strangers' words under untrusted_text, as its route's own tool marks them.
 const marked = async (operationId: string, res: Response) => JSON.parse(untrusted(operationId, await res.text())) as Args;
 const merged = (answer: Args, parts: Args) => done([{ type: "text", text: JSON.stringify({ ...answer, ...parts }) }]);
@@ -94,4 +102,136 @@ const getMe: Job = {
   },
 };
 
-export const jobs: Job[] = [getMe];
+const findRecipes: Job = {
+  name: "find_recipes",
+  title: "Find recipes",
+  description:
+    "Finds published recipes with a Lucene filter, for example total_minutes:[* TO 40] AND ingredients.tags:egg. " +
+    "With a saved kitchen each recipe says whether it fits, fits with swaps, or what is missing; without one, what it needs. " +
+    "Use it when the cook asks what to cook, then open one with get_recipe.",
+  effect: "read",
+  idempotent: true,
+  access: "public",
+  input: strictInput("find_recipes", fieldsOf("list_recipes", "query")),
+  routes: ["list_recipes"],
+  run: (args, { answer }) => answer("list_recipes", args),
+};
+
+const includes = { versions: "list_recipe_versions", failure_modes: "list_failure_modes" } as const;
+type Include = keyof typeof includes;
+const includeError = `include takes ${Object.keys(includes).join(", ")}.`;
+
+const getRecipe: Job = {
+  name: "get_recipe",
+  title: "Open a recipe",
+  description:
+    "Opens a recipe: its ingredients in grams for the servings asked for, its steps and their checkpoints. version gives an old version as written. " +
+    "include adds its versions, or the failure modes of its steps (symptoms, cause, fix) when the cook asks what went wrong. " +
+    'Example: { id: "carbonara", servings: 2, include: ["failure_modes"] }. A figure listed in verify_fields is not yet verified; say so to the cook.',
+  effect: "read",
+  idempotent: true,
+  access: "public",
+  input: strictInput("get_recipe", {
+    id: fieldsOf("get_recipe", "params").id!,
+    servings: fieldsOf("get_recipe", "query").servings!,
+    version: fieldsOf("get_recipe_version", "params").version!.optional().openapi({ description: "An old version's number: the version as written, at its base servings." }),
+    include: z
+      .array(z.enum(Object.keys(includes) as Include[], { error: includeError }), { error: includeError })
+      .optional()
+      .openapi({ description: "versions: the recipe's published versions. failure_modes: what can go wrong in its steps, and how to fix it." }),
+    expand: fieldsOf("get_recipe", "query").expand!,
+  }),
+  routes: ["get_recipe", "get_recipe_version", ...Object.values(includes)],
+  parts: includes,
+  run: async (args, { answer, read }) => {
+    const { id, servings, version, expand } = args;
+    if (version !== undefined) {
+      const current = servings !== undefined ? "servings" : expand !== undefined ? "expand" : undefined;
+      if (current !== undefined) return refused(`${current} is for the current version: an old version is as written. Leave out version or ${current}.`);
+    }
+    const recipe = version === undefined ? await answer("get_recipe", { id, servings, expand }) : await answer("get_recipe_version", { id, version });
+    const include = [...new Set((args.include ?? []) as Include[])];
+    if (recipe.outcome !== "ok" || include.length === 0) return recipe;
+    // The first page of each, as long as a page goes.
+    const reads = await Promise.all(include.map((key) => read(includes[key], { id, limit: 100 })));
+    const failure = reads.find((res) => !res.ok);
+    if (failure !== undefined) return errorResult(failure);
+    const parts = await Promise.all(include.map(async (key, i) => [key, await marked(includes[key], reads[i]!)] as const));
+    return withParts(recipe, Object.fromEntries(parts));
+  },
+};
+
+const kinds = ["techniques", "equipment", "capabilities", "ingredients", "standards", "conversions"] as const;
+type Kind = (typeof kinds)[number];
+type Way = "one" | "list" | "convert";
+// Each kind's routes: one by its id, the list, or a measure converted.
+const lookUps: Record<Kind, Partial<Record<Way, string>>> = {
+  techniques: { one: "get_technique", list: "list_techniques" },
+  equipment: { one: "get_equipment", list: "list_equipment" },
+  capabilities: { list: "list_capabilities" },
+  ingredients: { list: "list_ingredients" },
+  standards: { list: "list_standards" },
+  conversions: { convert: "get_conversion" },
+};
+const wayFields: Record<Way, string[]> = { one: ["id", "expand"], list: ["filter", "sort", "limit", "next"], convert: ["from", "ingredient"] };
+const takes = (kind: Kind, field: string) => (Object.keys(lookUps[kind]) as Way[]).find((way) => wayFields[way].includes(field));
+const either = (names: readonly string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} or ${names.at(-1)}`);
+
+// The kind a field is for: this kind read the other way, or the other kinds that take it.
+function fieldFor(field: string, kind: Kind): string {
+  const way = takes(kind, field);
+  if (way !== undefined) return `${field} is for kind ${kind} ${way === "one" ? "with" : "without"} id.`;
+  return `${field} is for kind ${either(kinds.filter((other) => takes(other, field) !== undefined))}.`;
+}
+
+const limitError = "limit must be a whole number from 1 to 100.";
+
+const lookUp: Job = {
+  name: "look_up",
+  title: "Look up kitchen knowledge",
+  description:
+    "Looks up kitchen knowledge by kind: techniques, equipment, capabilities, ingredients, standards (safe core temperatures, " +
+    "with rest times and sources) or conversions (a measure to grams, °F to °C and back). With id, a technique or a piece of equipment " +
+    "is read alone; without it, a kind is listed, with filter, sort, limit and next. " +
+    'Examples: { kind: "standards", filter: "kind:pork" }; { kind: "conversions", from: "2 cups", ingredient: "flour" }.',
+  effect: "read",
+  idempotent: true,
+  access: "public",
+  input: strictInput("look_up", {
+    kind: z.enum(kinds, { error: `kind is one of: ${kinds.join(", ")}.` }).openapi({ description: "What to look up." }),
+    id: z.string().optional().openapi({ description: "A technique's or a piece of equipment's id, such as sear.", example: "sear" }),
+    expand: fieldsOf("get_recipe", "query").expand!,
+    filter: z.string().optional().openapi({ description: "A Lucene filter on a list, such as kind:pork for standards or tags:pork for ingredients." }),
+    sort: z.string().optional().openapi({ description: "Fields to sort a list by, comma-separated; a leading - sorts descending." }),
+    limit: z.int({ error: limitError }).min(1, { error: limitError }).max(100, { error: limitError }).optional().openapi({ description: "How many items, 1 to 100. Defaults to 20." }),
+    next: z.string().optional().openapi({ description: "The next of the page before." }),
+    from: fieldsOf("get_conversion", "query").from!.optional(),
+    ingredient: fieldsOf("get_conversion", "query").ingredient!,
+  }),
+  routes: Object.values(lookUps).flatMap((routes) => Object.values(routes)),
+  run: async (args, { answer }) => {
+    const { kind, ...fields } = args as Args & { kind: Kind };
+    const way: Way = kind === "conversions" ? "convert" : fields.id !== undefined ? "one" : "list";
+    const route = lookUps[kind][way];
+    if (route === undefined) return refused(fieldFor("id", kind));
+    const stray = Object.keys(fields).find((field) => fields[field] !== undefined && !wayFields[way].includes(field));
+    if (stray !== undefined) return refused(fieldFor(stray, kind));
+    return answer(route, fields);
+  },
+};
+
+const findCooks: Job = {
+  name: "find_cooks",
+  title: "Find cooks",
+  description:
+    "Finds cooks: everyone's done cooks and, signed in, the cook's own, in progress too. Filter with Lucene, " +
+    "for example recipe_id:carbonara AND rating:[4 TO 5], or status:cooking for the cook's own cook in progress.",
+  effect: "read",
+  idempotent: true,
+  access: "public",
+  input: strictInput("find_cooks", fieldsOf("list_cooks", "query")),
+  routes: ["list_cooks"],
+  run: (args, { answer }) => answer("list_cooks", args),
+};
+
+export const jobs: Job[] = [getMe, findRecipes, getRecipe, lookUp, findCooks];

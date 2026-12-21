@@ -239,7 +239,7 @@ describe("the owner's tools are the owner's alone", () => {
     vi.restoreAllMocks();
 
     const lookups = failOwnerLookupOnce();
-    const read = await rpc(fixture.cookA, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "list_equipment", arguments: {} } }, mcp, "2025-11-25");
+    const read = await rpc(fixture.cookA, { jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "look_up", arguments: { kind: "equipment" } } }, mcp, "2025-11-25");
     expect(read.status).toBe(200);
     expect(lookups).toHaveLength(1);
     expect((await messages(read))[0].result.isError).toBeFalsy();
