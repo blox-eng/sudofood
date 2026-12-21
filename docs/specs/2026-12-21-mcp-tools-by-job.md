@@ -91,6 +91,7 @@ Dropped from MCP, still on REST: `get_shopping_list` and `list_exports`. Both an
 - 2026-12-21 — The REST API stays one endpoint per operation, and only MCP changes — because the site, the tests and REST callers depend on it, and REST callers are programs, not models. — Decided by: the owner, with the spec approval.
 - 2026-12-21 — Old tool names answer with the "is now" error for 90 days — because saved permissions and old chats outlive a deploy, and the errors cost little. — Decided by: the owner, with the spec approval.
 - 2026-12-21 — The owner's 14 tools become 5 in the same release — because the owner uses the same assistant and sees 60 tools today. — Decided by: the owner, with the spec approval.
+- 2026-12-22 — `add_photo` also takes a technique (`technique_id`), on REST `POST /photos` and on MCP, with the same rights as changing that technique's photos today — because the three-step upload leaves MCP, and without this an assistant could not add a technique photo at all. This is the one REST change of this work. — Decided by: the owner.
 - 2026-12-21: spec approved. Decided by: the owner.
 
 ## Left to the builder

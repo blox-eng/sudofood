@@ -166,6 +166,23 @@ Cut the build branch `build/mcp-tools-by-job` from `main` after `spec/mcp-tools-
 - **Done when:** these tests pass.
 - **Commit:** `feat(mcp): the owner's five tools`
 
+### Task 8b: add_photo takes a technique
+
+Added 2026-12-22 by the owner's ruling in the spec (Rulings, 2026-12-22).
+
+- **Files:** `src/api/routes/photos.ts`, `src/mcp/jobs.ts` (add_photo's description and input), `tests/add-photo.test.ts`, `tests/mcp-jobs.test.ts`.
+- **Surface:** uploads; authentication.
+- **Test first:**
+  - Hostile: cook B's `POST /photos { technique_id: <cook A's technique draft>, photos: [...] }` is refused exactly as cook B's `update_technique` with `attachment_ids` is refused today, and nothing is stored.
+  - Hostile: `technique_id` together with `recipe_id` or `cook_id` is refused with words naming the three targets.
+  - `POST /photos { technique_id, photos: [a 1×1 PNG as data] }` by the technique's author stores the photo in the technique's `attachment_ids`, checked and stripped as every add_photo photo is (`tests/photos-metadata.test.ts` passes unchanged).
+  - A technique's places are those its page can show. The form offers only those, and the answer lists the photos back by place.
+  - MCP `add_photo { technique_id, ... }` does the same, with the form.
+- **Run:** `pnpm vitest run tests/add-photo.test.ts tests/mcp-jobs.test.ts`. Before: fails, `technique_id` is an unknown input. After: passes.
+- **Do:** `photoTarget` learns a third target. A technique allows exactly what `update_technique` with `attachment_ids` allows today (the same author and status rules). Read how the technique page shows photos and offer only those places. `upload_link` with `technique_id` is refused, unless the upload page already supports it.
+- **Done when:** these tests pass, and `pnpm check` passes.
+- **Commit:** `feat(photos): add_photo takes a technique`
+
 ### Task 9: only the jobs are listed, and old names say what replaced them
 
 - **Files:** `src/mcp/server.ts`, `src/mcp/renamed.ts`, `tests/mcp-renamed.test.ts`, `tests/mcp-parity.test.ts`, the test files that still name an old tool.
