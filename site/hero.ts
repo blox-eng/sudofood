@@ -3,7 +3,7 @@
 import { cycle, type Dish, dishLabel, dishSvg } from "./dishes.ts";
 import { mantras } from "./mantras.ts";
 
-const SANDWICH = "sudo make me a sandwich";
+export const SANDWICH = "sudo make me a sandwich";
 
 // The page shows the burger. A click builds the next dish in the cycle; the sandwich phrase in the search
 // box builds the sandwich, and the dish before comes back when the phrase leaves the box. The slabs

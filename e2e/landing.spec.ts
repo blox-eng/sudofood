@@ -1,6 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { cycle, dishes } from "../site/dishes.ts";
 import { mantras } from "../site/mantras.ts";
+import { cookPrompt } from "../src/web/agent-prompt.ts";
 import { local, test } from "./hosts.ts";
 import { open, seriousIssues } from "./page-checks.ts";
 
@@ -192,6 +193,13 @@ test.describe("without script", () => {
     await expect(dishButton(page).locator("svg .slab")).toHaveCount(dishes.burger.length);
     await expect(dishButton(page).locator("svg")).toBeVisible();
   });
+
+  test("without JavaScript the form searches", async ({ page }) => {
+    await open(page);
+    await page.locator("#find").fill("carbo");
+    await page.locator("#find").press("Enter");
+    await expect(page).toHaveURL(/\/recipes\?filter=carbo$/);
+  });
 });
 
 test("the hero shows only the dish, with no caption and no other button", async ({ page }) => {
@@ -223,6 +231,93 @@ test("the sandwich", async ({ page }) => {
   await expect(page.getByRole("listbox")).toHaveCount(0);
   await page.locator("#find").fill("");
   await expect(dish(page)).toHaveAttribute("data-dish", "steak");
+});
+
+test.describe("the hero search", () => {
+  // A network address of each test's own: a search with no sign-in counts against the anonymous read limit.
+  test.beforeEach(async ({ page }) => {
+    await page.setExtraHTTPHeaders({ "cf-connecting-ip": `198.51.100.${1 + Math.floor(Math.random() * 250)}` });
+  });
+  const find = (page: Page) => page.locator("#find");
+  const matches = (page: Page) => page.locator(".find .res .match");
+  const chip = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+
+  test("typing in the hero box lists matches", async ({ page }) => {
+    const problems = await open(page);
+    await find(page).click();
+    await page.keyboard.type("carbo");
+    await expect(matches(page).first()).toContainText(/carbonara/i);
+    const count = await matches(page).count();
+    expect(count).toBeGreaterThan(0);
+    expect(count).toBeLessThanOrEqual(5);
+    const href = (await matches(page).first().locator("a").getAttribute("href"))!;
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(new RegExp(`${href}$`));
+    expect(problems).toEqual([]);
+  });
+
+  test("a chip adds its term once", async ({ page }) => {
+    await open(page);
+    await chip(page, "+ with eggs").click();
+    await chip(page, "+ easy").click();
+    await chip(page, "+ with eggs").click();
+    await expect(find(page)).toHaveValue("ingredients.tags:egg AND level:easy");
+    for (const [label, term] of [
+      ["+ under 30 min", "total_minutes:[* TO 30]"],
+      ["+ with eggs", "ingredients.tags:egg"],
+      ["+ easy", "level:easy"],
+      ["+ with photos", "photos:[1 TO *]"],
+    ] as const) {
+      await find(page).fill("");
+      await chip(page, label).click();
+      await expect(find(page)).toHaveValue(term);
+    }
+  });
+
+  test("Nothing matches says what to do", async ({ page }) => {
+    await open(page);
+    await find(page).fill("zzzz");
+    await expect(page.locator(".find .res")).toContainText("Nothing matches. Ask your assistant to write it, and save it here.");
+    await expect(matches(page)).toHaveCount(0);
+  });
+
+  test(">_ in a match copies its prompt", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const problems = await open(page);
+    await find(page).fill("carbonara");
+    const match = matches(page).first();
+    const id = (await match.locator("a").getAttribute("href"))!.split("/").pop()!;
+    const title = await match.locator("a b").innerText();
+    await match.getByRole("button", { name: `Copy a prompt to cook ${title}` }).click();
+    await expect(page.getByRole("status")).toContainText("copied · Paste it into your assistant.");
+    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt({ id, title }, local.mcp));
+    expect(problems).toEqual([]);
+  });
+
+  test("a refused clipboard shows the prompt selected", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.navigator.clipboard.writeText = () => Promise.reject(new window.DOMException("denied", "NotAllowedError"));
+    });
+    await open(page);
+    await find(page).fill("carbonara");
+    const match = matches(page).first();
+    const id = (await match.locator("a").getAttribute("href"))!.split("/").pop()!;
+    const title = await match.locator("a b").innerText();
+    await match.getByRole("button", { name: `Copy a prompt to cook ${title}` }).click();
+    const box = page.getByRole("status").getByRole("textbox");
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(cookPrompt({ id, title }, local.mcp));
+    expect(await box.evaluate((area) => [area.selectionStart, area.selectionEnd, area.value.length])).toEqual([0, cookPrompt({ id, title }, local.mcp).length, cookPrompt({ id, title }, local.mcp).length]);
+  });
+
+  test("Ctrl+F goes to the hero box, and again lets the browser's own find run", async ({ page }) => {
+    await open(page);
+    await page.keyboard.press("Control+f");
+    await expect(find(page)).toBeFocused();
+    await page.evaluate(() => window.addEventListener("keydown", (e: any) => (window.prevented_ = e.defaultPrevented)));
+    await page.keyboard.press("Control+f");
+    expect(await page.evaluate(() => window.prevented_)).toBe(false);
+  });
 });
 
 // The slabs drop by CSS: no animation frame, and nothing moves once a dish is built.

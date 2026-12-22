@@ -354,6 +354,108 @@ body:has(.landing) .tui-footer {
   border-radius: 0;
   box-shadow: none;
 }
+/* The hero's match list: over the page under the chips, so opening it moves nothing. */
+.md-typeset .find {
+  position: relative;
+}
+.md-typeset .find-drop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(40rem, 100%);
+  margin-top: 0.3rem;
+  padding: 0.4rem;
+  background: #161917;
+  border: 1px solid var(--green);
+}
+.md-typeset .find-drop[hidden] {
+  display: none;
+}
+.md-typeset .find-drop .err {
+  margin: 0;
+  color: var(--orange);
+}
+.md-typeset .find-drop .err:empty {
+  display: none;
+}
+.md-typeset .find-drop .sug {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.md-typeset .find-drop .sug li {
+  display: flex;
+  gap: 0.8rem;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  cursor: pointer;
+}
+.md-typeset .find-drop .sug li:hover,
+.md-typeset .find-drop .sug li.hi {
+  background: #1c2a1a;
+}
+.md-typeset .find-drop .sug .none {
+  display: none;
+}
+.md-typeset .find-drop .sug em {
+  font-style: normal;
+  color: var(--green);
+}
+.md-typeset .find-drop .sug .h,
+.md-typeset .find-drop .sug .n {
+  color: var(--muted);
+}
+.md-typeset .find-drop .lbl,
+.md-typeset .find-drop .res .none {
+  margin: 0.3rem 0.5rem;
+  color: var(--muted);
+}
+.md-typeset .find-drop .match {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.md-typeset .find-drop .row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  padding: 0.3rem 0.5rem;
+  color: var(--ink);
+}
+.md-typeset .find-drop .row:hover,
+.md-typeset .find-drop .row:focus {
+  background: #1c2a1a;
+}
+.md-typeset .find-drop .nt {
+  display: none;
+}
+.md-typeset .find-drop .rt {
+  flex: 1;
+  min-width: 0;
+}
+.md-typeset .find-drop .rt small {
+  display: block;
+  color: var(--muted);
+}
+.md-typeset .find-drop .tm {
+  color: var(--amber);
+}
+.md-typeset .find-drop .cook {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  font: inherit;
+  color: var(--green);
+  background: none;
+  border: 1px solid var(--line-green);
+  cursor: pointer;
+}
+.md-typeset .find-drop .cook:hover {
+  border-color: var(--green);
+}
 .md-typeset .chips {
   display: flex;
   flex-wrap: wrap;
@@ -761,6 +863,39 @@ body:has(.landing) .tui-footer {
   content: "▌";
   color: var(--green);
   animation: cursor 1s steps(1) infinite;
+}
+/* The copy toast: bottom right; on a phone the full width, above the safe area. */
+.copy-toast {
+  padding: 0.6rem 0.8rem;
+  font-size: 0.75rem;
+}
+.copy-toast p {
+  margin: 0 0 0.4rem;
+}
+.copy-toast textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--line-green);
+}
+.copy-toast button {
+  margin-top: 0.4rem;
+  min-height: 2.75rem;
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line-green);
+}
+@media (max-width: 600px) {
+  .copy-toast {
+    right: 0;
+    left: 0;
+    bottom: env(safe-area-inset-bottom, 0);
+    width: 100%;
+  }
 }
 @keyframes cursor {
   50% {
