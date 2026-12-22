@@ -242,6 +242,7 @@ export function headers(dist: string, hosts: Hosts): string {
     "style-src 'self'",
     "img-src 'self' data:",
     "font-src 'self'",
+    "manifest-src 'self'",
     `connect-src 'self' ${apiOrigin}`,
     "base-uri 'none'",
     "form-action 'self'",

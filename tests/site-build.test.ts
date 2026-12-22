@@ -259,6 +259,15 @@ describe("the static pages' headers", () => {
     }
   });
 
+  it("the site CSP lets the page load its own manifest", () => {
+    const dir = pageWith("<p>cook logs</p>");
+    try {
+      expect(headers(dir, local)).toContain("; manifest-src 'self'; ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("let pages connect to the site and the API host, and nowhere else", () => {
     const dir = pageWith("<p>cook logs</p>");
     try {
