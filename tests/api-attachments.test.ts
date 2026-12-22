@@ -418,6 +418,26 @@ describe("a download_url is the API's own address, never Storage's", () => {
     }
   });
 
+  // Production: the image service fetches the original back from this route as 127.0.0.1, via its proxy. Every
+  // visitor's resize in a data centre shares that address; each visitor's own request was already counted.
+  it("does not count the image service's fetch of an original against a minute's limit, and counts a bare loopback", async () => {
+    const resizer = { "cf-connecting-ip": "127.0.0.1", via: "1.1 image-resizing-proxy" };
+    for (let n = 0; n < inject("anonReadsPerMinute") + 3; n++) {
+      const res = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, resizer);
+      expect(res.status, `read ${n + 1}`).toBe(404);
+      await res.arrayBuffer();
+    }
+    // The same address without the proxy's mark is an outside address like any other.
+    const bare = { "cf-connecting-ip": "127.0.0.1" };
+    const answers: number[] = [];
+    for (let n = 0; n <= inject("anonReadsPerMinute"); n++) {
+      const res = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, bare);
+      answers.push(res.status);
+      await res.arrayBuffer();
+    }
+    expect(answers.at(-1), answers.join(" ")).toBe(429);
+  });
+
   it("still counts a private photo's reads, and an unknown id's, against the anonymous minute's reads", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
