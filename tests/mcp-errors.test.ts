@@ -143,16 +143,4 @@ describe("MCP errors", () => {
     expect(result.content).toHaveLength(1);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "SERVICE_ERROR", message: downMessage, retryable: true });
   });
-
-  it("passes a 501 on: list_exports says what is not built yet", async () => {
-    const { client } = await connect(fixture.cookA);
-    const result: any = await client.callTool({ name: "list_exports", arguments: {} });
-    expect(result.isError).toBe(true);
-    expect(result.content).toHaveLength(1);
-    expect(JSON.parse(result.content[0].text)).toEqual({
-      code: "NOT_BUILT",
-      message: "Data exports aren't ready yet. Every list of the API reads the same data meanwhile.",
-      retryable: false,
-    });
-  });
 });

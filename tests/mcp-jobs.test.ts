@@ -849,7 +849,7 @@ describe("record_step", () => {
   });
 });
 
-// The tools Task 9 stops listing: every route's name that no job takes. "me" is a word too, so names with an underscore only.
+// The old tool names: every route's name that no job takes. "me" is a word too, so names with an underscore only.
 const oldNames = routes.map((route) => route.operationId).filter((name) => name.includes("_") && !jobs.some((job) => job.name === name));
 const writes = ["add_photo", "save_recipe", "save_cook_as_recipe", "publish_recipe", "save_technique", "report_cook"];
 

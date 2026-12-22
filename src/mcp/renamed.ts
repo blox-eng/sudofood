@@ -1,17 +1,83 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { rewriteAfterSave } from "../api/routes/cooks.ts";
-import type { Answer } from "./errors.ts";
+import { rewriteAfterSave } from "../api/errors.ts";
+import { type Answer, toolErrorFor } from "./errors.ts";
 
-// The route tools a job replaces, by that job. A route's own words, which REST keeps, may name one:
-// what MCP sends names the job instead.
-const replacedBy: Record<string, string> = {
-  create_recipe: "save_recipe",
-  update_recipe: "save_recipe",
-  create_technique: "save_technique",
-  update_technique: "save_technique",
-  list_drafts: "review_queue",
+// The day the old tool names stop answering with what replaced them: 90 days after a release in the
+// last days of 2026, with a few days' slack. After it, an old name is an unknown tool.
+export const renamedUntil = "2027-04-01";
+
+// Each route tool that went away, with the job that does its work now and how to call it for that work.
+// A name with no job is not built yet.
+const oldNames: Record<string, { tool: string; how: string } | undefined> = {
+  me: { tool: "get_me", how: "." },
+  get_kitchen: { tool: "get_me", how: ": it gives the kitchen too." },
+  put_kitchen: { tool: "save_kitchen", how: "." },
+  update_kitchen: { tool: "save_kitchen", how: "." },
+  list_recipes: { tool: "find_recipes", how: "." },
+  get_recipe_version: { tool: "get_recipe", how: " with version." },
+  list_recipe_versions: { tool: "get_recipe", how: ' with include: ["versions"].' },
+  list_failure_modes: { tool: "get_recipe", how: ' with include: ["failure_modes"].' },
+  list_techniques: { tool: "look_up", how: " with kind: techniques." },
+  get_technique: { tool: "look_up", how: " with kind: techniques and id." },
+  list_equipment: { tool: "look_up", how: " with kind: equipment." },
+  get_equipment: { tool: "look_up", how: " with kind: equipment and id." },
+  list_capabilities: { tool: "look_up", how: " with kind: capabilities." },
+  list_ingredients: { tool: "look_up", how: " with kind: ingredients." },
+  list_standards: { tool: "look_up", how: " with kind: standards." },
+  get_conversion: { tool: "look_up", how: " with kind: conversions." },
+  list_cooks: { tool: "find_cooks", how: "." },
+  list_cook_steps: { tool: "get_cook", how: ": it gives the steps and next_step." },
+  list_observations: { tool: "get_cook", how: ": it gives the observations." },
+  list_replacements: { tool: "get_cook", how: " with swaps_for: the ingredient line." },
+  list_attachments: { tool: "get_cook", how: ' with include: ["photos"].' },
+  get_attachment: { tool: "get_cook", how: ' with include: ["photos"].' },
+  get_attachment_content: { tool: "get_cook", how: ' with include: ["photos"]: each photo has its download_url.' },
+  put_cook: { tool: "start_cook", how: "." },
+  update_cook_step: { tool: "record_step", how: ". Call record_step with the same cook_id and n." },
+  put_observation: { tool: "record_step", how: ": send answer, actual, failure_mode_id or note, with the cook as cook_id and the step as n." },
+  replace_ingredient: { tool: "swap_ingredient", how: "." },
+  clear_replacement: { tool: "swap_ingredient", how: " with clear: true." },
+  update_cook: { tool: "finish_cook", how: ". Add photos with add_photo." },
+  delete_cook: { tool: "delete", how: " with kind: cook." },
+  delete_attachment: { tool: "delete", how: " with kind: photo." },
+  create_recipe: { tool: "save_recipe", how: " without id." },
+  update_recipe: { tool: "save_recipe", how: " with id." },
+  create_technique: { tool: "save_technique", how: " without id." },
+  update_technique: { tool: "save_technique", how: " with id." },
+  get_photo_link: { tool: "add_photo", how: " with upload_link: true." },
+  prepare_attachment_upload: { tool: "add_photo", how: ": send the photo by link or as data." },
+  confirm_attachment_upload: { tool: "add_photo", how: ": send the photo by link or as data." },
+  get_shopping_list: undefined,
+  list_exports: undefined,
+  list_drafts: { tool: "review_queue", how: " with kind: drafts." },
+  list_reports: { tool: "review_queue", how: " with kind: reports." },
+  list_activity: { tool: "review_queue", how: " with kind: activity." },
+  publish_draft: { tool: "decide_draft", how: " with decision: publish." },
+  reject_draft: { tool: "decide_draft", how: " with decision: reject." },
+  credit_recipe: { tool: "decide_draft", how: " with decision: credit." },
+  hide_cook: { tool: "moderate", how: " with action: hide." },
+  take_down_recipe: { tool: "moderate", how: " with action: take_down." },
+  restore_recipe: { tool: "moderate", how: " with action: restore." },
+  add_exemption: { tool: "set_grant", how: " with grant: limitless and action: add." },
+  remove_exemption: { tool: "set_grant", how: " with grant: limitless and action: remove." },
+  add_pool_pass: { tool: "set_grant", how: " with grant: pool_pass and action: add." },
+  remove_pool_pass: { tool: "set_grant", how: " with grant: pool_pass and action: remove." },
 };
-const oldName = new RegExp(`\\b(${Object.keys(replacedBy).join("|")})\\b`, "g");
+
+const notBuilt = "This is not built yet. It is on the REST API at https://api.sudo.food when it is.";
+
+// The tool error a call of an old name gets until renamedUntil, or undefined for any other name and after it.
+export function renamedError(name: string): CallToolResult | undefined {
+  if (!Object.hasOwn(oldNames, name) || Date.now() >= Date.parse(renamedUntil)) return undefined;
+  const now = oldNames[name];
+  return now === undefined ? toolErrorFor(501, undefined, notBuilt) : toolErrorFor(400, undefined, `\`${name}\` is now \`${now.tool}\`${now.how}`);
+}
+
+// sudo.food's own words that name an old tool name the job instead. me is also a word, as in /kitchens/me,
+// so only a name with an underscore is swapped.
+const swapped = Object.entries(oldNames).flatMap(([name, now]) => (now !== undefined && name.includes("_") ? [[name, now.tool] as const] : []));
+const replacedBy = Object.fromEntries(swapped);
+const oldName = new RegExp(`\\b(${swapped.map(([name]) => name).join("|")})\\b`, "g");
 
 export const inNewNames = (text: string) => text.replace(oldName, (name) => replacedBy[name]!);
 
@@ -60,4 +126,11 @@ export function answerInNewNames(answer: Answer): Answer {
   const [first] = content;
   const structured = result.structuredContent !== undefined && first?.type === "text" ? { structuredContent: JSON.parse(first.text) } : {};
   return { ...answer, result: { ...result, content, ...structured } };
+}
+
+// A JSON Schema's descriptions in the new names: a job takes some fields from a route, with the route's words.
+export function descriptionsInNewNames(schema: unknown): unknown {
+  if (Array.isArray(schema)) return schema.map(descriptionsInNewNames);
+  if (typeof schema !== "object" || schema === null) return schema;
+  return Object.fromEntries(Object.entries(schema).map(([key, value]) => [key, key === "description" && typeof value === "string" ? inNewNames(value) : descriptionsInNewNames(value)]));
 }

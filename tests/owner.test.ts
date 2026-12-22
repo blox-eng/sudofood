@@ -158,7 +158,7 @@ describe("the owner lookup", () => {
 describe("the owner's tools are the owner's alone", () => {
   it("a cook's tools/list holds no owner tool", async () => {
     const names = (await (await open(fixture.cookA)).listTools()).tools.map((tool) => tool.name);
-    expect(names).toContain("delete_cook");
+    expect(names).toContain("delete");
     for (const name of ownerTools) expect(names).not.toContain(name);
   });
 

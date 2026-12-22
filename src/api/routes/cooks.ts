@@ -16,7 +16,7 @@ import { longWay, photoPlaces } from "../../photos/places.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, clip, errorResponse, problemSchema, rewriteAfterSave, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -171,8 +171,6 @@ const putBody = z.strictObject({
 const ratingMessage = "rating is a whole number from 1 to 5.";
 const voteMessage = "vote is up or down.";
 const voteCommentMessage = "vote_comment is at most 500 characters.";
-// save_cook_as_recipe takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
-export const rewriteAfterSave = "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.";
 
 const patchBody = z.strictObject({
   status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),

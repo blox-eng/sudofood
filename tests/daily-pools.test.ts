@@ -148,7 +148,7 @@ describe("an account's activity rows for the day", () => {
     const before = await rowsToday();
     await lower("limit_mcp_activity_per_day", String(before + 2));
     const { client } = await connect(fixture.cookQ);
-    for (let i = 0; i < 5; i++) expect(((await client.callTool({ name: "me", arguments: {} })) as { isError?: boolean }).isError, `call ${i + 1}`).toBeFalsy();
+    for (let i = 0; i < 5; i++) expect(((await client.callTool({ name: "get_me", arguments: {} })) as { isError?: boolean }).isError, `call ${i + 1}`).toBeFalsy();
     await client.close();
 
     await vi.waitFor(async () => expect(await rowsToday()).toBe(before + 2));

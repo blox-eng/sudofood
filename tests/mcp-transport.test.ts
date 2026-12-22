@@ -1,7 +1,6 @@
 import { env } from "cloudflare:workers";
 import { createExecutionContext } from "cloudflare:test";
 import { afterEach, describe, expect, inject, it, vi } from "vitest";
-import { routes } from "../src/api/app.ts";
 import { authenticate } from "../src/auth/verify.ts";
 import worker from "../src/index.ts";
 import { readAllowed } from "../src/limits.ts";
@@ -22,8 +21,8 @@ const fixture = inject("auth");
 const modern = "2026-07-28";
 const accept = { accept: "application/json, text/event-stream", "content-type": "application/json" };
 const bearer = { authorization: `Bearer ${fixture.cookA}` };
-// A job of a route's name replaces that route's tool.
-const toolCount = new Set([...routes.filter((route) => route["x-access"] !== "owner").map((route) => route.operationId), ...jobs.filter((job) => job.access !== "owner").map((job) => job.name)]).size;
+// A cook lists the jobs that are not the owner's.
+const toolCount = jobs.filter((job) => job.access !== "owner").length;
 
 const send = (init: RequestInit) => worker.fetch(new Request("http://localhost/mcp", init), env, createExecutionContext());
 const rpc = (body: unknown, headers: Record<string, string> = {}) =>
@@ -195,12 +194,12 @@ describe("who is served", () => {
 
   it("serves each request as its own token's cook, back to back through one handler, in both eras", async () => {
     const legacy = { "mcp-protocol-version": "2025-11-25" };
-    const modernMe = modernRequest("tools/call", { name: "me", arguments: {} });
-    const modernMeHeaders = modernHeaders("tools/call", modern, "me");
+    const modernMe = modernRequest("tools/call", { name: "get_me", arguments: {} });
+    const modernMeHeaders = modernHeaders("tools/call", modern, "get_me");
 
     for (let round = 0; round < 2; round++) {
-      expect(await handleServed(await rpc(legacyCall(1, "me"), legacy))).toBe(fixture.handleA);
-      expect(await handleServed(await rpc(legacyCall(2, "me"), { ...legacy, ...cookB }))).toBeNull();
+      expect(await handleServed(await rpc(legacyCall(1, "get_me"), legacy))).toBe(fixture.handleA);
+      expect(await handleServed(await rpc(legacyCall(2, "get_me"), { ...legacy, ...cookB }))).toBeNull();
       expect(await handleServed(await rpc(modernMe, modernMeHeaders))).toBe(fixture.handleA);
       expect(await handleServed(await rpc(modernMe, { ...modernMeHeaders, ...cookB }))).toBeNull();
     }
@@ -211,7 +210,7 @@ describe("who is served", () => {
     const init = await rpc(initialize);
     await init.body?.cancel();
 
-    const res = await rpc(legacyCall(1, "me"), { "mcp-protocol-version": "2025-11-25", "mcp-session-id": "abc", "x-sudofood-subject": sub, ...cookB });
+    const res = await rpc(legacyCall(1, "get_me"), { "mcp-protocol-version": "2025-11-25", "mcp-session-id": "abc", "x-sudofood-subject": sub, ...cookB });
     expect(await handleServed(res)).toBeNull();
   });
 });
@@ -235,7 +234,7 @@ describe("modern reads", () => {
     vi.mocked(readAllowed).mockClear();
     const read = await rpc(modernRequest("tools/call", { name: "get_recipe", arguments: { id: "carbonara" } }), modernHeaders("tools/call", modern, "get_recipe"));
     await read.body?.cancel();
-    const own = await rpc(modernRequest("tools/call", { name: "me", arguments: {} }), modernHeaders("tools/call", modern, "me"));
+    const own = await rpc(modernRequest("tools/call", { name: "get_me", arguments: {} }), modernHeaders("tools/call", modern, "get_me"));
     await own.body?.cancel();
 
     expect([read.status, own.status]).toEqual([200, 200]);
@@ -256,7 +255,7 @@ describe("legacy batches", () => {
   it("counts the reads in a batch with a cook call as before: the cook call is free", async () => {
     vi.mocked(readAllowed).mockClear();
 
-    const res = await rpc([legacyCall(1, "me"), legacyCall(2, "get_recipe", { id: "carbonara" })], { "mcp-protocol-version": "2025-11-25" });
+    const res = await rpc([legacyCall(1, "get_me"), legacyCall(2, "get_recipe", { id: "carbonara" })], { "mcp-protocol-version": "2025-11-25" });
 
     expect(res.status).toBe(200);
     const answers = (await messages(res)).filter((message) => message.id !== undefined);

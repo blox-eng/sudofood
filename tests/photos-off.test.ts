@@ -71,7 +71,6 @@ describe.each(settings)("with %s", (_, overrides) => {
     await client.connect(clientSide);
     for (const [name, args] of [
       ["add_photo", { cook_id: id, photos: [{ data: btoa(String.fromCharCode(...jpeg)), content_type: "image/jpeg" }], place: ["cook"] }],
-      ["get_attachment_content", { id }],
     ] as const) {
       const result = await client.callTool({ name, arguments: args });
       expect(result.isError, name).toBe(true);

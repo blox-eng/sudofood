@@ -37,7 +37,7 @@ async function open(token: string): Promise<Record<string, string>> {
 async function calls(session: Record<string, string>, n: number): Promise<number[]> {
   const statuses: number[] = [];
   for (let at = 0; at < n; at += maxBatch) {
-    const batch = Array.from({ length: Math.min(maxBatch, n - at) }, (_, i) => tool(at + i + 1, "get_kitchen"));
+    const batch = Array.from({ length: Math.min(maxBatch, n - at) }, (_, i) => tool(at + i + 1, "get_me"));
     const res = await rpc(batch, session);
     statuses.push(res.status);
     await res.body?.cancel();

@@ -204,7 +204,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect((await send(cookA, "PATCH", `/recipes/${live}`, { steps })).status).toBe(200);
     const id = crypto.randomUUID();
     await modernTool(cookB, "start_cook", { id, recipe_id: live, servings: 2 });
-    const reply = await modernTool(cookB, "update_cook_step", { id, n: 1, state: "done" }, {}, noForms);
+    const reply = await modernTool(cookB, "record_step", { cook_id: id, n: 1, state: "done" }, {}, noForms);
     const asked = reply.result.content.map((part: { text: string }) => JSON.parse(part.text)).find((part: any) => part.checkpoint);
     expect(asked.checkpoint.question).toBeUndefined();
     expect(asked.checkpoint.untrusted_text.question).toBe(injected);
@@ -213,9 +213,9 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     // Answered in a form: the question and its fix come back as the recipe author's words too.
     const formed = crypto.randomUUID();
     await modernTool(cookB, "start_cook", { id: formed, recipe_id: live, servings: 2 });
-    const question = await modernTool(cookB, "update_cook_step", { id: formed, n: 1, state: "done" });
+    const question = await modernTool(cookB, "record_step", { cook_id: formed, n: 1, state: "done" });
     expect(question.result.resultType).toBe("input_required");
-    const answered = await modernTool(cookB, "update_cook_step", { id: formed, n: 1, state: "done" }, {
+    const answered = await modernTool(cookB, "record_step", { cook_id: formed, n: 1, state: "done" }, {
       requestState: question.result.requestState,
       inputResponses: { answer: { action: "accept", content: { answer: "no" } } },
     });
@@ -251,9 +251,6 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(Array.isArray(swap.untrusted_text.tags)).toBe(true);
     const wrong = await modernTool(cookB, "swap_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
     expect(JSON.stringify(wrong)).not.toContain(injected);
-    const shopping = await modernTool(cookB, "get_shopping_list", { id });
-    expect(JSON.stringify(shopping)).toContain(first.id);
-    expect(JSON.stringify(shopping)).not.toContain(injected);
     await modernTool(cookB, "delete", { kind: "cook", id });
   });
 

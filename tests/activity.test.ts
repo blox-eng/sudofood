@@ -6,6 +6,7 @@ import { afterAll, afterEach, describe, expect, inject, it, vi } from "vitest";
 import { routes } from "../src/api/app.ts";
 import worker from "../src/index.ts";
 import { badShapeMessage } from "../src/mcp/errors.ts";
+import { jobs } from "../src/mcp/jobs.ts";
 import * as untrustedModule from "../src/mcp/untrusted.ts";
 import { connect } from "./mcp-client.ts";
 
@@ -218,15 +219,15 @@ describe("the activity record of a checkpoint question", () => {
     const client = await open(cook);
     const id = crypto.randomUUID();
     expect((await text(client, "start_cook", { id, recipe_id: "carbonara", servings: 2 })).isError).toBe(false);
-    for (let n = 1; n <= 6; n++) expect((await text(client, "update_cook_step", { id, n, state: "done" })).isError).toBe(false);
-    const res = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, forms);
+    for (let n = 1; n <= 6; n++) expect((await text(client, "record_step", { cook_id: id, n, state: "done" })).isError).toBe(false);
+    const res = await modernCall("record_step", { cook_id: id, n: 7, state: "done" }, "asker", cook, undefined, forms);
     const reply = (await res.json()) as { result: { resultType: string; requestState: string } };
     expect(reply.result.resultType).toBe("input_required");
     return { id, requestState: reply.result.requestState };
   }
 
   const refusedRows = async () => {
-    const res = await ownerGet(`http://api.localhost:8787/admin/activity?limit=100&filter=${encodeURIComponent("tool:update_cook_step AND outcome:refused")}`);
+    const res = await ownerGet(`http://api.localhost:8787/admin/activity?limit=100&filter=${encodeURIComponent("tool:record_step AND outcome:refused")}`);
     return ((await res.json()) as { items: Row[] }).items;
   };
 
@@ -234,32 +235,32 @@ describe("the activity record of a checkpoint question", () => {
 
   it("a question writes an input_required row, and a tampered or expired state a refused row", async () => {
     const { id, requestState } = await ask();
-    const rows = await activity("tool:update_cook_step AND outcome:input_required", (found) => found.length === 1);
+    const rows = await activity("tool:record_step AND outcome:input_required", (found) => found.length === 1);
     expect(rows[0]).toMatchObject({ user_id: cookId, outcome: "input_required", code: null, era: "modern", client: "asker" });
 
     const tampered = `${requestState.slice(0, 10)}${requestState[10] === "A" ? "B" : "A"}${requestState.slice(11)}`;
-    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(tampered)))).toBe(-32602);
+    expect(await refusedCode(await modernCall("record_step", { cook_id: id, n: 7, state: "done" }, "asker", cook, undefined, answered(tampered)))).toBe(-32602);
     // Past the state's 10 minutes on the clock the state reads, Date.now. The sign-in's check reads new Date():
     // faked too, it would refuse this file's token once that is a minute old, as on a slow run.
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 601_000);
-    const expired = await modernCall("update_cook_step", { id, n: 7, state: "done" }, "asker", cook, undefined, answered(requestState));
+    const expired = await modernCall("record_step", { cook_id: id, n: 7, state: "done" }, "asker", cook, undefined, answered(requestState));
     clock.mockRestore();
     expect(((await expired.json()) as { result?: { isError?: boolean } }).result?.isError).toBe(true);
 
-    const refused = (await activity("tool:update_cook_step AND outcome:refused", (found) => found.filter((row) => row.client === "asker").length === 2)).filter(
+    const refused = (await activity("tool:record_step AND outcome:refused", (found) => found.filter((row) => row.client === "asker").length === 2)).filter(
       (row) => row.client === "asker",
     );
-    for (const row of refused) expect(row).toMatchObject({ user_id: cookId, tool: "update_cook_step", outcome: "refused", code: "-32602", era: "modern" });
+    for (const row of refused) expect(row).toMatchObject({ user_id: cookId, tool: "record_step", outcome: "refused", code: "-32602", era: "modern" });
   });
 
   it("another account's echo of the state writes a refused row for that account", async () => {
     const { id, requestState } = await ask();
     const other = decodeJwt(fixture.cookB).sub!;
-    expect(await refusedCode(await modernCall("update_cook_step", { id, n: 7, state: "done" }, "echo", fixture.cookB, undefined, answered(requestState)))).toBe(-32602);
+    expect(await refusedCode(await modernCall("record_step", { cook_id: id, n: 7, state: "done" }, "echo", fixture.cookB, undefined, answered(requestState)))).toBe(-32602);
     await vi.waitFor(async () => {
       const rows = (await refusedRows()).filter((row) => row.user_id === other && row.client === "echo");
       expect(rows).toHaveLength(1);
-      expect(rows[0]).toMatchObject({ code: "-32602", tool: "update_cook_step" });
+      expect(rows[0]).toMatchObject({ code: "-32602", tool: "record_step" });
     });
   });
 
@@ -267,10 +268,10 @@ describe("the activity record of a checkpoint question", () => {
 
   it("under the read limit a garbage state answers -32602 and writes one row", async () => {
     const ctx = createExecutionContext();
-    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "garbage", cook, undefined, { ...garbage, ctx });
+    const res = await modernCall("record_step", { cook_id: crypto.randomUUID(), n: 7, state: "done" }, "garbage", cook, undefined, { ...garbage, ctx });
     expect(await refusedCode(res)).toBe(-32602);
     await waitOnExecutionContext(ctx);
-    const rows = await activity("tool:update_cook_step AND outcome:refused");
+    const rows = await activity("tool:record_step AND outcome:refused");
     expect(rows.filter((row) => row.client === "garbage")).toHaveLength(1);
   });
 
@@ -289,7 +290,7 @@ describe("the activity record of a checkpoint question", () => {
       await read.body?.cancel();
     }
     const ctx = createExecutionContext();
-    const res = await modernCall("update_cook_step", { id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, { ...garbage, ctx });
+    const res = await modernCall("record_step", { cook_id: crypto.randomUUID(), n: 7, state: "done" }, "flood", fixture.cookV, address, { ...garbage, ctx });
     expect(res.status).toBe(429);
     await res.body?.cancel();
     await waitOnExecutionContext(ctx);
@@ -328,10 +329,10 @@ describe("the activity record", () => {
     expect(rows.filter((row) => row.code === "SERVICE_ERROR")).toHaveLength(1);
   });
 
-  it("the owner's tools/list holds fourteen tools, and a cook's holds none of them", async () => {
-    const ownerTools = routes.filter((route) => route["x-access"] === "owner").map((route) => route.operationId);
-    expect(ownerTools).toHaveLength(14);
-    for (const name of ["list_activity", "add_exemption", "remove_exemption", "add_pool_pass", "remove_pool_pass", "credit_recipe"]) expect(ownerTools).toContain(name);
+  it("the owner's tools/list holds five owner tools, and a cook's holds none of them", async () => {
+    expect(routes.filter((route) => route["x-access"] === "owner")).toHaveLength(14);
+    const ownerTools = jobs.filter((job) => job.access === "owner").map((job) => job.name);
+    expect(ownerTools).toEqual(["review_queue", "decide_draft", "moderate", "remove_cook", "set_grant"]);
     const owned = (await (await open(fixture.owner)).listTools()).tools.map((tool) => tool.name);
     const cooks = (await (await open(cook)).listTools()).tools.map((tool) => tool.name);
     for (const name of ownerTools) {

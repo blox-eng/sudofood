@@ -79,7 +79,7 @@ describe("the staircase, end to end", () => {
   });
 
   it("a second account finishes a cook, picks 👍 with a comment in the form, and the page shows 1 👍 and the comment", async () => {
-    const { handle } = await tool(voter, "me", {});
+    const { handle } = await tool(voter, "get_me", {});
     const id = crypto.randomUUID();
     await tool(voter, "start_cook", { id, recipe_id: live, servings: 2 });
     const asked = await modernTool(voter, "finish_cook", { id, status: "done" });
@@ -97,7 +97,7 @@ describe("the staircase, end to end", () => {
   });
 
   it("the author's me then shows score 2 and 1 more 👍 to level 1", async () => {
-    expect(await tool(author, "me", {})).toMatchObject({ level: 0, score: 2, next: "1 more 👍 to level 1" });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 0, score: 2, next: "1 more 👍 to level 1" });
   });
 
   it("the author's vote on their own recipe is refused", async () => {
@@ -107,7 +107,7 @@ describe("the staircase, end to end", () => {
     const refused = await modernTool(author, "finish_cook", { id, vote: "up" });
     expect(refused.result.isError).toBe(true);
     expect(answerOf(refused).message).toBe("You can't vote on your own recipe.");
-    expect(await tool(author, "me", {})).toMatchObject({ score: 2 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ score: 2 });
   });
 
   it("a client with no forms publishes with confirm: true and votes with vote: up", async () => {
@@ -123,7 +123,7 @@ describe("the staircase, end to end", () => {
     expect(voted.result.resultType).not.toBe("input_required");
     expect(answerOf(voted)).toMatchObject({ status: "done", vote: "up" });
     // Score 3 from real 👍 of two other accounts: level 1.
-    expect(await tool(author, "me", {})).toMatchObject({ level: 1, score: 3 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 1, score: 3 });
   });
 
   it("an account at level 1 publishes its 25th recipe of the day; one at level 0 is refused at its 11th", async () => {
@@ -143,7 +143,7 @@ describe("the staircase, end to end", () => {
   });
 
   it("the owner finds their own account id in me", async () => {
-    expect(await tool(owner, "me", {})).toMatchObject({ id: idOf(owner) });
+    expect(await tool(owner, "get_me", {})).toMatchObject({ id: idOf(owner) });
   });
 
   it("the owner runs set_grant limitless on their own account, confirms the form, and publishes 30 recipes in a day", { timeout: 120_000 }, async () => {
@@ -205,11 +205,11 @@ describe("the staircase, end to end", () => {
     expect(down).toMatchObject({ id: live, status: "taken_down" });
     expect(await listed()).toBe(0);
     expect((await page(live, false)).status).toBe(404);
-    expect(await tool(author, "me", {})).toMatchObject({ level: 0, score: 0 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 0, score: 0 });
 
     expect(await tool(owner, "moderate", { action: "restore", id: live, confirm: true }, {}, noForms)).toMatchObject({ id: live, status: "published" });
     expect(await listed()).toBe(1);
     expect((await page(live)).status).toBe(200);
-    expect(await tool(author, "me", {})).toMatchObject({ level: 1, score: 3 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 1, score: 3 });
   });
 });

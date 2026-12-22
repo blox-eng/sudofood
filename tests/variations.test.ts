@@ -540,7 +540,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
   it("a cook who boiled 3 minutes where it says 2 saves a variation live at once, by their handle, listed on the original", async () => {
     const id = await cookOf(cookE);
     await tool(cookE, "swap_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
-    await tool(cookE, "put_observation", { id, obsId: "obs-boil", step: 6, actual: { minutes: 3 } });
+    await tool(cookE, "record_step", { cook_id: id, n: 6, actual: { minutes: 3 } });
     await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const title = `Selfpub var ${run} with gouda`;
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title, confirm: true });
@@ -566,7 +566,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a cook who lowered a core temperature under the floor saves the safe one, and the answer says so", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "put_observation", { id, obsId: "core-3", step: 3, actual: { core_c: 50 } });
+    await tool(cookE, "record_step", { cook_id: id, n: 3, actual: { core_c: 50 } });
     await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title: `Selfpub var ${run} dw cool` });
     expect(saved.kept).toContain("Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature.");

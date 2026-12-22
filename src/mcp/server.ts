@@ -18,8 +18,8 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/valida
 import { api, routes } from "../api/app.ts";
 import { declineVote } from "../api/routes/cooks.ts";
 import { maxPhotos } from "../api/routes/photos.ts";
-import { downMessage, photosMessage, problemType } from "../api/errors.ts";
-import { photosReady, readConfig, readHosts } from "../config.ts";
+import { downMessage } from "../api/errors.ts";
+import { readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
 import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
@@ -27,26 +27,19 @@ import { type Answer, badShape, done, errorMessage, errorResult, failed, refused
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
 import { type Job, jobs, notAnAnswer, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
-import { answerInNewNames } from "./renamed.ts";
+import { answerInNewNames, descriptionsInNewNames } from "./renamed.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
 export const instructions = [
-  "sudo.food turns a recipe into a cook that fits the cook's kitchen: their equipment, their pantry and the techniques they avoid,",
-  "in grams for any number of servings, step by step, with what each step looks like when it is done.",
-  "Start with the kitchen: get_kitchen. When none is saved, ask the cook what they cook with (list_equipment has the ids)",
-  "and which techniques they avoid, and save it with put_kitchen; update_kitchen changes it.",
-  "Find a recipe with list_recipes and a Lucene filter, such as total_minutes:[* TO 40]: with a kitchen each recipe says",
-  "whether it fits, fits with swaps, or what is missing; without one it lists what it needs, and the recipe is as written.",
-  "Start the cook with put_cook under a new UUID, so a retry starts no second cook.",
-  "Go step by step: list_cook_steps with the filter state:todo gives what is left; update_cook_step marks a step done.",
-  "A step with a checkpoint asks its question then: as a form your client shows, or as text,",
-  "and you ask the cook and record the answer with put_observation as id checkpoint-<step>.",
-  "An answer other than yes comes with its fix. If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
-  "Record what the cook measured or saw with put_observation.",
-  "add_photo puts a photo where the cook says; data under 45 KB, else link, upload_link, get_photo_link.",
-  "The long way: prepare_attachment_upload, a PUT of the bytes to upload_url, confirm_attachment_upload, its id in attachment_ids.",
-  "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
-  "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
+  "sudo.food turns a recipe into a cook that fits the cook's kitchen, in grams for any number of servings, step by step.",
+  "Start with get_me: it gives the kitchen. With none, ask what the cook has and avoids,",
+  "and save it with save_kitchen. Find a recipe with find_recipes, open it with get_recipe, and start it with start_cook.",
+  "Then get_cook gives next_step; record_step marks a step done, records what the cook saw or measured, and gives the next.",
+  "A checkpoint step asks its question, as a form or as text: send the cook's answer with record_step as answer.",
+  "If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
+  "swap_ingredient swaps an ingredient. finish_cook ends it with a rating; add_photo puts photos where the cook says;",
+  "save_cook_as_recipe saves it as their own recipe. find_cooks finds a cook again. report_cook reports an unsafe cook.",
+  "verify_fields name figures not yet verified: say so.",
   "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.",
   `When sudo.food does not answer, or a tool fails with a server error, tell the cook: "${downMessage}".`,
   "Never answer with an empty list instead.",
@@ -79,16 +72,6 @@ type Route = {
 
 const toolRoutes: Route[] = routes;
 
-// GET, PUT and DELETE repeat safely; POST and PATCH do not. Only a destroy is destructive.
-function annotationsFor(route: Route): ToolAnnotations {
-  return {
-    readOnlyHint: route["x-effect"] === "read",
-    destructiveHint: route["x-effect"] === "destroy",
-    idempotentHint: ["GET", "PUT", "DELETE"].includes(route.method.toUpperCase()),
-    openWorldHint: false,
-  };
-}
-
 // The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
 // them. When only some rows are a stranger's, the others keep those keys at the top, so they stay there too.
 function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: (key: string) => boolean): z.ZodObject {
@@ -106,10 +89,9 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
 }
 
 // What a tool's structuredContent holds: its route's 200 or 201 answer, open so that a new field does not
-// break a client. A route that answers no JSON has none, but for a download, which gives the file's address.
+// break a client. A route that answers no JSON has none.
 // A route with more than one answer, such as a save that may ask first, holds any of them.
 export function outputSchemaFor(route: Route): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
-  if (route.operationId === "get_attachment_content") return z.object({ download_url: z.string() });
   const schemas = [route.responses[200], route.responses[201]]
     .map((answer) => answer?.content?.["application/json"]?.schema)
     .flatMap((schema): unknown[] => (schema instanceof z.ZodUnion ? [...schema.options] : schema === undefined ? [] : [schema]));
@@ -217,8 +199,9 @@ function inputSchema(route: Route): z.ZodObject {
 // "Input validation error: ..." and " at <field>" around the messages, so the tool checks its own input.
 type Args = Record<string, unknown>;
 
+// A field a job takes from a route may name the route's tool in its description.
 function described(input: z.ZodObject): StandardSchemaWithJSON<Args, Args> {
-  const jsonSchema = z.toJSONSchema(input, { io: "input" });
+  const jsonSchema = descriptionsInNewNames(z.toJSONSchema(input, { io: "input" })) as Record<string, unknown>;
   return {
     "~standard": {
       version: 1,
@@ -285,15 +268,6 @@ type Checkpoint = { question: string; answers: string[]; fix: string };
 type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 
 const toolRoute = (operationId: string) => toolRoutes.find((candidate) => candidate.operationId === operationId)!;
-
-async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<Answer> {
-  if (!photosReady(env)) return failed(503, photosMessage, { type: problemType("photos-not-ready") });
-  const res = await callRoute(toolRoute("get_attachment"), args, env, caller);
-  if (!res.ok) return errorResult(res);
-  const { download_url } = (await res.json()) as { download_url: string | null };
-  if (download_url === null) return failed(409, `The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
-  return done([{ type: "text", text: JSON.stringify({ download_url }) }]);
-}
 
 type RecipeRead = { id: string; uuid: string; status: string; written_by_cook: boolean; photos: { url: string }[] };
 
@@ -622,8 +596,6 @@ async function answerTool(
   // A path value with a lone UTF-16 surrogate has no URL encoding.
   const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
   if (broken !== undefined) return refused(`${broken} is not valid.`);
-  // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
-  if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
@@ -692,7 +664,7 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           } catch (err) {
             if (err instanceof Error && err.message === "expired") return { kind: "expired" } satisfies ExpiredState;
             const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
-            const known = toolRoutes.some((route) => route.operationId === named) || jobs.some((job) => job.name === named);
+            const known = jobs.some((job) => job.name === named);
             const tool = known ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));
             throw err;
@@ -702,9 +674,9 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     },
   );
 
-  const register = (tool: Route | Job, config: { title?: string; description?: string; annotations: ToolAnnotations }, run: (args: Args, ctx: ServerContext) => Promise<Answer>) => {
-    const name = "run" in tool ? tool.name : tool.operationId;
-    const { listed, output } = schemasOf(tool);
+  const register = (job: Job, config: { title: string; description: string; annotations: ToolAnnotations }, run: (args: Args, ctx: ServerContext) => Promise<Answer>) => {
+    const { name } = job;
+    const { listed, output } = schemasOf(job);
     server.registerTool(
       name,
       // ChatGPT reads the sign-in scheme from each tool.
@@ -731,18 +703,8 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
       },
     );
   };
-  const mayCall = (access: string) => caller.owner === true || access !== "owner";
-
-  // The owner's tools only for the owner's account; each route checks the token again. A job of the
-  // same name replaces its route's tool.
-  for (const route of toolRoutes.filter((candidate) => mayCall(candidate["x-access"]) && !jobs.some((job) => job.name === candidate.operationId))) {
-    const { input } = schemasOf(route);
-    register(route, { title: route.summary, description: route.description, annotations: annotationsFor(route) }, (args, ctx) =>
-      answerTool(env, context.era, caller, route, input, args, ctx),
-    );
-  }
-
-  for (const job of jobs.filter((candidate) => mayCall(candidate.access))) {
+  // The owner's jobs only for the owner's account; each route checks the token again.
+  for (const job of jobs.filter((candidate) => caller.owner === true || candidate.access !== "owner")) {
     const annotations = { readOnlyHint: job.effect === "read", destructiveHint: job.effect === "destroy", idempotentHint: job.idempotent, openWorldHint: false };
     register(job, { title: job.title, description: job.description, annotations }, async (args, ctx) => {
       // As answerTool checks a route tool's state: a job whose routes ask no form takes none.

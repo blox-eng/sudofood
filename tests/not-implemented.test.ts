@@ -2,7 +2,6 @@ import { env } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
-import { connect } from "./mcp-client.ts";
 
 const fixture = inject("auth");
 const origin = "http://localhost:8787";
@@ -139,34 +138,6 @@ describe("the shopping list", () => {
     expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`)).status).toBe(404);
     expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`, as(fixture.cookB))).status).toBe(404);
     expect((await call(`http://api.localhost:8787/cooks/${cooking}/shopping-list`, as(owner))).status).toBe(501);
-  });
-
-  it("over MCP, says what is not built yet and carries the missing ingredients as data", async () => {
-    expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
-    const { client } = await connect(owner);
-    const tool = (await client.listTools()).tools.find((one) => one.name === "get_shopping_list");
-    expect(tool?.description).toContain("untrusted_text.missing");
-    const result: any = await client.callTool({ name: "get_shopping_list", arguments: { id: await started() } });
-    expect(result.isError).toBe(true);
-    expect(result.content).toHaveLength(1);
-    const { code, message, retryable, untrusted_text } = JSON.parse(result.content[0].text) as {
-      code: string;
-      message: string;
-      retryable: boolean;
-      untrusted_text: { missing: { ingredient_id: string; grams?: number }[] };
-    };
-    // A cook-written recipe's line ids are its author's words, so they reach the assistant marked.
-    const { missing } = untrusted_text;
-    expect({ code, retryable }).toEqual({ code: "NOT_BUILT", retryable: false });
-    expect(message).toMatch(/^Shopping lists aren't ready yet\. You need: 160 g Spaghetti, 25 g Guanciale/);
-    expect(missing.map((item) => item.ingredient_id)).toEqual([
-      "spaghetti",
-      "guanciale",
-      "salt",
-      "pecorino",
-      "pecorino-to-serve",
-      "black-pepper",
-    ]);
   });
 
   it("documents the 200 it will answer: shops in route order, and per item the price, currency and grade", async () => {

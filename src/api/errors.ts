@@ -33,6 +33,10 @@ export const downMessage =
 // The database did not answer, or answered with an error the request cannot fix.
 export const unavailable = () => new ApiError(503, "unavailable", downMessage);
 
+// save_cook_as_recipe takes no steps: the way through a stale step is to save, then rewrite it with
+// update_recipe. Here, as MCP swaps the tool's name in it (src/mcp/renamed.ts) and loads before the routes.
+export const rewriteAfterSave = "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.";
+
 // Before Storage's S3 key is set (src/config.ts, photosReady).
 export const photosMessage = "Photos aren't switched on yet. Everything else works.";
 export const photosNotReady = () => new ApiError(503, "photos-not-ready", photosMessage);
