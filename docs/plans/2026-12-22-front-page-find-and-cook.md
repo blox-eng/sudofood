@@ -310,6 +310,15 @@ The nits: the builder fixes each one in passing and writes one line for each und
 ## Changes during build
 
 - 2026-12-22, from the plan's reading of the code: the hero shows the palette's real key, ⌘F / Ctrl F, not ⌘K. The no-JS form submits `?filter=`, which /recipes reads, not `?q=`. Locally and on any preview the front page serves original photos, because `/cdn-cgi/image` exists only on the sudo.food zone; the spec's "no original from the front page" line is checked on production in Task 12. The dish no longer loops, so "pause when off screen" has nothing to pause. The slider shows at most 24 recipes, and its heading counts all of them.
+- 2026-12-22, Task 1, baseline: `node scripts/lighthouse.ts https://sudo.food/`, Lighthouse 12, median of 3 per form factor, exit 1. Times in ms. Console errors are the median count of the `errors-in-console` audit.
+
+  | | Performance | Accessibility | Best practices | SEO | LCP | CLS | TBT | Console errors |
+  |---|---|---|---|---|---|---|---|---|
+  | Mobile | 81 | 100 | 93 | 100 | 1852 | 0.277 | 0 | 2 |
+  | Desktop | 91 | 100 | 93 | 100 | 627 | 0.185 | 0 | 2 |
+
+  Misses: mobile performance, best practices, CLS and console errors; desktop performance, best practices, CLS and console errors. It runs lighter than the spec's single-run baseline (mobile 64, CLS 0.461, TBT 640 ms): a median of three and a quieter machine. The targets stay the spec's; TBT and LCP already meet theirs, so they must not regress.
+- 2026-12-22, Task 1: `scripts/lighthouse-median.ts` also exports `targets`, the spec's numbers, so `scripts/lighthouse.ts` and the tests share one owner. `misses` also names a console error (`mobile consoleErrors 2 > 0`), because the spec says "no console error".
 
 ## Spec check
 
