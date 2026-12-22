@@ -125,6 +125,8 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 - 2026-12-22: **photo renditions** use Cloudflare image transformations on the sudo.food zone (`/cdn-cgi/image/width=…,format=auto/…`). They are free up to 5,000 unique transformations a month. 22 photos today × 2 sizes is well under that. Proposed by the agent. The owner said yes to enabling them on 2026-12-22.
 
 - 2026-12-22: the answers to the second cold read: the chip uses `photos:[1 TO *]`, the touch rules, the still row below one frame, the hidden control under reduced motion, a median of three Lighthouse runs, the Playwright check against the local Worker, and the privacy link with the privacy spec. Proposed by the agent, approved by the owner.
+- 2026-12-22: **the `>_ cook` prompt names the recipe by its id only**, never its title. A cook writes the title, and the visitor pastes the prompt into their own assistant, where it reads as the visitor's own words. The assistant reads the title through sudo.food, which marks cooks' words as untrusted. This replaces the prompt wording in The experience and the "contains "Crispy Porchetta"" Done-when line. Found by a security review during build. Decided by: the owner.
+- 2026-12-22: **card-size photos come through the API's photo route** (`/attachments/<id>/content?w=320|640`), not `/cdn-cgi/image` URLs. The route checks that the photo is public and clears its sizes when the photo is deleted, so a deleted or hidden photo stops loading at once. The front page's CSP allows images from the API origin, as /recipes does. This replaces the Surfaces line on photo hosts and the rendition URL in Rulings. Found by a security review during build. Decided by: the owner.
 - 2026-12-22: spec approved. Decided by: the owner.
 
 ## Left to the builder
@@ -149,7 +151,7 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 - `curl https://sudo.food/` returns HTML that has an `<a href="/recipes/<id>">` for each published recipe.
 - In the Playwright end-to-end suite, against the local Worker with the new `/` route, hovering a card with step photos stops the slider. After 250 ms the card shows its first step photo, after 1.8 s more its second, and after the last step its cover. Moving away starts the slider again. `[❚❚]` stops it, and the card that has focus acts as on hover.
 - That test's network log has no request for a step photo before a hover or tap. It has no request to `/attachments/` from the front page that is not through `/cdn-cgi/image/`.
-- A unit test: the prompt for the recipe `porchetta-crispy` contains `"Crispy Porchetta"`, `porchetta-crispy` and the MCP address from config. The owner pastes it once into a new Claude chat and the cook of that recipe starts (owner check, after deploy).
+- A unit test: the prompt for the recipe `porchetta-crispy` contains `porchetta-crispy` and the MCP address from config, and no recipe title. The owner pastes it once into a new Claude chat and the cook of that recipe starts (owner check, after deploy).
 - /connect shows the connector steps, the MCP address and the clicks per assistant. The header menu links to it.
 - With reduced motion on, nothing on the page moves.
 - With JavaScript off, the hero shows the finished burger, the search submits to /recipes?q=…, and the slider row scrolls by hand with working links.
