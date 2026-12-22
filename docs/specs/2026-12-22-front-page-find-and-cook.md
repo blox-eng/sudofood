@@ -41,7 +41,7 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 | `+ under 30 min` | `total_minutes:[* TO 30]` |
 | `+ with eggs` | `ingredients.tags:egg` |
 | `+ easy` | `level:easy` |
-| `+ with photos` | `photos:>=1` |
+| `+ with photos` | `photos:[1 TO *]` |
 
 - Typing opens a list of up to 5 matches. ↵ opens the first match. Each match has a `>_` button.
 - With no match, the list says: "Nothing matches. Ask your assistant to write it, and save it here."
@@ -68,13 +68,15 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
   - After 250 ms of hover the card plays its photos: each step photo in step order, then the cover. Each step photo shows for 1.8 s and the cover for 3 s, then the reel starts again.
   - A row of ticks shows the position. The label names the photo and its place in the reel: `step 3 · 4/8` is the fourth photo of eight, taken at step 3, and `done · 8/8` is the cover.
   - A recipe with one photo shows it and plays nothing. Its label is `1 photo`.
+  - On touch, the first tap on a card plays it and shows the details. A second tap on the same card, or a tap on `open →`, opens the recipe.
+- With fewer cards than fill one frame, the row stands still and does not loop.
   - The card shows the title, the time, the level, the author, `open →` and `>_ cook`.
   - When the pointer leaves or another card is tapped, the card goes back to its cover and the slider runs again.
 - **Keyboard:** each card can take focus once. Focus acts as hover does. Enter opens the recipe.
 - **Reduced motion:** the slider does not move and the reel does not play. The visitor scrolls the row by hand, and the photos change only when the visitor steps through them.
-- A small `[❚❚]` control stops the scroll for visitors who want it still. WCAG 2.2.2 requires a way to stop content that moves for more than 5 seconds.
+- A small `[❚❚]` control stops the scroll for visitors who want it still. WCAG 2.2.2 requires a way to stop content that moves for more than 5 seconds. With reduced motion on, the control is hidden, because nothing moves.
 
-**Below the slider:** the pitch list keeps its place. The connector steps, the MCP address copy box and the tabbed clicks per assistant move to a new page, /connect. It is built by mkdocs from the same `agent-prompt.ts` data as today, with a "connect" item in the header menu and an entry in the sitemap. The line under the chips links to it. The footer gets a "privacy" link. The privacy page itself is its own spec.
+**Below the slider:** the pitch list keeps its place. The connector steps, the MCP address copy box and the tabbed clicks per assistant move to a new page, /connect. It is built by mkdocs from the same `agent-prompt.ts` data as today, with a "connect" item in the header menu and an entry in the sitemap. The line under the chips links to it. The footer's "privacy" link comes with the privacy spec, not with this work.
 
 **Ways it goes wrong, and what the visitor sees:**
 - **The recipe store does not answer:** the Worker serves the page without the slider section. The section is never in the HTML, so nothing collapses after the first paint. The search still works. The page never shows an empty slider or "0 recipes".
@@ -113,14 +115,17 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 - 2026-12-22: per-recipe `>_ cook` copies one prompt, and the longer setup lives elsewhere. Decided by: the owner.
 - 2026-12-22: an endless horizontal slider of recipes. At rest it shows photos only. On hover or tap it stops, plays the step photos first to last, and shows the details and `>_ cook`. Decided by: the owner.
 - 2026-12-22: sensible timings (the values in The experience). Lighthouse and SEO must improve, not only hold. Decided by: the owner.
-- 2026-12-22, proposed, not confirmed: **how the slider gets its recipes.** Three ways:
+- 2026-12-22: **how the slider gets its recipes.** Three ways:
   - (A) The Worker serves `/` and fills the slider into the static home page with HTMLRewriter, cached at the edge as /recipes is. The cards are in the first HTML, so they cause no layout shift and crawlers see them. The cost is one Worker route and a database read per cache miss.
   - (B) The static page fetches `/recipes/index.json` after load. It is simple, but crawlers miss the cards and they move the layout when they arrive.
   - (C) The site build writes a snapshot of recipes into the page. It costs no request, but the page is stale until the next deploy.
 
-  Pick: A, because only A meets both the layout-jump and the hidden-recipes anti-goals. Decided by: the agent.
+  Pick: A, because only A meets both the layout-jump and the hidden-recipes anti-goals. Proposed by the agent, confirmed by the owner on 2026-12-22.
   How A works: `src/index.ts` answers `/` before it falls back to `ASSETS`. It fetches the built home page from `ASSETS` and fills an empty slider slot (an element the template marks for it) with HTMLRewriter. It takes its rows from the same query that /recipes uses. The page has the same edge cache as /recipes (60 s today). `/` does not count as a /recipes page view for the rate limit, because a front page visit runs no filter.
-- 2026-12-22, proposed, not confirmed: **photo renditions** use Cloudflare image transformations on the sudo.food zone (`/cdn-cgi/image/width=…,format=auto/…`). They are free up to 5,000 unique transformations a month. About 60 photos × 2 sizes is well under that. Decided by: the agent.
+- 2026-12-22: **photo renditions** use Cloudflare image transformations on the sudo.food zone (`/cdn-cgi/image/width=…,format=auto/…`). They are free up to 5,000 unique transformations a month. 22 photos today × 2 sizes is well under that. Proposed by the agent. The owner said yes to enabling them on 2026-12-22.
+
+- 2026-12-22: the answers to the second cold read: the chip uses `photos:[1 TO *]`, the touch rules, the still row below one frame, the hidden control under reduced motion, a median of three Lighthouse runs, the Playwright check against the local Worker, and the privacy link with the privacy spec. Proposed by the agent, approved by the owner.
+- 2026-12-22: spec approved. Decided by: the owner.
 
 ## Left to the builder
 
@@ -131,20 +136,19 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 
 ## Calls to check
 
-- **Image transformations must be enabled on the zone.** This is a dashboard change outside the repository, so it needs the owner's yes. Recommendation: enable it, with the allowance alert at 4,000. Cost if wrong: without renditions, the photos are 0.3–3.9 MB each and the performance target fails. The fallback is renditions made at upload, which costs Worker CPU on the Free plan.
 - **The CSP blocks `site.webmanifest`.** Recommendation: add `manifest-src 'self'` in this work, because it is the best-practices point the page loses today. Cost if wrong: the score stays at 93.
 
 ## Done when
 
-- Lighthouse 12 on https://sudo.food/ with the same settings as the baseline gives:
+- A script in the repository runs Lighthouse 12 on https://sudo.food/ three times per form factor, with the baseline's settings, and reports the median. The median gives:
   - **Mobile:** performance ≥ 90 (64 today), CLS ≤ 0.05 (0.461), TBT ≤ 150 ms (640 ms), LCP ≤ 2.0 s.
   - **Desktop:** performance ≥ 98 (90), CLS ≤ 0.05 (0.205).
   - **Both:** accessibility 100, best practices 100 (93), SEO 100, no console error.
 - On a 1440 × 900 window and on a 1728 × 1117 window, the hero row and the top of the slider show without scrolling. On 1728 the content uses the width up to 1680 px.
 - On a 390 × 844 phone, the animation is on top, small, and the search shows without scrolling.
 - `curl https://sudo.food/` returns HTML that has an `<a href="/recipes/<id>">` for each published recipe.
-- In a browser test, hovering a card with step photos stops the slider. After 250 ms the card shows its first step photo, after 1.8 s more its second, and after the last step its cover. Moving away starts the slider again. `[❚❚]` stops it, and the card that has focus acts as on hover.
-- The browser test's network log has no request for a step photo before a hover or tap. It has no request to `/attachments/` from the front page that is not through `/cdn-cgi/image/`.
+- In the Playwright end-to-end suite, against the local Worker with the new `/` route, hovering a card with step photos stops the slider. After 250 ms the card shows its first step photo, after 1.8 s more its second, and after the last step its cover. Moving away starts the slider again. `[❚❚]` stops it, and the card that has focus acts as on hover.
+- That test's network log has no request for a step photo before a hover or tap. It has no request to `/attachments/` from the front page that is not through `/cdn-cgi/image/`.
 - A unit test: the prompt for the recipe `porchetta-crispy` contains `"Crispy Porchetta"`, `porchetta-crispy` and the MCP address from config. The owner pastes it once into a new Claude chat and the cook of that recipe starts (owner check, after deploy).
 - /connect shows the connector steps, the MCP address and the clicks per assistant. The header menu links to it.
 - With reduced motion on, nothing on the page moves.
@@ -153,4 +157,4 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 - A recipe titled `<img src=x onerror=alert(1)>` shows as text on its card.
 
 ## Cold read
-Cold read: 2026-12-22, 1 fresh reader. Blocker 3, major 8, nit 4. Fixed 15, contested 0, for the person 0, declined 0. Second read: 17 left (2 blocker, 10 major, 5 nit), brought to the owner with the request for approval.
+Cold read: 2026-12-22, 1 fresh reader. Blocker 3, major 8, nit 4. Fixed 15, contested 0, for the person 0, declined 0. Second read: 17 left (2 blocker, 10 major, 5 nit). The owner approved the answers to the 9 that change the build (Rulings, 2026-12-22). The other 8 are details for the plan: prompt escaping, the config key, the rate-limit path, the HTMLRewriter slot, the stale-asset fallback, best practices beyond the manifest, the /connect nav entry, the sandwich dish in `site/hero.ts`.
