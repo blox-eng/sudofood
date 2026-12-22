@@ -22,8 +22,9 @@
       </form>
       <p class="cook-line"><code>&gt;_</code> copies a prompt your assistant cooks from. <a href="/connect/">exact clicks per assistant</a></p>
     </div>
-    <figure class="hero-figure">
-      <canvas id="hero-canvas" role="img" aria-label="Ingredient bricks drop onto a plate, layer by layer, and build a dish: a burger, a steak, a pizza, then spaghetti."></canvas>
+    {#- The burger's slabs come from site/dishes.ts through the build, so it stands without script. -#}
+    <figure class="hero-figure" data-dish="{{ page.meta.dish.name | e }}">
+      <button type="button" class="dish" aria-label="{{ page.meta.dish.label | e }}">{{ page.meta.dish.svg }}</button>
     </figure>
   </section>
 

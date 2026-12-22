@@ -5,7 +5,7 @@ import { startHero, startMantra } from "./hero.ts";
 import { findKey } from "./keys.ts";
 
 const figure = document.querySelector<HTMLElement>(".hero-figure");
-if (figure) startHero(figure);
+if (figure) startHero(figure, document.querySelector<HTMLInputElement>("#find"));
 const mantra = document.querySelector<HTMLElement>(".mantra");
 if (mantra) startMantra(mantra);
 const hint = document.querySelector<HTMLElement>(".find-key");

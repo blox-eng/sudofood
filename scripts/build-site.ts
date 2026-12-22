@@ -14,6 +14,7 @@ import { unstable_readConfig } from "wrangler";
 import { type Hosts, isPlaceholder, readHosts } from "../src/config.ts";
 import { agentPrompt, assistants, connectSteps, repoUrl, withClicks } from "../src/web/agent-prompt.ts";
 import { html, type Markup } from "../src/web/layout.ts";
+import { cycle, dishLabel, dishSvg } from "../site/dishes.ts";
 import { mantras } from "../site/mantras.ts";
 
 const root = resolve(dirname(new URL(import.meta.url).pathname), "..");
@@ -53,9 +54,10 @@ const page = (title: string, description: string, body: Markup, tail = "") =>
 const HEADLINE = "Give your agents root access to the kitchen.";
 
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
-// its hero line without script is the first approved line. Its headline titles the page.
+// its hero line without script is the first approved line, and its dish the first one's slabs. Its
+// headline titles the page.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nmantra: ${JSON.stringify(mantras[0])}\ndish: ${JSON.stringify({ name: cycle[0], label: dishLabel(cycle[0]), svg: dishSvg(cycle[0]) })}\n---\n`;
 
 // The connector setup is site/overrides/connect.html, at /connect: the same address, and the prompt,
 // the steps and the assistants from src/web/agent-prompt.ts.

@@ -1,4 +1,5 @@
 import { expect, type Page } from "@playwright/test";
+import { cycle, dishes } from "../site/dishes.ts";
 import { mantras } from "../site/mantras.ts";
 import { local, test } from "./hosts.ts";
 import { open, seriousIssues } from "./page-checks.ts";
@@ -6,8 +7,6 @@ import { open, seriousIssues } from "./page-checks.ts";
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const document: any;
 declare const window: any;
-
-const dishes = ["burger", "steak", "pizza", "spaghetti"];
 
 // Counts the animation frames the page asks for.
 async function countFrames(page: Page) {
@@ -18,12 +17,6 @@ async function countFrames(page: Page) {
   });
 }
 const frames = (page: Page): Promise<number> => page.evaluate(() => window.frames_);
-
-async function stillFor(page: Page, ms: number) {
-  const before = await frames(page);
-  await page.waitForTimeout(ms);
-  expect(await frames(page)).toBe(before);
-}
 
 test("the landing page names the kitchen, cooks and the open data in one line each, and links the API docs", async ({ page }) => {
   await open(page);
@@ -144,7 +137,7 @@ test("the hero line types the first line, holds it, erases it and types another 
   await page.clock.runFor(2000);
   await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
 
-  // The first line goes by 5 s, erases in under 1 s, and the longest line types in under 6 s.
+  // The first line goes by 5 s, erases in under 1 s, and the longest line types in under 4 s.
   await page.clock.runFor(10_000);
   const states = await mantraStates(page);
   for (const { spoken, typed } of states) {
@@ -157,9 +150,31 @@ test("the hero line types the first line, holds it, erases it and types another 
   const typed = states.findIndex(({ spoken, typed }, i) => i > erased && typed === spoken);
   expect(typed, "another line is typed in full").toBeGreaterThan(erased);
   expect(states[typed]!.spoken).not.toBe(mantras[0]);
-  const held = states[typed + 1];
-  if (held) expect(held.at - states[typed]!.at, "the typed line holds 5 s").toBeGreaterThanOrEqual(5000);
 });
+
+test("the mantra types once and stops", async ({ page }) => {
+  await page.clock.install();
+  await open(page);
+  await pauseClock(page);
+  // The first line holds 5 s, erases in under 1 s, and the next types in under 5 s.
+  await page.clock.runFor(12_000);
+  const line = await spoken(page).textContent();
+  expect(mantras).toContain(line);
+  await expect(shown(page)).toHaveText(`$ ${line}`);
+  await recordMantra(page);
+  await page.clock.runFor(10_000);
+  expect(await mantraStates(page)).toHaveLength(1);
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.reload();
+  await expect(spoken(page)).toHaveText(mantras[0]!);
+  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+});
+
+const dish = (page: Page) => page.locator(".hero-figure");
+const dishButton = (page: Page) => page.locator(".hero-figure .dish");
+// Resolves when every slab has landed.
+const landed = (page: Page) => dish(page).evaluate((figure) => Promise.all(figure.getAnimations({ subtree: true }).map((animation: any) => animation.finished)));
 
 test.describe("without script", () => {
   test.use({ javaScriptEnabled: false });
@@ -170,89 +185,86 @@ test.describe("without script", () => {
     await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
     await expect(page.getByRole("search").getByRole("textbox", { name: "> find a recipe" })).toBeVisible();
   });
+
+  test("without JavaScript the burger stands", async ({ page }) => {
+    await open(page);
+    await expect(dish(page)).toHaveAttribute("data-dish", "burger");
+    await expect(dishButton(page).locator("svg .slab")).toHaveCount(dishes.burger.length);
+    await expect(dishButton(page).locator("svg")).toBeVisible();
+  });
 });
 
-const dishShown = (page: Page) => page.locator(".hero-figure");
-const served = (page: Page) => expect(page.locator(".hero-figure")).toHaveAttribute("data-served", "true", { timeout: 10_000 });
-
-test("the hero shows only the dish, with no caption and no button", async ({ page }) => {
+test("the hero shows only the dish, with no caption and no other button", async ({ page }) => {
   await open(page);
-  const figure = page.locator(".hero-figure");
-  await expect(figure.getByRole("button")).toHaveCount(0);
-  await expect(figure.locator("figcaption")).toHaveCount(0);
+  await expect(dish(page).getByRole("button")).toHaveCount(1);
+  await expect(dish(page).locator("figcaption")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("wet hands");
 });
 
-test("the hero draws each dish without a script error", async ({ page }) => {
+test("a click builds the next dish", async ({ page }) => {
   const problems = await open(page);
-  await served(page);
-  expect(await page.locator("#hero-canvas").evaluate((canvas) => {
-    const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-    return data.some((value: number, i: number) => i % 4 === 3 && value > 0);
-  })).toBe(true);
-  await expect(dishShown(page)).toHaveAttribute("data-dish", "steak", { timeout: 10_000 });
+  await expect(dishButton(page)).toHaveAttribute("aria-label", /burger/);
+  for (const name of [...cycle.slice(1), cycle[0]]) {
+    await dishButton(page).click();
+    await expect(dish(page)).toHaveAttribute("data-dish", name);
+    await expect(dishButton(page)).toHaveAttribute("aria-label", new RegExp(name));
+    await expect(dishButton(page).locator("svg .slab")).toHaveCount(dishes[name].length);
+  }
   expect(problems).toEqual([]);
 });
 
-test("the hero builds each dish once, rests on the last one, and asks for no frame while a dish holds", async ({ page }) => {
-  await countFrames(page);
+test("the sandwich", async ({ page }) => {
   await open(page);
-  await served(page);
-  await page.waitForTimeout(400);
-  await expect(dishShown(page)).toHaveAttribute("data-dish", "burger");
-  await stillFor(page, 1000);
-
-  await expect(dishShown(page)).toHaveAttribute("data-dish", "spaghetti", { timeout: 40_000 });
-  await served(page);
-  await page.waitForTimeout(400);
-  await stillFor(page, 4000);
-  await expect(dishShown(page)).toHaveAttribute("data-dish", "spaghetti");
+  await dishButton(page).click();
+  await expect(dish(page)).toHaveAttribute("data-dish", "steak");
+  await page.locator("#find").fill("sudo make me a sandwich");
+  await expect(dish(page)).toHaveAttribute("data-dish", "sandwich");
+  await expect(dishButton(page)).toHaveAttribute("aria-label", /sandwich/);
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await page.locator("#find").fill("");
+  await expect(dish(page)).toHaveAttribute("data-dish", "steak");
 });
 
-test("the hero asks for no frame while it is scrolled off screen", async ({ page }) => {
-  // A short window: the page under the hero is shorter than a laptop screen.
-  await page.setViewportSize({ width: 1280, height: 360 });
+// The slabs drop by CSS: no animation frame, and nothing moves once a dish is built.
+test("the dish builds once and rests, and asks for no animation frame", async ({ page }) => {
   await countFrames(page);
   await open(page);
-  await page.locator(".more").scrollIntoViewIfNeeded();
-  await expect(page.locator(".hero-figure")).not.toBeInViewport();
-  await page.waitForTimeout(300);
-  await stillFor(page, 800);
-  await expect(page.locator(".hero-figure")).not.toHaveAttribute("data-served", "true");
-
-  await page.evaluate(() => window.scrollTo(0, 0));
-  await served(page);
+  await landed(page);
+  await dishButton(page).click();
+  await landed(page);
+  expect(await dish(page).evaluate((figure) => figure.getAnimations({ subtree: true }).length)).toBe(0);
+  expect(await frames(page)).toBe(0);
 });
 
-// The mockup framed every dish for the tallest one, which left flat dishes floating low.
-test("each finished dish sits centred in a frame of its own height", async ({ page }) => {
+// The figure is as tall as the burger, so a flat dish sits centred in it and a change moves nothing.
+test("each built dish sits centred, and a dish change never moves the page", async ({ page }) => {
   await open(page);
-  for (const name of dishes) {
-    await expect(dishShown(page)).toHaveAttribute("data-dish", name, { timeout: 20_000 });
-    await served(page);
-    const box = await page.locator("#hero-canvas").evaluate((canvas) => {
-      const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
-      let top = height, bottom = 0, left = width, right = 0;
-      for (let y = 0; y < height; y++)
-        for (let x = 0; x < width; x++)
-          if (data[(y * width + x) * 4 + 3] > 0) (top = Math.min(top, y)), (bottom = Math.max(bottom, y)), (left = Math.min(left, x)), (right = Math.max(right, x));
-      return { top, bottom: height - 1 - bottom, left, right: width - 1 - right, height };
+  const before = await page.locator("#find").boundingBox();
+  for (const name of cycle) {
+    await expect(dish(page)).toHaveAttribute("data-dish", name);
+    await landed(page);
+    const margins = await dishButton(page).locator("svg").evaluate((svg) => {
+      const view = svg.viewBox.baseVal;
+      const box = svg.getBBox();
+      return { left: box.x - view.x, right: view.x + view.width - box.x - box.width, top: box.y - view.y, bottom: view.y + view.height - box.y - box.height, width: view.width };
     });
-    expect(Math.abs(box.top - box.bottom), `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-    expect(Math.abs(box.left - box.right), `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-    expect(box.top, `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.12);
+    expect(Math.abs(margins.left - margins.right), `${name} ${JSON.stringify(margins)}`).toBeLessThanOrEqual(margins.width * 0.02);
+    expect(Math.abs(margins.top - margins.bottom), `${name} ${JSON.stringify(margins)}`).toBeLessThanOrEqual(margins.width * 0.02);
+    expect(await page.locator("#find").boundingBox(), name).toEqual(before);
+    await dishButton(page).click();
   }
 });
 
 test.describe("under prefers-reduced-motion", () => {
   test.use({ reducedMotion: "reduce" });
 
-  test("the hero shows the finished dish and runs no animation frame after the first", async ({ page }) => {
-    await countFrames(page);
+  test("reduced motion stills the dish", async ({ page }) => {
     const problems = await open(page);
-    await expect(page.locator(".hero-figure")).toHaveAttribute("data-served", "true");
-    await page.waitForTimeout(500);
-    expect(await frames(page)).toBeLessThanOrEqual(1);
+    await page.waitForTimeout(1000);
+    await expect(dishButton(page).locator("svg .slab")).toHaveCount(dishes.burger.length);
+    expect(await page.locator(".hero").evaluate((hero) => hero.getAnimations({ subtree: true }).filter((animation: any) => animation.playState === "running").length)).toBe(0);
+    await dishButton(page).click();
+    expect(await page.locator(".hero").evaluate((hero) => hero.getAnimations({ subtree: true }).length)).toBe(0);
     expect(problems).toEqual([]);
   });
 

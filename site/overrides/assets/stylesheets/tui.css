@@ -304,9 +304,10 @@ body:has(.landing) .tui-footer {
   margin: 0 0 0.6rem;
   min-height: 2lh;
 }
+/* The cursor blinks for the first line's 5 s hold, then stays lit (WCAG 2.2.2). */
 .md-typeset .mantra .typed::after {
   content: "▌";
-  animation: cursor 1s steps(1) infinite;
+  animation: cursor 1s steps(1) 5;
 }
 .md-typeset .lede {
   color: var(--muted);
@@ -502,9 +503,61 @@ body:has(.landing) .tui-footer {
   justify-content: center;
   align-items: stretch;
 }
-.md-typeset .hero-figure canvas {
+/* The dish is the button that builds the next one. Its slabs drop one after another, once per dish. */
+.md-typeset .hero-figure .dish {
+  flex: 1;
   display: block;
   width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.md-typeset .hero-figure .dish:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+}
+.md-typeset .hero-figure svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.md-typeset .hero-figure .slab {
+  animation: slab-drop 0.42s cubic-bezier(0.55, 0, 1, 0.45) backwards;
+}
+.md-typeset .hero-figure .slab:nth-child(2) {
+  animation-delay: 0.14s;
+}
+.md-typeset .hero-figure .slab:nth-child(3) {
+  animation-delay: 0.28s;
+}
+.md-typeset .hero-figure .slab:nth-child(4) {
+  animation-delay: 0.42s;
+}
+.md-typeset .hero-figure .slab:nth-child(5) {
+  animation-delay: 0.56s;
+}
+.md-typeset .hero-figure .slab:nth-child(6) {
+  animation-delay: 0.7s;
+}
+.md-typeset .hero-figure .slab:nth-child(7) {
+  animation-delay: 0.84s;
+}
+.md-typeset .hero-figure .slab:nth-child(8) {
+  animation-delay: 0.98s;
+}
+.md-typeset .hero-figure .slab:nth-child(9) {
+  animation-delay: 1.12s;
+}
+@keyframes slab-drop {
+  from {
+    transform: translateY(-60px);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 /* The recipes the Worker fills in: a row the visitor scrolls by hand. */
 .md-typeset .slider {
@@ -721,7 +774,8 @@ body:has(.landing) .tui-footer {
     flex-wrap: wrap;
   }
   .toast-line:last-child::after,
-  .md-typeset .mantra .typed::after {
+  .md-typeset .mantra .typed::after,
+  .md-typeset .hero-figure .slab {
     animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],
