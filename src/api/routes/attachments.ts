@@ -262,8 +262,9 @@ async function withinBudget(env: Env, bytes: number, reader: string | null): Pro
 }
 
 // A photo anyone may read is a page's file, as the front page's cards load several: ASSET_LIMIT per
-// address, before the database is read. Anything else (a private file, an id with no file) is also a
-// REST read, as before, with the anonymous minute's limit and the day's pool.
+// address, before the database is read. A shared photo the edge has not kept, and anything else (a
+// private file, an id with no file), is also a REST read, with the anonymous minute's limit and the
+// day's pool, so cold misses from one address cannot spend the day's download budget.
 // The id in lower case, as Storage and the edge cache key it: a UUID in another case is the same file.
 async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Promise<Response> {
   const id = sent.toLowerCase();
@@ -287,6 +288,8 @@ async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Pro
       res.headers.set("x-cache", "hit");
       return res;
     }
+    const refusal = await restReadRefusal(c);
+    if (refusal) throw refusal;
     if (width && c.env.IMAGE_TRANSFORMS === "on") {
       const res = await scaled(contentKey(c.req.url, id).url, width, format);
       await caches.default.put(key, res.clone());

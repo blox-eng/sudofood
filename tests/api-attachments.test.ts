@@ -377,6 +377,45 @@ describe("a download_url is the API's own address, never Storage's", () => {
     }
   });
 
+  // 2001:db8:c01d::/48 is this test's own range: no other test file sends from it.
+  it("40 concurrent misses of one uncached shared photo from one address make at most ANON_READ_LIMIT budget charges; the rest answer 429 and charge nothing", async () => {
+    const { id } = await uploaded(gpsJpeg, fixture.cookS);
+    const cook = await started(fixture.cookS);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const address = { "cf-connecting-ip": `2001:db8:c01d::a:${crypto.randomUUID().slice(0, 4)}` };
+    const url = `${api}/attachments/${id}/content`;
+
+    const downloads = budgetCharges();
+    try {
+      const answers = await Promise.all(
+        Array.from({ length: 40 }, async () => {
+          const res = await download(url, undefined, address);
+          await res.arrayBuffer();
+          return res.status;
+        }),
+      );
+      const served = answers.filter((status) => status === 200).length;
+      expect(served).toBeGreaterThan(0);
+      expect(downloads.count()).toBeLessThanOrEqual(inject("anonReadsPerMinute"));
+      expect(downloads.count()).toBe(served);
+      expect(answers.filter((status) => status !== 200).every((status) => status === 429), answers.join(" ")).toBe(true);
+
+      // A second address spends its anonymous minute on unknown ids; the cached photo still answers it.
+      const spent = { "cf-connecting-ip": `2001:db8:c01d::b:${crypto.randomUUID().slice(0, 4)}` };
+      for (let n = 0; n <= inject("anonReadsPerMinute"); n++) await (await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, spent)).arrayBuffer();
+      const refused = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, spent);
+      expect(refused.status).toBe(429);
+      await refused.arrayBuffer();
+      const hit = await download(url, undefined, spent);
+      expect(hit.status).toBe(200);
+      expect(hit.headers.get("x-cache")).toBe("hit");
+      await hit.arrayBuffer();
+      expect(downloads.count()).toBe(served);
+    } finally {
+      downloads.restore();
+    }
+  });
+
   it("still counts a private photo's reads, and an unknown id's, against the anonymous minute's reads", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
