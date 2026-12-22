@@ -263,8 +263,9 @@ async function withinBudget(env: Env, bytes: number, reader: string | null): Pro
 
 // A photo anyone may read is a page's file, as the front page's cards load several: ASSET_LIMIT per
 // address, before the database is read. A shared photo the edge has not kept, and anything else (a
-// private file, an id with no file), is also a REST read, with the anonymous minute's limit and the
-// day's pool, so cold misses from one address cannot spend the day's download budget.
+// private file, an id with no file), is also a REST read with the anonymous minute's limit and the day's
+// pool: a burst of misses from one address reads at most that limit's count of files, but nothing caps
+// one address's share of the day's bytes.
 // The id in lower case, as Storage and the edge cache key it: a UUID in another case is the same file.
 async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Promise<Response> {
   const id = sent.toLowerCase();
