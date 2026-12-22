@@ -7,6 +7,7 @@ import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
+import { deriveKey } from "../../mcp/keys.ts";
 import { etagOf, ifMatches } from "../etag.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
@@ -226,11 +227,26 @@ function formatFor(env: Env, accept: string | undefined): Format {
 
 const keptForAYear = "public, max-age=31536000, immutable";
 
+// The image service fetches the original back from this route as 127.0.0.1, so every visitor's resize in a
+// data centre shares one address. scaled() marks its fetch with its photo's id, signed: the visitor's own
+// request was counted already. Anyone can send loopback through /cdn-cgi/image; no one else makes the mark.
+export async function resizeMark(env: Env, id: string): Promise<string> {
+  const key = await crypto.subtle.importKey("raw", await deriveKey(env, "sudofood photo resize v1"), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(id))).toBase64({ alphabet: "base64url", omitPadding: true });
+}
+
+// Compared whole, in constant time: a guess learns nothing from how long the refusal took.
+async function marked(c: Context<ApiEnv>, id: string): Promise<boolean> {
+  const sent = new TextEncoder().encode(c.req.query("r") ?? "");
+  const want = new TextEncoder().encode(await resizeMark(c.env, id));
+  return sent.byteLength === want.byteLength && crypto.subtle.timingSafeEqual(sent, want);
+}
+
 // Cloudflare's image service reads the original through this same route, so a deleted or hidden photo
 // is refused here before any copy is served.
-async function scaled(original: string, width: CardWidth, format: Format): Promise<Response> {
+async function scaled(env: Env, original: string, id: string, width: CardWidth, format: Format): Promise<Response> {
   const image = { width: Number(width), fit: "scale-down", ...(format !== "original" && { format }) } as const;
-  const res = await fetch(original, { cf: { image } });
+  const res = await fetch(`${original}?r=${await resizeMark(env, id)}`, { cf: { image } });
   if (!res.ok) {
     console.error("attachments: the image service answered a resize", original, width, res.status, await res.text());
     throw unavailable();
@@ -271,7 +287,9 @@ async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Pro
   const id = sent.toLowerCase();
   let caller: Promise<Cook | undefined> | undefined;
   const cook = () => (caller ??= readerCook(c));
-  if (!(await assetAllowed(c.env, c.req.raw, undefined))) throw new ApiError(429, "rate-limited", networkMessage);
+  // scaled()'s own fetch of an original: counted where the visitor's request came in.
+  const ours = width === undefined && c.req.query("r") !== undefined && (await marked(c, id));
+  if (!ours && !(await assetAllowed(c.env, c.req.raw, undefined))) throw new ApiError(429, "rate-limited", networkMessage);
   const shared = await readOne(db(c.env), id);
   if (!shared) {
     const refusal = await restReadRefusal(c);
@@ -289,10 +307,10 @@ async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Pro
       res.headers.set("x-cache", "hit");
       return res;
     }
-    const refusal = await restReadRefusal(c);
+    const refusal = ours ? undefined : await restReadRefusal(c);
     if (refusal) throw refusal;
     if (width && c.env.IMAGE_TRANSFORMS === "on") {
-      const res = await scaled(contentKey(c.req.url, id).url, width, format);
+      const res = await scaled(c.env, contentKey(c.req.url, id).url, id, width, format);
       await caches.default.put(key, res.clone());
       return res;
     }
