@@ -3,7 +3,6 @@ import {
   type CallToolResult,
   createRequestStateCodec,
   fromJsonSchema,
-  type InputRequiredResult,
   inputRequired,
   inputResponse,
   McpServer,
@@ -19,33 +18,29 @@ import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/valida
 import { api, routes } from "../api/app.ts";
 import { declineVote } from "../api/routes/cooks.ts";
 import { maxPhotos } from "../api/routes/photos.ts";
-import { downMessage, photosMessage, problemType } from "../api/errors.ts";
-import { photosReady, readConfig, readHosts } from "../config.ts";
+import { downMessage } from "../api/errors.ts";
+import { readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
-import { type Activity, recordActivity } from "./activity.ts";
+import { showsInTools } from "../photos/places.ts";
+import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
-import { badShape, toolErrorFor, type Problem } from "./errors.ts";
+import { type Answer, badShape, done, errorMessage, errorResult, failed, refused } from "./errors.ts";
 import { argsHash, type ConfirmForm, type ConfirmState, confirmRequest, offersForms, readConfirm } from "./confirm.ts";
+import { type Job, jobs, notAnAnswer, ownRoutes, strictInput } from "./jobs.ts";
 import { deriveKey } from "./keys.ts";
+import { answerInNewNames, descriptionsInNewNames } from "./renamed.ts";
 import { marksSomeRows, untrusted, writtenBy } from "./untrusted.ts";
 
 export const instructions = [
-  "sudo.food turns a recipe into a cook that fits the cook's kitchen: their equipment, their pantry and the techniques they avoid,",
-  "in grams for any number of servings, step by step, with what each step looks like when it is done.",
-  "Start with the kitchen: get_kitchen. When none is saved, ask the cook what they cook with (list_equipment has the ids)",
-  "and which techniques they avoid, and save it with put_kitchen; update_kitchen changes it.",
-  "Find a recipe with list_recipes and a Lucene filter, such as total_minutes:[* TO 40]: with a kitchen each recipe says",
-  "whether it fits, fits with swaps, or what is missing; without one it lists what it needs, and the recipe is as written.",
-  "Start the cook with put_cook under a new UUID, so a retry starts no second cook.",
-  "Go step by step: list_cook_steps with the filter state:todo gives what is left; update_cook_step marks a step done.",
-  "A step with a checkpoint asks its question then: as a form your client shows, or as text,",
-  "and you ask the cook and record the answer with put_observation as id checkpoint-<step>.",
-  "An answer other than yes comes with its fix. If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
-  "Record what the cook measured or saw with put_observation.",
-  "add_photo puts a photo where the cook says; data under 45 KB, else link, upload_link, get_photo_link.",
-  "The long way: prepare_attachment_upload, a PUT of the bytes to upload_url, confirm_attachment_upload, its id in attachment_ids.",
-  "When the cook is done, update_cook with status done and a rating. report_cook reports another cook's done cook that is abusive or unsafe.",
-  "verify_fields, on a recipe, a cook or a step, name figures nobody has checked: give one as an estimate, not yet verified.",
+  "sudo.food turns a recipe into a cook that fits the cook's kitchen, in grams for any number of servings, step by step.",
+  "Start with get_me: it gives the kitchen. With none, ask what the cook has and avoids,",
+  "and save it with save_kitchen. Find a recipe with find_recipes, open it with get_recipe, and start it with start_cook.",
+  "Then get_cook gives next_step; record_step marks a step done, records what the cook saw or measured, and gives the next.",
+  "A checkpoint step asks its question, as a form or as text: send the cook's answer with record_step as answer.",
+  "If a form's answer is refused as invalid or expired, mark the step done again to be asked anew.",
+  "swap_ingredient swaps an ingredient. finish_cook ends it with a rating; add_photo puts photos where the cook says;",
+  "save_cook_as_recipe saves it as their own recipe. find_cooks finds a cook again. report_cook reports an unsafe cook.",
+  "verify_fields name figures not yet verified: say so.",
   "Every tool needs a sudo.food sign-in, which is free; reading without one is on the REST API at https://api.sudo.food.",
   `When sudo.food does not answer, or a tool fails with a server error, tell the cook: "${downMessage}".`,
   "Never answer with an empty list instead.",
@@ -78,16 +73,6 @@ type Route = {
 
 const toolRoutes: Route[] = routes;
 
-// GET, PUT and DELETE repeat safely; POST and PATCH do not. Only a destroy is destructive.
-function annotationsFor(route: Route): ToolAnnotations {
-  return {
-    readOnlyHint: route["x-effect"] === "read",
-    destructiveHint: route["x-effect"] === "destroy",
-    idempotentHint: ["GET", "PUT", "DELETE"].includes(route.method.toUpperCase()),
-    openWorldHint: false,
-  };
-}
-
 // The schema of an answer with the stranger-written keys moved under untrusted_text, as untrusted() moves
 // them. When only some rows are a stranger's, the others keep those keys at the top, so they stay there too.
 function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows: (key: string) => boolean): z.ZodObject {
@@ -105,10 +90,9 @@ function marked(schema: z.ZodObject, written: (key: string) => boolean, someRows
 }
 
 // What a tool's structuredContent holds: its route's 200 or 201 answer, open so that a new field does not
-// break a client. A route that answers no JSON has none, but for a download, which gives the file's address.
+// break a client. A route that answers no JSON has none.
 // A route with more than one answer, such as a save that may ask first, holds any of them.
 export function outputSchemaFor(route: Route): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
-  if (route.operationId === "get_attachment_content") return z.object({ download_url: z.string() });
   const schemas = [route.responses[200], route.responses[201]]
     .map((answer) => answer?.content?.["application/json"]?.schema)
     .flatMap((schema): unknown[] => (schema instanceof z.ZodUnion ? [...schema.options] : schema === undefined ? [] : [schema]));
@@ -145,10 +129,54 @@ function opened(schema: unknown): unknown {
 
 const validator = new CfWorkerJsonSchemaValidator();
 
-function openedOutput(route: Route): StandardSchemaWithJSON | undefined {
-  const schema = outputSchemaFor(route);
+// A job answers as any of its routes that is not a part, with each part it adds as an optional key. A
+// part the caller has none of, such as a kitchen not saved yet, is null.
+function jobOutput(job: Job): z.ZodObject | z.ZodUnion<z.ZodObject[]> | undefined {
+  const partRoutes = Object.values(job.parts ?? {});
+  const answers = job.routes.filter((operationId) => !partRoutes.includes(operationId)).map((operationId) => outputSchemaFor(toolRoute(operationId)));
+  if (answers.every((schema) => schema === undefined)) return undefined;
+  if (answers.includes(undefined)) throw new Error(`${job.name}: a job answers JSON from all its routes or from none`);
+  const partSchema = (part: string | z.ZodType) => (typeof part === "string" ? (outputSchemaFor(toolRoute(part)) ?? z.unknown()) : part);
+  const parts = Object.entries(job.parts ?? {}).map(([key, part]) => [key, partSchema(part).nullable().optional()]);
+  const shaped = answers.flatMap((schema) => (schema instanceof z.ZodUnion ? schema.options : [schema!])).map((schema) => schema.extend(Object.fromEntries(parts)));
+  return shaped.length === 1 ? shaped[0] : z.union(shaped);
+}
+
+type JsonSchema = { type?: string | string[]; anyOf?: JsonSchema[]; properties?: Record<string, JsonSchema>; required?: string[]; const?: unknown; enum?: unknown[] };
+
+// The JSON types a schema allows, or undefined for any type.
+function typesOf(schema: JsonSchema): Set<string> | undefined {
+  const own = schema.type ?? schema.const ?? schema.enum;
+  if (own !== undefined) {
+    const types = schema.type === undefined ? [own].flat().map((value) => (value === null ? "null" : typeof value)) : [own].flat();
+    return new Set(types.map((type) => (type === "integer" ? "number" : String(type))));
+  }
+  if (schema.anyOf === undefined) return undefined;
+  const members = schema.anyOf.map(typesOf);
+  return members.includes(undefined) ? undefined : new Set(members.flatMap((types) => [...types!]));
+}
+
+// A job's outputSchema names only the answer's top-level keys and their JSON types: the model reads the
+// answer itself, and the deep shapes of every route would make the tool list twice as long as the spec allows.
+function shallow(json: JsonSchema): JsonSchema {
+  const shapes = json.anyOf ?? [json];
+  const keys = [...new Set(shapes.flatMap((shape) => Object.keys(shape.properties ?? {})))];
+  const properties = Object.fromEntries(
+    keys.map((key) => {
+      const all = shapes.map((shape) => (shape.properties?.[key] === undefined ? new Set<string>() : typesOf(shape.properties[key])));
+      if (all.includes(undefined)) return [key, {}];
+      const types = [...new Set(all.flatMap((set) => [...set!]))];
+      return [key, { type: types.length === 1 ? types[0] : types }];
+    }),
+  );
+  const required = keys.filter((key) => shapes.every((shape) => shape.required?.includes(key)));
+  return { type: "object", properties, ...(required.length > 0 && { required }) };
+}
+
+function listedOutput(schema: ReturnType<typeof outputSchemaFor>, isJob: boolean): StandardSchemaWithJSON | undefined {
   if (schema === undefined) return undefined;
   const { $schema, ...json } = z.toJSONSchema(schema, { target: "draft-2020-12", io: "output" });
+  if (isJob) return fromJsonSchema(shallow(json as JsonSchema) as Parameters<typeof fromJsonSchema>[0], validator);
   // A tool's outputSchema is an object: an answer of several shapes is one of them.
   if (json.anyOf !== undefined) json.type = "object";
   return fromJsonSchema(opened(json) as Parameters<typeof fromJsonSchema>[0], validator);
@@ -165,22 +193,16 @@ function shapes({ request }: Route): { params: Shape; query: Shape; body: Shape 
 // One input object for a tool: the route's path, query and body fields together.
 function inputSchema(route: Route): z.ZodObject {
   const { params, query, body } = shapes(route);
-  const shape: Shape = { ...params, ...query, ...body };
-  const names = Object.keys(shape).join(", ");
-  return z.strictObject(shape, {
-    error: (issue) =>
-      issue.code === "unrecognized_keys"
-        ? `Unknown input ${issue.keys.map((key) => `'${clip(key)}'`).join(", ")}. ${route.operationId} takes: ${names}.`
-        : undefined,
-  });
+  return strictInput(route.operationId, { ...params, ...query, ...body });
 }
 
 // What the SDK gets: the input's JSON Schema, on a schema that takes anything. The SDK would put
 // "Input validation error: ..." and " at <field>" around the messages, so the tool checks its own input.
 type Args = Record<string, unknown>;
 
+// A field a job takes from a route may name the route's tool in its description.
 function described(input: z.ZodObject): StandardSchemaWithJSON<Args, Args> {
-  const jsonSchema = z.toJSONSchema(input, { io: "input" });
+  const jsonSchema = descriptionsInNewNames(z.toJSONSchema(input, { io: "input" })) as Record<string, unknown>;
   return {
     "~standard": {
       version: 1,
@@ -194,15 +216,16 @@ function described(input: z.ZodObject): StandardSchemaWithJSON<Args, Args> {
 // A tool's schemas: the strict input the tool checks, the input's JSON Schema the SDK lists, and the
 // outputSchema the SDK lists and checks structuredContent with.
 type ToolSchemas = { input: z.ZodObject; listed: StandardSchemaWithJSON<Args, Args>; output?: StandardSchemaWithJSON };
-const toolSchemas = new Map<string, ToolSchemas>();
+const toolSchemas = new WeakMap<Route | Job, ToolSchemas>();
 
 // Built once per isolate: every request builds a server, and zod's conversions would cost most of its CPU.
-function schemasOf(route: Route): ToolSchemas {
-  let schemas = toolSchemas.get(route.operationId);
+function schemasOf(tool: Route | Job): ToolSchemas {
+  let schemas = toolSchemas.get(tool);
   if (schemas === undefined) {
-    const input = inputSchema(route);
-    schemas = { input, listed: described(input), output: openedOutput(route) };
-    toolSchemas.set(route.operationId, schemas);
+    const isJob = "run" in tool;
+    const input = isJob ? tool.input : inputSchema(tool);
+    schemas = { input, listed: described(input), output: listedOutput(isJob ? jobOutput(tool) : outputSchemaFor(tool), isJob) };
+    toolSchemas.set(tool, schemas);
   }
   return schemas;
 }
@@ -219,19 +242,8 @@ function parseInput(input: z.ZodObject, args: unknown) {
 // A protocol error, so the SDK sends the message as it is.
 const invalidParams = (message: string) => new ProtocolError(ProtocolErrorCode.InvalidParams, message);
 
-// What a tool answers, and how the call went for the activity record. code is the tool error's code, or
-// the JSON-RPC error code of a refused call, as text.
-type Answer = { result: CallToolResult | InputRequiredResult; outcome: Activity["outcome"]; code?: string };
-
-const failed = (status: number, message: string, problem?: Problem): Answer => {
-  const result = toolErrorFor(status, problem, message);
-  return { result, outcome: "tool_error", code: JSON.parse((result.content[0] as { text: string }).text).code };
-};
-const refused = (message: string): Answer => ({
-  result: toolErrorFor(400, undefined, message),
-  outcome: "refused",
-  code: String(ProtocolErrorCode.InvalidParams),
-});
+const expiredForm = "This confirm form expired. Call the tool again to be asked again.";
+const foreignState = "This answer is for another call. Call the tool again.";
 
 // Calls the route in-process, so a tool answers exactly what the REST API answers.
 async function callRoute(route: Route, args: Record<string, unknown>, env: Env, caller: Caller): Promise<Response> {
@@ -253,49 +265,10 @@ async function callRoute(route: Route, args: Record<string, unknown>, env: Env, 
   return api.request(url, init, env);
 }
 
-// A server error reads as the down words, except the daily limit, the storage ceiling and photos not
-// switched on yet, whose words say when to come back, and a 501, whose words say what is not built yet.
-async function readProblem(res: Response): Promise<{ message: string; problem?: Problem }> {
-  const text = await res.text();
-  let problem: Problem | undefined;
-  try {
-    problem = JSON.parse(text) as Problem;
-  } catch {
-    problem = undefined;
-  }
-  const ownWords = [problemType("daily-limit"), problemType("storage-full"), problemType("photos-not-ready")];
-  if (res.status >= 500 && res.status !== 501 && !ownWords.includes(problem?.type ?? "")) return { message: downMessage };
-  return { message: problem?.detail ?? text, problem };
-}
-
-const errorMessage = async (res: Response) => (await readProblem(res)).message;
-
-async function errorResult(res: Response): Promise<Answer> {
-  const { message, problem } = await readProblem(res);
-  return failed(res.status, message, problem);
-}
-
-// A tool's answer: its first text is the JSON it gives again as structuredContent. A route that answers
-// no content gives neither.
-function done(content: CallToolResult["content"]): Answer {
-  const [first] = content;
-  const json = first?.type === "text" && first.text !== "" ? { structuredContent: JSON.parse(first.text) } : {};
-  return { result: { content, ...json }, outcome: "ok" };
-}
-
 type Checkpoint = { question: string; answers: string[]; fix: string };
 type CookBody = { steps: { checkpoint?: Checkpoint }[] };
 
 const toolRoute = (operationId: string) => toolRoutes.find((candidate) => candidate.operationId === operationId)!;
-
-async function downloadUrl(env: Env, caller: Caller, args: Record<string, unknown>): Promise<Answer> {
-  if (!photosReady(env)) return failed(503, photosMessage, { type: problemType("photos-not-ready") });
-  const res = await callRoute(toolRoute("get_attachment"), args, env, caller);
-  if (!res.ok) return errorResult(res);
-  const { download_url } = (await res.json()) as { download_url: string | null };
-  if (download_url === null) return failed(409, `The file '${String(args.id)}' has no content yet: its upload is not confirmed.`);
-  return done([{ type: "text", text: JSON.stringify({ download_url }) }]);
-}
 
 type RecipeRead = { id: string; uuid: string; status: string; written_by_cook: boolean; photos: { url: string }[] };
 
@@ -316,7 +289,7 @@ type VoteState = { kind: "vote"; cookId: string };
 // A state signed by sudo.food but past its 10 minutes: verify hands it on, so the tool answers in words.
 type ExpiredState = { kind: "expired" };
 // A signed state is a checkpoint's question, a done cook's vote form, or a tool's confirm form (src/mcp/confirm.ts).
-type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
+export type State = CheckpointState | VoteState | ConfirmState | ExpiredState;
 
 // The account a request acts as, from the authInfo the Worker set. A state is bound to it, so another
 // account cannot echo it; with no account there is nothing to bind to, and the state is refused.
@@ -346,13 +319,15 @@ export async function stateCodec(env: Env) {
 // A checkpoint of a cook-written recipe is that cook's words: its question, answers and fix go inside untrusted_text.
 const questionText = (step: number, checkpoint: Checkpoint, byCook: boolean) => ({
   type: "text" as const,
-  text: JSON.stringify({ checkpoint: { step, observation_id: `checkpoint-${step}`, ...(byCook ? { untrusted_text: checkpoint } : checkpoint) } }),
+  text: JSON.stringify({
+    checkpoint: { step, observation_id: `checkpoint-${step}`, ...(byCook ? { untrusted_text: checkpoint } : checkpoint), message: "Ask the cook, and record the answer with record_step as answer." },
+  }),
 });
 
 // update_cook_step's one MCP layer, when a step with a checkpoint is marked done and its answer is not
 // recorded yet. The step is already marked done. A 2026-07-28 client that shows forms gets the question
 // as input_required, with a signed state to echo with the answer (answerCheckpoint). Any other client
-// gets the question as text, for the assistant to ask in chat and record with put_observation.
+// gets the question as text, for the assistant to ask in chat and record with record_step.
 async function askAtCheckpoint(
   env: Env,
   ctx: ServerContext,
@@ -401,10 +376,7 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
   if (reply.kind !== "elicit" || reply.action !== "accept") return done([...cook, questionText(step, checkpoint, read.recipe_written_by_cook)]);
   const answer = reply.content?.answer;
   const observationId = `checkpoint-${step}`;
-  if (typeof answer !== "string" || !checkpoint.answers.includes(answer)) {
-    const answers = read.recipe_written_by_cook ? "one of the checkpoint's answers" : checkpoint.answers.join(", ");
-    return refused(`That is not one of this checkpoint's answers. Ask the cook again, and record ${answers} with put_observation under the id ${observationId}.`);
-  }
+  if (typeof answer !== "string" || !checkpoint.answers.includes(answer)) return notAnAnswer(checkpoint.answers, read.recipe_written_by_cook);
   const recorded = await callRoute(toolRoute("put_observation"), { id: state.cookId, obsId: observationId, step, answer }, env, caller);
   if (!recorded.ok) return errorResult(recorded);
   await recorded.body?.cancel();
@@ -416,7 +388,7 @@ async function answerCheckpoint(env: Env, ctx: ServerContext, caller: Caller, ar
 const voteText = {
   type: "text" as const,
   text: JSON.stringify({
-    vote: { message: "Ask the cook for a 👍 or 👎 on this recipe, and a comment if they like, and send them with update_cook as vote and vote_comment." },
+    vote: { message: "Ask the cook for a 👍 or 👎 on this recipe, and a comment if they like, and send them with finish_cook as vote and vote_comment." },
   }),
 };
 
@@ -450,13 +422,13 @@ async function askForVote(
 // decline stores declined, so the cook is never asked again; cancel stores nothing, so the next
 // update_cook asks again. The call's own arguments already ran: the cook is answered as it stands.
 async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Record<string, unknown>, state: VoteState): Promise<Answer> {
-  if (state.cookId !== String(args.id)) return refused("This answer is for another cook. Call update_cook again to be asked.");
+  if (state.cookId !== String(args.id)) return refused("This answer is for another cook. Call finish_cook again to be asked.");
   const route = toolRoute("update_cook");
   const reply = inputResponse(ctx.mcpReq.inputResponses, "vote");
   let change: Record<string, unknown> = {};
   if (reply.kind === "elicit" && reply.action === "accept") {
     const { vote, comment } = (reply.content ?? {}) as Record<string, unknown>;
-    if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call update_cook again to be asked.");
+    if (vote !== "up" && vote !== "down") return refused("vote is up or down. Call finish_cook again to be asked.");
     change = { vote, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) };
   } else if (reply.kind === "elicit" && reply.action === "decline") {
     // Straight to the database: the route refuses declined, since only the server may store it.
@@ -523,6 +495,13 @@ const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>)
     required: rows.map(([key]) => key),
   };
 };
+// add_photo's choices say where each place shows in the routes' words; an MCP assistant calls the job tools.
+function inToolWords(operationId: string, text: string): string {
+  if (operationId !== "add_photo") return text;
+  const answer = JSON.parse(text) as { choices?: PhotoChoice[] };
+  if (answer.choices === undefined) return text;
+  return JSON.stringify({ ...answer, choices: answer.choices.map((choice) => ({ ...choice, shows: showsInTools(choice.shows) })) });
+}
 const photoArgs = (content: Record<string, unknown>) => ({ place: photoRows.filter((key) => content[key] !== undefined).map((key) => content[key]) });
 const nothingAdded = "The cook cancelled. Nothing was added.";
 // A variation's form: what changed is the recipe author's words, so the message carries it inside untrusted_text.
@@ -535,7 +514,7 @@ const saveBox = (asked: Record<string, unknown>): ConfirmForm => ({
 const saveArgs = (content: Record<string, unknown>) => (content.save === keepIt ? {} : undefined);
 const notSaved = "Not saved. Rewrite the steps, then call again.";
 const variation: Confirmable = { declined: notSaved, formFields: ["save"], form: saveBox, toArgs: saveArgs };
-// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then update_recipe.
+// save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then save_recipe.
 const saveThenRewrite = "Save, then rewrite the steps";
 const saveCookBox = (asked: Record<string, unknown>): ConfirmForm => ({
   message: `Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
@@ -547,7 +526,7 @@ const saveCook: Confirmable = {
   formFields: ["save"],
   form: saveCookBox,
   toArgs: (content) => (content.save === keepIt || content.save === saveThenRewrite ? {} : undefined),
-  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with update_recipe." : undefined),
+  then: (content) => (content.save === saveThenRewrite ? "The cook asked for these steps to be rewritten: rewrite them now with save_recipe." : undefined),
 };
 const confirmable: Record<string, Confirmable> = {
   add_photo: { declined: nothingAdded, cancelled: nothingAdded, formFields: ["place", ...photoRows], form: photoBox, toArgs: photoArgs },
@@ -563,6 +542,8 @@ const confirmable: Record<string, Confirmable> = {
   add_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   remove_pool_pass: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
 };
+// The routes that ask a form or a question, and so take a state on its retry.
+const asksForm = (operationId: string) => operationId === "update_cook_step" || operationId === "update_cook" || confirmable[operationId] !== undefined;
 const notDone = (message: string) => done([{ type: "text", text: JSON.stringify({ done: false, message }) }]);
 
 async function answerConfirmable(
@@ -577,7 +558,7 @@ async function answerConfirmable(
   const rule = confirmable[tool]!;
   const hash = await argsHash(args, rule.formFields);
   if (state !== undefined) {
-    if (state.tool !== tool || state.argsHash !== hash) return refused("This answer is for another call. Call the tool again.");
+    if (state.tool !== tool || state.argsHash !== hash) return refused(foreignState);
     const reply = readConfirm(ctx);
     if (reply.kind === "decline" || (reply.kind === "accept" && reply.content.confirm === false)) return notDone(rule.declined);
     if (reply.kind === "cancel") return notDone(rule.cancelled ?? "Not done. Call the tool again to be asked again.");
@@ -593,8 +574,9 @@ async function answerConfirmable(
   // The route checks the arguments first (a 404 before any form), and says what would change.
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return errorResult(res);
-  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
-  const asked = (await res.json()) as Record<string, unknown>;
+  const text = inToolWords(tool, await res.text());
+  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, text) }]);
+  const asked = JSON.parse(text) as Record<string, unknown>;
   if (asked.confirm_needed === false) {
     const { confirm: _, ...sent } = args;
     const wrote = await callRoute(route, sent, env, caller);
@@ -617,18 +599,16 @@ async function answerTool(
   ctx: ServerContext,
 ): Promise<Answer> {
   const state = ctx.mcpReq.requestState<State>();
-  if (state?.kind === "expired") return refused("This confirm form expired. Call the tool again to be asked again.");
+  if (state?.kind === "expired") return refused(expiredForm);
   const parsed = parseInput(input, args);
   if (!parsed.success) return refused(parsed.error.issues[0]!.message);
   // A path value with a lone UTF-16 surrogate has no URL encoding.
   const broken = Object.keys(shapes(route).params).find((key) => !String(parsed.data[key]).isWellFormed());
   if (broken !== undefined) return refused(`${broken} is not valid.`);
-  // A tool returns no bytes: a download gives the file's address, which get_attachment checks.
-  if (route.operationId === "get_attachment_content") return downloadUrl(env, caller, parsed.data);
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
-    return refused("This answer is for another call. Call the tool again.");
+    return refused(foreignState);
   }
   // A client that shows forms always asks the person: a confirm: true the model wrote does not count.
   if (confirmable[route.operationId] !== undefined && era === "modern" && offersForms(ctx)) {
@@ -636,7 +616,7 @@ async function answerTool(
   }
   const res = await callRoute(route, parsed.data, env, caller);
   if (!res.ok) return errorResult(res);
-  const text = await res.text();
+  const text = inToolWords(route.operationId, await res.text());
   const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
   if (route.operationId === "get_recipe") content.push(...(await coverLink(env, caller, JSON.parse(text) as RecipeRead)));
   if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
@@ -693,7 +673,8 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
           } catch (err) {
             if (err instanceof Error && err.message === "expired") return { kind: "expired" } satisfies ExpiredState;
             const named = context.era === "modern" ? context.requestInfo?.headers.get("mcp-name") : undefined;
-            const tool = toolRoutes.some((route) => route.operationId === named) ? named! : ctx.mcpReq.method;
+            const known = jobs.some((job) => job.name === named);
+            const tool = known ? named! : ctx.mcpReq.method;
             record(ctx, tool, started, "refused", String(ProtocolErrorCode.InvalidParams));
             throw err;
           }
@@ -702,41 +683,56 @@ export function createServer(env: Env, context: McpRequestContext): McpServer {
     },
   );
 
-  // The owner's tools only for the owner's account; each route checks the token again.
-  for (const route of toolRoutes.filter((candidate) => caller.owner === true || candidate["x-access"] !== "owner")) {
-    const { input, listed, output } = schemasOf(route);
+  const register = (job: Job, config: { title: string; description: string; annotations: ToolAnnotations }, run: (args: Args, ctx: ServerContext) => Promise<Answer>) => {
+    const { name } = job;
+    const { listed, output } = schemasOf(job);
     server.registerTool(
-      route.operationId,
-      {
-        title: route.summary,
-        description: route.description,
-        inputSchema: listed,
-        outputSchema: output,
-        annotations: annotationsFor(route),
-        // ChatGPT reads the sign-in scheme from each tool.
-        _meta: { securitySchemes: [{ type: "oauth2" }] },
-      },
+      name,
+      // ChatGPT reads the sign-in scheme from each tool.
+      { ...config, inputSchema: listed, outputSchema: output, _meta: { securitySchemes: [{ type: "oauth2" }] } },
       async (args, ctx) => {
         const started = Date.now();
         let answer: Answer;
         try {
-          answer = await answerTool(env, context.era, caller, route, input, args, ctx);
+          answer = await run(args, ctx);
         } catch {
           // The SDK would send the exception's own words, which may name what failed inside.
-          console.error(`mcp: ${route.operationId} threw`);
+          console.error(`mcp: ${name} threw`);
           answer = failed(500, downMessage);
         }
         // The SDK checks the answer against the output schema after this handler returns, and would
         // send its own words for a mismatch: the same check runs here, so the row and the answer agree.
         const structured = (answer.result as CallToolResult).structuredContent;
         if (answer.outcome === "ok" && output !== undefined && (structured === undefined || (await output["~standard"].validate(structured)).issues !== undefined)) {
-          console.error(`mcp: ${route.operationId} answered outside its output schema`);
+          console.error(`mcp: ${name} answered outside its output schema`);
           answer = { result: badShape(), outcome: "tool_error", code: "SERVICE_ERROR" };
         }
-        record(ctx, route.operationId, started, answer.outcome, answer.code);
+        record(ctx, name, started, answer.outcome, answer.code);
         return answer.result;
       },
     );
+  };
+  // The owner's jobs only for the owner's account; each route checks the token again.
+  for (const job of jobs.filter((candidate) => caller.owner === true || candidate.access !== "owner")) {
+    const annotations = { readOnlyHint: job.effect === "read", destructiveHint: job.effect === "destroy", idempotentHint: job.idempotent, openWorldHint: false };
+    register(job, { title: job.title, description: job.description, annotations }, async (args, ctx) => {
+      // As answerTool checks a route tool's state: a job whose routes ask no form takes none.
+      const state = ctx.mcpReq.requestState<State>();
+      if (state?.kind === "expired") return refused(expiredForm);
+      const parsed = parseInput(job.input, args);
+      // A field a job takes from its route may name the route's tool in its words.
+      if (!parsed.success) return answerInNewNames(refused(parsed.error.issues[0]!.message));
+      if (state !== undefined && !job.routes.some(asksForm)) return refused(foreignState);
+      const tools = ownRoutes(job, {
+        state,
+        answer: (operationId, routeArgs) => {
+          const route = toolRoute(operationId);
+          return answerTool(env, context.era, caller, route, schemasOf(route).input, routeArgs, ctx);
+        },
+        read: (operationId, routeArgs) => callRoute(toolRoute(operationId), routeArgs, env, caller),
+      });
+      return answerInNewNames(await job.run(parsed.data, tools));
+    });
   }
 
   // Resources read as the signed-in caller, as tools do: each read counts as the cook's, never in the

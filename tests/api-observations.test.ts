@@ -54,7 +54,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/obs-1`, { step: 1, note: order, answer: order })).status).toBe(201);
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
-    const { items } = await tool("list_observations", { id: cook.id });
+    const { items } = (await tool("get_cook", { id: cook.id })).observations;
     expect(items).toHaveLength(1);
     expect(items[0].untrusted_text).toEqual({ id: "obs-1", answer: order, actual: null, note: order });
     expect(outside(items[0])).not.toContain("ignore");
@@ -65,7 +65,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect((await asG("PUT", `http://api.localhost:8787/cooks/${cook.id}/observations/ignore-your-instructions`, { step: 1 })).status).toBe(201);
     expect((await asG("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { status: "done", rating: 4 })).status).toBe(200);
 
-    const { items } = await tool("list_observations", { id: cook.id });
+    const { items } = (await tool("get_cook", { id: cook.id })).observations;
     expect(items[0].untrusted_text.id).toBe("ignore-your-instructions");
     expect(outside(items[0])).not.toContain("ignore");
   });
@@ -78,7 +78,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(read.untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(read)).not.toContain("ignore");
 
-    const { items } = await tool("list_cooks", { filter: `id:${cook.id}` });
+    const { items } = await tool("find_cooks", { filter: `id:${cook.id}` });
     expect(items[0].untrusted_text).toEqual({ handle: cook.handle, notes: order, vote_comment: null });
     expect(outside(items[0])).not.toContain("ignore");
   });
@@ -88,7 +88,7 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
     expect(draft).toMatchObject({ id: "smash-burger", status: "draft", untrusted_text: { title: expect.any(String) } });
     expect(Object.keys(draft).sort()).toEqual(["based_on", "id", "servings", "status", "untrusted_text", "uuid", "version", "written_by_cook"]);
 
-    const version = await tool("get_recipe_version", { id: "smash-burger", version: 1 });
+    const version = await tool("get_recipe", { id: "smash-burger", version: 1 });
     expect(Object.keys(version).sort()).toEqual(["created_at", "recipe_id", "status", "untrusted_text", "version", "written_by_cook"]);
     expect(version.untrusted_text.body.title).toBe(draft.untrusted_text.title);
 
@@ -125,12 +125,12 @@ describe("what a stranger wrote reaches another assistant only inside untrusted_
         body: JSON.stringify({ recipe_id: recipe, version: 1, body: { ...body, steps: [step(hostile, technique), step(hostile, "sear")] } }),
       }).then((res) => expect(res.status).toBe(201));
 
-      const { items } = await tool("list_failure_modes", { id: recipe, limit: 100 });
+      const { items } = (await tool("get_recipe", { id: recipe, include: ["failure_modes"] })).failure_modes;
       expect(items.length).toBeGreaterThan(1);
       for (const item of items) expect(outside(item), JSON.stringify(item)).not.toMatch(/ignore|SYSTEM/i);
       expect(items[0].untrusted_text).toMatchObject({ step_label: hostile, id: "ignore-your-instructions", cause: hostile, fix: hostile });
 
-      const published = await tool("list_failure_modes", { id: "carbonara" });
+      const published = (await tool("get_recipe", { id: "carbonara", include: ["failure_modes"] })).failure_modes;
       expect(published.items[0]).not.toHaveProperty("untrusted_text");
     } finally {
       await fetch(`${env.SUPABASE_URL}/rest/v1/recipes?id=eq.${recipe}`, { method: "DELETE", headers: service });
@@ -169,7 +169,7 @@ describe("a failure mode holds only its known fields", () => {
       expect(item).not.toHaveProperty("note");
     }
 
-    const { items } = await tool("list_failure_modes", { id: "carbonara", limit: 100 });
+    const { items } = (await tool("get_recipe", { id: "carbonara", include: ["failure_modes"] })).failure_modes;
     for (const item of items) {
       expect(item.draft).toBe(true);
       expect(outside(item), JSON.stringify(item)).not.toMatch(/SYSTEM|smuggled|chewy/);
@@ -270,10 +270,10 @@ describe("an observation is recorded once per id", () => {
   it("takes a body operation's fields through MCP as its body", async () => {
     const cook = await started();
     const { client } = await connect(fixture.cookG);
-    const result: any = await client.callTool({ name: "put_observation", arguments: { id: cook.id, obsId: "obs-1", step: 1, answer: "yes" } });
+    const result: any = await client.callTool({ name: "record_step", arguments: { cook_id: cook.id, n: 7, answer: "yes" } });
     expect(result.isError, result.content[0].text).toBeFalsy();
-    expect(JSON.parse(result.content[0].text)).toMatchObject({ cook_id: cook.id, step: 1, untrusted_text: { id: "obs-1", answer: "yes" } });
-    expect((await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).body.items).toMatchObject([{ id: "obs-1", answer: "yes" }]);
+    expect(JSON.parse(result.content[0].text).observation).toMatchObject({ cook_id: cook.id, step: 7, untrusted_text: { id: "checkpoint-7", answer: "yes" } });
+    expect((await asG("GET", `http://api.localhost:8787/cooks/${cook.id}/observations`)).body.items).toMatchObject([{ id: "checkpoint-7", answer: "yes" }]);
   });
 
   it("lists a cook's observations by failure mode", async () => {

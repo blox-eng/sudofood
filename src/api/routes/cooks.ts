@@ -16,7 +16,7 @@ import { longWay, photoPlaces } from "../../photos/places.ts";
 import { db } from "../../store/db.ts";
 import { privileged } from "../../store/privileged.ts";
 import { etagOf, ifMatches } from "../etag.ts";
-import { ApiError, clip, errorResponse, problemSchema, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
+import { ApiError, clip, errorResponse, problemSchema, rewriteAfterSave, serverErrorResponse, strictQuery, unavailable } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { listItems, listQuery, listSchema } from "../list.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
@@ -1350,8 +1350,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
       await checkRecipeDraft(write, built);
       const diff = variationDiff(version.body, built);
-      // This tool takes no steps: the way through a stale step is to save, then rewrite it with update_recipe.
-      const asked = askFirst(diff, confirm, version.body.title, "Ask the cook. To save it, call again with confirm: true, then rewrite them with update_recipe.");
+      const asked = askFirst(diff, confirm, version.body.title, rewriteAfterSave);
       if (asked !== undefined) return c.json(asked, 200);
       const res = await write("/rpc/create_recipe_draft", {
         method: "POST",

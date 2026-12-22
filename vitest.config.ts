@@ -29,6 +29,7 @@ const nodeTests = [
   "tests/daily-cap-words.test.ts",
   "tests/web-type-scale.test.ts",
   "tests/fetch-link.test.ts",
+  "tests/eval-grade.test.ts",
 ];
 
 // The files that publish drafts or library recipes. Others read the published catalog as the starter
@@ -86,6 +87,8 @@ const workers = (name: string, include: string[], exclude: string[], groupOrder 
           OWNER_EMAIL: inject("auth").access.ownerEmail,
           // Cloudflare's documented always-pass Turnstile test secret.
           TURNSTILE_SECRET: "1x0000000000000000000000000000000AA",
+          // tests/mcp-tools-dump.test.ts runs only for scripts/dump-tools.sh, which sets it to 1.
+          DUMP_TOOLS: process.env.DUMP_TOOLS ?? "",
         },
       },
     })),

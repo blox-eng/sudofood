@@ -61,7 +61,7 @@ const asked = (reply: any) => reply.result?.resultType === "input_required";
 describe("a vote, hostile first", () => {
   it("keeps a comment inside untrusted_text, never at the top level", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done", vote: "up", vote_comment: injection }, {}, noForms);
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done", vote: "up", vote_comment: injection }, {}, noForms);
     const answer = answerOf(reply);
     expect(answer.untrusted_text.vote_comment).toBe(injection);
     const { untrusted_text: _, ...top } = answer;
@@ -72,14 +72,14 @@ describe("a vote, hostile first", () => {
     expect(read.vote).toBe("up");
     expect(read.untrusted_text.vote_comment).toBe(injection);
     expect(read.vote_comment).toBeUndefined();
-    const listed = answerOf(await modernTool(voter, "list_cooks", { filter: `id:${id}` }, {}, noForms));
+    const listed = answerOf(await modernTool(voter, "find_cooks", { filter: `id:${id}` }, {}, noForms));
     expect(listed.items[0].untrusted_text.vote_comment).toBe(injection);
     expect(listed.items[0].vote_comment).toBeUndefined();
   });
 
   it("asks with a form that holds a vote and a comment, and nothing that could be a secret", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
     expect(asked(reply), JSON.stringify(reply)).toBe(true);
     const form = reply.result.inputRequests.vote.params;
     expect(form.message).toContain("How was this recipe?");
@@ -94,7 +94,7 @@ describe("a vote, hostile first", () => {
 
   it("refuses a vote on your own recipe, and never asks for one", async () => {
     const id = await startCook(author);
-    const done = await modernTool(author, "update_cook", { id, status: "done" });
+    const done = await modernTool(author, "finish_cook", { id, status: "done" });
     expect(asked(done)).toBe(false);
     expect(answerOf(done)).toMatchObject({ status: "done", can_vote: false });
 
@@ -130,14 +130,14 @@ describe("a vote, hostile first", () => {
 
   it("refuses a vote after a decline, from a call or a replayed form", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
     const decline = { requestState: reply.result.requestState, inputResponses: { vote: { action: "decline" } } };
-    expect(answerOf(await modernTool(voter, "update_cook", { id, status: "done" }, decline))).toMatchObject({ vote: "declined" });
+    expect(answerOf(await modernTool(voter, "finish_cook", { id, status: "done" }, decline))).toMatchObject({ vote: "declined" });
 
     const res = await send(voter, "PATCH", `/cooks/${id}`, { vote: "up" });
     expect(res.status).toBe(409);
     expect(res.body.detail).toBe("You declined to vote on this cook.");
-    const replayed = await modernTool(voter, "update_cook", { id, status: "done" }, {
+    const replayed = await modernTool(voter, "finish_cook", { id, status: "done" }, {
       requestState: reply.result.requestState,
       inputResponses: { vote: { action: "accept", content: { vote: "up" } } },
     });
@@ -154,7 +154,7 @@ describe("a vote, hostile first", () => {
       body: JSON.stringify({ status: "taken_down" }),
     });
     expect(taken.status, await taken.text()).toBeLessThan(300);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
     expect(asked(reply)).toBe(false);
     expect(answerOf(reply)).toMatchObject({ status: "done", can_vote: false });
   });
@@ -162,9 +162,9 @@ describe("a vote, hostile first", () => {
   it("refuses an answer for another cook", async () => {
     const first = await startCook(voter);
     const second = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id: first, status: "done" });
+    const reply = await modernTool(voter, "finish_cook", { id: first, status: "done" });
     await send(voter, "PATCH", `/cooks/${second}`, { status: "done" });
-    const wrong = await modernTool(voter, "update_cook", { id: second }, {
+    const wrong = await modernTool(voter, "finish_cook", { id: second }, {
       requestState: reply.result.requestState,
       inputResponses: { vote: { action: "accept", content: { vote: "up" } } },
     });
@@ -177,7 +177,7 @@ describe("a vote, hostile first", () => {
 describe("the vote form", () => {
   it("names a sudo.food recipe, whose author is no account, and asks for a vote on it", async () => {
     const id = await startCook(voter, "carbonara");
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
     expect(asked(reply)).toBe(true);
     const { title } = (await cookOf(voter, id)).body;
     expect(reply.result.inputRequests.vote.params.message).toContain(`How was ${title}?`);
@@ -185,53 +185,53 @@ describe("the vote form", () => {
 
   it("stores the vote and the comment on accept, and asks no more", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done", rating: 5 });
-    const voted = await modernTool(voter, "update_cook", { id, status: "done", rating: 5 }, {
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done", rating: 5 });
+    const voted = await modernTool(voter, "finish_cook", { id, status: "done", rating: 5 }, {
       requestState: reply.result.requestState,
       inputResponses: { vote: { action: "accept", content: { vote: "up", comment: "Silky." } } },
     });
     expect(answerOf(voted)).toMatchObject({ vote: "up", rating: 5, can_vote: false, untrusted_text: { vote_comment: "Silky." } });
-    expect(asked(await modernTool(voter, "update_cook", { id, notes: "Again soon." }))).toBe(false);
+    expect(asked(await modernTool(voter, "finish_cook", { id, notes: "Again soon." }))).toBe(false);
   });
 
   it("stores declined on decline, and never asks again for that cook", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
-    const declined = await modernTool(voter, "update_cook", { id, status: "done" }, {
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
+    const declined = await modernTool(voter, "finish_cook", { id, status: "done" }, {
       requestState: reply.result.requestState,
       inputResponses: { vote: { action: "decline" } },
     });
     expect(answerOf(declined)).toMatchObject({ status: "done", vote: "declined" });
     expect((await cookOf(voter, id)).vote).toBe("declined");
-    expect(asked(await modernTool(voter, "update_cook", { id, rating: 4 }))).toBe(false);
+    expect(asked(await modernTool(voter, "finish_cook", { id, rating: 4 }))).toBe(false);
   });
 
-  it("stores nothing on cancel, and asks again on the next update_cook", async () => {
+  it("stores nothing on cancel, and asks again on the next finish_cook", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" });
-    const cancelled = await modernTool(voter, "update_cook", { id, status: "done" }, {
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" });
+    const cancelled = await modernTool(voter, "finish_cook", { id, status: "done" }, {
       requestState: reply.result.requestState,
       inputResponses: { vote: { action: "cancel" } },
     });
     expect(answerOf(cancelled)).toMatchObject({ status: "done", vote: null });
-    expect(asked(await modernTool(voter, "update_cook", { id, rating: 3 }))).toBe(true);
+    expect(asked(await modernTool(voter, "finish_cook", { id, rating: 3 }))).toBe(true);
   });
 
   it("never asks when the call carries the vote", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done", vote: "down" });
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done", vote: "down" });
     expect(asked(reply)).toBe(false);
     expect(answerOf(reply)).toMatchObject({ vote: "down", can_vote: false });
   });
 
-  it("asks a client with no forms in words, and takes the vote in update_cook, changed later at will", async () => {
+  it("asks a client with no forms in words, and takes the vote in finish_cook, changed later at will", async () => {
     const id = await startCook(voter);
-    const reply = await modernTool(voter, "update_cook", { id, status: "done" }, {}, noForms);
+    const reply = await modernTool(voter, "finish_cook", { id, status: "done" }, {}, noForms);
     expect(asked(reply)).toBe(false);
     expect(JSON.parse(reply.result.content[1].text).vote.message).toMatch(/👍 or 👎/);
-    expect((await modernTool(voter, "update_cook", { id, rating: 4 }, {}, noForms)).result.content).toHaveLength(1);
-    expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "up" }, {}, noForms))).toMatchObject({ vote: "up" });
-    expect(answerOf(await modernTool(voter, "update_cook", { id, vote: "down" }, {}, noForms))).toMatchObject({ vote: "down" });
+    expect((await modernTool(voter, "finish_cook", { id, rating: 4 }, {}, noForms)).result.content).toHaveLength(1);
+    expect(answerOf(await modernTool(voter, "finish_cook", { id, vote: "up" }, {}, noForms))).toMatchObject({ vote: "up" });
+    expect(answerOf(await modernTool(voter, "finish_cook", { id, vote: "down" }, {}, noForms))).toMatchObject({ vote: "down" });
   });
 });
 

@@ -3,11 +3,14 @@
 interface Env {
   SUPABASE_S3_ACCESS_KEY_ID?: string;
   SUPABASE_S3_SECRET_ACCESS_KEY?: string;
+  // Only in tests: vitest.config.ts passes it for scripts/dump-tools.sh.
+  DUMP_TOOLS?: string;
 }
 
 declare namespace Cloudflare {
   interface Env {
     SUPABASE_S3_ACCESS_KEY_ID?: string;
     SUPABASE_S3_SECRET_ACCESS_KEY?: string;
+    DUMP_TOOLS?: string;
   }
 }

@@ -1,33 +1,30 @@
 import type { Tool } from "@modelcontextprotocol/client";
-import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/client/validators/cf-worker";
 import { describe, expect, inject, it } from "vitest";
 import { routes } from "../src/api/app.ts";
+import { jobs } from "../src/mcp/jobs.ts";
 import { instructions } from "../src/mcp/server.ts";
 import { connect, workerFetch } from "./mcp-client.ts";
 
 const fixture = inject("auth");
 
-// Tools with no REST operation of their own. Each needs a reason here.
-const extras: string[] = [];
-
-// Tools that answer otherwise than their operation. Each needs a reason here and a test of it.
-const differences: Record<string, string> = {
-  get_attachment_content:
-    "The operation answers with the file's bytes. A tool returns no bytes, so it returns {download_url}, the operation's own address, " +
-    "after get_attachment's check (tests/mcp-cook.test.ts).",
-  update_cook_step:
-    "Marking a step with a checkpoint done asks the checkpoint: a client that shows forms asks the cook and the answer is recorded " +
-    "as the observation checkpoint-<step>; otherwise the question follows the cook as a second text item (tests/mcp-cook.test.ts).",
+// The routes a cook can call that no cook job calls, each with the reason it is on the REST API only.
+const restOnly: Record<string, string> = {
+  get_shopping_list: "Not built yet: the route answers 501, and its old name says so over MCP (tests/mcp-renamed.test.ts).",
+  list_exports: "Not built yet: the route answers 501, and its old name says so over MCP (tests/mcp-renamed.test.ts).",
+  get_photo_link:
+    "Its page takes one photo and puts it on no step. add_photo with upload_link: true answers the many-photo page, which places each photo, " +
+    "so add_photo is the only MCP photo path (the plan's answer 16).",
+  prepare_attachment_upload: "add_photo is the only MCP photo path: it takes a photo by link or as data and checks it as the upload's confirm does.",
+  confirm_attachment_upload: "add_photo is the only MCP photo path: it takes a photo by link or as data and checks it as the upload's confirm does.",
+  list_attachments: "get_cook with include photos gives the cook's photos and each observation's (tests/mcp-jobs.test.ts).",
+  get_attachment: "get_cook with include photos gives each photo as this route does, with its download_url (tests/mcp-jobs.test.ts).",
+  get_attachment_content: "A tool returns no bytes: get_cook with include photos gives each photo's download_url, this route's address (tests/mcp-jobs.test.ts).",
 };
 
-const attachmentOperations = [
-  "prepare_attachment_upload",
-  "confirm_attachment_upload",
-  "list_attachments",
-  "get_attachment",
-  "get_attachment_content",
-  "delete_attachment",
-];
+// A public job's parts that need a sign-in. Without one, such a part answers the sign-in error (tests/mcp-auth.test.ts).
+const signInParts: Record<string, string[]> = { get_cook: ["list_replacements"] };
+
+const cookJobs = jobs.filter((job) => job.access !== "owner");
 
 const effects = ["read", "write", "destroy"];
 
@@ -47,68 +44,52 @@ async function tools(token = fixture.cookA): Promise<Tool[]> {
   return (await client.listTools()).tools;
 }
 
-function toolFor(listed: Tool[], op: any): Tool {
-  const tool = listed.find((candidate) => candidate.name === op.operationId);
-  if (!tool) expect.fail(`No MCP tool for the operation '${op.operationId}'.`);
-  return tool;
-}
-
-function inputNames(op: any): string[] {
-  // A header, such as If-Match, is not a tool input.
-  const params = (op.parameters ?? []).filter((param: any) => param.in !== "header").map((param: any) => param.name);
-  const body = Object.keys(op.requestBody?.content["application/json"].schema.properties ?? {});
-  return [...params, ...body].sort();
-}
-
 describe("MCP tools and the API", () => {
-  it("has one tool per operation that is not owner-only, plus the named extras", async () => {
-    const listed = await tools();
-    const ops = await operations();
+  it("lists the 18 cook jobs to a cook and all 23 to the owner, in the jobs' order, each time the same", async () => {
+    const cook = (await tools()).map((tool) => tool.name);
+    const owner = (await tools(fixture.owner)).map((tool) => tool.name);
 
-    expect(listed.map((tool) => tool.name).sort()).toEqual([...ops.map((op) => op.operationId), ...extras].sort());
+    expect(cook).toHaveLength(18);
+    expect(owner).toHaveLength(23);
+    expect(cook).toEqual(cookJobs.map((job) => job.name));
+    expect(owner).toEqual(jobs.map((job) => job.name));
+    expect((await tools()).map((tool) => tool.name)).toEqual(cook);
   });
 
-  it("has a tool for each of the six attachment operations", async () => {
-    const names = (await tools()).map((tool) => tool.name);
+  it("reaches every route a cook can call through a cook job, or names it REST-only with its reason", async () => {
+    const reached = new Set(cookJobs.flatMap((job) => job.routes));
+    const ops = (await operations()).map((op: any) => op.operationId);
 
-    for (const name of attachmentOperations) expect(names).toContain(name);
-  });
-
-  it("names each difference of a tool from its operation, and only tools that exist", async () => {
-    const names = (await tools()).map((tool) => tool.name);
-
-    for (const [name, reason] of Object.entries(differences)) {
-      expect(names).toContain(name);
+    for (const name of ops) expect(reached.has(name) || Object.hasOwn(restOnly, name), name).toBe(true);
+    for (const [name, reason] of Object.entries(restOnly)) {
+      expect(ops, name).toContain(name);
+      expect(reached.has(name), `${name} is REST-only, but a cook job calls it`).toBe(false);
       expect(reason.length, name).toBeGreaterThan(0);
     }
   });
 
-  it("names every operation that answers with a file, as a tool returns the file's address in its place", async () => {
-    const files = (await operations())
-      .filter((op: any) => Object.entries(op.responses ?? {}).some(([status, answer]: [string, any]) => status.startsWith("2") && answer.content && !answer.content["application/json"]))
-      .map((op: any) => op.operationId);
+  it("lets no cook job reach a route above its access", async () => {
+    const access = new Map((await allOperations()).map((op: any) => [op.operationId, op["x-access"]]));
 
-    expect(files).toEqual(["get_attachment_content"]);
-    for (const name of files) expect(differences[name], name).toMatch(/bytes/);
+    for (const job of cookJobs) {
+      for (const route of job.routes) {
+        expect(["public", "cook"], `${job.name} calls ${route}`).toContain(access.get(route));
+        if (job.access === "public" && !(signInParts[job.name] ?? []).includes(route)) expect(access.get(route), `${job.name} calls ${route}`).toBe("public");
+      }
+    }
   });
 
-  it("every tool with a JSON response declares an outputSchema", async () => {
-    const owner = await tools(fixture.owner);
-    const cook = await tools();
-    const validator = new CfWorkerJsonSchemaValidator();
+  it("lists no route by its own name to a cook, unless a job took the name", async () => {
+    const names = (await tools()).map((tool) => tool.name);
 
-    for (const op of await allOperations()) {
-      const { outputSchema } = toolFor(op["x-access"] === "owner" ? owner : cook, op);
-      const json = Object.entries(op.responses ?? {}).some(([status, answer]: [string, any]) => status.startsWith("2") && answer.content?.["application/json"]);
-      if (op.operationId === "get_attachment_content") {
-        expect(outputSchema).toMatchObject({ type: "object", properties: { download_url: { type: "string" } }, required: ["download_url"] });
-      } else if (json) {
-        expect(outputSchema?.type, op.operationId).toBe("object");
-      } else {
-        expect(outputSchema, op.operationId).toBeUndefined();
-        continue;
-      }
-      expect(() => validator.getValidator(outputSchema!), op.operationId).not.toThrow();
+    for (const route of routes) if (!jobs.some((job) => job.name === route.operationId)) expect(names).not.toContain(route.operationId);
+  });
+
+  it("gives every job an outputSchema that is an object, but the deletes, whose routes answer no body", async () => {
+    const noBody = ["delete", "remove_cook"];
+    for (const tool of await tools(fixture.owner)) {
+      if (noBody.includes(tool.name)) expect(tool.outputSchema, tool.name).toBeUndefined();
+      else expect(tool.outputSchema?.type, tool.name).toBe("object");
     }
   });
 
@@ -126,31 +107,17 @@ describe("MCP tools and the API", () => {
     }
   });
 
-  it("gives each tool the operation's description, title and inputs", async () => {
-    const listed = await tools();
-
-    for (const op of await operations()) {
-      const tool = toolFor(listed, op);
-      expect(tool.description, op.operationId).toBe(op.description);
-      expect(tool.title, op.operationId).toBe(op.summary);
-      expect(Object.keys(tool.inputSchema.properties ?? {}).sort(), op.operationId).toEqual(inputNames(op));
-    }
-  });
-
   it("states every operation's effect: read, write or destroy", async () => {
     for (const op of await allOperations()) expect(effects, op.operationId).toContain(op["x-effect"]);
   });
 
-  it("marks each tool from the operation's effect and method", async () => {
-    const owner = await tools(fixture.owner);
-    const cook = await tools();
-
-    for (const op of await allOperations()) {
-      const { annotations } = toolFor(op["x-access"] === "owner" ? owner : cook, op);
-      expect(annotations, op.operationId).toEqual({
-        readOnlyHint: op["x-effect"] === "read",
-        destructiveHint: op["x-effect"] === "destroy",
-        idempotentHint: ["get", "put", "delete"].includes(op.method),
+  it("marks each job from its effect", async () => {
+    for (const tool of await tools(fixture.owner)) {
+      const job = jobs.find((candidate) => candidate.name === tool.name)!;
+      expect(tool.annotations, tool.name).toEqual({
+        readOnlyHint: job.effect === "read",
+        destructiveHint: job.effect === "destroy",
+        idempotentHint: job.idempotent,
         openWorldHint: false,
       });
     }
@@ -165,24 +132,13 @@ describe("MCP tools and the API", () => {
     }
   });
 
-  it("lists tools in a fixed order that follows the routes, for a cook and for the owner", async () => {
-    for (const [token, owner] of [[undefined, false], [fixture.owner, true]] as const) {
-      const first = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
-      const second = (await tools(token ?? fixture.cookA)).map((tool) => tool.name);
-      const expected = routes.filter((route) => owner || route["x-access"] !== "owner").map((route) => route.operationId);
-
-      expect(second).toEqual(first);
-      expect(first).toEqual(expected);
-    }
-  });
-
   it("declares the sign-in scheme on every tool", async () => {
     for (const tool of [...(await tools()), ...(await tools(fixture.owner))]) {
       expect(tool._meta?.securitySchemes, tool.name).toEqual([{ type: "oauth2" }]);
     }
   });
 
-  it("keeps the instructions within 2400 characters", () => {
-    expect(instructions.length).toBeLessThanOrEqual(2400);
+  it("keeps the instructions within 1600 characters", () => {
+    expect(instructions.length).toBeLessThanOrEqual(1600);
   });
 });

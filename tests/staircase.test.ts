@@ -26,7 +26,7 @@ async function recipeBody(title: string): Promise<Record<string, unknown>> {
 // A tool's answer; an error answers {code, message, retryable}.
 const tool = async (token: string, name: string, args: Record<string, unknown>, retry: Retry = {}, capabilities?: object) => answerOf(await modernTool(token, name, args, retry, capabilities));
 async function draft(token: string, title: string): Promise<string> {
-  const made = await tool(token, "create_recipe", await recipeBody(title));
+  const made = await tool(token, "save_recipe", await recipeBody(title));
   expect(made.recipe_id, `${title}: ${JSON.stringify(made)}`).toEqual(expect.any(String));
   return made.recipe_id;
 }
@@ -79,13 +79,13 @@ describe("the staircase, end to end", () => {
   });
 
   it("a second account finishes a cook, picks 👍 with a comment in the form, and the page shows 1 👍 and the comment", async () => {
-    const { handle } = await tool(voter, "me", {});
+    const { handle } = await tool(voter, "get_me", {});
     const id = crypto.randomUUID();
-    await tool(voter, "put_cook", { id, recipe_id: live, servings: 2 });
-    const asked = await modernTool(voter, "update_cook", { id, status: "done" });
+    await tool(voter, "start_cook", { id, recipe_id: live, servings: 2 });
+    const asked = await modernTool(voter, "finish_cook", { id, status: "done" });
     expect(asked.result.resultType).toBe("input_required");
     expect(Object.keys(asked.result.inputRequests.vote.params.requestedSchema.properties).sort()).toEqual(["comment", "vote"]);
-    const voted = await tool(voter, "update_cook", { id, status: "done" }, {
+    const voted = await tool(voter, "finish_cook", { id, status: "done" }, {
       requestState: asked.result.requestState,
       inputResponses: { vote: { action: "accept", content: { vote: "up", comment: "Silky and quick" } } },
     });
@@ -97,17 +97,17 @@ describe("the staircase, end to end", () => {
   });
 
   it("the author's me then shows score 2 and 1 more 👍 to level 1", async () => {
-    expect(await tool(author, "me", {})).toMatchObject({ level: 0, score: 2, next: "1 more 👍 to level 1" });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 0, score: 2, next: "1 more 👍 to level 1" });
   });
 
   it("the author's vote on their own recipe is refused", async () => {
     const id = crypto.randomUUID();
-    await tool(author, "put_cook", { id, recipe_id: live, servings: 2 });
-    await tool(author, "update_cook", { id, status: "done" });
-    const refused = await modernTool(author, "update_cook", { id, vote: "up" });
+    await tool(author, "start_cook", { id, recipe_id: live, servings: 2 });
+    await tool(author, "finish_cook", { id, status: "done" });
+    const refused = await modernTool(author, "finish_cook", { id, vote: "up" });
     expect(refused.result.isError).toBe(true);
     expect(answerOf(refused).message).toBe("You can't vote on your own recipe.");
-    expect(await tool(author, "me", {})).toMatchObject({ score: 2 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ score: 2 });
   });
 
   it("a client with no forms publishes with confirm: true and votes with vote: up", async () => {
@@ -118,12 +118,12 @@ describe("the staircase, end to end", () => {
     expect((await page(slug)).status).toBe(200);
 
     const cook = crypto.randomUUID();
-    await tool(wordsOnly, "put_cook", { id: cook, recipe_id: live, servings: 2 }, {}, noForms);
-    const voted = await modernTool(wordsOnly, "update_cook", { id: cook, status: "done", vote: "up" }, {}, noForms);
+    await tool(wordsOnly, "start_cook", { id: cook, recipe_id: live, servings: 2 }, {}, noForms);
+    const voted = await modernTool(wordsOnly, "finish_cook", { id: cook, status: "done", vote: "up" }, {}, noForms);
     expect(voted.result.resultType).not.toBe("input_required");
     expect(answerOf(voted)).toMatchObject({ status: "done", vote: "up" });
     // Score 3 from real 👍 of two other accounts: level 1.
-    expect(await tool(author, "me", {})).toMatchObject({ level: 1, score: 3 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 1, score: 3 });
   });
 
   it("an account at level 1 publishes its 25th recipe of the day; one at level 0 is refused at its 11th", async () => {
@@ -131,33 +131,33 @@ describe("the staircase, end to end", () => {
     const slug = `selfpub-stair-${run}-25th`;
     const id = await draft(author, `Selfpub stair ${run} 25th`);
     expect(await publishInWords(author, id, slug)).toMatchObject({ published: true, id: slug });
-    const over = await modernTool(author, "create_recipe", await recipeBody(`Selfpub stair ${run} 26th`));
+    const over = await modernTool(author, "save_recipe", await recipeBody(`Selfpub stair ${run} 26th`));
     expect(over.result.isError).toBe(true);
     expect(answerOf(over)).toMatchObject({ code: "RATE_LIMITED", message: `${daily} You're at level 1; 7 more 👍 on your recipes reach level 2.` });
 
     await draftsUpTo(levelZero, 9);
     await draft(levelZero, `Selfpub stair ${run} 10th`);
-    const refused = await modernTool(levelZero, "create_recipe", await recipeBody(`Selfpub stair ${run} 11th`));
+    const refused = await modernTool(levelZero, "save_recipe", await recipeBody(`Selfpub stair ${run} 11th`));
     expect(refused.result.isError).toBe(true);
     expect(answerOf(refused)).toMatchObject({ code: "RATE_LIMITED", message: `${daily} You're at level 0; 3 more 👍 on your recipes reach level 1.` });
   });
 
   it("the owner finds their own account id in me", async () => {
-    expect(await tool(owner, "me", {})).toMatchObject({ id: idOf(owner) });
+    expect(await tool(owner, "get_me", {})).toMatchObject({ id: idOf(owner) });
   });
 
-  it("the owner runs add_exemption on their own account, confirms the form, and publishes 30 recipes in a day", { timeout: 120_000 }, async () => {
+  it("the owner runs set_grant limitless on their own account, confirms the form, and publishes 30 recipes in a day", { timeout: 120_000 }, async () => {
     const account_id = idOf(owner);
     try {
-      const asked = await modernTool(owner, "add_exemption", { account_id });
+      const asked = await modernTool(owner, "set_grant", { grant: "limitless", action: "add", account_id });
       expect(asked.result.resultType).toBe("input_required");
-      const granted = await tool(owner, "add_exemption", { account_id }, {
+      const granted = await tool(owner, "set_grant", { grant: "limitless", action: "add", account_id }, {
         requestState: asked.result.requestState,
         inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
       });
       expect(granted).toMatchObject({ account_id, grant: "limitless", granted: true });
 
-      // Thirty real create_recipe and publish_recipe calls: past the daily cap of 10 and the per-minute tool calls.
+      // Thirty real save_recipe and publish_recipe calls: past the daily cap of 10 and the per-minute tool calls.
       for (let n = 1; n <= 30; n++) {
         const slug = `selfpub-stair-${run}-owner-${n}`;
         const id = await draft(owner, `Selfpub stair ${run} owner ${n}`);
@@ -171,18 +171,18 @@ describe("the staircase, end to end", () => {
 
   it("with the pool of drafts set low, a limitless account is refused at its 6th recipe, and with the pool pass it is not", async () => {
     const account_id = idOf(limitless);
-    expect(await tool(owner, "add_exemption", { account_id, confirm: true }, {}, noForms)).toMatchObject({ granted: true });
+    expect(await tool(owner, "set_grant", { grant: "limitless", action: "add", account_id, confirm: true }, {}, noForms)).toMatchObject({ granted: true });
     // "Set to 5" on a fresh day's stack: today's pool already holds every other test's drafts, so the
     // pool is set to those plus 5. This file runs alone, so nobody else writes meanwhile.
     const before = Number(await (await fetch(`${fixture.setupUrl}/ledger/everyone/draft`)).text());
     const saved = await (await fetch(`${fixture.setupUrl}/settings/limit_drafts_per_day/${before + 5}`, { method: "POST" })).text();
     try {
       for (let n = 1; n <= 5; n++) await draft(limitless, `Selfpub stair ${run} pool ${n}`);
-      const refused = await modernTool(limitless, "create_recipe", await recipeBody(`Selfpub stair ${run} pool 6`));
+      const refused = await modernTool(limitless, "save_recipe", await recipeBody(`Selfpub stair ${run} pool 6`));
       expect(refused.result.isError).toBe(true);
       expect(answerOf(refused)).toMatchObject({ code: "DAILY_LIMIT", message: breather });
 
-      expect(await tool(owner, "add_pool_pass", { account_id, confirm: true }, {}, noForms)).toMatchObject({ grant: "pool_pass", granted: true });
+      expect(await tool(owner, "set_grant", { grant: "pool_pass", action: "add", account_id, confirm: true }, {}, noForms)).toMatchObject({ grant: "pool_pass", granted: true });
       await draft(limitless, `Selfpub stair ${run} pool 6`);
     } finally {
       await fetch(`${fixture.setupUrl}/settings/limit_drafts_per_day/${saved}`, { method: "POST" });
@@ -190,26 +190,26 @@ describe("the staircase, end to end", () => {
     }
   });
 
-  it("the owner takes a recipe down: gone from list_recipes and its page, and its author's score drops; restore_recipe brings it back", async () => {
-    const listed = async () => (await tool(voter, "list_recipes", { filter: `id:${live}` })).items.length;
+  it("the owner takes a recipe down: gone from find_recipes and its page, and its author's score drops; moderate restore brings it back", async () => {
+    const listed = async () => (await tool(voter, "find_recipes", { filter: `id:${live}` })).items.length;
     expect(await listed()).toBe(1);
     // A reader's view puts the page in the edge cache; the take-down must clear it.
     expect((await page(live)).status).toBe(200);
 
-    const asked = await modernTool(owner, "take_down_recipe", { id: live });
+    const asked = await modernTool(owner, "moderate", { action: "take_down", id: live });
     expect(asked.result.inputRequests.confirm.params.message).toContain(`Selfpub stair ${run}`);
-    const down = await tool(owner, "take_down_recipe", { id: live }, {
+    const down = await tool(owner, "moderate", { action: "take_down", id: live }, {
       requestState: asked.result.requestState,
       inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
     expect(down).toMatchObject({ id: live, status: "taken_down" });
     expect(await listed()).toBe(0);
     expect((await page(live, false)).status).toBe(404);
-    expect(await tool(author, "me", {})).toMatchObject({ level: 0, score: 0 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 0, score: 0 });
 
-    expect(await tool(owner, "restore_recipe", { id: live, confirm: true }, {}, noForms)).toMatchObject({ id: live, status: "published" });
+    expect(await tool(owner, "moderate", { action: "restore", id: live, confirm: true }, {}, noForms)).toMatchObject({ id: live, status: "published" });
     expect(await listed()).toBe(1);
     expect((await page(live)).status).toBe(200);
-    expect(await tool(author, "me", {})).toMatchObject({ level: 1, score: 3 });
+    expect(await tool(author, "get_me", {})).toMatchObject({ level: 1, score: 3 });
   });
 });

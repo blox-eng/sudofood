@@ -8,6 +8,8 @@ import { readHosts } from "../config.ts";
 import { batchMessage, cookCallsAllowed, cookReadMessage, maxBatch, networkMessage, readAllowed, readLimitMessage } from "../limits.ts";
 import { recordActivity } from "./activity.ts";
 import { toolErrorFor } from "./errors.ts";
+import { jobs } from "./jobs.ts";
+import { renamedError } from "./renamed.ts";
 import { createServer } from "./server.ts";
 
 // Who is calling, from the token the Worker has checked, and whether that account is the owner's. The
@@ -27,29 +29,32 @@ export function rpcError(status: number, code: number, message: string): Respons
 
 // sudo.food sends no change notifications, so it opens no listen stream: one would hold a connection
 // open for nothing and count against the isolate's stream cap.
-const listenMessage = "sudo.food sends no notifications, so there is nothing to listen to. Call list_recipes or another tool to read the latest.";
+const listenMessage = "sudo.food sends no notifications, so there is nothing to listen to. Call find_recipes or another tool to read the latest.";
 
 const isListen = (message: unknown) =>
   typeof message === "object" && message !== null && (message as { method?: unknown }).method === "subscriptions/listen";
 
-const toolRoutes = new Map(routes.map((route) => [route.operationId, route]));
+// Each tool's access, a job's before a route's of the same name. A route's own name is an old name now,
+// which keeps its route's access: an owner's old name is the owner's alone.
+const toolAccess = new Map<string, string>([...routes.map((route) => [route.operationId, route["x-access"]] as const), ...jobs.map((job) => [job.name, job.access] as const)]);
 
-function calledRoute(message: unknown) {
+function calledName(message: unknown) {
   if (typeof message !== "object" || message === null) return undefined;
   const { method, params } = message as { method?: unknown; params?: { name?: unknown } };
-  if (method !== "tools/call" || typeof params?.name !== "string") return undefined;
-  return toolRoutes.get(params.name);
+  return method === "tools/call" && typeof params?.name === "string" ? params.name : undefined;
 }
+
+const calledAccess = (message: unknown) => toolAccess.get(calledName(message) ?? "");
 
 // A call to a cook's or the owner's tool needs a live session, and counts against the cook's own
 // minute (COOK_LIMIT), not the minute's reads.
-const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledRoute(message)?.["x-access"] ?? "");
+const isCookCall = (message: unknown) => ["cook", "owner"].includes(calledAccess(message) ?? "");
 
 // A message that echoes a requestState counts as a read, cook call or not: the SDK checks the state
 // before any route's own limit, so a flood of bad states meets the minute's limit first.
 const echoesState = (message: unknown) =>
   typeof message === "object" && message !== null && (message as { params?: { requestState?: unknown } }).params?.requestState !== undefined;
-const isOwnerCall = (message: unknown) => calledRoute(message)?.["x-access"] === "owner";
+const isOwnerCall = (message: unknown) => calledAccess(message) === "owner";
 
 // A cook's server lists no owner tool, so a call to one by name gets the owner-only words here, as the
 // REST route answers, not the SDK's "not found". A batch that holds one is refused whole.
@@ -57,6 +62,20 @@ function ownerOnly(messages: unknown[]): Response {
   const [message] = messages as { id?: unknown }[];
   if (messages.length !== 1 || message?.id === undefined) return rpcError(403, -32001, ownerOnlyMessage);
   return Response.json({ jsonrpc: "2.0", id: message.id, result: toolErrorFor(403, undefined, ownerOnlyMessage) });
+}
+
+// A call of an old tool name gets what replaced it here, as the SDK lists no such tool. A batch that
+// holds one is refused whole, with the first one's words.
+function renamedCall(messages: unknown[]): Response | undefined {
+  const [renamed] = messages.flatMap((message) => {
+    const error = renamedError(calledName(message) ?? "");
+    return error === undefined ? [] : [{ message: message as { id?: unknown }, error }];
+  });
+  if (renamed === undefined) return undefined;
+  if (messages.length !== 1 || renamed.message.id === undefined) {
+    return rpcError(400, ProtocolErrorCode.InvalidParams, JSON.parse((renamed.error.content[0] as { text: string }).text).message);
+  }
+  return Response.json({ jsonrpc: "2.0", id: renamed.message.id, result: renamed.error });
 }
 
 // One refused row for a request that calls an owner tool as a cook, for the first one it names, so a
@@ -239,6 +258,8 @@ async function handle(request: Request, env: Env, ctx: Pick<ExecutionContext, "w
   if (!(await readAllowed(env, request, caller.cookId, reads))) return rpcError(429, -32001, readLimitMessage(caller.cookId));
   const cookCalls = messages.filter(isCookCall).length;
   if (!(await cookCallsAllowed(env, request, caller.cookId, cookCalls))) return rpcError(429, -32001, cookReadMessage);
+  const renamed = renamedCall(messages);
+  if (renamed !== undefined) return renamed;
 
   // sudo.food grants no OAuth scopes, and a first-party sign-in has no OAuth client, so clientId is "".
   const authInfo: AuthInfo = {

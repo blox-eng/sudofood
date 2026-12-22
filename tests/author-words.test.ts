@@ -91,7 +91,7 @@ describe("an error about a cook-written recipe", () => {
       expect(leaks(answer.body.detail), `${path}: ${answer.body.detail}`).toBe(false);
     }
 
-    const message = messageOf(await modernTool(cook, "replace_ingredient", { id, line: "bacon", ingredient_id: "pork" }));
+    const message = messageOf(await modernTool(cook, "swap_ingredient", { id, line: "bacon", ingredient_id: "pork" }));
     expect(leaks(message), message).toBe(false);
   });
 
@@ -117,7 +117,7 @@ describe("an error about a cook-written recipe", () => {
     const answer = await send(cook, "PATCH", `/recipes/${uuid}`, { title: "x" });
     expect(answer.status).toBe(404);
     expect(answer.body.detail).toBe("No recipe of yours has that id.");
-    const message = messageOf(await modernTool(cook, "update_recipe", { id: uuid, title: "x" }));
+    const message = messageOf(await modernTool(cook, "save_recipe", { id: uuid, title: "x" }));
     expect(message).toBe("No recipe of yours has that id.");
   });
 

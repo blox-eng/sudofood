@@ -10,13 +10,14 @@ import { db } from "../../store/db.ts";
 import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, unavailable } from "../errors.ts";
 import { photoMessage, photoTypes } from "./attachments.ts";
-import { draftResponses, draftWrite, type Read, readRows } from "./catalog.ts";
+import { draftError, draftResponses, draftWrite, ownTechniqueDraft, type Read, readRows } from "./catalog.ts";
 import { cookFull, dbError, noCook, ownCook } from "./cooks.ts";
 import { addOwnPhotos, changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
 
 export const maxPhotos = 10;
 const maxRecipePhotos = 50;
 const maxCookPhotos = 50;
+const maxTechniquePhotos = 50;
 const dataPhotos = 3;
 // A link's fetch, every redirect and the body included, ends after this long.
 const linkMs = 10_000;
@@ -45,6 +46,7 @@ const addPhotoBody = z
   .strictObject({
     recipe_id: z.string().optional().openapi({ description: "Your recipe's id, when the photos are for a recipe.", example: "selfpub-short-ribs" }),
     cook_id: z.uuid({ error: "A cook id is a UUID." }).optional().openapi({ description: "Your cook's id, when the photos are for a cook." }),
+    technique_id: z.string().optional().openapi({ description: "Your technique draft's id, when the photos are for a technique." }),
     photos: z
       .array(photo)
       .min(1, { error: noPhoto })
@@ -54,14 +56,16 @@ const addPhotoBody = z
     place: z
       .array(z.string())
       .optional()
-      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. Such as step:2." }),
+      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Such as step:2." }),
     confirm: z.boolean().optional().openapi({ description: "false asks where each photo goes and stores nothing, even with place." }),
     upload_link: z
       .literal(true)
       .optional()
       .openapi({ description: `true answers an address for the cook instead, where they send up to ${maxPhotos} photos at once and pick where each goes. Send no photos with it.` }),
   })
-  .refine((body) => (body.recipe_id === undefined) !== (body.cook_id === undefined), { error: "Send recipe_id or cook_id, one of them." })
+  .refine((body) => [body.recipe_id, body.cook_id, body.technique_id].filter((id) => id !== undefined).length === 1, {
+    error: "Send recipe_id or cook_id, one of them. For a technique's photos, send technique_id alone.",
+  })
   .refine((body) => body.upload_link === undefined || (body.photos === undefined && body.place === undefined), {
     error: "Send photos, or upload_link: true without photos or place.",
   })
@@ -80,8 +84,11 @@ const addPhotoAnswer = z
       .openapi({ description: "Each photo stored, in the order sent, with the place it took." }),
     message: z.string().openapi({ description: "Every photo by place; or, when confirm_needed, what to ask the cook; or, when done is false, why nothing was added." }),
     confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing was fetched or stored: ask the cook, then send place." }),
-    choices: z.array(choice).optional().openapi({ description: "The places this recipe or cook offers." }),
-    place: z.array(z.string()).optional().openapi({ description: "The place each photo would take: the one sent, or else gallery on a recipe and cook on a cook." }),
+    choices: z.array(choice).optional().openapi({ description: "The places this recipe, cook or technique offers." }),
+    place: z
+      .array(z.string())
+      .optional()
+      .openapi({ description: "The place each photo would take: the one sent, or else gallery on a recipe, cook on a cook and technique on a technique." }),
     done: z.literal(false).optional().openapi({ description: "Present when the cook declined or closed the form: nothing was added." }),
     url: z.string().optional().openapi({ description: "With upload_link: the address to give the cook." }),
     expires_at: z.string().optional().openapi({ description: "With upload_link: when the address stops working." }),
@@ -93,30 +100,33 @@ export const addPhoto = createRoute({
   method: "post",
   path: "/photos",
   operationId: "add_photo",
-  summary: "Add photos to your recipe or your cook",
+  summary: "Add photos to your recipe, your cook or your technique draft",
   description:
-    `Adds photos to your recipe (recipe_id) or your cook (cook_id) in one call: each a link sudo.food fetches, or data, the file in base64. At most ${maxPhotos} photos and 20 MB in all, ${dataPhotos} of them as data. ` +
+    `Adds photos to your recipe (recipe_id), your cook (cook_id) or your technique draft (technique_id) in one call: each a link sudo.food fetches, or data, the file in base64. At most ${maxPhotos} photos and 20 MB in all, ${dataPhotos} of them as data. ` +
     "data is only for small images under about 45 KB: an MCP request holds 64 KiB. A phone photo goes by link, or by upload_link: true for the cook's own photos. " +
     "sudo.food checks and stores each as confirm_attachment_upload does, without its GPS or other metadata. " +
-    "place says where each goes. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. Without place, or with confirm: false, nothing is fetched or stored: " +
+    "place says where each goes. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Without place, or with confirm: false, nothing is fetched or stored: " +
     "the answer lists the choices; ask the cook where each photo goes, then call again with place. " +
     "A client that shows forms gets one form instead, place as its starting answers: the cook picks each photo's place, and that is what is stored. " +
     "The photos already there stay; the new ones are added. " +
     "On a recipe, a second cover goes to the gallery, a step photo makes a new version of your live recipe at once, and a cover or gallery photo makes none. A library recipe is refused. " +
     "On a cook, a step photo is a new observation of that step, whose id is photo- followed by the photo's id; the step's other observations, its checkpoint answer included, stay as they are. " +
-    `upload_link: true, with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. ` +
-    `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ${photoPlaces.cook} ${photoPlaces.observation} ` +
+    "On a technique, add_photo takes what update_technique's attachment_ids takes: your own draft, up to 50 photos. " +
+    `upload_link: true, for a recipe or a cook and with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. ` +
+    `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ${photoPlaces.cook} ${photoPlaces.observation} ${photoPlaces.technique} ` +
     "Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: addPhotoBody } } } },
   responses: {
     200: { description: "Nothing stored: the places to ask the cook about, or with upload_link the address.", content: { "application/json": { schema: addPhotoAnswer } } },
     201: { description: "The photos, stored and placed.", content: { "application/json": { schema: addPhotoAnswer } } },
-    400: errorResponse("The body is not photos for one recipe or one cook, a place names no step, or confirm: true came without place."),
-    404: errorResponse("No recipe or cook of yours has that id."),
-    409: errorResponse("The recipe is a library recipe, whose photos are the owner's to change, or the owner rejected it; or the cook is abandoned or hidden."),
+    400: errorResponse("The body is not photos for one recipe, cook or technique, a place names no step, confirm: true came without place, or upload_link came for a technique."),
+    404: errorResponse("No recipe, cook or technique of yours has that id."),
+    409: errorResponse(
+      "The recipe is a library recipe, whose photos are the owner's to change, or the owner rejected it; the cook is abandoned or hidden; or the technique is published or rejected.",
+    ),
     412: errorResponse("The recipe changed while the photos were added. Nothing was added; call again."),
     413: errorResponse(`More than ${dataPhotos} photos' worth of data in one call, or more than 20 MB of photos in all.`),
-    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe or cook would hold more than 50 photos."),
+    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe, cook or technique would hold more than 50 photos."),
     ...draftResponses,
   },
 });
@@ -129,10 +139,10 @@ type Placed = { id: string; place: string };
 type Choice = z.infer<typeof choice>;
 type Bytes = { bytes: Uint8Array; type: PhotoType };
 
-// Where photos go: a recipe of the caller's or a cook of theirs, read and checked before anything is
-// fetched or stored.
+// Where photos go: a recipe of the caller's, a cook of theirs or a technique draft of theirs, read and
+// checked before anything is fetched or stored.
 export type Target = {
-  noun: "recipe" | "cook";
+  noun: "recipe" | "cook" | "technique";
   id: string;
   title: string;
   places: string[];
@@ -151,12 +161,15 @@ const count = (n: number, noun = "photo") => (n === 0 ? "none" : n === 1 ? `1 ${
 // fetched or stored.
 export function checkPlaces(target: Target, place: string[], photos: number) {
   if (place.length !== photos) throw new ApiError(400, "bad-request", "Send place for each photo.");
+  // A technique has no steps, so step:N is no place of its.
+  const hasSteps = target.steps.length > 0;
+  const places = hasSteps ? `${target.places.join(", ")} or step:N, such as step:2` : target.places.join(", ");
   for (const each of place) {
-    const step = /^step:([1-9]\d*)$/.exec(each);
+    const step = hasSteps ? /^step:([1-9]\d*)$/.exec(each) : null;
     if (step && Number(step[1]) > target.steps.length) {
       throw new ApiError(400, "bad-request", `Step ${step[1]} does not exist. This ${target.noun} has ${target.steps.length} steps.`);
     }
-    if (!step && !target.places.includes(each)) throw new ApiError(400, "bad-request", `Each place is ${target.places.join(", ")} or step:N, such as step:2.`);
+    if (!step && !target.places.includes(each)) throw new ApiError(400, "bad-request", `Each place is ${places}.`);
   }
   const full = target.full(place);
   if (full) throw full;
@@ -296,8 +309,43 @@ async function cookTarget(c: Context<ApiEnv>, write: Read, cookId: string): Prom
   };
 }
 
-export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string }, photos: number): Promise<Target> {
+// Appends to the draft's photos as appendToCook does, through the author's own write, so the database
+// checks the photos and counts the change as it does update_technique's.
+async function appendToTechnique(c: Context<ApiEnv>, write: Read, techniqueId: string, added: string[]) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const technique = await ownTechniqueDraft(c, write, techniqueId);
+    const res = await write(`/techniques?id=eq.${technique.id}&status=eq.draft&attachment_ids=eq.{${technique.attachment_ids.join(",")}}&select=id`, {
+      method: "PATCH",
+      headers: { prefer: "return=representation" },
+      body: JSON.stringify({ attachment_ids: [...technique.attachment_ids, ...added] }),
+    });
+    if (!res.ok) throw await draftError(res, "a technique's photo");
+    if (((await res.json()) as unknown[]).length > 0) return;
+  }
+  throw unavailable();
+}
+
+// A technique's photos show only on the technique itself: one place.
+async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: string, photos: number): Promise<Target> {
+  const technique = await ownTechniqueDraft(c, write, techniqueId);
+  return {
+    noun: "technique",
+    id: technique.id,
+    title: technique.name,
+    places: ["technique"],
+    steps: [],
+    choices: [{ place: "technique", label: "The technique", shows: photoPlaces.technique }],
+    unplaced: "technique",
+    full: () =>
+      technique.attachment_ids.length + photos > maxTechniquePhotos ? new ApiError(422, "attachment-limit", `This technique holds ${maxTechniquePhotos} photos.`) : undefined,
+    write: (added) => appendToTechnique(c, write, technique.id, added),
+    message: (placed) => `The technique: ${count(placed.length)}.`,
+  };
+}
+
+export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string; technique_id?: string }, photos: number): Promise<Target> {
   const write = db(c.env, c.get("cook").token);
+  if (sent.technique_id !== undefined) return techniqueTarget(c, write, sent.technique_id, photos);
   return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!, photos);
 }
 
@@ -315,6 +363,9 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
     const body = c.req.valid("json");
     const { place, confirm, upload_link } = body;
     if (upload_link) {
+      if (body.technique_id !== undefined) {
+        throw new ApiError(400, "bad-request", "upload_link is for a recipe or a cook. Send a technique's photos as link or data.");
+      }
       const target = await photoTarget(c, body, 0);
       const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id);
       const message = `Give the cook this address. Signed in to sudo.food as themselves, they pick where each photo goes and send up to ${maxPhotos} at once. It works for 24 hours.`;

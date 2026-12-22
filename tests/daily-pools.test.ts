@@ -52,6 +52,15 @@ async function doneCook() {
   return id;
 }
 
+async function startedCook() {
+  const id = crypto.randomUUID();
+  expect((await call("PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+  return id;
+}
+
+// A photo as data, as an assistant sends a small one to add_photo.
+const photo = { data: btoa(String.fromCharCode(...jpeg)), content_type: "image/jpeg" };
+
 function expectDailyLimit(res: { status: number; type: string | null; body: any }) {
   expect(res.status).toBe(503);
   expect(res.type).toContain("application/problem+json");
@@ -96,7 +105,7 @@ describe("the daily pools for everyone", () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     await lower("limit_cooks_per_day");
     const { client } = await connect(fixture.cookQ);
-    const result: any = await client.callTool({ name: "put_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
+    const result: any = await client.callTool({ name: "start_cook", arguments: { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 } });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "DAILY_LIMIT", message: breather, retryable: false });
   });
@@ -111,9 +120,10 @@ describe("an account's files for the day", () => {
   });
 
   it("answer an MCP tool with RATE_LIMITED that a retry does not help", async () => {
+    const cook = await startedCook();
     await lower("limit_attachment_per_day");
     const { client } = await connect(fixture.cookQ);
-    const result: any = await client.callTool({ name: "prepare_attachment_upload", arguments: { content_type: "image/jpeg", bytes: 2000 } });
+    const result: any = await client.callTool({ name: "add_photo", arguments: { cook_id: cook, photos: [photo], place: ["cook"] } });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({
       code: "RATE_LIMITED",
@@ -138,7 +148,7 @@ describe("an account's activity rows for the day", () => {
     const before = await rowsToday();
     await lower("limit_mcp_activity_per_day", String(before + 2));
     const { client } = await connect(fixture.cookQ);
-    for (let i = 0; i < 5; i++) expect(((await client.callTool({ name: "me", arguments: {} })) as { isError?: boolean }).isError, `call ${i + 1}`).toBeFalsy();
+    for (let i = 0; i < 5; i++) expect(((await client.callTool({ name: "get_me", arguments: {} })) as { isError?: boolean }).isError, `call ${i + 1}`).toBeFalsy();
     await client.close();
 
     await vi.waitFor(async () => expect(await rowsToday()).toBe(before + 2));
@@ -163,7 +173,7 @@ describe("the storage ceiling", () => {
     expect(logged.mock.calls.flat().join(" ")).toContain("storage");
 
     const { client } = await connect(fixture.cookQ);
-    const result: any = await client.callTool({ name: "prepare_attachment_upload", arguments: { content_type: "image/jpeg", bytes: 2000 } });
+    const result: any = await client.callTool({ name: "add_photo", arguments: { cook_id: await startedCook(), photos: [photo], place: ["cook"] } });
     expect(result.isError).toBe(true);
     expect(JSON.parse(result.content[0].text)).toEqual({ code: "STORAGE_FULL", message: storageFull, retryable: false });
   });

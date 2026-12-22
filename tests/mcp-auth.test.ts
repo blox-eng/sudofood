@@ -79,7 +79,7 @@ describe("every MCP request needs a checked sign-in", () => {
     const { authorization, ...anonymous } = session;
 
     for (const headers of [{}, anonymous]) {
-      const res = await rpc(call(1, "list_recipes"), headers);
+      const res = await rpc(call(1, "find_recipes"), headers);
       expect(res.status).toBe(401);
       expect(res.headers.get("www-authenticate")).toBe(challenge);
     }
@@ -112,11 +112,35 @@ describe("every MCP request needs a checked sign-in", () => {
 
   it("refuses a revoked session on a cook tool", async () => {
     // Signed by a key the Worker trusts, for a session the sign-in service does not know.
-    const res = await rpc(call(1, "get_kitchen"), bearer(await mint()));
+    const res = await rpc(call(1, "get_me"), bearer(await mint()));
 
     expect(res.status).toBe(401);
     expect(res.headers.get("www-authenticate")).toBe(invalidChallenge);
     expect(JSON.stringify(await res.json())).toContain(signInInvalid);
+  });
+
+  it("answers a public job's part that needs a sign-in with the sign-in error, and no swaps, to a session the sign-in service does not know", async () => {
+    // A done cook is anyone's to read; its swaps are a cook's read, for the signed-in cook's kitchen.
+    const id = crypto.randomUUID();
+    const as = (method: string, body?: object) =>
+      worker.fetch(
+        new Request(`http://api.localhost:8787/cooks/${id}`, {
+          method,
+          headers: { ...bearer(fixture.cookA), "content-type": "application/json" },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        env,
+        createExecutionContext(),
+      );
+    expect((await as("PUT", { recipe_id: "carbonara", servings: 2 })).status).toBe(201);
+    expect((await as("PATCH", { status: "done" })).ok).toBe(true);
+
+    const [reply] = await messages(await rpc(call(1, "get_cook", { id, swaps_for: "guanciale" }), bearer(await mint())));
+    await as("DELETE");
+
+    expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+    expect(reply.result.content).toHaveLength(1);
+    expect(JSON.parse(reply.result.content[0].text)).toEqual({ code: "SIGN_IN", message: signInInvalid, retryable: false });
   });
 
   it("answers 503 with its words when sign-in is down", async () => {
@@ -155,7 +179,7 @@ describe("every MCP request needs a checked sign-in", () => {
       const [recipe] = await messages(await rpc(call(2, "get_recipe", { id: "carbonara" }), session, cached));
       expect(recipe.result.isError).toBeFalsy();
 
-      const kitchen = await rpc(call(3, "get_kitchen"), session, cached);
+      const kitchen = await rpc(call(3, "get_me"), session, cached);
       expect(kitchen.status).toBe(503);
       expect(kitchen.headers.get("retry-after")).toBe("60");
       expect(JSON.stringify(await kitchen.json())).toContain(signInUnavailable);
@@ -166,11 +190,13 @@ describe("every MCP request needs a checked sign-in", () => {
     const sub = JSON.parse(atob(fixture.cookA.split(".")[1]!.replace(/-/g, "+").replace(/_/g, "/"))).sub;
     const session = { "mcp-protocol-version": "2025-11-25", "x-sudofood-subject": sub };
 
-    expect((await rpc(call(1, "me"), session)).status).toBe(401);
-    // me answers the served cook's handle: cook A has one, cook B has none.
-    const res = await rpc(call(2, "me"), { ...session, ...bearer(fixture.cookB) });
+    expect((await rpc(call(1, "get_me"), session)).status).toBe(401);
+    // get_me answers the served cook's handle: cook A has one, cook B has none.
+    const res = await rpc(call(2, "get_me"), { ...session, ...bearer(fixture.cookB) });
     expect(res.status).toBe(200);
-    expect(JSON.parse((await messages(res))[0].result.content[0].text)).toEqual({ id: decodeJwt(fixture.cookB).sub, handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
+    // Other files change cook B's kitchen while this one runs.
+    const { kitchen: _, ...me } = JSON.parse((await messages(res))[0].result.content[0].text);
+    expect(me).toEqual({ id: decodeJwt(fixture.cookB).sub, handle: null, level: 0, score: 0, next_score: 3, next: "3 more 👍 to level 1", limitless: false });
   });
 });
 
@@ -257,7 +283,7 @@ describe("cross-origin requests to MCP", () => {
       await rpc(initialize),
       await rpc(initialize, { origin: "https://evil.example" }),
       await rpc(initialize, bearer(fixture.cookA)),
-      await rpc(call(1, "list_recipes"), session),
+      await rpc(call(1, "find_recipes"), session),
       await withEnv({})(new Request("http://localhost/mcp", { method: "GET", headers: session })),
       await preflight("https://claude.ai"),
       await preflight("https://evil.example"),

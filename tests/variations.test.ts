@@ -231,7 +231,7 @@ describe("saving a variation, hostile first", () => {
 
   it("refuses a cook of a recipe that was taken down", async () => {
     const id = await doneCook(cookA, downParent);
-    const down = await modernTool(fixture.owner, "take_down_recipe", { id: downParent, confirm: true }, {}, noForms);
+    const down = await modernTool(fixture.owner, "moderate", { action: "take_down", id: downParent, confirm: true }, {}, noForms);
     expect(answerOf(down), JSON.stringify(down)).toMatchObject({ id: downParent, status: "taken_down" });
     const res = await save(cookA, id, { title: `Selfpub var ${run} gone` });
     expect(res.status).toBe(409);
@@ -282,6 +282,13 @@ describe("saving a variation", () => {
     expect((await save(cookA, plainCook, { title: `Selfpub var ${run} plain` })).status).toBe(200);
     expect((await send(undefined, "GET", `/recipes/${plain}/versions`)).body).toEqual(before);
     expect((await send(undefined, "GET", `/recipes/${plain}`)).body).not.toHaveProperty("note");
+  });
+
+  it("over MCP, the refusal names save_recipe, the tool that changes a title or note", async () => {
+    const reply = await modernTool(cookA, "save_cook_as_recipe", { id: plainCook, note: "The gouda must be aged." }, {}, noForms);
+
+    expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
+    expect(answerOf(reply).message).toBe(`This cook is already the variation '${plain}'. Change its title or note with save_recipe.`);
   });
 
   it("takes the next free address when the title's is taken", async () => {
@@ -517,7 +524,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     return answerOf(reply);
   };
   const cookOf = async (token: string): Promise<string> => {
-    const { id } = await tool(token, "put_cook", { id: crypto.randomUUID(), recipe_id: recipe, servings: 2 });
+    const { id } = await tool(token, "start_cook", { id: crypto.randomUUID(), recipe_id: recipe, servings: 2 });
     started.push([token, id]);
     return id;
   };
@@ -532,9 +539,9 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a cook who boiled 3 minutes where it says 2 saves a variation live at once, by their handle, listed on the original", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "replace_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
-    await tool(cookE, "put_observation", { id, obsId: "obs-boil", step: 6, actual: { minutes: 3 } });
-    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "swap_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
+    await tool(cookE, "record_step", { cook_id: id, n: 6, actual: { minutes: 3 } });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const title = `Selfpub var ${run} with gouda`;
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title, confirm: true });
     const { handle } = (await send(cookE, "GET", `/cooks/${id}`)).body as { handle: string };
@@ -551,7 +558,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a done cook with no replacement saves", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const saved = await save(cookE, id, { title: `Selfpub var ${run} dw plain` });
     expect(saved.status, saved.text).toBe(201);
     expect(saved.body.id).toEqual(expect.any(String));
@@ -559,14 +566,14 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a cook who lowered a core temperature under the floor saves the safe one, and the answer says so", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "put_observation", { id, obsId: "core-3", step: 3, actual: { core_c: 50 } });
-    await tool(cookE, "update_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "record_step", { cook_id: id, n: 3, actual: { core_c: 50 } });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title: `Selfpub var ${run} dw cool` });
     expect(saved.kept).toContain("Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature.");
     expect((await tool(cookB, "get_recipe", { id: saved.id })).untrusted_text.steps[2].target.core_c).toBe(63);
   });
 
-  it("suggest_swap is gone from the tools and the OpenAPI document, and list_drafts has no swap kind", async () => {
+  it("suggest_swap is gone from the tools and the OpenAPI document, and review_queue has no swap kind", async () => {
     const { client } = await connect(cookE, "modern");
     try {
       const { tools } = await client.listTools();
@@ -578,7 +585,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     const operations = Object.values(doc.paths).flatMap((methods) => Object.values(methods).map((operation) => operation.operationId));
     expect(operations).toContain("save_cook_as_recipe");
     expect(operations).not.toContain("suggest_swap");
-    expect((await tool(fixture.owner, "list_drafts", { filter: "kind:swap" })).items).toEqual([]);
+    expect((await tool(fixture.owner, "review_queue", { kind: "drafts", filter: "kind:swap" })).items).toEqual([]);
   });
 
   it("leaves the original's versions and text as they were", async () => {
@@ -738,7 +745,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
     expect(made.status, made.text).toBe(201);
     draftOfG = made.body.recipe_id;
     await publish(cookG, `Selfpub var ${run} scratch down`, scratchDown);
-    const down = await modernTool(fixture.owner, "take_down_recipe", { id: scratchDown, confirm: true }, {}, noForms);
+    const down = await modernTool(fixture.owner, "moderate", { action: "take_down", id: scratchDown, confirm: true }, {}, noForms);
     expect(answerOf(down), JSON.stringify(down)).toMatchObject({ id: scratchDown, status: "taken_down" });
   }, 60_000);
 
@@ -768,7 +775,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
   });
 
   it("refuses based_on over MCP with the same words, and saves nothing", async () => {
-    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch mcp refused`)), based_on: scratchDown }, {}, noForms);
+    const reply = await modernTool(cookG, "save_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch mcp refused`)), based_on: scratchDown }, {}, noForms);
     expect(reply.result.isError, JSON.stringify(reply)).toBe(true);
     expect(JSON.stringify(reply.result.content)).toContain(refused);
     expect(await byG()).toEqual([]);
@@ -776,7 +783,7 @@ describe("a cook writes a variation from scratch, hostile first", () => {
 
   it("a draft based on carbonara, over MCP, credits carbonara's current version", async () => {
     const carbonara = (await send(undefined, "GET", "/recipes/carbonara")).body as { uuid: string; version: number; title: string };
-    const reply = await modernTool(cookG, "create_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch of carbonara`)), based_on: "carbonara" }, {}, noForms);
+    const reply = await modernTool(cookG, "save_recipe", { ...(await recipeBody(`Selfpub var ${run} scratch of carbonara`)), based_on: "carbonara" }, {}, noForms);
     expect(reply.result.isError, JSON.stringify(reply)).toBeFalsy();
     const { recipe_id: id } = answerOf(reply) as { recipe_id: string };
     const read = await send(cookG, "GET", `/recipes/${id}`);

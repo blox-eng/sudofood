@@ -482,6 +482,18 @@ export const updateTechnique = createRoute({
 
 export const catalogRoutes = [listTechniques, getTechnique, createTechnique, updateTechnique, listEquipment, getEquipment, listCapabilities, listIngredients];
 
+// The caller's own technique draft by its slug or uuid: what update_technique and add_photo may change.
+export async function ownTechniqueDraft(c: Context<ApiEnv>, write: Read, idOrUuid: string) {
+  const id = await idOf(write, "techniques", idOrUuid);
+  const notYours = new ApiError(404, "not-found", `No technique of yours '${clip(id)}'.`);
+  if (!slug.test(id)) throw notYours;
+  const [row] = await readRows<z.infer<typeof techniqueSchema> & { author_id: string | null }>(write, `/techniques?select=${techniqueColumns},author_id&id=eq.${id}`);
+  if (row === undefined || row.author_id !== c.get("cook").userId) throw notYours;
+  if (row.status === "published") throw new ApiError(409, "published-technique", "A published technique is the owner's to change. Send a new draft instead.");
+  if (row.status !== "draft") throw draftRejected();
+  return row;
+}
+
 const defaults = { parameters: {}, needs: [], heats: false, failure_modes: [], grade_hints: {} };
 function checkRanges(draft: Record<string, unknown>) {
   const found = parameterRangeProblems(draft as Pick<Technique, "parameters">);
@@ -524,24 +536,14 @@ export function addCatalogRoutes(app: OpenAPIHono<ApiEnv>) {
       const patch = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
       const write = db(c.env, c.get("cook").token);
-      const id = await idOf(write, "techniques", c.req.valid("param").id);
-      const notYours = new ApiError(404, "not-found", `No technique of yours '${clip(id)}'.`);
-      if (!slug.test(id)) throw notYours;
-      const [before] = await readRows<z.infer<typeof techniqueSchema> & { author_id: string | null }>(
-        write,
-        `/techniques?select=${techniqueColumns},author_id&id=eq.${id}`,
-      );
-      if (before === undefined || before.author_id !== c.get("cook").userId) throw notYours;
-      if (before.status === "published") throw new ApiError(409, "published-technique", "A published technique is the owner's to change. Send a new draft instead.");
-      if (before.status !== "draft") throw draftRejected();
-      const { author_id, ...shown } = before;
+      const { author_id, ...shown } = await ownTechniqueDraft(c, write, c.req.valid("param").id);
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(shown))) throw draftChanged();
       const next = merged(authored(shown), patch);
       checkDraft(draftTechniqueSchema, next);
       checkRanges(next);
 
-      const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
-      const res = await write(`/techniques?id=eq.${id}&status=eq.draft${unchanged}&select=${techniqueColumns}`, {
+      const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(shown.updated_at)}`;
+      const res = await write(`/techniques?id=eq.${shown.id}&status=eq.draft${unchanged}&select=${techniqueColumns}`, {
         method: "PATCH",
         headers: { prefer: "return=representation" },
         body: JSON.stringify(patch),
