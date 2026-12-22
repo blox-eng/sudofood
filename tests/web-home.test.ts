@@ -10,10 +10,12 @@ const site = "https://sudo.food";
 const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" };
 
 // Each request from its own address, so the read limit does not carry over from another test. The
+// addresses are this file's own (IPv6 documentation space): tests/web-recipes.test.ts draws from
+// 192.0.2.0/24 and counts one address's page views, so a shared range made it fail now and then. The
 // edge keeps one copy of the front page whatever the query, so a fresh request drops it first.
 async function home(init?: RequestInit, query = "", fresh = true, bindings: Env = split): Promise<Response> {
   if (fresh) await caches.default.delete(await frontPageKey(bindings, site));
-  const address = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
+  const address = `2001:db8:f00d::${crypto.randomUUID().slice(0, 4)}`;
   const ctx = createExecutionContext();
   const res = await worker.fetch(new Request(`${site}/${query}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), bindings, ctx);
   await waitOnExecutionContext(ctx);
