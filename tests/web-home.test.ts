@@ -2,6 +2,7 @@ import { env } from "cloudflare:workers";
 import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
+import { frontPageKey } from "../src/web/home.ts";
 
 const fixture = inject("auth");
 
@@ -10,11 +11,11 @@ const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", M
 
 // Each request from its own address, so the read limit does not carry over from another test. The
 // edge keeps one copy of the front page whatever the query, so a fresh request drops it first.
-async function home(init?: RequestInit, query = "", fresh = true): Promise<Response> {
-  if (fresh) await caches.default.delete(`${site}/`);
+async function home(init?: RequestInit, query = "", fresh = true, bindings: Env = split): Promise<Response> {
+  if (fresh) await caches.default.delete(await frontPageKey(bindings, site));
   const address = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
   const ctx = createExecutionContext();
-  const res = await worker.fetch(new Request(`${site}/${query}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), split, ctx);
+  const res = await worker.fetch(new Request(`${site}/${query}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), bindings, ctx);
   await waitOnExecutionContext(ctx);
   return res;
 }
@@ -53,7 +54,6 @@ describe("the front page", () => {
     const res = await home();
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
     const body = await res.text();
     expect(body).toContain("data-slider");
     expect(body).not.toContain("data-slider-slot");
@@ -96,6 +96,40 @@ describe("the front page", () => {
     } finally {
       spy.mockRestore();
     }
+  });
+
+  // home.js and tui.css keep their names across deploys, so a browser asks again for the page each time,
+  // and the edge keeps a copy per build: an old page never meets a new script.
+  it("the browser asks again for the page each time, and only the edge keeps it a minute", async () => {
+    const first = await home();
+    expect(first.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    await first.body?.cancel();
+    const hit = await home(undefined, "", false);
+    expect(hit.headers.get("x-cache")).toBe("hit");
+    expect(hit.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
+    await hit.body?.cancel();
+  });
+
+  it("a new build's page never gets the previous build's kept copy", async () => {
+    await (await home()).text();
+    const marker = `<meta name="build" content="${run}">`;
+    const rebuilt = {
+      ...split,
+      ASSETS: {
+        async fetch(input: RequestInfo | URL, init?: RequestInit) {
+          const built = await env.ASSETS.fetch(new Request(input, init));
+          const headers = new Headers(built.headers);
+          headers.set("etag", `"${run}"`);
+          const body = built.body === null ? null : (await built.text()).replace("</head>", `${marker}</head>`);
+          return new Response(body, { status: built.status, headers });
+        },
+      },
+    } as unknown as Env;
+    const res = await home(undefined, "", false, rebuilt);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("x-cache")).toBeNull();
+    expect(await res.text()).toContain(marker);
+    await caches.default.delete(await frontPageKey(rebuilt, site));
   });
 
   it("keeps the site's headers", async () => {
