@@ -21,13 +21,9 @@ async function withSlider(c: Context<{ Bindings: Env }>): Promise<Response> {
 
 // home.js, tui.css and the slider's markup change with a deploy while index.html may not, so the edge
 // keeps one copy per deploy and the browser asks again each time: an old page never meets a new script.
-// A runtime without the version binding keys it on the built page's etag.
-export async function frontPageKey(env: Env, url: string): Promise<string> {
-  const page = new URL("/", url);
-  const key = new URL(page);
-  const version = env.CF_VERSION_METADATA?.id;
-  if (version) key.searchParams.set("deploy", version);
-  else key.searchParams.set("build", (await env.ASSETS.fetch(new Request(page, { method: "HEAD" }))).headers.get("etag") ?? "");
+export function frontPageKey(env: Env, url: string): string {
+  const key = new URL("/", url);
+  key.searchParams.set("deploy", env.CF_VERSION_METADATA.id);
   return key.href;
 }
 
@@ -37,7 +33,7 @@ const askAgain = "public, max-age=0, must-revalidate";
 // One copy whatever the query, so `/?anything` cannot make a database read each.
 export async function homeResponse(c: Context<{ Bindings: Env }>): Promise<Response> {
   try {
-    const kept = await keptAMinute(c, () => withSlider(c), await frontPageKey(c.env, c.req.url));
+    const kept = await keptAMinute(c, () => withSlider(c), frontPageKey(c.env, c.req.url));
     const res = new Response(kept.body, kept);
     res.headers.set("cache-control", askAgain);
     return res;

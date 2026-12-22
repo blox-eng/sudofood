@@ -14,7 +14,7 @@ const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", M
 // 192.0.2.0/24 and counts one address's page views, so a shared range made it fail now and then. The
 // edge keeps one copy of the front page whatever the query, so a fresh request drops it first.
 async function home(init?: RequestInit, query = "", fresh = true, bindings: Env = split): Promise<Response> {
-  if (fresh) await caches.default.delete(await frontPageKey(bindings, site));
+  if (fresh) await caches.default.delete(frontPageKey(bindings, site));
   const address = `2001:db8:f00d::${crypto.randomUUID().slice(0, 4)}`;
   const ctx = createExecutionContext();
   const res = await worker.fetch(new Request(`${site}/${query}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), bindings, ctx);
@@ -101,7 +101,7 @@ describe("the front page", () => {
   });
 
   // home.js and tui.css keep their names across deploys, so a browser asks again for the page each time,
-  // and the edge keeps a copy per build: an old page never meets a new script.
+  // and the edge keeps a copy per deploy: an old page never meets a new script.
   it("the browser asks again for the page each time, and only the edge keeps it a minute", async () => {
     const first = await home();
     expect(first.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
@@ -116,8 +116,8 @@ describe("the front page", () => {
 
   it("the front page's edge copy belongs to one deploy, whatever the query", async () => {
     const [one, two] = [deploy(`${run}-1`), deploy(`${run}-2`)];
-    expect(await frontPageKey(one, site)).not.toBe(await frontPageKey(two, site));
-    expect(await frontPageKey(one, `${site}/?a=1`)).toBe(await frontPageKey(one, site));
+    expect(frontPageKey(one, site)).not.toBe(frontPageKey(two, site));
+    expect(frontPageKey(one, `${site}/?a=1`)).toBe(frontPageKey(one, site));
     await (await home(undefined, "", true, one)).text();
     const other = await home(undefined, "", true, two);
     expect(other.headers.get("x-cache")).toBeNull();
@@ -125,31 +125,7 @@ describe("the front page", () => {
     const same = await home(undefined, "?any=1", false, one);
     expect(same.headers.get("x-cache")).toBe("hit");
     await same.text();
-    for (const bindings of [one, two]) await caches.default.delete(await frontPageKey(bindings, site));
-  });
-
-  // A runtime without the version binding keys the copy on the built page's etag.
-  it("without a version id, a new build's page never gets the previous build's kept copy", async () => {
-    const { CF_VERSION_METADATA: _, ...unversioned } = split as Env & { CF_VERSION_METADATA?: unknown };
-    await (await home(undefined, "", true, unversioned as Env)).text();
-    const marker = `<meta name="build" content="${run}">`;
-    const rebuilt = {
-      ...unversioned,
-      ASSETS: {
-        async fetch(input: RequestInfo | URL, init?: RequestInit) {
-          const built = await env.ASSETS.fetch(new Request(input, init));
-          const headers = new Headers(built.headers);
-          headers.set("etag", `"${run}"`);
-          const body = built.body === null ? null : (await built.text()).replace("</head>", `${marker}</head>`);
-          return new Response(body, { status: built.status, headers });
-        },
-      },
-    } as unknown as Env;
-    const res = await home(undefined, "", false, rebuilt);
-    expect(res.status).toBe(200);
-    expect(res.headers.get("x-cache")).toBeNull();
-    expect(await res.text()).toContain(marker);
-    await caches.default.delete(await frontPageKey(rebuilt, site));
+    for (const bindings of [one, two]) await caches.default.delete(frontPageKey(bindings, site));
   });
 
   it("keeps the site's headers", async () => {
