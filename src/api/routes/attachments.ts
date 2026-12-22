@@ -264,7 +264,9 @@ async function withinBudget(env: Env, bytes: number, reader: string | null): Pro
 // A photo anyone may read is a page's file, as the front page's cards load several: ASSET_LIMIT per
 // address, before the database is read. Anything else (a private file, an id with no file) is also a
 // REST read, as before, with the anonymous minute's limit and the day's pool.
-async function content(c: Context<ApiEnv>, id: string, width?: CardWidth): Promise<Response> {
+// The id in lower case, as Storage and the edge cache key it: a UUID in another case is the same file.
+async function content(c: Context<ApiEnv>, sent: string, width?: CardWidth): Promise<Response> {
+  const id = sent.toLowerCase();
   let caller: Promise<Cook | undefined> | undefined;
   const cook = () => (caller ??= readerCook(c));
   if (!(await assetAllowed(c.env, c.req.raw, undefined))) throw new ApiError(429, "rate-limited", networkMessage);

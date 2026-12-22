@@ -87,6 +87,17 @@ function storageReads() {
     restore: () => spy.mockRestore(),
   };
 }
+// The day's download budget charges (record_download).
+function budgetCharges() {
+  const real = globalThis.fetch;
+  let charged = 0;
+  const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = input instanceof Request ? input.url : String(input);
+    if (new URL(url).pathname === "/rest/v1/rpc/record_download") charged++;
+    return real(input, init);
+  });
+  return { count: () => charged, restore: () => spy.mockRestore() };
+}
 const hasText = (data: Uint8Array, text: string) => new TextDecoder("latin1").decode(data).includes(text);
 const gpsJpeg = intoJpeg(jpeg, exifWithGps());
 // A PNG padded to a length: an upload address takes only a body of the size declared at prepare.
@@ -343,6 +354,26 @@ describe("a download_url is the API's own address, never Storage's", () => {
     } finally {
       spy.mockRestore();
       resetAnonymousReads();
+    }
+  });
+
+  it("an upper-case id is served from the same cache and charges nothing", async () => {
+    const { id } = await uploaded(gpsJpeg, fixture.cookS);
+    const cook = await started(fixture.cookS);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    for (const query of ["", "?w=320"]) await (await download(`${api}/attachments/${id}/content${query}`)).arrayBuffer();
+
+    const downloads = budgetCharges();
+    try {
+      for (const query of ["", "?w=320", "?w=320&again=1"]) {
+        const res = await download(`${api}/attachments/${id.toUpperCase()}/content${query}`);
+        expect(res.status, `${query}: ${await res.clone().text()}`).toBe(200);
+        expect(res.headers.get("x-cache"), query).toBe("hit");
+        await res.arrayBuffer();
+      }
+      expect(downloads.count()).toBe(0);
+    } finally {
+      downloads.restore();
     }
   });
 
