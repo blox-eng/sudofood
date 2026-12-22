@@ -377,7 +377,7 @@ describe("a download_url is the API's own address, never Storage's", () => {
     }
   });
 
-  // 2001:db8:c01d::/48 is this test's own range: no other test file sends from it.
+  // 2001:db8:c01d::/48 is this file's own range: no other test file sends from it.
   it("40 concurrent misses of one uncached shared photo from one address make at most ANON_READ_LIMIT budget charges; the rest answer 429 and charge nothing", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
@@ -423,7 +423,8 @@ describe("a download_url is the API's own address, never Storage's", () => {
     const cook = await started(fixture.cookS);
     expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
     for (const target of [id, crypto.randomUUID()]) {
-      const address = { "cf-connecting-ip": `203.0.113.${1 + Math.floor(Math.random() * 250)}` };
+      // An address of this file's own range, new for each target: a shared or reused one may have spent its minute.
+      const address = { "cf-connecting-ip": `2001:db8:c01d::c:${crypto.randomUUID().slice(0, 4)}` };
       for (let n = 0; n < inject("anonReadsPerMinute"); n++) {
         const res = await download(`${api}/attachments/${target}/content?w=320`, undefined, address);
         expect(res.status).toBe(404);
