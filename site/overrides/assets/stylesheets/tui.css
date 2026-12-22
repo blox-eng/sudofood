@@ -1,6 +1,14 @@
 /* The TUI look of docs/design/tui-reference.html over MkDocs Material. Text colours keep at least
    4.5:1 on the ground: the board's #6f6b60 draws only lines and meter ends, #959083 is muted text. */
 @font-face {
+  font-family: "JetBrains Mono fallback";
+  src: local("Menlo"), local("DejaVu Sans Mono"), local("Courier New");
+  size-adjust: 99.7%;
+  ascent-override: 102.3%;
+  descent-override: 30.1%;
+  line-gap-override: 0%;
+}
+@font-face {
   font-family: "JetBrains Mono";
   font-weight: 400;
   font-display: swap;
@@ -23,8 +31,8 @@
   --muted: #959083;
   --line: #3b3b33;
   --line-green: #3b4a3b;
-  --md-text-font: "JetBrains Mono";
-  --md-code-font: "JetBrains Mono";
+  --md-text-font: "JetBrains Mono", "JetBrains Mono fallback";
+  --md-code-font: "JetBrains Mono", "JetBrains Mono fallback";
   --md-default-bg-color: var(--ground);
   --md-default-fg-color: var(--ink);
   --md-default-fg-color--light: var(--muted);
@@ -252,12 +260,30 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-/* The landing page: the brick hero of docs/design/hero-reference.html, the connector steps and the
-   assistant line. */
+/* The landing page uses the width up to 1680 px with fluid side padding, and the bar and the footer
+   line up with it. Every other page keeps Material's 61rem. */
+.md-main__inner:has(.landing) {
+  max-width: 1680px;
+}
+.md-content__inner:has(> .landing) {
+  margin-inline: 0;
+}
+.landing,
+body:has(.landing) .tui-bar,
+body:has(.landing) .tui-footer {
+  padding-inline: clamp(16px, 4vw, 64px);
+}
+body:has(.landing) .tui-bar,
+body:has(.landing) .tui-footer {
+  max-width: 1680px;
+}
+
+/* The landing page: the search and the brick dish of docs/design/hero-reference.html side by side, the
+   text 1fr and the dish 0.9fr. /connect: the connector steps and the assistant line. */
 .md-typeset .hero {
   display: grid;
-  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-  gap: 1.2rem 2rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
   align-items: center;
   padding: 1rem 0 0.5rem;
 }
@@ -278,29 +304,197 @@ body {
   margin: 0 0 0.6rem;
   min-height: 2lh;
 }
+/* The cursor blinks for the first line's 5 s hold, then stays lit (WCAG 2.2.2). */
 .md-typeset .mantra .typed::after {
   content: "▌";
-  animation: cursor 1s steps(1) infinite;
-}
-.md-typeset .mantra.paused .typed::after {
-  animation: none;
+  animation: cursor 1s steps(1) 5;
 }
 .md-typeset .lede {
   color: var(--muted);
   max-width: 34em;
   margin: 0 0 1.2rem;
 }
-.md-typeset .hero-text .steps {
+.md-typeset .find label {
+  display: block;
+  margin: 0 0 0.3rem;
+  color: var(--green);
+  font-weight: 700;
+}
+.md-typeset .find-box {
+  display: flex;
+  align-items: center;
+  max-width: 40rem;
+  background: #161917;
+  border: 1px solid var(--line-green);
+}
+.md-typeset .find-box:focus-within {
+  border-color: var(--green);
+}
+.md-typeset .find input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+}
+.md-typeset .find input::placeholder {
+  color: var(--muted);
+}
+.md-typeset .find-key {
+  margin-right: 0.7rem;
+  padding: 0 0.3rem;
+  min-width: 6ch;
+  text-align: center;
+  font-size: inherit;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The hero's match list: over the page under the chips, so opening it moves nothing. */
+.md-typeset .find {
+  position: relative;
+}
+.md-typeset .find-drop {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 3;
+  box-sizing: border-box;
+  width: min(40rem, 100%);
+  margin-top: 0.3rem;
+  padding: 0.4rem;
+  background: #161917;
+  border: 1px solid var(--green);
+}
+.md-typeset .find-drop[hidden] {
+  display: none;
+}
+.md-typeset .find-drop .err {
+  margin: 0;
+  color: var(--orange);
+}
+.md-typeset .find-drop .err:empty {
+  display: none;
+}
+.md-typeset .find-drop .sug {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.md-typeset .find-drop .sug li {
+  display: flex;
+  gap: 0.8rem;
+  margin: 0;
+  padding: 0.3rem 0.5rem;
+  cursor: pointer;
+}
+.md-typeset .find-drop .sug li:hover,
+.md-typeset .find-drop .sug li.hi {
+  background: #1c2a1a;
+}
+.md-typeset .find-drop .sug .none {
+  display: none;
+}
+.md-typeset .find-drop .sug em {
+  font-style: normal;
+  color: var(--green);
+}
+.md-typeset .find-drop .sug .h,
+.md-typeset .find-drop .sug .n {
+  color: var(--muted);
+}
+.md-typeset .find-drop .lbl,
+.md-typeset .find-drop .res .none {
+  margin: 0.3rem 0.5rem;
+  color: var(--muted);
+}
+.md-typeset .find-drop .match {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+.md-typeset .find-drop .row {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 0.8rem;
+  padding: 0.3rem 0.5rem;
+  color: var(--ink);
+}
+.md-typeset .find-drop .row:hover,
+.md-typeset .find-drop .row:focus {
+  background: #1c2a1a;
+}
+.md-typeset .find-drop .nt {
+  display: none;
+}
+.md-typeset .find-drop .rt {
+  flex: 1;
+  min-width: 0;
+}
+.md-typeset .find-drop .rt small {
+  display: block;
+  color: var(--muted);
+}
+.md-typeset .find-drop .tm {
+  color: var(--amber);
+}
+.md-typeset .find-drop .cook {
+  min-width: 2.75rem;
+  min-height: 2.75rem;
+  font: inherit;
+  color: var(--green);
+  background: none;
+  border: 1px solid var(--line-green);
+  cursor: pointer;
+}
+.md-typeset .find-drop .cook:hover {
+  border-color: var(--green);
+}
+.md-typeset .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0;
+}
+.md-typeset .chip {
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 1px dashed var(--line-green);
+  padding: 0.3rem 0.6rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+.md-typeset .chip:hover {
+  color: var(--green);
+  border-color: var(--green);
+}
+.md-typeset .cook-line {
+  margin: 0.8rem 0 0;
+  color: var(--muted);
+}
+.md-typeset .cook-line code {
+  color: var(--green);
+  background: none;
+  padding: 0;
+}
+.md-typeset .setup .steps {
   list-style: none;
   counter-reset: step;
   margin: 1rem 0 0;
   padding: 0;
 }
-.md-typeset .hero-text .steps li {
+.md-typeset .setup .steps li {
   counter-increment: step;
   margin: 0 0 0.3rem;
 }
-.md-typeset .hero-text .steps li::before {
+.md-typeset .setup .steps li::before {
   content: counter(step) " ";
   color: var(--green);
 }
@@ -310,7 +504,7 @@ body {
   margin: 2rem 0 1.2rem;
 }
 .md-typeset .assistants-pause,
-.md-typeset .hero-pause {
+.md-typeset .slider .pause {
   font: inherit;
   color: var(--muted);
   background: none;
@@ -321,7 +515,7 @@ body {
   cursor: pointer;
 }
 .md-typeset .assistants-pause[aria-pressed="true"],
-.md-typeset .hero-pause[aria-pressed="true"] {
+.md-typeset .slider .pause[aria-pressed="true"] {
   color: var(--ground);
   background: var(--green);
   border-color: var(--green);
@@ -399,31 +593,248 @@ body {
 .md-typeset .stats[hidden] {
   display: none;
 }
-/* Material sizes a figure to its content; the hero's fills its column. */
+/* Material sizes a figure to its content; the hero's fills its column, as tall as the tallest dish (the
+   burger: 0.65 of its width), so a dish that changes never moves the page. */
 .md-typeset .hero-figure {
-  margin: 0;
-  width: 100%;
-  align-items: stretch;
-}
-.md-typeset .hero-figure canvas {
-  display: block;
+  margin: 0 auto;
   width: 100%;
   max-width: 28rem;
-  margin: 0 auto;
+  aspect-ratio: 1 / 0.6504;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
 }
-.md-typeset .hero-figure figcaption {
-  font-style: normal;
+/* The dish is the button that builds the next one. Its slabs drop one after another, once per dish. */
+.md-typeset .hero-figure .dish {
+  flex: 1;
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.md-typeset .hero-figure .dish:focus-visible {
+  outline: 2px solid var(--green);
+  outline-offset: 4px;
+}
+.md-typeset .hero-figure svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.md-typeset .hero-figure .slab {
+  animation: slab-drop 0.42s cubic-bezier(0.55, 0, 1, 0.45) backwards;
+}
+.md-typeset .hero-figure .slab:nth-child(2) {
+  animation-delay: 0.14s;
+}
+.md-typeset .hero-figure .slab:nth-child(3) {
+  animation-delay: 0.28s;
+}
+.md-typeset .hero-figure .slab:nth-child(4) {
+  animation-delay: 0.42s;
+}
+.md-typeset .hero-figure .slab:nth-child(5) {
+  animation-delay: 0.56s;
+}
+.md-typeset .hero-figure .slab:nth-child(6) {
+  animation-delay: 0.7s;
+}
+.md-typeset .hero-figure .slab:nth-child(7) {
+  animation-delay: 0.84s;
+}
+.md-typeset .hero-figure .slab:nth-child(8) {
+  animation-delay: 0.98s;
+}
+.md-typeset .hero-figure .slab:nth-child(9) {
+  animation-delay: 1.12s;
+}
+@keyframes slab-drop {
+  from {
+    transform: translateY(-60px);
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+/* The recipes the Worker fills in. Without script, a row the visitor scrolls by hand; site/slider.ts
+   runs it (--loop is one copy's width, --slide its time at 30 px a second) and pauses it with data-paused.
+   At rest a card is its photo; its details lie over the photo while it is open, so opening moves nothing. */
+.md-typeset .slider {
+  margin: 1rem 0 0;
+}
+.md-typeset .slider > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin: 0 0 0.6rem;
+}
+.md-typeset .slider h2 {
+  margin: 0;
+  font-size: inherit;
+  color: var(--muted);
+}
+.md-typeset .slider .all {
+  margin-right: auto;
+}
+.md-typeset .slider .track {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+}
+.md-typeset .slider.live:not([data-still]) {
+  overflow: hidden;
+}
+.md-typeset .slider.live:not([data-still]) .track {
+  overflow: visible;
+  /* A steady speed. */
+  animation: slide var(--slide) cubic-bezier(0, 0, 1, 1) infinite;
+}
+.md-typeset .slider.live[data-paused] .track {
+  animation-play-state: paused;
+}
+.md-typeset .slider[data-still] .pause {
+  display: none;
+}
+@keyframes slide {
+  to {
+    transform: translateX(calc(-1 * var(--loop)));
+  }
+}
+.md-typeset .slider .card {
+  position: relative;
+  flex: 0 0 280px;
+  height: 210px;
+  overflow: hidden;
+  font-size: 0.7rem;
+}
+.md-typeset .slider .photo {
+  display: block;
+  position: relative;
+  height: 210px;
+}
+.md-typeset .slider .photo img {
+  display: block;
+  width: 280px;
+  height: 210px;
+  object-fit: cover;
+}
+.md-typeset .slider .photo .frame {
+  position: absolute;
+  inset: 0;
+}
+.md-typeset .slider .photo img[hidden] {
+  display: none;
+}
+.md-typeset .slider .tile {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  margin-top: 0.6rem;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 210px;
+  border: 1px dashed var(--line);
   color: var(--muted);
-  text-align: left;
 }
-.md-typeset .hero-figure .says b {
+.md-typeset .slider :is(.name, .facts, .where) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  background: var(--ground);
+}
+.md-typeset .slider .name {
+  top: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.md-typeset .slider :is(.facts, .where) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.md-typeset .slider .facts {
+  bottom: 2.6rem;
+}
+.md-typeset .slider .where {
+  top: auto;
+  bottom: 4.1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.md-typeset .slider .ticks {
+  display: flex;
+  gap: 3px;
+}
+.md-typeset .slider .ticks i {
+  width: 6px;
+  height: 6px;
+  background: var(--line);
+}
+.md-typeset .slider .ticks i.on {
+  background: var(--green);
+}
+.md-typeset .slider :is(.cook, .open) {
+  position: absolute;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 2.2rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--ground);
+}
+.md-typeset .slider .cook {
+  left: 0;
+  font: inherit;
+  color: var(--orange);
+  border: 1px solid #5a3d2e;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.md-typeset .slider .open {
+  right: 0;
+}
+.md-typeset .slider .steps button {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  translate: 0 -50%;
+  min-width: 2.2rem;
+  min-height: 2.2rem;
+  font: inherit;
   color: var(--ink);
-  font-weight: 400;
+  background: var(--ground);
+  border: 1px solid var(--line-green);
+  cursor: pointer;
+}
+.md-typeset .slider .steps .back {
+  left: 0;
+}
+.md-typeset .slider .steps .next {
+  right: 0;
+}
+/* At rest the details are out of sight and out of reach, but still read: the title names the link. */
+.md-typeset .slider .card :is(.name, .facts, .cook, .open) {
+  opacity: 0;
+  pointer-events: none;
+}
+.md-typeset .slider .card.active :is(.name, .facts, .cook, .open),
+.md-typeset .slider:not(.live) .card:is(:hover, :focus-within) :is(.name, .facts, .cook, .open),
+.md-typeset .slider .card:has(.tile) .name {
+  opacity: 1;
+  pointer-events: auto;
 }
 .md-typeset .connect .panel {
   margin-top: 1.4rem;
@@ -548,7 +959,7 @@ body {
   background: #161917;
   border: 1px solid var(--line-green);
   color: var(--ink);
-  font: 0.7rem/1.7 "JetBrains Mono", monospace;
+  font: 0.7rem/1.7 "JetBrains Mono", "JetBrains Mono fallback", monospace;
 }
 .toast[hidden] {
   display: none;
@@ -571,6 +982,39 @@ body {
   color: var(--green);
   animation: cursor 1s steps(1) infinite;
 }
+/* The copy toast: bottom right; on a phone the full width, above the safe area. */
+.copy-toast {
+  padding: 0.6rem 0.8rem;
+  font-size: 0.75rem;
+}
+.copy-toast p {
+  margin: 0 0 0.4rem;
+}
+.copy-toast textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  font: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--line-green);
+}
+.copy-toast button {
+  margin-top: 0.4rem;
+  min-height: 2.75rem;
+  font: inherit;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line-green);
+}
+@media (max-width: 600px) {
+  .copy-toast {
+    right: 0;
+    left: 0;
+    bottom: env(safe-area-inset-bottom, 0);
+    width: 100%;
+  }
+}
 @keyframes cursor {
   50% {
     opacity: 0;
@@ -583,21 +1027,33 @@ body {
     flex-wrap: wrap;
   }
   .toast-line:last-child::after,
-  .md-typeset .mantra .typed::after {
+  .md-typeset .mantra .typed::after,
+  .md-typeset .hero-figure .slab {
     animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],
   .md-typeset .assistants-pause,
-  .md-typeset .hero-pause {
+  .md-typeset .slider .card[aria-hidden="true"],
+  .md-typeset .slider .pause {
     display: none;
   }
+  .md-typeset .slider.live:not([data-still]) {
+    overflow: visible;
+  }
+  .md-typeset .slider.live:not([data-still]) .track {
+    overflow-x: auto;
+    animation: none;
+  }
 }
-@media (max-width: 760px) {
+/* On a phone the dish comes first, 220 px tall. */
+@media (max-width: 860px) {
   .md-typeset .hero {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .md-typeset .hero {
     padding-top: 0;
+  }
+  .md-typeset .hero-figure {
+    order: -1;
+    max-width: 338px;
   }
 }
 

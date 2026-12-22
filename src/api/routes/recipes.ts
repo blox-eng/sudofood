@@ -26,6 +26,7 @@ import { codeKind, offCredit } from "../../domain/links.ts";
 import { attachmentRefusal, attachmentSchema, expandAttachments, expandQuery } from "../attachment.ts";
 import { recipes } from "../fields.ts";
 import { photosOf } from "../photos.ts";
+import { forgetRecipePage } from "../../web/recipe.ts";
 import { listRule, photoPlaces } from "../../photos/places.ts";
 import { type VariationDiff, variationDiff } from "../variation-diff.ts";
 import {
@@ -439,6 +440,7 @@ async function setOwnPhotos(c: Context<ApiEnv>, recipe: string, ids: string[]) {
     body: JSON.stringify({ recipe, ids }),
   });
   if (!res.ok) throw (await attachmentRefusal(res)) ?? (await publishError(res));
+  await forgetRecipePage(c.env, recipe);
 }
 
 // Photos add_photo adds to a recipe's list as it stands: covers first, the rest after the photos it holds.
@@ -452,6 +454,7 @@ export async function addOwnPhotos(c: Context<ApiEnv>, recipe: string, added: Ph
     body: JSON.stringify({ recipe, ...added }),
   });
   if (!res.ok) throw (await attachmentRefusal(res)) ?? (await publishError(res));
+  await forgetRecipePage(c.env, recipe);
 }
 
 const publicationBody = z.object({
@@ -903,6 +906,7 @@ export async function changeOwnRecipe(
       body: JSON.stringify(args),
     });
     if (!published.ok) throw (await attachmentRefusal(published)) ?? (await publishError(published));
+    await forgetRecipePage(c.env, id);
     row = { ...row, status: "published" };
   }
 
@@ -1031,6 +1035,7 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       });
       if (!res.ok) throw await publishError(res);
       const published = (await res.json()) as string;
+      await forgetRecipePage(c.env, published);
       return c.json({ published: true, id: published, url: `${origin}/recipes/${published}` }, 200);
     })
     .openapi(listRecipeVersions, async (c) => {

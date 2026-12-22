@@ -57,7 +57,7 @@ const edgeCache: MiddlewareHandler = async (c, next) => {
 
 // The shopping list's URL holds `near`, where the cook is: no cache keeps it, whatever it answers.
 const neverKept = new Set(["get_shopping_list"]);
-// A file's bytes keep their own cache, by file (src/api/routes/attachments.ts).
+// A file's bytes keep their own cache and limits, by file (src/api/routes/attachments.ts).
 const ownCache = new Set(["get_attachment_content"]);
 const noStore: MiddlewareHandler = async (c, next) => {
   await next();
@@ -85,8 +85,9 @@ addOwnerAccess(app, routes);
 // address (src/limits.ts). A cook's own routes have no per-minute limit: they need a live sign-in, and
 // their writes have the database's limits.
 for (const route of routes.filter((candidate) => candidate["x-access"] === "public")) {
+  if (ownCache.has(route.operationId)) continue;
   app.on(route.method.toUpperCase(), route.path.replace(/\{(\w+)\}/g, ":$1"), readLimit);
-  if (route.method === "get" && !ownCache.has(route.operationId)) app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), neverKept.has(route.operationId) ? noStore : edgeCache);
+  if (route.method === "get") app.on("GET", route.path.replace(/\{(\w+)\}/g, ":$1"), neverKept.has(route.operationId) ? noStore : edgeCache);
 }
 app.get("/openapi.json", readLimit);
 export const api = addOwnerRoutes(

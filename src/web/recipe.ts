@@ -8,7 +8,7 @@ import { photosReady, readHosts } from "../config.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { connectSteps } from "./agent-prompt.ts";
-import { html, type Markup, panel, renderPage } from "./layout.ts";
+import { askAgain, html, type Markup, panel, renderPage } from "./layout.ts";
 import { duration } from "./recipe-text.ts";
 import { notFoundPage } from "./pages.ts";
 
@@ -146,7 +146,7 @@ function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
   return [time, core].filter(Boolean).join(" · ");
 }
 const stepText = (step: RecipePage["steps"][number]) => [step.text, stepFigures(step)].filter(Boolean).join(" ");
-const pageSeconds = 300;
+const pageSeconds = 60;
 const day = (timestamp: string) => timestamp.slice(0, 10);
 
 // 160 characters is what a search result shows; the facts stay and the title gives way.
@@ -263,18 +263,26 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
   return renderPage(c, { title, body, scriptSrc: "/assets/recipe.js", css: stripCss, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }
 
-// The page at /recipes/<slug>, kept at the edge for five minutes. Only a page is kept, never a 404, so a
-// recipe the owner publishes is live at once; a changed one shows within the five minutes. Tests may run
-// without the edge cache or a context.
+const pageKey = (env: Env, slug: string) => `${readHosts(env).site}/recipes/${slug}`;
+
+// The owner's change goes live: the page leaves this data centre's edge. Another data centre's copy, as
+// when a cloud assistant adds the photos, lives out its minute. The change is saved either way.
+export const forgetRecipePage = (env: Env, slug: string) =>
+  caches.default.delete(pageKey(env, slug)).catch((err) => console.error("recipe page: the edge copy was not cleared", slug, err));
+
+// The page at /recipes/<slug>, kept at the edge for a minute; the browser asks again each time. Only a
+// page is kept, never a 404, so a recipe the owner publishes is live at once, and forgetRecipePage makes
+// their change show at once. Tests may run without the edge cache or a context.
 export async function recipeResponse(c: Context<{ Bindings: Env }>, slug: string): Promise<Response> {
   const cache = typeof caches === "undefined" ? undefined : caches.default;
-  const key = `${readHosts(c.env).site}/recipes/${slug}`;
+  const key = pageKey(c.env, slug);
   const head = c.req.method === "HEAD";
   const hit = await cache?.match(key);
   if (hit) {
     // A copy: the cache's own answer has headers that later middleware cannot set.
     const copy = new Response(head ? null : hit.body, hit);
     copy.headers.set("x-cache", "hit");
+    copy.headers.set("cache-control", askAgain);
     return copy;
   }
   const page = await readRecipePage(c.env, slug);
@@ -288,5 +296,7 @@ export async function recipeResponse(c: Context<{ Bindings: Env }>, slug: string
       await stored;
     }
   }
-  return head ? new Response(null, res) : res;
+  const answer = new Response(head ? null : res.body, res);
+  answer.headers.set("cache-control", askAgain);
+  return answer;
 }

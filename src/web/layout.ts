@@ -33,9 +33,10 @@ export function html(strings: TemplateStringsArray, ...values: Value[]): Markup 
 // JetBrains Mono comes from the site build (dist/assets/fonts), so pages fetch nothing from elsewhere.
 // Muted text is #959083: the board's #6f6b60 reads below 4.5:1 on the ground, so it only draws lines.
 const style = `
+@font-face{font-family:'JetBrains Mono fallback';src:local(Menlo),local('DejaVu Sans Mono'),local('Courier New');size-adjust:99.7%;ascent-override:102.3%;descent-override:30.1%;line-gap-override:0%}
 @font-face{font-family:'JetBrains Mono';font-weight:400;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Regular.woff2) format('woff2')}
 @font-face{font-family:'JetBrains Mono';font-weight:700;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Bold.woff2) format('woff2')}
-body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
+body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono','JetBrains Mono fallback',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
 main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px;align-self:center}
 main.wide{width:min(1200px,calc(100vw - 24px));align-self:start;container-type:inline-size}
 body>header{width:min(1200px,calc(100vw - 24px));display:flex;gap:0 16px}
@@ -78,6 +79,9 @@ ul.plain{list-style:none;padding:0}
 // imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
 // scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce. Each one imports
 // site/menu.ts; a page without its own runs that alone, so the header menu closes alike everywhere.
+// For a page the edge keeps: the browser asks again each time, so a change the Worker purges shows at once.
+export const askAgain = "public, max-age=0, must-revalidate";
+
 export type Page = {
   title: string;
   body: Markup;
@@ -102,6 +106,7 @@ const sections = [
   ["/docs/", "[1] api docs"],
   ["/docs/filters/", "[2] filters"],
   ["/auth/account", "[3] account"],
+  ["/connect/", "[4] connect"],
 ];
 const header = (path: string) =>
   html`<header class="tui-bar"><a class="tui-home" href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><details class="tui-menu"><summary aria-label="Menu">☰</summary><nav aria-label="Site">${sections.map(
@@ -138,7 +143,8 @@ export function renderPage(
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title} · sudo.food</title>${search}
+<title>${title} · sudo.food</title>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-Regular.woff2">${search}
 <style nonce="${nonce}">${new Markup(style + css)}</style>
 ${turnstile ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
 </head>

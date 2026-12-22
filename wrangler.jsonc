@@ -6,6 +6,8 @@
   // The Worker runs first on every request, so the API and MCP hosts never serve the site's files; the
   // site host serves them through the ASSETS binding (src/index.ts). Every page view is a Worker request.
   "assets": { "directory": "./dist", "binding": "ASSETS", "run_worker_first": true },
+  // The deploy's version id: the front page's edge copy is kept per deploy (src/web/home.ts).
+  "version_metadata": { "binding": "CF_VERSION_METADATA" },
   "vars": {
     "PUBLIC_ORIGIN": "http://localhost:8787",
     // Optional: API_URL and MCP_URL name the REST and MCP hosts (src/config.ts readHosts), as env.production
@@ -69,8 +71,8 @@
   // builds the site for production first (build), so a production deploy never ships a local build in dist/.
   // A plain `wrangler deploy` with no environment still uploads the local site to this Worker: never run it.
   // Everything above is local. An environment inherits the name, assets, cron and migrations, but not
-  // vars, rate limits or required secrets, so those are repeated here. The name is kept, so the
-  // migrations apply to the one Worker. A "GO-LIVE: ..." value is filled in at go-live
+  // vars, rate limits, the version binding or required secrets, so those are repeated here. The name is
+  // kept, so the migrations apply to the one Worker. A "GO-LIVE: ..." value is filled in at go-live
   // (docs/runbooks/go-live.md); a production build refuses to run while one is left.
   "env": {
     "production": {
@@ -93,7 +95,8 @@
         "TURNSTILE_SITE_KEY": "0x4AAAAAAGniv_x31SQDmNkM",
         "TURNSTILE_SIGNIN_SITE_KEY": "0x4AAAAAAGnivvlwA0dw119m",
         "PHOTO_MAX_BYTES": "5242880",
-        "SUPABASE_S3_REGION": "eu-central-1"
+        "SUPABASE_S3_REGION": "eu-central-1",
+        "IMAGE_TRANSFORMS": "on"
       },
       "secrets": {
         "required": [
@@ -105,6 +108,7 @@
           "OWNER_EMAIL"
         ]
       },
+      "version_metadata": { "binding": "CF_VERSION_METADATA" },
       "ratelimits": [
         { "name": "READ_LIMIT", "namespace_id": "1001", "simple": { "limit": 120, "period": 60 } },
         { "name": "FORM_LIMIT", "namespace_id": "1002", "simple": { "limit": 20, "period": 60 } },

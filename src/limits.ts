@@ -124,14 +124,14 @@ export async function anonymousDayOpen(env: Env, waitUntil: (promise: Promise<un
 
 export const formAllowed = (env: Env, request: Request) => allowed(env, env.FORM_LIMIT, request, undefined, 1);
 
-// A page's files (scripts, styles, fonts, recipe photos): one page view loads several, so they have a
-// higher limit of their own.
+// A page's files (scripts, styles, fonts, recipe photos, a shared photo on the API): one page view loads
+// several, so they have a higher limit of their own, and never draw on the anonymous day's pool.
 export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env, env.ASSET_LIMIT, request, cookId, 1);
 
 // A public read's refusal, if any: the minute's reads of the cook, or with no sign-in of the address
 // under the anonymous limit, then the day's pool. A read from inside the Worker (no CF-Connecting-IP)
 // was counted where it came in and has no execution context of its own, so it never reaches the pool.
-export async function publicReadRefusal(c: Context<{ Bindings: Env }>, cookId: string | undefined): Promise<ApiError | undefined> {
+export async function publicReadRefusal<E extends { Bindings: Env }>(c: Context<E>, cookId: string | undefined): Promise<ApiError | undefined> {
   const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
   if (!within) return new ApiError(429, "rate-limited", readLimitMessage(cookId));
   const outside = c.req.header("cf-connecting-ip") !== undefined;
@@ -142,10 +142,14 @@ export async function publicReadRefusal(c: Context<{ Bindings: Env }>, cookId: s
 }
 
 // Public REST reads. A token, when sent, only decides whose count this is; a bad one counts as none.
-export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+export async function restReadRefusal<E extends { Bindings: Env }>(c: Context<E>): Promise<ApiError | undefined> {
   const authorization = c.req.header("authorization");
   const access = authorization === undefined ? undefined : await authenticate(authorization, c.env, false);
-  const refusal = await publicReadRefusal(c, access && "cook" in access ? access.cook.userId : undefined);
+  return publicReadRefusal(c, access && "cook" in access ? access.cook.userId : undefined);
+}
+
+export const readLimit: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+  const refusal = await restReadRefusal(c);
   if (refusal) throw refusal;
   return next();
 };

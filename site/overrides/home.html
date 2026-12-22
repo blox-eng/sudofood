@@ -1,38 +1,34 @@
 {% extends "main.html" %}
 
-{#- The landing page. scripts/build-site.ts puts the MCP address into the page's meta from the
-    Worker's own config, so the page and the token audience name the same address; the three steps
-    and the assistants come from src/web/agent-prompt.ts the same way. -#}
+{#- The landing page: search first, the dish beside it, then the recipes the Worker fills into the slot.
+    scripts/build-site.ts puts the MCP address on the landing wrapper from the Worker's own config, so a
+    copied prompt names the address the token audience does. The connector setup is /connect. -#}
 {% block content %}
-{% set mcp = page.meta.mcp_url | e %}
-{% set dishes = ["burger", "steak", "pizza", "spaghetti"] %}
-{% set steps = page.meta.steps %}
-{% set assistants = page.meta.assistants %}
-{% set tabbed = page.meta.tabbed %}
-<div class="landing">
+{% set chips = [("+ under 30 min", "total_minutes:[* TO 30]"), ("+ with eggs", "ingredients.tags:egg"), ("+ easy", "level:easy"), ("+ with photos", "photos:[1 TO *]")] %}
+<div class="landing" data-mcp="{{ page.meta.mcp_url | e }}">
   <section class="hero" aria-labelledby="hero-title">
-    <figure class="hero-figure">
-      <canvas id="hero-canvas" role="img" aria-label="Ingredient bricks drop onto a plate, layer by layer, and build a dish: a burger, a steak, a pizza, then spaghetti."></canvas>
-      <figcaption><span class="says">you: <b>cook me a {{ dishes[0] }} with sudo.food</b></span><button type="button" class="hero-pause" aria-pressed="false">pause</button></figcaption>
-    </figure>
     <div class="hero-text">
       <h1 id="hero-title">Give your agents <b>root access</b> to the kitchen.</h1>
       <p class="mantra"><span class="sr-only">{{ page.meta.mantra | e }}</span><span aria-hidden="true">$ <span class="typed">{{ page.meta.mantra | e }}</span></span></p>
-      <p class="lede">You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.</p>
-      <div class="mcp copybox" data-copy>
-        <code data-copy-text>{{ mcp }}</code>
-        <button type="button" class="copy">Copy</button>
-        <span class="copy-status sr-only" role="status"></span>
-      </div>
-      <button type="button" class="quick-start" data-prompt="{{ page.meta.prompt | e }}" hidden>Quick start</button>
-      <textarea class="prompt-box" aria-label="Agent prompt" rows="6" readonly hidden></textarea>
-      <span class="copy-status prompt-status sr-only" role="status"></span>
-      <section class="stats" aria-label="sudo.food right now" hidden></section>
-      <ol class="steps">
-        {% for step in steps %}<li>{{ step }}</li>{% endfor %}
-      </ol>
+      <form class="find" action="/recipes" role="search">
+        <label for="find">&gt; find a recipe</label>
+        <div class="find-box">
+          <input id="find" name="filter" placeholder="carbonara, eggs, under 30 min…" autocomplete="off">
+          <kbd class="find-key">Ctrl F</kbd>
+        </div>
+        <div class="chips">
+          {% for label, term in chips %}<button type="button" class="chip" data-term="{{ term | e }}">{{ label }}</button>{% endfor %}
+        </div>
+      </form>
+      <p class="cook-line"><code>&gt;_</code> copies a prompt your assistant cooks from. <a href="/connect/">exact clicks per assistant</a></p>
     </div>
+    {#- The burger's slabs come from site/dishes.ts through the build, so it stands without script. -#}
+    <figure class="hero-figure" data-dish="{{ page.meta.dish.name | e }}">
+      <button type="button" class="dish" aria-label="{{ page.meta.dish.label | e }}">{{ page.meta.dish.svg }}</button>
+    </figure>
   </section>
+
+  <div data-slider-slot></div>
 
   <hr class="fold">
 
@@ -42,108 +38,11 @@
     <li><b>open data</b>: every recipe, technique and public cook is free to read through the API.</li>
   </ul>
 
-  <div class="connect">
-    <section class="panel clicks" aria-labelledby="clicks-title">
-      <h2 class="panel-title" id="clicks-title">[1] exact clicks</h2>
-      <div class="tabs" role="tablist" aria-label="Exact clicks" hidden>
-        {% for name in tabbed %}{% set id = name | lower | replace(" ", "-") %}<button type="button" role="tab" id="tab-{{ id }}" aria-controls="panel-{{ id }}" aria-selected="{{ 'true' if loop.first else 'false' }}" tabindex="{{ '0' if loop.first else '-1' }}">{{ name }}</button>{% endfor %}
-      </div>
-
-      {#- One panel per assistant, in the order of agent-prompt.ts. The clicks come from each maker's own help page (read 2026-12-14): Anthropic support 11175166, OpenAI help 12584461, Google Gemini help 17209137, Perplexity help 13915507, docs.mistral.ai le-chat mcp-connectors, docs.grok.com connectors. -#}
-      <div class="vendor" role="tabpanel" id="panel-claude" aria-labelledby="tab-claude" tabindex="0">
-        <h3 class="vendor-title">Claude</h3>
-        <ol>
-          <li>Open Customize, then Connectors.</li>
-          <li>Click "+ Add", then "Add custom connector".</li>
-          <li>Paste <code>{{ mcp }}</code>.</li>
-        </ol>
-      </div>
-
-      <div class="vendor" role="tabpanel" id="panel-chatgpt" aria-labelledby="tab-chatgpt" tabindex="0">
-        <h3 class="vendor-title">ChatGPT</h3>
-        <ol>
-          <li>Open Plugins.</li>
-          <li>Click "+", then "Add custom MCP server".</li>
-          <li>Name it, then paste the HTTPS address, <code>{{ mcp }}</code>.</li>
-          <li>Choose the authentication.</li>
-          <li>Tick the acknowledgement.</li>
-          <li>Click "Create as a plugin".</li>
-        </ol>
-      </div>
-
-      <div class="vendor" role="tabpanel" id="panel-gemini" aria-labelledby="tab-gemini" tabindex="0">
-        <h3 class="vendor-title">Gemini</h3>
-        <ol>
-          <li>On gemini.google.com, open Settings, then Connected Apps.</li>
-          <li>Open Custom apps and add one.</li>
-          <li>Paste <code>{{ mcp }}</code>, then click Next.</li>
-          <li>Follow the steps Gemini shows.</li>
-        </ol>
-      </div>
-
-      <div class="vendor" role="tabpanel" id="panel-perplexity" aria-labelledby="tab-perplexity" tabindex="0">
-        <h3 class="vendor-title">Perplexity</h3>
-        <ol>
-          <li>Open Plugins in the sidebar.</li>
-          <li>Click "Add custom", then "Add MCP connector".</li>
-          <li>Choose Remote.</li>
-          <li>Enter a name and <code>{{ mcp }}</code>.</li>
-          <li>Tick the acknowledgement, then click "Add as plugin".</li>
-          <li>Click Connect.</li>
-        </ol>
-      </div>
-
-      <div class="vendor" role="tabpanel" id="panel-le-chat" aria-labelledby="tab-le-chat" tabindex="0">
-        <h3 class="vendor-title">Le Chat</h3>
-        <ol>
-          <li>Open Connectors.</li>
-          <li>Click "+ Add Connector", then "Custom MCP Connector".</li>
-          <li>Enter a name and <code>{{ mcp }}</code>.</li>
-          <li>Click Connect.</li>
-        </ol>
-      </div>
-
-      <div class="vendor" role="tabpanel" id="panel-grok" aria-labelledby="tab-grok" tabindex="0">
-        <h3 class="vendor-title">Grok</h3>
-        <ol>
-          <li>Go to grok.com/connectors.</li>
-          <li>Click "New Connector", then "Custom".</li>
-          <li>Paste <code>{{ mcp }}</code>, then sign in.</li>
-        </ol>
-      </div>
-    </section>
-
-    <section class="panel other" aria-labelledby="other-title">
-      <h2 class="panel-title" id="other-title">[2] any other assistant</h2>
-      <ol class="steps">
-        {% for step in steps %}<li>{{ step }}</li>{% endfor %}
-      </ol>
-      <p class="address">address: <code>{{ mcp }}</code></p>
-      <p>Your assistant needs remote MCP. If it has none, sudo.food can't reach it yet.</p>
-      <p class="fine">Every tool needs a free sign-in with your email. Reading without one is on the <a href="/docs/">REST API</a>.</p>
-    </section>
-  </div>
-
-  <div class="assistants" role="region" aria-label="Assistants people cook with">
-    <button type="button" class="assistants-pause" aria-pressed="false">pause</button>
-    <div class="assistants-window">
-      <ul class="assistants-track">
-        {% for name in assistants + ["anything else"] %}<li>{{ name }}</li>{% endfor %}
-        {% for name in assistants + ["anything else"] %}<li aria-hidden="true">{{ name }}</li>{% endfor %}
-      </ul>
-    </div>
-  </div>
-
   <p class="more">Or <a href="/docs/">read the API docs</a>.</p>
-</div>
-
-<div class="toast" aria-hidden="true" hidden>
-  <div class="toast-bar"><span>chef@sudo.food: ~</span><span>quick start</span></div>
-  <div class="toast-lines"></div>
 </div>
 {% endblock %}
 
 {% block scripts %}
   {{ super() }}
-  <script src="{{ 'assets/hero.js' | url }}"></script>
+  <script src="{{ 'assets/home.js' | url }}"></script>
 {% endblock %}

@@ -2,25 +2,18 @@
 // scripts/build-site.ts into assets/recipes.js. The page works without it: links and the views control.
 
 import { address, duration, plural, type View, views } from "../src/web/recipe-text.ts";
+import { findKey } from "./keys.ts";
 import "./menu.ts";
-import { type IndexRow, type Suggestion, suggest, unfinished, wordAt } from "./suggest.ts";
+import { byId, h, type Index, type Item, learn, loadAll, lookup, RateLimited, searchBox } from "./search.ts";
 
-type Photo = { url: string; alt: string; step: number | null };
-type Item = IndexRow & { by: string | null; cover: { url: string; alt: string } | null; steps: number; ingredients: number; servings: number; step1: string; strip: Photo[] };
-type Index = { total: number; items: Item[] };
-type Answer = Index | { detail: string };
+type Child = Node | string | null | undefined | false;
 
 const storageKey = "sudofood:view";
-const operators = new Set(["AND", "OR", "NOT"]);
 const shownMatches = 8;
-const debounceMs = 250;
-const maxCounts = 8;
 
 const params = new URLSearchParams(location.search);
 const filter = params.get("filter")?.trim() ?? "";
 const view: View = views.find((name) => name === params.get("view")) ?? "split";
-const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-const findKey = mac ? "⌘F" : "Ctrl F";
 
 // Storage can throw (blocked, private mode): then the page stays on the split view.
 function stored(): View | undefined {
@@ -38,53 +31,6 @@ function remember(name: View) {
     // The view just isn't kept.
   }
 }
-
-type Child = Node | string | null | undefined | false;
-function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
-  const el = document.createElement(tag);
-  for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value);
-  for (const child of children) if (child) el.append(child);
-  return el;
-}
-
-
-// --- data: one read per query typed, which also counts the suggestions shown; both kept per string ---
-
-// A 429: the read limit is spent for now. The seconds come from Retry-After, or a minute without it.
-class RateLimited extends Error {
-  constructor(readonly seconds: number) {
-    super(`Too many searches. Try again in ${seconds} s.`);
-  }
-}
-const retryAfter = (res: Response) => {
-  const seconds = Number(res.headers.get("retry-after"));
-  return Number.isInteger(seconds) && seconds > 0 ? seconds : 60;
-};
-
-const answers = new Map<string, Promise<Answer>>();
-const counts = new Map<string, number | null>();
-function lookup(query: string, wanted: string[] = []): Promise<Answer> {
-  const missing = [...new Set(wanted)].filter((q) => !counts.has(q)).slice(0, maxCounts);
-  const known = answers.get(query);
-  if (known && missing.length === 0) return known;
-  const params = new URLSearchParams({ filter: query });
-  for (const q of missing) params.append("q", q);
-  const asked = fetch(`/recipes/index.json?${params}`).then(async (res) => {
-    if (res.status === 429) throw new RateLimited(retryAfter(res));
-    const body = (await res.json()) as Answer & { counts?: (number | null)[] };
-    if (!res.ok && !("detail" in body)) throw new Error(`index ${res.status}`);
-    if (body.counts) missing.forEach((q, i) => counts.set(q, body.counts![i] ?? null));
-    return body;
-  });
-  answers.set(query, asked);
-  asked.catch(() => (known ? answers.set(query, known) : answers.delete(query)));
-  return asked;
-}
-
-let all: Item[] = [];
-let everything: Index | undefined;
-const byId = new Map<string, Item>();
-const learn = (items: Item[]) => items.forEach((item) => byId.set(item.id, item));
 
 // --- the list: rows, selection, preview ---
 
@@ -210,103 +156,15 @@ const helpPanel = h(
   ),
 );
 
-let shown: Suggestion[] = [];
-let highlighted = -1;
 let returnFocus: Element | null = null;
-let timer: ReturnType<typeof setTimeout> | undefined;
-let turn = 0;
+let everything: Index | undefined;
 
-const complete = (s: Suggestion) => !s.open && !s.insert.endsWith(":") && !operators.has(s.insert);
-
-function drawSuggestions(typed: string) {
-  highlighted = Math.min(highlighted, shown.length - 1);
-  list.replaceChildren(
-    ...shown.map((s, i) => {
-      const lead = s.open ? 0 : Math.min(typed.length, s.label.length);
-      const label = h("span", { class: "v" }, lead > 0 && h("em", {}, s.label.slice(0, lead)), s.label.slice(lead));
-      const count = counts.get(s.query);
-      return h(
-        "li",
-        { role: "option", id: `sf-s${i}`, "aria-selected": String(i === highlighted), class: i === highlighted ? "hi" : "", "data-i": String(i) },
-        label,
-        h("span", { class: "h" }, s.meaning),
-        h("span", { class: "n" }, complete(s) && typeof count === "number" ? String(count) : ""),
-      );
-    }),
-  );
-  if (shown.length === 0) list.append(h("li", { class: "none" }, "No suggestion. ↵ applies what you typed."));
-  if (highlighted >= 0) prompt.setAttribute("aria-activedescendant", `sf-s${highlighted}`);
-  else prompt.removeAttribute("aria-activedescendant");
-}
-
-function drawMatches({ total, items }: Index) {
-  matches.replaceChildren(
-    h("p", { class: "lbl" }, `── ${total} match${total === 1 ? "" : "es"}`),
-    ...items.slice(0, shownMatches).map((item) =>
-      h(
-        "a",
-        { class: "row", href: `/recipes/${item.id}` },
-        item.cover ? h("img", { class: "th", src: item.cover.url, alt: "" }) : h("span", { class: "nt", "aria-hidden": "true" }, "--"),
-        h("span", { class: "rt" }, h("b", {}, item.title), h("small", {}, item.level + (item.by ? ` · by ${item.by}` : ""))),
-        h("span", { class: "tm" }, duration(item.total_minutes)),
-      ),
-    ),
-  );
-}
-
-// The word under the cursor without its leading - + or (: the part a suggestion's label starts with.
-const typedWord = () => wordAt(prompt.value, prompt.selectionStart ?? prompt.value.length).text.replace(/^[-+(]*/, "");
-
-// Suggestions at once, from what is held; the matches and counts after the typing pauses.
-function update() {
-  const text = prompt.value;
-  const cursor = prompt.selectionStart ?? text.length;
-  shown = suggest(text, cursor, all);
-  const typed = typedWord();
-  drawSuggestions(typed);
-  clearTimeout(timer);
-  timer = setTimeout(() => void ask(text, typed, unfinished(text, cursor)), debounceMs);
-}
-
-// A word still being typed holds back the parser's error; Enter shows it (apply).
-async function ask(text: string, typed: string, halfTyped: boolean) {
-  const mine = ++turn;
-  const wanted = shown.filter(complete).map((s) => s.query);
-  let answer: Answer | RateLimited | undefined;
-  try {
-    answer = await lookup(text.trim(), wanted);
-  } catch (err) {
-    if (err instanceof RateLimited) answer = err;
-  }
-  if (mine !== turn) return;
-  // The last good matches stay while the error line says what went wrong.
-  if (answer instanceof RateLimited) error.textContent = answer.message;
-  else if (answer && "detail" in answer) error.textContent = halfTyped ? "" : `✗ ${answer.detail}`;
-  else if (answer) {
-    error.textContent = "";
-    learn(answer.items);
-    drawMatches(answer);
-  }
-  drawSuggestions(typed);
-}
-
-function take(at: number) {
-  const s = shown[at];
-  if (!s) return;
-  if (s.open) return location.assign(`/recipes/${s.open}`);
-  const text = prompt.value;
-  const word = wordAt(text, prompt.selectionStart ?? text.length);
-  prompt.value = s.query;
-  const end = s.query.length - (text.length - word.end);
-  prompt.setSelectionRange(end, end);
-  highlighted = -1;
-  update();
-}
+const box = searchBox({ input: prompt, list, matches, error, limit: shownMatches });
 
 async function apply(text: string) {
   const query = text.trim();
   if (query) {
-    let answer: Answer | undefined;
+    let answer: Awaited<ReturnType<typeof lookup>> | undefined;
     try {
       answer = await lookup(query);
     } catch (err) {
@@ -328,11 +186,10 @@ function openSearch() {
   returnFocus = document.activeElement;
   searchPanel.hidden = false;
   prompt.value = filter ? `${filter} ` : "";
-  highlighted = -1;
   error.textContent = "";
-  if (everything && !matches.hasChildNodes()) drawMatches(everything);
   prompt.focus();
-  update();
+  box.refresh();
+  if (everything && !matches.hasChildNodes()) box.draw(everything);
 }
 
 function closeOverlay(overlay: HTMLElement) {
@@ -340,33 +197,17 @@ function closeOverlay(overlay: HTMLElement) {
   (returnFocus as HTMLElement | null)?.focus?.();
 }
 
-prompt.addEventListener("input", () => {
-  highlighted = -1;
-  update();
-});
-prompt.addEventListener("click", update);
 prompt.addEventListener("keydown", (event) => {
-  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+  if (event.defaultPrevented) return;
+  if (event.key === "Enter") {
     event.preventDefault();
-    highlighted = event.key === "ArrowDown" ? Math.min(highlighted + 1, shown.length - 1) : Math.max(highlighted - 1, -1);
-    drawSuggestions(typedWord());
-  } else if (event.key === "Tab" && shown.length > 0 && !event.shiftKey) {
-    event.preventDefault();
-    take(highlighted < 0 ? 0 : highlighted);
-  } else if (event.key === "Enter") {
-    event.preventDefault();
-    const s = shown[highlighted];
+    const s = box.picked();
     if (s?.open) location.assign(`/recipes/${s.open}`);
     else void apply(s ? s.query : prompt.value);
   } else if (event.key === "Escape") {
     event.preventDefault();
     closeOverlay(searchPanel);
   }
-});
-list.addEventListener("mousedown", (event) => event.preventDefault());
-list.addEventListener("click", (event) => {
-  const option = (event.target as Element).closest<HTMLElement>("[data-i]");
-  if (option) take(Number(option.dataset.i));
 });
 closeButton.addEventListener("click", () => closeOverlay(searchPanel));
 for (const overlay of [searchPanel, helpPanel]) overlay.addEventListener("click", (event) => event.target === overlay && closeOverlay(overlay));
@@ -474,13 +315,11 @@ function start() {
   }
   select(0);
 
-  void lookup("")
+  void loadAll()
     .then(async (answer) => {
-      if ("detail" in answer) return;
+      if (!answer) return;
       everything = answer;
-      all = answer.items;
-      learn(all);
-      if (!searchPanel.hidden && !matches.hasChildNodes()) drawMatches(answer);
+      if (!searchPanel.hidden && !matches.hasChildNodes()) box.draw(answer);
       // Past the index's cap, a filtered page can list rows the unfiltered read does not hold.
       if (filter && rows().some((row) => !byId.has(idOf(row) ?? ""))) {
         const own = await lookup(filter);
@@ -488,7 +327,6 @@ function start() {
       }
       // A row picked before the data came shows its preview now.
       if (selected > 0) select(selected);
-      if (!searchPanel.hidden) update();
     })
     .catch(() => undefined);
 }

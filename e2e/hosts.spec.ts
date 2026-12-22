@@ -53,7 +53,7 @@ test("a cook's token for the MCP host initializes, with no session to keep", { t
 test("the API and MCP hosts never serve the site's pages", { tag: "@hosts" }, async ({ hosts }) => {
   const api = new URL(hosts.api).origin;
   const mcp = new URL(hosts.mcp).origin;
-  for (const url of [`${mcp}/`, `${api}/`, `${api}/docs/`, `${mcp}/docs/filters/`, `${api}/assets/hero.js`, `${mcp}/docs/`]) {
+  for (const url of [`${mcp}/`, `${api}/`, `${api}/docs/`, `${mcp}/docs/filters/`, `${api}/assets/home.js`, `${mcp}/docs/`]) {
     const res = await fetch(url);
     const body = await res.text();
     expect(isPage(res, body), url).toBe(false);
