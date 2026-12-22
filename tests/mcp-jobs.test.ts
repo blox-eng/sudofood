@@ -496,6 +496,14 @@ describe("get_cook", () => {
     expect(JSON.stringify(outside(reply.result.structuredContent))).not.toContain(order);
   });
 
+  it("get_cook's swaps_for on another cook's done cook says swaps are for the cook's own cook", async () => {
+    const reply = await modernTool(withKitchen, "get_cook", { id: finished, swaps_for: "guanciale" }, {}, noForms);
+
+    expect(reply.result.isError, reply.result.content[0].text).toBeFalsy();
+    expect(answerOf(reply)).toMatchObject({ id: finished, swaps: null });
+    expect(JSON.parse(reply.result.content[1].text)).toEqual({ message: "swaps_for is for your own cook. This cook is another cook's, so it has no swaps for you." });
+  });
+
   it("gives a cook's words that name an old tool as the cook wrote them", async () => {
     const id = crypto.randomUUID();
     const words = "Next time update_recipe with less salt.";
@@ -807,6 +815,22 @@ describe("record_step", () => {
     expect(await refusal(id, { n: 7, answer: hostile })).toBe("That is not one of this checkpoint's answers. Ask the cook again, and record yes, partly, no with record_step as answer.");
     expect(await refusal(id, { n: 2, answer: "yes" })).toBe("Step 2 has no checkpoint to answer. Record what the cook saw as note.");
     expect(await observationsOf(id)).toEqual([]);
+  });
+
+  it("record_step answers a second, different checkpoint answer in words that name a field it takes", async () => {
+    const id = await started();
+    await step(id, { n: 7, state: "done", answer: "no" });
+
+    for (const args of [{ n: 7, answer: "yes" }, { n: 7, state: "done", answer: "partly" }]) {
+      const reply = await step(id, args);
+      expect(reply.result.isError, JSON.stringify(args)).toBe(true);
+      expect(answerOf(reply)).toEqual({
+        code: "CONFLICT",
+        message: 'Step 7\'s checkpoint already has the cook\'s answer, and it stands. Record what changed as note, without answer. Example: { cook_id: "<cook id>", n: 7, note: "it split after all" }.',
+        retryable: false,
+      });
+    }
+    expect(await observationsOf(id)).toEqual([expect.objectContaining({ id: "checkpoint-7", answer: "no" })]);
   });
 
   it("refuses an answer with state todo, with an example, and changes nothing", async () => {

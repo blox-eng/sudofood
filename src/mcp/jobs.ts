@@ -2,7 +2,9 @@ import { z } from "@hono/zod-openapi";
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import { routes as apiRoutes } from "../api/app.ts";
 import { clip } from "../domain/text.ts";
-import { type Answer, done, errorResult, refused } from "./errors.ts";
+import { problemType } from "../api/errors.ts";
+import { noCook } from "../api/routes/cooks.ts";
+import { type Answer, done, errorResult, failed, refused } from "./errors.ts";
 import type { State } from "./server.ts";
 import { untrusted } from "./untrusted.ts";
 
@@ -242,6 +244,7 @@ const findCooks: Job = {
 };
 
 const cookIncludeError = "include takes photos.";
+const swapsForOwnCook = "swaps_for is for your own cook. This cook is another cook's, so it has no swaps for you.";
 
 const getCook: Job = {
   name: "get_cook",
@@ -272,21 +275,24 @@ const getCook: Job = {
     const cook = await answer("get_cook", { id, expand });
     if (cook.outcome !== "ok") return cook;
     // The first page of each, as long as a page goes: a recipe has fewer steps.
-    const reads = await Promise.all([
+    const [steps, observations, swaps] = await Promise.all([
       read("list_cook_steps", { id, limit: 100 }),
       read("list_observations", { id, limit: 100, expand }),
-      ...(swaps_for === undefined ? [] : [read("list_replacements", { id, line: swaps_for, limit: 100 })]),
+      swaps_for === undefined ? undefined : read("list_replacements", { id, line: swaps_for, limit: 100 }),
     ]);
-    const failure = reads.find((res) => !res.ok);
+    // Swaps are for the cook's own cook: another cook's done cook reads, but has none for the caller.
+    const notOwn = swaps?.status === 404 && ((await swaps.clone().json()) as { detail?: string }).detail === noCook(String(id)).message;
+    const failure = [steps, observations, ...(swaps === undefined || notOwn ? [] : [swaps])].find((res) => !res.ok);
     if (failure !== undefined) return errorResult(failure);
-    const [steps, observations, swaps] = reads;
-    const stepPage = await marked("list_cook_steps", steps!);
-    return withParts(cook, {
+    const stepPage = await marked("list_cook_steps", steps);
+    const answered = withParts(cook, {
       steps: stepPage,
       next_step: (stepPage.items as Args[]).find((step) => step.state === "todo") ?? null,
-      observations: await marked("list_observations", observations!),
-      ...(swaps !== undefined && { swaps: await marked("list_replacements", swaps) }),
+      observations: await marked("list_observations", observations),
+      ...(swaps !== undefined && { swaps: notOwn ? null : await marked("list_replacements", swaps) }),
     });
+    if (!notOwn) return answered;
+    return done([...(answered.result as CallToolResult).content, { type: "text", text: JSON.stringify({ message: swapsForOwnCook }) }]);
   },
 };
 
@@ -452,17 +458,16 @@ const recordStep: Job = {
 
     const parts: Args = {};
     if (Object.keys(body).length > 0) {
-      const observation = { id, obsId: await observationId(step, body), step, ...body };
-      if (mark === undefined && body.answer !== undefined) {
-        const stored = await answer("put_observation", observation);
-        if (stored.outcome !== "ok") return stored;
-        const [first] = (stored.result as CallToolResult).content;
-        parts.observation = first?.type === "text" ? JSON.parse(first.text) : null;
-      } else {
-        const res = await read("put_observation", observation);
-        if (!res.ok) return errorResult(res);
-        parts.observation = await marked("put_observation", res);
+      const res = await read("put_observation", { id, obsId: await observationId(step, body), step, ...body });
+      // The first answer to a checkpoint stands: record_step takes no id to store a second one under.
+      if (res.status === 409 && body.answer !== undefined && ((await res.clone().json()) as { type?: string }).type === problemType("id-in-use")) {
+        return failed(
+          409,
+          `Step ${step}'s checkpoint already has the cook's answer, and it stands. Record what changed as note, without answer. Example: { cook_id: "<cook id>", n: ${step}, note: "it split after all" }.`,
+        );
       }
+      if (!res.ok) return errorResult(res);
+      parts.observation = await marked("put_observation", res);
     }
     if (cook !== undefined && body.failure_mode_id !== undefined) {
       const res = await read("list_failure_modes", { id: cook.recipe_id, limit: 100 });

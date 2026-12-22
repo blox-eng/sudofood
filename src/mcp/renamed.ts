@@ -79,7 +79,7 @@ const swapped = Object.entries(oldNames).flatMap(([name, now]) => (now !== undef
 const replacedBy = Object.fromEntries(swapped);
 const oldName = new RegExp(`\\b(${swapped.map(([name]) => name).join("|")})\\b`, "g");
 
-export const inNewNames = (text: string) => text.replace(oldName, (name) => replacedBy[name]!);
+const inNewNames = (text: string) => text.replace(oldName, (name) => replacedBy[name]!);
 
 // The keys whose words sudo.food writes for the assistant. Every other key is data, such as an activity
 // row's tool, and stays as stored.
