@@ -1,7 +1,9 @@
 import { env, exports } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { ApiError } from "../src/api/errors.ts";
+import { readHosts } from "../src/config.ts";
 import worker from "../src/index.ts";
 import { decodeData } from "../src/api/routes/photos.ts";
 import { storePhoto } from "../src/photos/store.ts";
@@ -284,6 +286,26 @@ describe("add_photo on a recipe", () => {
     expect(after.steps[1]!.attachment_ids).toEqual(ids.slice(1));
     expect(after.photos.map((photo) => photo.step)).toEqual([null, 2, 2]);
     for (const id of ids) expect(await readable(id), id).toBe(200);
+  });
+
+  it("a step photo shows on the recipe's page at once, though the edge kept the page", async () => {
+    const recipe = await liveRecipe();
+    const page = async () => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(`${readHosts(env).site}/recipes/${recipe}`), env, ctx);
+      await waitOnExecutionContext(ctx);
+      return { res, markup: await res.text() };
+    };
+    await page();
+    expect((await page()).res.headers.get("x-cache")).toBe("hit");
+
+    const res = await addPhoto(token, { recipe_id: recipe, photos: [data], place: ["step:4"] });
+    expect(res.status, res.text).toBe(201);
+    const after = await page();
+
+    expect(after.res.headers.get("x-cache")).toBeNull();
+    expect(after.markup).toContain(`/attachments/${res.body.added[0].id}/content`);
+    expect(after.res.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
   });
 
   it("cover and gallery only write no version", async () => {

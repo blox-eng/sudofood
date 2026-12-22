@@ -763,7 +763,7 @@ describe("recipeDocument", () => {
     expect(/<meta name="description" content="([^"]*)">/.exec(long.markup)?.[1]!.length).toBeLessThanOrEqual(160);
   });
 
-  it("lets this page show images from the API and caches it for five minutes", async () => {
+  it("lets this page show images from the API and lets the edge keep it for five minutes", async () => {
     const { res } = await draw(carbonara);
 
     expect(res.headers.get("content-security-policy")).toContain(`img-src 'self' ${split.API_URL}`);
@@ -809,13 +809,13 @@ beforeEach(() => Promise.all(cached.map((slug) => caches.default.delete(`${site}
 afterEach(() => vi.restoreAllMocks());
 
 describe("/recipes/<slug> on the site", () => {
-  it("answers a published recipe's page, cacheable for five minutes, with its JSON-LD", async () => {
+  it("answers a published recipe's page, which the browser asks for again each time, with its JSON-LD", async () => {
     const res = await at(`${site}/recipes/carbonara`);
     const markup = await res.text();
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toContain("text/html");
-    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
     expect(res.headers.has("x-cache")).toBe(false);
     expect(markup).toContain('type="application/ld+json"');
     expect(markup).toContain("<h1>");
@@ -854,6 +854,7 @@ describe("/recipes/<slug> on the site", () => {
 
     expect(second.status).toBe(200);
     expect(second.headers.get("x-cache")).toBe("hit");
+    expect(second.headers.get("cache-control")).toBe("public, max-age=0, must-revalidate");
     expect(second.headers.get("content-security-policy")).toBe(first.headers.get("content-security-policy"));
     expect(await second.text()).toBe(body);
     expect(databaseCalls(spy)).toBe(0);

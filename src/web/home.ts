@@ -1,5 +1,6 @@
 // The front page: the built page, with the slider of recipes written into its slot.
 import type { Context } from "hono";
+import { askAgain } from "./layout.ts";
 import { cached, keptAMinute, recipeIndex } from "./recipes.ts";
 import { sliderCap, sliderMarkup } from "./slider.ts";
 
@@ -26,8 +27,6 @@ export function frontPageKey(env: Env, url: string): string {
   key.searchParams.set("deploy", env.CF_VERSION_METADATA.id);
   return key.href;
 }
-
-const askAgain = "public, max-age=0, must-revalidate";
 
 // Without its recipes the page answers bare and is not kept, so the edge never keeps a page with none.
 // One copy whatever the query, so `/?anything` cannot make a database read each.

@@ -79,6 +79,9 @@ ul.plain{list-style:none;padding:0}
 // imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
 // scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce. Each one imports
 // site/menu.ts; a page without its own runs that alone, so the header menu closes alike everywhere.
+// For a page the edge keeps: the browser asks again each time, so a change the Worker purges shows at once.
+export const askAgain = "public, max-age=0, must-revalidate";
+
 export type Page = {
   title: string;
   body: Markup;
