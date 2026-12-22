@@ -1,7 +1,7 @@
 import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, type Cook, readerCook } from "../../auth/verify.ts";
-import { writeRefusal } from "../../limits.ts";
+import { assetAllowed, networkMessage, restReadRefusal, writeRefusal } from "../../limits.ts";
 import { longWay } from "../../photos/places.ts";
 import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
@@ -261,10 +261,18 @@ async function withinBudget(env: Env, bytes: number, reader: string | null): Pro
   return (await res.json()) === true;
 }
 
+// A photo anyone may read is a page's file, as the front page's cards load several: ASSET_LIMIT per
+// address, before the database is read. Anything else (a private file, an id with no file) is also a
+// REST read, as before, with the anonymous minute's limit and the day's pool.
 async function content(c: Context<ApiEnv>, id: string, width?: CardWidth): Promise<Response> {
   let caller: Promise<Cook | undefined> | undefined;
   const cook = () => (caller ??= readerCook(c));
+  if (!(await assetAllowed(c.env, c.req.raw, undefined))) throw new ApiError(429, "rate-limited", networkMessage);
   const shared = await readOne(db(c.env), id);
+  if (!shared) {
+    const refusal = await restReadRefusal(c);
+    if (refusal) throw refusal;
+  }
   const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(db(c.env, (await cook())?.token), id));
   if (row === undefined) throw noAttachment(id);
   if (row.status !== "uploaded") throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);

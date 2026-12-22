@@ -105,7 +105,7 @@ The layout follows the pattern of two sister sites of the owner (2026-12-22): a 
 - **Photo hosts and CSP:** photos live on the API host (`/attachments/<id>/content`, `src/api/photos.ts`). Renditions are `https://sudo.food/cdn-cgi/image/width=<w>,format=auto/<photo URL>`. api.sudo.food is in the same zone, so transformations may fetch it. The home page's CSP (`scripts/build-site.ts`, `img-src 'self' data:`) stays as it is for renditions, which are on 'self'. No page loads an original photo on the front page. The anti-goal: a photo is blocked by the CSP, or the CSP is widened to any host.
 - **Personal data:** cooks' handles show on the cards ("by <handle>"). They are public on /recipes today. The anti-goal: the card shows no field that /recipes does not already show publicly.
 - **Third-party content in the page:** recipe titles, handles and photo alt text are written by cooks. The anti-goal: a recipe title with markup or script runs or changes the page. All cook text is escaped, as on /recipes.
-- **Cost and quota:** photo renditions must fit Workers Free and the zone's free image allowance. The anti-goal: the front page creates a new paid charge. Each photo has at most two rendition widths, so a photo costs at most two transformations a month.
+- **Cost and quota:** photo renditions must fit Workers Free and the zone's free image allowance. The anti-goal: the front page creates a new paid charge. Each photo has at most two rendition widths, each in up to three formats (AVIF, WebP and the original's), so a photo costs at most six transformations a month: about 130 for today's 22 photos, far under the free 5,000.
 - No auth, payment or secret surface touched. Checked: authentication, secrets, payments, uploads.
 
 ## Rulings

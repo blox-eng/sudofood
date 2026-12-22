@@ -5,6 +5,7 @@ import { afterAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized, webp } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
+import { resetAnonymousReads } from "../src/limits.ts";
 
 const fixture = inject("auth");
 const cookI = decodeJwt(fixture.cookI).sub!;
@@ -309,18 +310,57 @@ describe("a download_url is the API's own address, never Storage's", () => {
     }
   });
 
-  it("counts every download, a cached one too, against the minute's reads", async () => {
+  // A photo anyone may read is one of a page's files (ASSET_LIMIT, per address), as the front page's cards
+  // load several; a private file, or an id with no file, stays an API read (ANON_READ_LIMIT and the day's pool).
+  it("a front page's card photos do not spend the anonymous minute's reads", async () => {
     const { id } = await uploaded(gpsJpeg, fixture.cookS);
     const cook = await started(fixture.cookS);
     expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
-    const address = { "cf-connecting-ip": "203.0.113.77" };
-    // Anonymous reads have their own limit (ANON_READ_LIMIT in wrangler.jsonc).
-    for (let n = 0; n < inject("anonReadsPerMinute"); n++) {
-      const res = await download(`${api}/attachments/${id}/content`, undefined, address);
-      expect(res.status).toBe(200);
+    resetAnonymousReads();
+    const real = globalThis.fetch;
+    let pooled = 0;
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (new URL(input instanceof Request ? input.url : String(input)).pathname === "/rest/v1/rpc/count_anonymous_reads") pooled++;
+      return real(input, init);
+    });
+    try {
+      const address = { "cf-connecting-ip": `203.0.113.${1 + Math.floor(Math.random() * 250)}` };
+      for (let n = 0; n <= inject("anonReadsPerMinute") * 2; n++) {
+        const res = await download(`${api}/attachments/${id}/content?w=320`, undefined, address);
+        expect(res.status, `read ${n + 1}`).toBe(200);
+        await res.arrayBuffer();
+      }
+      const list = await download(`${api}/recipes`, undefined, address);
+      expect(list.status).toBe(200);
+      await list.arrayBuffer();
+      // 50 more shared reads, from fresh addresses, would send a batch of the day's pool if they counted.
+      for (let n = 0; n < 50; n++) {
+        const res = await download(`${api}/attachments/${id}/content`, undefined, { "cf-connecting-ip": `198.51.100.${n + 1}` });
+        expect(res.status).toBe(200);
+        await res.arrayBuffer();
+      }
+      expect(pooled).toBe(0);
+    } finally {
+      spy.mockRestore();
+      resetAnonymousReads();
+    }
+  });
+
+  it("still counts a private photo's reads, and an unknown id's, against the anonymous minute's reads", async () => {
+    const { id } = await uploaded(gpsJpeg, fixture.cookS);
+    const cook = await started(fixture.cookS);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id] })).status).toBe(200);
+    for (const target of [id, crypto.randomUUID()]) {
+      const address = { "cf-connecting-ip": `203.0.113.${1 + Math.floor(Math.random() * 250)}` };
+      for (let n = 0; n < inject("anonReadsPerMinute"); n++) {
+        const res = await download(`${api}/attachments/${target}/content?w=320`, undefined, address);
+        expect(res.status).toBe(404);
+        await res.arrayBuffer();
+      }
+      const res = await download(`${api}/attachments/${target}/content?w=320`, undefined, address);
+      expect(res.status).toBe(429);
       await res.arrayBuffer();
     }
-    expect((await download(`${api}/attachments/${id}/content`, undefined, address)).status).toBe(429);
   });
 
   it("hands out no Storage address: not in get_attachment, list_attachments, expand=attachments or get_cook's photos", async () => {

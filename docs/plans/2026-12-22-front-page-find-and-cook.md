@@ -345,6 +345,7 @@ The nits: the builder fixes each one in passing and writes one line for each und
 - 2026-12-22, Task 11: at rest a card is its photo: the title, facts, `>_ cook` and `open →` lie over the photo with `opacity: 0` and no pointer events, so opening a card moves nothing and the title still names the link. An open card is `.active`; its label and ticks are a `.where` line, `aria-hidden`, so a screen reader does not hear every frame. A cover that fails, before or after the script starts, becomes the `# no photo yet` tile with its title shown.
 - 2026-12-22, Task 11: on touch a tap focuses the link before its click, so the card open before the touch decides whether the tap opens the card or follows the link. A touch outside the open card closes it.
 - 2026-12-22, Task 11: `copyWithToast` answers the toast, and `>_ cook` scrolls the page up by the overlap when the toast lies over the card (on a phone it spans the bottom of the screen).
+- 2026-12-22, after Task 11 (review finding 1): a shared photo's content read counts against `ASSET_LIMIT` per address, before the database read, and never the anonymous day's pool; a private file or an unknown id also counts as a REST read, as before (`restReadRefusal` in `src/limits.ts`). `counts every download, a cached one too, against the minute's reads` became `a front page's card photos do not spend the anonymous minute's reads` and a private-photo test. The spec's cost line says six transformations a photo (2 widths × 3 formats), and `src/env.d.ts` points `IMAGE_TRANSFORMS` at `attachments.ts`.
 
 ## Spec check
 

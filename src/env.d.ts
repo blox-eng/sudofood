@@ -5,7 +5,7 @@ interface Env {
   SUPABASE_S3_SECRET_ACCESS_KEY?: string;
   // Only in tests: vitest.config.ts passes it for scripts/dump-tools.sh.
   DUMP_TOOLS?: string;
-  // "on" only in production, where the zone has image transformations (src/web/renditions.ts).
+  // "on" only in production, where the zone has image transformations (src/api/routes/attachments.ts).
   IMAGE_TRANSFORMS?: string;
 }
 
