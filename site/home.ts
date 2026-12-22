@@ -24,7 +24,7 @@ function startFind(form: HTMLFormElement, input: HTMLInputElement, mcp: string) 
   input.setAttribute("aria-describedby", "find-err");
 
   // The CSP lets only this site's photos in, and the index names the photo host's originals.
-  const box = searchBox({ input, list, matches, error, limit: shownMatches, photos: false, copy: (item) => void copyWithToast(cookPrompt(item, mcp)) });
+  const box = searchBox({ input, list, matches, error, limit: shownMatches, photos: false, copy: (item) => void copyWithToast(cookPrompt(item.id, mcp)) });
   const query = () => input.value.trim();
   const show = () => (drop.hidden = !query() || query().toLowerCase() === SANDWICH);
 

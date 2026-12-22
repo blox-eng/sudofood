@@ -128,7 +128,7 @@ describe("sliderMarkup", () => {
     const button = inner.match(/<button[^>]*>[\s\S]*?<\/button>/)![0];
     expect(text(button)).toBe(">_ cook");
     expect(attr(button, "data-id")).toBe("a");
-    expect(attr(button, "data-title")).toBe("Dish a");
+    expect(button).not.toContain("data-title");
   });
 
   it("few recipes stand still", () => {

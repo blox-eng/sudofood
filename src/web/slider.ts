@@ -45,7 +45,7 @@ export function sliderMarkup(items: IndexItem[], total: number, env: Env): Marku
     const picture = photos
       ? html`<img src="${rendition(photos.cover.url, 320, env)}" srcset="${srcset(photos.cover.url, env)}" sizes="280px" width="280" height="210" alt="" decoding="async"${lazy}>`
       : html`<span class="tile" aria-hidden="true"># no photo yet</span>`;
-    return html`<article class="card" data-id="${item.id}"${repeat ? html` aria-hidden="true"` : reel && html` data-reel="${JSON.stringify(reel)}"`}><a class="photo" href="/recipes/${item.id}"${skip}>${picture}<span class="name">${item.title}</span></a><p class="facts">${duration(item.total_minutes)} · ${item.level}${item.by && html` · by ${item.by}`}</p><button type="button" class="cook" data-id="${item.id}" data-title="${item.title}"${skip}>&gt;_ cook</button><a class="open" href="/recipes/${item.id}"${skip}>open →</a></article>`;
+    return html`<article class="card" data-id="${item.id}"${repeat ? html` aria-hidden="true"` : reel && html` data-reel="${JSON.stringify(reel)}"`}><a class="photo" href="/recipes/${item.id}"${skip}>${picture}<span class="name">${item.title}</span></a><p class="facts">${duration(item.total_minutes)} · ${item.level}${item.by && html` · by ${item.by}`}</p><button type="button" class="cook" data-id="${item.id}"${skip}>&gt;_ cook</button><a class="open" href="/recipes/${item.id}"${skip}>open →</a></article>`;
   };
 
   const track = Array.from({ length: copies }, (_, copy) => shown.map((item) => card(item, copy > 0)));

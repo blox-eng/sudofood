@@ -293,7 +293,7 @@ test.describe("the hero search", () => {
     const title = await match.locator("a b").innerText();
     await match.getByRole("button", { name: `Copy a prompt to cook ${title}` }).click();
     await expect(page.getByRole("status")).toContainText("copied · Paste it into your assistant.");
-    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt({ id, title }, local.mcp));
+    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt(id, local.mcp));
     expect(problems).toEqual([]);
   });
 
@@ -309,8 +309,8 @@ test.describe("the hero search", () => {
     await match.getByRole("button", { name: `Copy a prompt to cook ${title}` }).click();
     const box = page.getByRole("status").getByRole("textbox");
     await expect(box).toBeFocused();
-    await expect(box).toHaveValue(cookPrompt({ id, title }, local.mcp));
-    expect(await box.evaluate((area) => [area.selectionStart, area.selectionEnd, area.value.length])).toEqual([0, cookPrompt({ id, title }, local.mcp).length, cookPrompt({ id, title }, local.mcp).length]);
+    await expect(box).toHaveValue(cookPrompt(id, local.mcp));
+    expect(await box.evaluate((area) => [area.selectionStart, area.selectionEnd, area.value.length])).toEqual([0, cookPrompt(id, local.mcp).length, cookPrompt(id, local.mcp).length]);
   });
 
   test("Ctrl+F goes to the hero box, and again lets the browser's own find run", async ({ page }) => {
@@ -506,7 +506,7 @@ test.describe("the slider", () => {
     await card.hover();
     await card.getByRole("button", { name: ">_ cook" }).click();
     await expect(page.getByRole("status")).toContainText("copied · Paste it into your assistant.");
-    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt({ id: "carbonara", title: "Spaghetti alla Carbonara" }, local.mcp));
+    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt("carbonara", local.mcp));
     expect(problems).toEqual([]);
   });
 
@@ -520,7 +520,7 @@ test.describe("the slider", () => {
     const card = firstCopy(page, "carbonara");
     await card.hover();
     await card.getByRole("button", { name: ">_ cook" }).click();
-    const prompt = cookPrompt({ id: "carbonara", title: "Spaghetti alla Carbonara" }, local.mcp);
+    const prompt = cookPrompt("carbonara", local.mcp);
     const box = page.getByRole("status").getByRole("textbox");
     await expect(box).toBeFocused();
     await expect(box).toHaveValue(prompt);

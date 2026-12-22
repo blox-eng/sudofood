@@ -378,3 +378,4 @@ The nits: the builder fixes each one in passing and writes one line for each und
 
 ## Cold read
 Cold read: 2026-12-22, 1 fresh reader. Blocker 1, major 11, nit 2. Fixed 14, contested 0, for the person 0, declined 0. Second read: 21 left (1 blocker, 8 major, 12 nit). The owner approved the answers to the blocker and majors (above); the nits go to the builder.
+- 2026-12-22, after Task 11 (a security review finding, the owner approved): `cookPrompt(id, mcp)` names the recipe by its id only, and throws on an id that is not a recipe path, because a cook-written title in the pasted prompt would read as the visitor's own instruction. `>_ cook` drops `data-title`. Test: `tests/agent-prompt.test.ts`.

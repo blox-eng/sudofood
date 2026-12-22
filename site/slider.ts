@@ -142,7 +142,7 @@ export function startSlider(section: HTMLElement, mcp: string) {
     if (!card) return;
     const cook = target.closest<HTMLButtonElement>(".cook");
     if (cook) {
-      const toast = await copyWithToast(cookPrompt({ id: cook.dataset.id!, title: cook.dataset.title! }, mcp));
+      const toast = await copyWithToast(cookPrompt(cook.dataset.id!, mcp));
       keepClear(card, toast, reduced);
     } else if (touch && target.closest(".photo") && card !== openBeforeTouch) {
       event.preventDefault();
