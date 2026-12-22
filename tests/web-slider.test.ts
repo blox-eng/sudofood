@@ -32,15 +32,9 @@ const item = (id: string, strip: Photo[] = [], over: Partial<IndexItem> = {}): I
 });
 const items = (n: number) => Array.from({ length: n }, (_, i) => item(`r${i}`, [own(`c${i}`)]));
 
-const text = (markup: string) =>
-  markup
-    .replace(/<[^>]*>/g, "")
-    .replace(/&lt;/g, "<")
-    .replace(/&gt;/g, ">")
-    .replace(/&quot;/g, '"')
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, "&")
-    .trim();
+const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
+// One pass, as a browser reads it: a tag is dropped, an entity is its character, never read again as a tag.
+const text = (markup: string) => markup.replace(/<[^>]*>|&(lt|gt|quot|#39|amp);/g, (_, entity?: string) => (entity ? entities[entity]! : "")).trim();
 const cards = (markup: string) => markup.match(/<article[\s\S]*?<\/article>/g) ?? [];
 const opening = (card: string) => card.match(/<article[^>]*>/)![0];
 const shown = (markup: string) => cards(markup).filter((card) => !opening(card).includes('aria-hidden="true"'));
