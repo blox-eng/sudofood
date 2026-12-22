@@ -260,12 +260,30 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
-/* The landing page: the brick hero of docs/design/hero-reference.html, the connector steps and the
-   assistant line. */
+/* The landing page uses the width up to 1680 px with fluid side padding, and the bar and the footer
+   line up with it. Every other page keeps Material's 61rem. */
+.md-main__inner:has(.landing) {
+  max-width: 1680px;
+}
+.md-content__inner:has(> .landing) {
+  margin-inline: 0;
+}
+.landing,
+body:has(.landing) .tui-bar,
+body:has(.landing) .tui-footer {
+  padding-inline: clamp(16px, 4vw, 64px);
+}
+body:has(.landing) .tui-bar,
+body:has(.landing) .tui-footer {
+  max-width: 1680px;
+}
+
+/* The landing page: the search and the brick dish of docs/design/hero-reference.html side by side, the
+   text 1fr and the dish 0.9fr. /connect: the connector steps and the assistant line. */
 .md-typeset .hero {
   display: grid;
-  grid-template-columns: minmax(0, 6fr) minmax(0, 5fr);
-  gap: 1.2rem 2rem;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr);
+  gap: 1.2rem clamp(1.5rem, 4vw, 4rem);
   align-items: center;
   padding: 1rem 0 0.5rem;
 }
@@ -290,25 +308,90 @@ body {
   content: "▌";
   animation: cursor 1s steps(1) infinite;
 }
-.md-typeset .mantra.paused .typed::after {
-  animation: none;
-}
 .md-typeset .lede {
   color: var(--muted);
   max-width: 34em;
   margin: 0 0 1.2rem;
 }
-.md-typeset .hero-text .steps {
+.md-typeset .find label {
+  display: block;
+  margin: 0 0 0.3rem;
+  color: var(--green);
+  font-weight: 700;
+}
+.md-typeset .find-box {
+  display: flex;
+  align-items: center;
+  max-width: 40rem;
+  background: #161917;
+  border: 1px solid var(--line-green);
+}
+.md-typeset .find-box:focus-within {
+  border-color: var(--green);
+}
+.md-typeset .find input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.7rem 0.8rem;
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 0;
+}
+.md-typeset .find input::placeholder {
+  color: var(--muted);
+}
+.md-typeset .find-key {
+  margin-right: 0.7rem;
+  padding: 0 0.3rem;
+  min-width: 6ch;
+  text-align: center;
+  font-size: inherit;
+  color: var(--muted);
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 0;
+  box-shadow: none;
+}
+.md-typeset .chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.6rem 0 0;
+}
+.md-typeset .chip {
+  font: inherit;
+  color: var(--ink);
+  background: none;
+  border: 1px dashed var(--line-green);
+  padding: 0.3rem 0.6rem;
+  min-height: 2.2rem;
+  cursor: pointer;
+}
+.md-typeset .chip:hover {
+  color: var(--green);
+  border-color: var(--green);
+}
+.md-typeset .cook-line {
+  margin: 0.8rem 0 0;
+  color: var(--muted);
+}
+.md-typeset .cook-line code {
+  color: var(--green);
+  background: none;
+  padding: 0;
+}
+.md-typeset .setup .steps {
   list-style: none;
   counter-reset: step;
   margin: 1rem 0 0;
   padding: 0;
 }
-.md-typeset .hero-text .steps li {
+.md-typeset .setup .steps li {
   counter-increment: step;
   margin: 0 0 0.3rem;
 }
-.md-typeset .hero-text .steps li::before {
+.md-typeset .setup .steps li::before {
   content: counter(step) " ";
   color: var(--green);
 }
@@ -318,9 +401,7 @@ body {
   margin: 2rem 0 1.2rem;
 }
 .md-typeset .assistants-pause,
-.md-typeset .hero-pause,
-.md-typeset .slider .pause,
-.md-typeset .slider .cook {
+.md-typeset .slider .pause {
   font: inherit;
   color: var(--muted);
   background: none;
@@ -331,7 +412,6 @@ body {
   cursor: pointer;
 }
 .md-typeset .assistants-pause[aria-pressed="true"],
-.md-typeset .hero-pause[aria-pressed="true"],
 .md-typeset .slider .pause[aria-pressed="true"] {
   color: var(--ground);
   background: var(--green);
@@ -410,31 +490,78 @@ body {
 .md-typeset .stats[hidden] {
   display: none;
 }
-/* Material sizes a figure to its content; the hero's fills its column. */
+/* Material sizes a figure to its content; the hero's fills its column, as tall as the tallest dish (the
+   burger: 0.65 of its width), so a dish that changes never moves the page. */
 .md-typeset .hero-figure {
-  margin: 0;
+  margin: 0 auto;
   width: 100%;
+  max-width: 28rem;
+  aspect-ratio: 1 / 0.6504;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   align-items: stretch;
 }
 .md-typeset .hero-figure canvas {
   display: block;
   width: 100%;
-  max-width: 28rem;
-  margin: 0 auto;
 }
-.md-typeset .hero-figure figcaption {
-  font-style: normal;
+/* The recipes the Worker fills in: a row the visitor scrolls by hand. */
+.md-typeset .slider {
+  margin: 1rem 0 0;
+}
+.md-typeset .slider > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem 1rem;
+  margin: 0 0 0.6rem;
+}
+.md-typeset .slider h2 {
+  margin: 0;
+  font-size: inherit;
+  color: var(--muted);
+}
+.md-typeset .slider .all {
+  margin-right: auto;
+}
+.md-typeset .slider .track {
+  display: flex;
+  gap: 18px;
+  overflow-x: auto;
+}
+.md-typeset .slider .card {
+  flex: 0 0 280px;
+}
+.md-typeset .slider .card img {
+  display: block;
+  width: 280px;
+  height: 210px;
+  object-fit: cover;
+}
+.md-typeset .slider .tile {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 0.6rem;
-  margin-top: 0.6rem;
+  justify-content: center;
+  height: 210px;
+  border: 1px dashed var(--line);
   color: var(--muted);
-  text-align: left;
 }
-.md-typeset .hero-figure .says b {
-  color: var(--ink);
-  font-weight: 400;
+.md-typeset .slider .name {
+  display: block;
+}
+.md-typeset .slider .open {
+  margin-left: 0.6rem;
+}
+.md-typeset .slider .cook {
+  font: inherit;
+  color: var(--orange);
+  background: none;
+  border: 1px solid #5a3d2e;
+  padding: 0.4rem 0.6rem;
+  min-height: 2.2rem;
+  white-space: nowrap;
+  cursor: pointer;
 }
 .md-typeset .connect .panel {
   margin-top: 1.4rem;
@@ -598,17 +725,19 @@ body {
     animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],
-  .md-typeset .assistants-pause,
-  .md-typeset .hero-pause {
+  .md-typeset .assistants-pause {
     display: none;
   }
 }
-@media (max-width: 760px) {
+/* On a phone the dish comes first, 220 px tall. */
+@media (max-width: 860px) {
   .md-typeset .hero {
     grid-template-columns: minmax(0, 1fr);
-  }
-  .md-typeset .hero {
     padding-top: 0;
+  }
+  .md-typeset .hero-figure {
+    order: -1;
+    max-width: 338px;
   }
 }
 

@@ -42,7 +42,7 @@ for (const width of [390, 1280]) {
 }
 
 const pages = ["/", "/recipes", "/recipes/carbonara", "/docs/", "/auth/account"];
-const sectionLinks = ["[0] recipes", "[1] api docs", "[2] filters", "[3] account"];
+const sectionLinks = ["[0] recipes", "[1] api docs", "[2] filters", "[3] account", "[4] connect"];
 
 for (const width of [320, 390, 1280]) {
   test.describe(`at ${width} px`, () => {
@@ -63,7 +63,7 @@ for (const width of [320, 390, 1280]) {
         const menu = header.getByLabel("Menu", { exact: true });
         const site = header.getByRole("navigation", { name: "Site" });
         if (width < 720) {
-          await expect(header.locator("nav[aria-label='Site'] a")).toHaveCount(4);
+          await expect(header.locator("nav[aria-label='Site'] a")).toHaveCount(sectionLinks.length);
           await expect(header.locator("nav[aria-label='Site']")).toBeHidden();
           await menu.click();
           for (const name of sectionLinks) {

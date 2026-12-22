@@ -192,7 +192,7 @@ test("every internal link and src on every built page and Worker page answers 20
   }
   expect(broken).toEqual([]);
   // The crawl reached the pages and scripts the links name, so the links above were followed.
-  for (const path of ["/docs/", "/docs/filters/", "/auth/account", "/assets/hero.js", "/recipes", "/assets/recipes.js", "/assets/recipe.js"]) {
+  for (const path of ["/docs/", "/docs/filters/", "/auth/account", "/connect/", "/assets/home.js", "/assets/connect.js", "/recipes", "/assets/recipes.js", "/assets/recipe.js"]) {
     expect(seenPaths, path).toContain(path);
   }
   expect([...seenPaths].filter((path) => /^\/(cooks|photos)\//.test(path))).toEqual([]);

@@ -1,35 +1,13 @@
-import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page } from "@playwright/test";
 import { mantras } from "../site/mantras.ts";
-import { agentPrompt, assistants, connectSteps, withClicks } from "../src/web/agent-prompt.ts";
 import { local, test } from "./hosts.ts";
+import { open, seriousIssues } from "./page-checks.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const document: any;
 declare const window: any;
-declare const getComputedStyle: (element: any, pseudo?: string) => { transform: string; animationName: string };
 
-const mcp = local.mcp;
 const dishes = ["burger", "steak", "pizza", "spaghetti"];
-
-// The landing page: no script error, nothing refused, failed or fetched from another origin. Checked once
-// it loads, so a test that fails later names the request or error behind it; the caller can check again.
-async function open(page: Page, site = local.site): Promise<string[]> {
-  const problems: string[] = [];
-  page.on("console", (message) => message.type() === "error" && problems.push(message.text()));
-  page.on("pageerror", (error) => problems.push(error.message));
-  page.on("response", (response) => response.status() >= 400 && problems.push(`${response.status()} ${response.url()}`));
-  page.on("requestfailed", (request) => problems.push(`${request.failure()?.errorText ?? "failed"} ${request.url()}`));
-  page.on("request", (request) => !request.url().startsWith(`${site}/`) && !request.url().startsWith("data:") && problems.push(request.url()));
-  await page.goto("/");
-  expect(problems, "the landing page loaded with problems").toEqual([]);
-  return problems;
-}
-
-async function seriousIssues(page: Page) {
-  const { violations } = await new AxeBuilder({ page }).analyze();
-  return violations.filter((violation) => violation.impact === "serious" || violation.impact === "critical").map((v) => `${v.id}: ${v.nodes[0]?.html}`);
-}
 
 // Counts the animation frames the page asks for.
 async function countFrames(page: Page) {
@@ -47,23 +25,6 @@ async function stillFor(page: Page, ms: number) {
   expect(await frames(page)).toBe(before);
 }
 
-const transform = (page: Page) => page.locator(".assistants-track").evaluate((track) => getComputedStyle(track).transform);
-
-// A change to animation-play-state stays pending until the next frame; `ready` waits it out.
-const line = (page: Page): Promise<{ playState: string; currentTime: number }> =>
-  page.locator(".assistants-track").evaluate(async (track) => {
-    const [animation] = track.getAnimations();
-    await animation.ready;
-    return { playState: animation.playState, currentTime: animation.currentTime };
-  });
-
-async function stillAfterPause(page: Page) {
-  const paused = await line(page);
-  expect(paused.playState).toBe("paused");
-  await page.waitForTimeout(400);
-  expect((await line(page)).currentTime).toBe(paused.currentTime);
-}
-
 test("the landing page names the kitchen, cooks and the open data in one line each, and links the API docs", async ({ page }) => {
   await open(page);
   const lines = page.locator(".pitch li");
@@ -76,99 +37,81 @@ test("the landing page names the kitchen, cooks and the open data in one line ea
   await expect(page.locator("main")).not.toContainText("cookbook");
 });
 
-const prompt = agentPrompt(mcp);
-const steps = connectSteps;
-const typed = ["✓ copied. paste it into your assistant."];
-// The assistants whose makers' own help pages give the clicks: each tab shows those clicks and nothing else.
-type Guide = { clicks: string[] };
-const guides: Record<string, Guide> = {
-  Claude: {
-    clicks: ["Open Customize, then Connectors.", 'Click "+ Add", then "Add custom connector".', `Paste ${mcp}.`],
-  },
-  ChatGPT: {
-    clicks: [
-      "Open Plugins.",
-      'Click "+", then "Add custom MCP server".',
-      `Name it, then paste the HTTPS address, ${mcp}.`,
-      "Choose the authentication.",
-      "Tick the acknowledgement.",
-      'Click "Create as a plugin".',
-    ],
-  },
-  Gemini: {
-    clicks: [
-      "On gemini.google.com, open Settings, then Connected Apps.",
-      "Open Custom apps and add one.",
-      `Paste ${mcp}, then click Next.`,
-      "Follow the steps Gemini shows.",
-    ],
-  },
-  Perplexity: {
-    clicks: [
-      "Open Plugins in the sidebar.",
-      'Click "Add custom", then "Add MCP connector".',
-      "Choose Remote.",
-      `Enter a name and ${mcp}.`,
-      'Tick the acknowledgement, then click "Add as plugin".',
-      "Click Connect.",
-    ],
-  },
-  "Le Chat": {
-    clicks: ["Open Connectors.", 'Click "+ Add Connector", then "Custom MCP Connector".', `Enter a name and ${mcp}.`, "Click Connect."],
-  },
-  Grok: {
-    clicks: ["Go to grok.com/connectors.", 'Click "New Connector", then "Custom".', `Paste ${mcp}, then sign in.`],
-  },
-};
-const smallPrint = /\b(Free|Plus|Pro|Business|Enterprise|Team|admins?|18|US|read on)\b/;
-const codingTools = /\b(Claude Code|VS Code|Cursor|Windsurf|Zed|Goose|Cline|Continue|LibreChat|Raycast|GitHub Copilot)\b/;
-const quickStart = (page: Page) => page.locator(".hero-text .quick-start");
-const toastLines = (page: Page) => page.locator(".toast .toast-line");
+// The hero line: its whole current line for a screen reader, and the typed half on screen.
+const spoken = (page: Page) => page.locator(".mantra .sr-only");
+const shown = (page: Page) => page.locator(".mantra [aria-hidden=true]");
+
+test("the hero leads with the title, the mantra and the search, and names no vendor", async ({ page }) => {
+  await open(page);
+  await expect(page).toHaveTitle("sudo.food · Give your agents root access to the kitchen.");
+  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
+    "content",
+    "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
+  );
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your agents root access to the kitchen.");
+  await expect(page.locator("#hero-title b")).toHaveText("root access");
+  await expect(spoken(page)).toHaveText(mantras[0]!);
+  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+  const search = page.getByRole("search");
+  await expect(search).toHaveAttribute("action", "/recipes");
+  const input = search.getByRole("textbox", { name: "> find a recipe" });
+  await expect(input).toHaveAttribute("name", "filter");
+  await expect(input).toHaveAttribute("placeholder", "carbonara, eggs, under 30 min…");
+  await expect(search.locator("kbd")).toHaveText(/^(⌘F|Ctrl F)$/);
+  await expect(search.locator("[data-term]")).toHaveText(["+ under 30 min", "+ with eggs", "+ easy", "+ with photos"]);
+  await expect(page.locator(".hero").getByRole("link", { name: "exact clicks per assistant" })).toHaveAttribute("href", "/connect/");
+  await expect(page.locator(".landing")).toHaveAttribute("data-mcp", local.mcp);
+  const hero = page.locator(".hero");
+  await expect(hero).not.toContainText("Claude");
+  await expect(hero).not.toContainText("ChatGPT");
+});
+
+for (const [width, height] of [
+  [1440, 900],
+  [1728, 1117],
+] as const) {
+  test(`the first screen holds the hero and the slider, at ${width} × ${height}`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await open(page);
+    const inView = async (what: string, box: { y: number; height: number } | null, whole = true) => {
+      expect(box, what).not.toBeNull();
+      expect(box!.y, what).toBeGreaterThanOrEqual(0);
+      expect(whole ? box!.y + box!.height : box!.y, `${what} at ${JSON.stringify(box)}`).toBeLessThanOrEqual(height);
+    };
+    await inView("the title", await page.getByRole("heading", { level: 1 }).boundingBox());
+    await inView("the search box", await page.locator("#find").boundingBox());
+    await inView("the first slider card's top", await page.locator(".slider .card").first().boundingBox(), false);
+    if (width === 1728) {
+      const frame = (await page.locator(".landing").boundingBox())!.width;
+      const rem = await page.evaluate(() => parseFloat(window.getComputedStyle(document.documentElement).fontSize));
+      expect(frame).toBeGreaterThan(61 * rem);
+      expect(frame).toBeLessThanOrEqual(1680);
+    }
+  });
+}
+
+test("on a phone the dish comes first, small, and the search shows without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page);
+  const dish = (await page.locator(".hero-figure").boundingBox())!;
+  const input = (await page.locator("#find").boundingBox())!;
+  expect(dish.y).toBeLessThan(input.y);
+  expect(dish.height).toBeLessThanOrEqual(240);
+  expect(input.y + input.height).toBeLessThanOrEqual(844);
+});
+
+test("the page keeps one pun: no joke block, no fake sudo lines", async ({ page }) => {
+  await open(page);
+  await expect(page.locator("pre.joke, .joke-line")).toHaveCount(0);
+  const text = await page.locator("body").innerText();
+  for (const gone of ["sudo food carbonara", "password for chef", "load average", "sudoers", "not a shell command"]) expect(text).not.toContain(gone);
+});
 
 // Fake timers, paused: the test moves time on itself.
 async function pauseClock(page: Page) {
   const now = await page.evaluate(() => Date.now());
   await page.clock.pauseAt(now + 1000);
 }
-
-// Every text a status ever shows, from here on.
-async function recordStatus(page: Page) {
-  await page.evaluate(() => {
-    window.statusTexts_ = [];
-    for (const node of document.querySelectorAll("[role=status]"))
-      new window.MutationObserver(() => window.statusTexts_.push(node.textContent)).observe(node, { childList: true, characterData: true, subtree: true });
-  });
-}
-
-async function blockClipboard(page: Page) {
-  await page.addInitScript(() => {
-    Object.defineProperty(window.Clipboard.prototype, "writeText", { value: () => Promise.reject(new Error("blocked")) });
-  });
-}
-
-// As on a page served over plain HTTP: no clipboard at all.
-async function removeClipboard(page: Page) {
-  await page.addInitScript(() => {
-    Object.defineProperty(window.Navigator.prototype, "clipboard", { get: () => undefined });
-  });
-}
-
-// Quick start with the clipboard blocked: the toast says so, and the prompt opens selected under the button.
-async function expectPromptBlocked(page: Page) {
-  await expect(toastLines(page).last()).toHaveText("✗ press Ctrl+C or ⌘C, then paste it into your assistant.");
-  await expect(toastLines(page).nth(0)).toHaveText("clipboard: permission denied");
-  const box = page.getByRole("textbox", { name: "Agent prompt" });
-  await expect(box).toBeVisible();
-  await expect(box).toHaveAttribute("readonly", "");
-  await expect(box).toBeFocused();
-  expect(await box.evaluate((node) => node.value.slice(node.selectionStart, node.selectionEnd))).toBe(prompt);
-  await expect(quickStart(page)).toHaveText("Quick start");
-  await expect(page.locator(".prompt-status")).toHaveText("Press Ctrl+C or ⌘C to copy");
-}
-
-// The hero line: its whole current line for a screen reader, and the typed half on screen.
-const spoken = (page: Page) => page.locator(".mantra .sr-only");
-const shown = (page: Page) => page.locator(".mantra [aria-hidden=true]");
 
 // Every state of the hero line from here on: the spoken line and the typed text after "$ ".
 async function recordMantra(page: Page) {
@@ -184,271 +127,6 @@ async function recordMantra(page: Page) {
   });
 }
 const mantraStates = (page: Page): Promise<{ at: number; spoken: string; typed: string }[]> => page.evaluate(() => window.mantraStates_);
-
-test("the hero gives the address, the three steps and a Quick start button, and names no vendor", async ({ page }) => {
-  await open(page);
-  await expect(page).toHaveTitle("sudo.food · Give your agents root access to the kitchen.");
-  await expect(page.locator('meta[name="description"]')).toHaveAttribute(
-    "content",
-    "An open cookbook for cooking by feel. Your AI assistant writes the recipe down, does the grams and swaps what you're out of; sudo.food keeps every version. One MCP address. No app, no subscription, no ads.",
-  );
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Give your agents root access to the kitchen.");
-  await expect(page.locator("#hero-title b")).toHaveText("root access");
-  await expect(page.locator(".hero-text .lede")).toHaveText(
-    "You cook by feel. Your assistant writes it down, does the grams and swaps what you're out of. sudo.food keeps every version.",
-  );
-  await expect(spoken(page)).toHaveText(mantras[0]!);
-  await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
-  const hero = page.locator(".hero-text");
-  await expect(hero.locator(".copybox code")).toHaveText(mcp);
-  await expect(quickStart(page)).toBeVisible();
-  await expect(quickStart(page)).toHaveRole("button");
-  await expect(quickStart(page)).toHaveText("Quick start");
-  await expect(hero.locator(".steps li")).toHaveText(steps);
-  await expect(hero.getByRole("link", { name: "Add to Claude" })).toHaveCount(0);
-  await expect(hero.getByRole("link", { name: "Add to ChatGPT" })).toHaveCount(0);
-  await expect(hero).not.toContainText("Claude");
-  await expect(hero).not.toContainText("ChatGPT");
-  await expect(page.locator("body")).not.toContainText(prompt);
-  await expect(page.locator("body")).not.toContainText("save my kitchen");
-  await expect(page.locator("main")).not.toContainText("Sign in when needed");
-});
-
-test("the page keeps one pun: no joke block, no fake sudo lines", async ({ page }) => {
-  await open(page);
-  await expect(page.locator("pre.joke, .joke-line")).toHaveCount(0);
-  const text = await page.locator("body").innerText();
-  for (const gone of ["sudo food carbonara", "password for chef", "load average", "sudoers", "not a shell command"]) expect(text).not.toContain(gone);
-});
-
-type Stats = { since: string | null; chefs: number; recipes: number; cooking: number; done: number; kitchens: number; per_hour: number[] };
-const stats = (page: Page) => page.locator(".hero-text section.stats");
-// The page's own answer from /stats.json, read as the page loads it.
-async function openWithStats(page: Page): Promise<Stats> {
-  const answer = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
-  await open(page);
-  return (await (await answer).json()) as Stats;
-}
-
-const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
-const statsLine = (s: Stats) => `${plural(s.chefs, "chef")} · ${plural(s.recipes, "recipe")} · ${s.cooking} cooking now · ${s.done} cooked`;
-
-test("under Quick start, the site's totals read as one plain line with the numbers from /stats.json", async ({ page }) => {
-  const s = await openWithStats(page);
-  const block = stats(page);
-  await expect(block).toBeVisible();
-  await expect(block).toHaveAttribute("aria-label", "sudo.food right now");
-  await expect(block).toHaveText(statsLine(s));
-  const text = await block.innerText();
-  for (const gone of ["top - ", "load average", "Kitchens", " up "]) expect(text).not.toContain(gone);
-  expect(await block.evaluate((node) => node.children.length)).toBe(0);
-  // Directly under the button, above the steps.
-  const button = (await quickStart(page).boundingBox())!;
-  const box = (await block.boundingBox())!;
-  const steps = (await page.locator(".hero-text .steps").boundingBox())!;
-  expect(box.y).toBeGreaterThanOrEqual(button.y + button.height);
-  expect(box.y + box.height).toBeLessThanOrEqual(steps.y);
-  expect(await block.getAttribute("aria-live")).toBeNull();
-});
-
-const fakeStats: Stats = { since: null, chefs: 3, recipes: 6, cooking: 1, done: 0, kitchens: 4, per_hour: [0, 0.5, 0.25] };
-const serveStats = (page: Page, body: object) =>
-  page.route("**/stats.json", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(body) }));
-
-test("the totals line reads plural counts, and stays still", async ({ page }) => {
-  await page.clock.install();
-  await serveStats(page, fakeStats);
-  await open(page);
-  await expect(stats(page)).toHaveText("3 chefs · 6 recipes · 1 cooking now · 0 cooked");
-  await pauseClock(page);
-  await page.clock.runFor(5000);
-  await expect(stats(page)).toHaveText("3 chefs · 6 recipes · 1 cooking now · 0 cooked");
-});
-
-test("the totals line says 1 chef and 1 recipe in the singular", async ({ page }) => {
-  await serveStats(page, { ...fakeStats, chefs: 1, recipes: 1, cooking: 1, done: 1 });
-  await open(page);
-  await expect(stats(page)).toHaveText("1 chef · 1 recipe · 1 cooking now · 1 cooked");
-});
-
-test("an answer with a number missing leaves the totals hidden", async ({ page }) => {
-  const { done: _, ...partial } = fakeStats;
-  await serveStats(page, partial);
-  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
-  await open(page);
-  await answered;
-  await page.waitForTimeout(300);
-  await expect(quickStart(page)).toBeVisible();
-  await expect(stats(page)).toBeHidden();
-  expect(await stats(page).evaluate((block) => block.textContent.trim())).toBe("");
-});
-
-test("when /stats.json fails, the totals stay hidden and show no 0", async ({ page }) => {
-  await page.route("**/stats.json", (route) => route.fulfill({ status: 503, contentType: "application/json", body: '{"error":"unavailable"}' }));
-  const answered = page.waitForResponse((res) => new URL(res.url()).pathname === "/stats.json");
-  await page.goto("/");
-  await answered;
-  await expect(quickStart(page)).toBeVisible();
-  await expect(stats(page)).toBeHidden();
-  expect(await stats(page).evaluate((block) => block.textContent.trim())).toBe("");
-});
-
-test("Quick start puts the agent prompt on the clipboard, and a terminal toast says to paste it into the assistant", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.clock.install();
-  await open(page);
-  await pauseClock(page);
-  const toast = page.locator(".toast");
-  await expect(toast).toBeHidden();
-  await quickStart(page).click();
-  await expect(toast).toBeVisible();
-  await expect(toast).toHaveAttribute("aria-hidden", "true");
-  await expect(toast.locator(".toast-bar")).toHaveText(/chef@sudo\.food: ~\s*quick start/);
-  // Typed, not shown at once.
-  await expect(toastLines(page)).not.toHaveText(typed);
-  await page.clock.runFor(3000);
-  await expect(toastLines(page)).toHaveText(typed);
-  expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(prompt);
-  await expect(page.locator(".prompt-status")).toHaveText("Copied. Paste it into your assistant.");
-  await expect(quickStart(page)).toHaveText("✓ copied");
-  await page.clock.runFor(1900);
-  await expect(toast).toBeVisible();
-  await expect(quickStart(page)).toHaveText("✓ copied");
-  await page.clock.runFor(100);
-  await expect(toast).toBeHidden();
-  await expect(quickStart(page)).toHaveText("Quick start");
-});
-
-test("the address button turns to copied and back", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.clock.install();
-  await open(page);
-  await pauseClock(page);
-  const button = page.locator(".copybox button");
-  await button.click();
-  await expect(button).toHaveText("✓ copied");
-  await page.clock.runFor(2400);
-  await expect(button).toHaveText("✓ copied");
-  await page.clock.runFor(200);
-  await expect(button).toHaveText("Copy");
-});
-
-test("with the clipboard blocked, both Copy buttons select the text and say how to copy", async ({ page }) => {
-  await blockClipboard(page);
-  await open(page);
-  await recordStatus(page);
-
-  await page.locator(".copybox button").click();
-  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
-  expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
-  await expect(page.locator(".copybox button")).toHaveText("Copy");
-
-  await quickStart(page).click();
-  await expectPromptBlocked(page);
-  expect(await page.evaluate(() => window.statusTexts_.join("|"))).not.toContain("Copied");
-});
-
-test("with no clipboard at all, both Copy buttons take the blocked path", async ({ page }) => {
-  await removeClipboard(page);
-  await open(page);
-  await recordStatus(page);
-  await page.locator(".copybox button").click();
-  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
-  expect(await page.evaluate(() => window.getSelection().toString())).toBe(mcp);
-  await quickStart(page).click();
-  await expectPromptBlocked(page);
-  expect(await page.evaluate(() => window.statusTexts_.join("|"))).not.toContain("Copied");
-});
-
-// The clipboard takes the first copy and refuses the second, within the first's "✓ copied" time.
-test("a blocked copy right after a success does not read copied", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.clock.install();
-  await open(page);
-  await pauseClock(page);
-  const address = page.locator(".copybox button");
-  await address.click();
-  await quickStart(page).click();
-  await expect(address).toHaveText("✓ copied");
-  await expect(quickStart(page)).toHaveText("✓ copied");
-
-  await page.evaluate(() => {
-    window.Object.defineProperty(window.Clipboard.prototype, "writeText", { value: () => Promise.reject(new Error("blocked")) });
-  });
-  await address.click();
-  await expect(address).toHaveText("Copy");
-  await quickStart(page).click();
-  await expect(quickStart(page)).toHaveText("Quick start");
-  await expect(quickStart(page)).not.toHaveClass(/copied/);
-  await expect(address).not.toHaveClass(/copied/);
-  await page.clock.runFor(3000);
-  await expectPromptBlocked(page);
-  await expect(page.locator(".copybox [role=status]")).toHaveText("Press Ctrl+C or ⌘C to copy");
-});
-
-test("each assistant whose maker gives the clicks has a tab with the clicks and nothing else", async ({ page }) => {
-  await open(page);
-  const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
-  await expect(tabs).toHaveText(withClicks);
-  expect(withClicks).toEqual(Object.keys(guides));
-  for (const vendor of withClicks) {
-    const tab = page.getByRole("tab", { name: vendor, exact: true });
-    await tab.click();
-    await expect(tab).toHaveAttribute("aria-selected", "true");
-    const panel = page.getByRole("tabpanel", { name: vendor, exact: true });
-    await expect(panel).toBeVisible();
-    await expect(panel.getByRole("heading")).toHaveCount(0);
-    await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
-    await expect(panel.locator("ol > li")).toHaveText(guides[vendor]!.clicks);
-    await expect(panel.locator("p")).toHaveCount(0);
-    await expect(panel.getByRole("link")).toHaveCount(0);
-    expect(await panel.innerText()).not.toMatch(smallPrint);
-  }
-});
-
-test("the marquee and the tabs name the same assistants, then anything else, and no coding tool shows", async ({ page }) => {
-  await open(page);
-  await expect(page.locator(".assistants-track li:not([aria-hidden])")).toHaveText([...assistants, "anything else"]);
-  await expect(page.getByRole("region", { name: "Assistants people cook with" })).toBeVisible();
-  expect(await page.locator("body").innerText()).not.toMatch(codingTools);
-  expect(await page.content()).not.toMatch(codingTools);
-});
-
-test("every link that opens a new tab has rel=noopener noreferrer", async ({ page }) => {
-  await open(page);
-  const links = page.locator("a[target=_blank]");
-  for (const link of await links.all()) await expect(link).toHaveAttribute("rel", "noopener noreferrer");
-});
-
-test("the tabs move with the arrow keys, Home and End", async ({ page }) => {
-  await open(page);
-  const tabs = page.getByRole("tablist", { name: "Exact clicks" }).getByRole("tab");
-  const selected = async (index: number) => {
-    await expect(tabs.nth(index)).toHaveAttribute("aria-selected", "true");
-    await expect(tabs.nth(index)).toBeFocused();
-    await expect(page.locator("[role=tab][tabindex='0']")).toHaveCount(1);
-    await expect(tabs.nth(index)).toHaveAttribute("tabindex", "0");
-    await expect(page.locator("[role=tabpanel]:visible")).toHaveCount(1);
-  };
-  await tabs.first().focus();
-  await page.keyboard.press("ArrowRight");
-  await selected(1);
-  await page.keyboard.press("ArrowLeft");
-  await selected(0);
-  await page.keyboard.press("End");
-  await selected(withClicks.length - 1);
-  await page.keyboard.press("ArrowRight");
-  await selected(0);
-  await page.keyboard.press("End");
-  await page.keyboard.press("Home");
-  await selected(0);
-});
-
-test("an assistant without MCP is told so", async ({ page }) => {
-  await open(page);
-  await expect(page.locator(".connect")).toContainText("Your assistant needs remote MCP. If it has none, sudo.food can't reach it yet.");
-  await expect(page.locator(".connect .other .steps li")).toHaveText(steps);
-});
 
 test("the hero line types the first line, holds it, erases it and types another approved line", async ({ page }) => {
   await page.clock.install();
@@ -483,134 +161,36 @@ test("the hero line types the first line, holds it, erases it and types another 
   if (held) expect(held.at - states[typed]!.at, "the typed line holds 5 s").toBeGreaterThanOrEqual(5000);
 });
 
-test("either pause button stops the hero line", async ({ page }) => {
-  // The worst case: the shortest line next ("Works on my stove."), the fastest keys, then the first line
-  // again as the third pick. A window that lets a third line in sees the first line and fails.
-  await page.addInitScript(() => {
-    let calls = 0;
-    Math.random = () => (calls++ === 0 ? 1.5 / 17 : 0);
-  });
-  await page.clock.install();
-  await open(page);
-  await pauseClock(page);
-  for (const button of [".assistants-pause", ".hero-pause"]) {
-    const pause = page.locator(button);
-    await pause.click();
-    await expect(pause).toHaveAttribute("aria-pressed", "true");
-    const before = await shown(page).textContent();
-    expect(await page.locator(".mantra .typed").evaluate((typed) => getComputedStyle(typed, "::after").animationName), "the cursor stops blinking").toBe("none");
-    await page.clock.runFor(20_000);
-    await expect(shown(page)).toHaveText(before!);
-    await pause.click();
-    await expect(pause).toHaveAttribute("aria-pressed", "false");
-  }
-  // Erasing resumes within one idle poll (250 ms) and takes 18 ms a key, so the spoken line has
-  // moved on within 2 s; a third line, which could be the first again, needs the 5 s hold first.
-  await page.clock.runFor(2000);
-  await expect(spoken(page)).not.toHaveText(mantras[0]!);
-});
-
 test.describe("without script", () => {
   test.use({ javaScriptEnabled: false });
 
-  test("every assistant's steps show, and the address still shows", async ({ page }) => {
+  test("the hero line and the search form show", async ({ page }) => {
     await open(page);
-    const panels = page.locator("[role=tabpanel]");
-    await expect(panels).toHaveCount(withClicks.length);
-    for (const [i, panel] of (await panels.all()).entries()) {
-      await expect(panel).toBeVisible();
-      await expect(panel.getByRole("heading", { level: 3 })).toHaveText(withClicks[i]!);
-    }
-    await expect(page.getByRole("tab")).toHaveCount(0);
-    await expect(page.locator("[role=tab]:visible")).toHaveCount(0);
-    await expect(page.locator(".copybox code")).toHaveText(mcp);
-    await expect(page.locator(".quick-start")).toBeHidden();
-    await expect(page.locator("section.stats")).toBeHidden();
     await expect(spoken(page)).toHaveText(mantras[0]!);
     await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
+    await expect(page.getByRole("search").getByRole("textbox", { name: "> find a recipe" })).toBeVisible();
   });
 });
 
-test("on a 390 px phone the animation comes first and the headline shows without scrolling", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await open(page);
-  const canvas = (await page.locator("#hero-canvas").boundingBox())!;
-  const heading = (await page.getByRole("heading", { level: 1 }).boundingBox())!;
-  expect(canvas.y).toBeLessThan(heading.y);
-  expect(heading.y + heading.height).toBeLessThanOrEqual(844);
-});
-
-test("the copy button copies the MCP address", { tag: "@hosts" }, async ({ page, context, hosts }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await open(page, hosts.site);
-  await expect(page.locator(".copybox code")).toHaveText(hosts.mcp);
-  await page.locator(".copybox button").click();
-  await expect(page.locator(".copybox [role=status]")).toHaveText("Copied");
-  expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(hosts.mcp);
-});
-
-// A live region announces a change; the same text set twice is no change.
-test("a second Copy click clears the status first, so it is announced again", async ({ page, context }) => {
-  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-  await open(page);
-  const status = page.locator(".copybox [role=status]");
-  await page.locator(".copybox button").click();
-  await expect(status).toHaveText("Copied");
-  await status.evaluate((node) => {
-    window.statusTexts_ = [];
-    new window.MutationObserver(() => window.statusTexts_.push(node.textContent)).observe(node, { childList: true, characterData: true, subtree: true });
-  });
-  await page.locator(".copybox button").click();
-  await expect.poll(() => page.evaluate(() => window.statusTexts_)).toEqual(["", "Copied"]);
-});
-
-test("the assistant line moves, and pauses on hover and on focus", async ({ page }) => {
-  await open(page);
-  const first = await line(page);
-  expect(first.playState).toBe("running");
-  await page.waitForTimeout(400);
-  expect((await line(page)).currentTime).toBeGreaterThan(first.currentTime);
-
-  await page.locator(".assistants").hover();
-  await stillAfterPause(page);
-
-  await page.mouse.move(0, 0);
-  await page.locator(".assistants").getByRole("button", { name: "pause" }).focus();
-  await stillAfterPause(page);
-});
-
-test("the pause button stops the assistant line for good", async ({ page }) => {
-  await open(page);
-  const pause = page.locator(".assistants").getByRole("button", { name: "pause" });
-  await expect(pause).toHaveAttribute("aria-pressed", "false");
-  await pause.click();
-  await expect(pause).toHaveAttribute("aria-pressed", "true");
-  await page.mouse.move(0, 0);
-  await pause.blur();
-  await stillAfterPause(page);
-});
-
-const says = (page: Page) => page.locator(".hero-figure .says b");
+const dishShown = (page: Page) => page.locator(".hero-figure");
 const served = (page: Page) => expect(page.locator(".hero-figure")).toHaveAttribute("data-served", "true", { timeout: 10_000 });
-const pauseHero = (page: Page) => page.locator(".hero-figure").getByRole("button", { name: "pause" });
 
-test("the hero shows only the dish, one chat line and a pause button", async ({ page }) => {
+test("the hero shows only the dish, with no caption and no button", async ({ page }) => {
   await open(page);
   const figure = page.locator(".hero-figure");
-  await expect(figure.getByRole("button")).toHaveCount(1);
-  await expect(figure).not.toContainText(/rebuild|bricks|drawings|served/);
-  await expect(page.locator(".hero-figure .says")).toHaveText("you: cook me a burger with sudo.food");
+  await expect(figure.getByRole("button")).toHaveCount(0);
+  await expect(figure.locator("figcaption")).toHaveCount(0);
   await expect(page.locator("main")).not.toContainText("wet hands");
 });
 
-test("the hero draws each dish without a script error, and the chat line names it", async ({ page }) => {
+test("the hero draws each dish without a script error", async ({ page }) => {
   const problems = await open(page);
   await served(page);
   expect(await page.locator("#hero-canvas").evaluate((canvas) => {
     const { data } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
     return data.some((value: number, i: number) => i % 4 === 3 && value > 0);
   })).toBe(true);
-  await expect(says(page)).toHaveText("cook me a steak with sudo.food", { timeout: 10_000 });
+  await expect(dishShown(page)).toHaveAttribute("data-dish", "steak", { timeout: 10_000 });
   expect(problems).toEqual([]);
 });
 
@@ -619,35 +199,23 @@ test("the hero builds each dish once, rests on the last one, and asks for no fra
   await open(page);
   await served(page);
   await page.waitForTimeout(400);
-  await expect(says(page)).toHaveText("cook me a burger with sudo.food");
+  await expect(dishShown(page)).toHaveAttribute("data-dish", "burger");
   await stillFor(page, 1000);
 
-  await expect(says(page)).toHaveText("cook me spaghetti with sudo.food", { timeout: 40_000 });
+  await expect(dishShown(page)).toHaveAttribute("data-dish", "spaghetti", { timeout: 40_000 });
   await served(page);
   await page.waitForTimeout(400);
   await stillFor(page, 4000);
-  await expect(says(page)).toHaveText("cook me spaghetti with sudo.food");
-});
-
-test("the hero's pause button stops its frames at once, and play goes on", async ({ page }) => {
-  await countFrames(page);
-  await open(page);
-  const pause = pauseHero(page);
-  await expect(pause).toHaveAttribute("aria-pressed", "false");
-  await pause.click();
-  await expect(pause).toHaveAttribute("aria-pressed", "true");
-  await stillFor(page, 800);
-  await expect(page.locator(".hero-figure")).not.toHaveAttribute("data-served", "true");
-
-  await pause.click();
-  await expect(pause).toHaveAttribute("aria-pressed", "false");
-  await served(page);
+  await expect(dishShown(page)).toHaveAttribute("data-dish", "spaghetti");
 });
 
 test("the hero asks for no frame while it is scrolled off screen", async ({ page }) => {
+  // A short window: the page under the hero is shorter than a laptop screen.
+  await page.setViewportSize({ width: 1280, height: 360 });
   await countFrames(page);
   await open(page);
   await page.locator(".more").scrollIntoViewIfNeeded();
+  await expect(page.locator(".hero-figure")).not.toBeInViewport();
   await page.waitForTimeout(300);
   await stillFor(page, 800);
   await expect(page.locator(".hero-figure")).not.toHaveAttribute("data-served", "true");
@@ -659,10 +227,9 @@ test("the hero asks for no frame while it is scrolled off screen", async ({ page
 // The mockup framed every dish for the tallest one, which left flat dishes floating low.
 test("each finished dish sits centred in a frame of its own height", async ({ page }) => {
   await open(page);
-  for (const dish of dishes) {
-    await expect(says(page)).toHaveText(`cook me ${dish === "spaghetti" ? dish : `a ${dish}`} with sudo.food`, { timeout: 20_000 });
+  for (const name of dishes) {
+    await expect(dishShown(page)).toHaveAttribute("data-dish", name, { timeout: 20_000 });
     await served(page);
-    await pauseHero(page).click();
     const box = await page.locator("#hero-canvas").evaluate((canvas) => {
       const { data, width, height } = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
       let top = height, bottom = 0, left = width, right = 0;
@@ -671,10 +238,9 @@ test("each finished dish sits centred in a frame of its own height", async ({ pa
           if (data[(y * width + x) * 4 + 3] > 0) (top = Math.min(top, y)), (bottom = Math.max(bottom, y)), (left = Math.min(left, x)), (right = Math.max(right, x));
       return { top, bottom: height - 1 - bottom, left, right: width - 1 - right, height };
     });
-    expect(Math.abs(box.top - box.bottom), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-    expect(Math.abs(box.left - box.right), `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
-    expect(box.top, `${dish} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.12);
-    await pauseHero(page).click();
+    expect(Math.abs(box.top - box.bottom), `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
+    expect(Math.abs(box.left - box.right), `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.04);
+    expect(box.top, `${name} ${JSON.stringify(box)}`).toBeLessThanOrEqual(box.height * 0.12);
   }
 });
 
@@ -690,15 +256,6 @@ test.describe("under prefers-reduced-motion", () => {
     expect(problems).toEqual([]);
   });
 
-  test("the Quick start toast shows all its lines at once", async ({ page, context }) => {
-    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
-    await page.clock.install();
-    await open(page);
-    await pauseClock(page);
-    await quickStart(page).click();
-    await expect(toastLines(page)).toHaveText(typed);
-  });
-
   test("the hero line stays the first line, and its cursor does not blink", async ({ page }) => {
     await page.clock.install();
     await open(page);
@@ -707,14 +264,6 @@ test.describe("under prefers-reduced-motion", () => {
     await expect(spoken(page)).toHaveText(mantras[0]!);
     await expect(shown(page)).toHaveText(`$ ${mantras[0]}`);
     expect(await page.locator(".mantra .typed").evaluate((typed) => window.getComputedStyle(typed, "::after").animationName)).toBe("none");
-  });
-
-  test("the assistant line stands still", async ({ page }) => {
-    await open(page);
-    expect(await page.locator(".assistants-track").evaluate((track) => getComputedStyle(track).animationName)).toBe("none");
-    const first = await transform(page);
-    await page.waitForTimeout(400);
-    expect(await transform(page)).toBe(first);
   });
 });
 

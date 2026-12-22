@@ -2,6 +2,7 @@
 // scripts/build-site.ts into assets/recipes.js. The page works without it: links and the views control.
 
 import { address, duration, plural, type View, views } from "../src/web/recipe-text.ts";
+import { findKey } from "./keys.ts";
 import "./menu.ts";
 import { type IndexRow, type Suggestion, suggest, unfinished, wordAt } from "./suggest.ts";
 
@@ -19,8 +20,6 @@ const maxCounts = 8;
 const params = new URLSearchParams(location.search);
 const filter = params.get("filter")?.trim() ?? "";
 const view: View = views.find((name) => name === params.get("view")) ?? "split";
-const mac = /Mac|iPhone|iPad/.test(navigator.platform);
-const findKey = mac ? "⌘F" : "Ctrl F";
 
 // Storage can throw (blocked, private mode): then the page stays on the split view.
 function stored(): View | undefined {

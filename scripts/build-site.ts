@@ -1,6 +1,7 @@
-// Builds the marketing site into dist/: writes site/docs/ (the landing page, the API docs from the
-// OpenAPI spec, the filter guide and the data licence), bundles the browser scripts (the hero, /recipes, a recipe page and the header menu), runs MkDocs Material in a venv of its
-// own, then adds the static pages' headers.
+// Builds the marketing site into dist/: writes site/docs/ (the landing page, /connect, the API docs from the
+// OpenAPI spec, the filter guide and the data licence), bundles the browser scripts (the landing page, /connect,
+// /recipes, a recipe page and the header menu), runs MkDocs Material in a venv of its own, then adds the static
+// pages' headers.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -54,7 +55,12 @@ const HEADLINE = "Give your agents root access to the kitchen.";
 // The landing page is site/overrides/home.html. Its MCP address is the token audience (readHosts), and
 // its hero line without script is the first approved line. Its headline titles the page.
 const home = (hosts: Hosts) =>
-  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nsteps: ${JSON.stringify(connectSteps)}\nassistants: ${JSON.stringify(assistants)}\ntabbed: ${JSON.stringify(withClicks)}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+  `---\ntemplate: home.html\nheadline: ${JSON.stringify(HEADLINE)}\nmcp_url: ${JSON.stringify(hosts.mcp)}\nmantra: ${JSON.stringify(mantras[0])}\n---\n`;
+
+// The connector setup is site/overrides/connect.html, at /connect: the same address, and the prompt,
+// the steps and the assistants from src/web/agent-prompt.ts.
+const connect = (hosts: Hosts) =>
+  `---\ntemplate: connect.html\ntitle: "Connect"\ndescription: "Connect your AI assistant to sudo.food over MCP: the address, a prompt to paste, and the exact clicks per assistant."\nmcp_url: ${JSON.stringify(hosts.mcp)}\nprompt: ${JSON.stringify(agentPrompt(hosts.mcp))}\nsteps: ${JSON.stringify(connectSteps)}\nassistants: ${JSON.stringify(assistants)}\ntabbed: ${JSON.stringify(withClicks)}\n---\n`;
 
 // What an agent reads at /llms.txt: the prompt that connects it, and where to read without an account.
 export const llmsTxt = (hosts: Hosts): string => `# sudo.food
@@ -278,6 +284,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   rmSync(docs, { recursive: true, force: true });
   mkdirSync(join(docs, "docs"), { recursive: true });
   writeFileSync(join(docs, "index.md"), home(hosts));
+  writeFileSync(join(docs, "connect.md"), connect(hosts));
   writeFileSync(join(docs, "docs", "filters.md"), filtersDoc(hosts));
   writeFileSync(join(docs, "docs", "data.md"), dataDoc());
 
@@ -287,7 +294,7 @@ export async function buildSite({ hosts, docs, out, cache }: SiteBuild): Promise
   writeFileSync(join(docs, "docs", "index.md"), apiDocs(instructions, join(cache, "openapi.json"), hosts));
 
   await build({
-    entryPoints: { hero: join(site, "hero.ts"), recipes: join(site, "recipes.ts"), recipe: join(site, "recipe.ts"), menu: join(site, "menu.ts") },
+    entryPoints: { home: join(site, "home.ts"), connect: join(site, "connect.ts"), recipes: join(site, "recipes.ts"), recipe: join(site, "recipe.ts"), menu: join(site, "menu.ts") },
     bundle: true,
     format: "iife",
     target: "es2022",

@@ -103,6 +103,7 @@ const sections = [
   ["/docs/", "[1] api docs"],
   ["/docs/filters/", "[2] filters"],
   ["/auth/account", "[3] account"],
+  ["/connect/", "[4] connect"],
 ];
 const header = (path: string) =>
   html`<header class="tui-bar"><a class="tui-home" href="/"><svg aria-hidden="true" viewBox="2 6 20 12" width="20" height="12"><path d="M 2 6 H 7 V 11 H 12 V 6 H 17 V 11 H 22 V 18 H 2 Z" fill="currentColor"/></svg><b>sudo.food</b></a><details class="tui-menu"><summary aria-label="Menu">☰</summary><nav aria-label="Site">${sections.map(

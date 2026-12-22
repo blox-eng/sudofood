@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildSite, headers, llmsTxt } from "../scripts/build-site.ts";
 import { MARK } from "../scripts/make-icons.ts";
 import { readHosts } from "../src/config.ts";
-import { agentPrompt } from "../src/web/agent-prompt.ts";
+import { agentPrompt, connectSteps, withClicks } from "../src/web/agent-prompt.ts";
 
 const local = readHosts({ PUBLIC_ORIGIN: "http://localhost:8787" });
 const split = readHosts({ PUBLIC_ORIGIN: "https://sudo.food", API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" });
@@ -114,6 +114,28 @@ describe("the built site", () => {
     expect(header.match(/<nav[^>]*>\s*<a href="([^"]+)"[^>]*>([^<]+)<\/a>/)!.slice(1)).toEqual(["/recipes", "[0] recipes"]);
   });
 
+  it("puts the connector setup on /connect, and leaves the landing page its MCP address only", () => {
+    const connect = decode(readFileSync(join(out, "connect", "index.html"), "utf8"));
+    expect(connect).toContain(`<code data-copy-text>${local.mcp}</code>`);
+    expect(connect).toContain(`data-prompt="${agentPrompt(local.mcp)}"`);
+    for (const step of connectSteps) expect(connect).toContain(`<li>${step}</li>`);
+    for (const name of withClicks) expect(connect).toContain(`>${name}</button>`);
+    expect(connect).toContain('src="../assets/connect.js"');
+    const landing = decode(readFileSync(join(out, "index.html"), "utf8"));
+    expect(landing).toContain(`<div class="landing" data-mcp="${local.mcp}">`);
+    for (const gone of ["data-copy", "data-prompt", 'role="tablist"', "assistants-track", connectSteps[0]!]) expect(landing).not.toContain(gone);
+    expect(landing).toContain('src="assets/home.js"');
+    expect(landing).not.toContain("assets/hero.js");
+  });
+
+  it.each([
+    ["the landing page", "index.html"],
+    ["the API docs", "docs/index.html"],
+  ])("%s links /connect from the header", (_, file) => {
+    const nav = readFileSync(join(out, file), "utf8").match(/<nav aria-label="Site">[\s\S]*?<\/nav>/)![0];
+    expect(nav).toMatch(/<a href="\/connect\/"[^>]*>[^<]*connect<\/a>/);
+  });
+
   it("titles the landing page with the headline, and every other page with its own name first", () => {
     expect(readFileSync(join(out, "index.html"), "utf8")).toContain(`<title>sudo.food · ${HEADLINE}</title>`);
     expect(readFileSync(join(out, "docs", "filters", "index.html"), "utf8")).toMatch(/<title>[^<]+ · sudo\.food<\/title>/);
@@ -161,7 +183,7 @@ describe("the built site", () => {
 
 describe("the built pages' own addresses", () => {
   const origin = "https://sudo.food";
-  const paths = ["/", "/docs/", "/docs/filters/", "/docs/data/"];
+  const paths = ["/", "/connect/", "/docs/", "/docs/filters/", "/docs/data/"];
   let dir: string;
   let out: string;
 
