@@ -727,3 +727,29 @@ test("the landing page has no serious accessibility issue, at 1280 px and at 360
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
   expect(problems).toEqual([]);
 });
+
+test("the font swap moves nothing", async ({ page }) => {
+  const preload = '<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-Regular.woff2">';
+  for (const path of ["/", "/recipes"]) {
+    const head = (await (await page.request.get(path)).text()).split("</head>")[0]!;
+    expect(head, `${path} preloads the regular font`).toContain(preload);
+  }
+  // A slow phone gets the font after the first paint.
+  await page.route("**/JetBrainsMono-*.woff2", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    await route.continue();
+  });
+  await page.addInitScript(() => {
+    window.shifts_ = 0;
+    new window.PerformanceObserver((list: any) => {
+      for (const entry of list.getEntries()) if (!entry.hadRecentInput) window.shifts_ += entry.value;
+    }).observe({ type: "layout-shift", buffered: true });
+  });
+  await page.goto("/");
+  await page.evaluate(() => window.document.fonts.ready);
+  await page.waitForFunction(() => window.document.fonts.check('14px "JetBrains Mono"'));
+  await page.waitForTimeout(2000);
+  const shift = await page.evaluate(() => window.shifts_);
+  console.log(`layout shift sum: ${shift}`);
+  expect(shift).toBeLessThanOrEqual(0.05);
+});

@@ -1,6 +1,14 @@
 /* The TUI look of docs/design/tui-reference.html over MkDocs Material. Text colours keep at least
    4.5:1 on the ground: the board's #6f6b60 draws only lines and meter ends, #959083 is muted text. */
 @font-face {
+  font-family: "JetBrains Mono fallback";
+  src: local("Menlo"), local("DejaVu Sans Mono"), local("Courier New");
+  size-adjust: 99.7%;
+  ascent-override: 102.3%;
+  descent-override: 30.1%;
+  line-gap-override: 0%;
+}
+@font-face {
   font-family: "JetBrains Mono";
   font-weight: 400;
   font-display: swap;
@@ -23,8 +31,8 @@
   --muted: #959083;
   --line: #3b3b33;
   --line-green: #3b4a3b;
-  --md-text-font: "JetBrains Mono";
-  --md-code-font: "JetBrains Mono";
+  --md-text-font: "JetBrains Mono", "JetBrains Mono fallback";
+  --md-code-font: "JetBrains Mono", "JetBrains Mono fallback";
   --md-default-bg-color: var(--ground);
   --md-default-fg-color: var(--ink);
   --md-default-fg-color--light: var(--muted);
@@ -548,7 +556,7 @@ body {
   background: #161917;
   border: 1px solid var(--line-green);
   color: var(--ink);
-  font: 0.7rem/1.7 "JetBrains Mono", monospace;
+  font: 0.7rem/1.7 "JetBrains Mono", "JetBrains Mono fallback", monospace;
 }
 .toast[hidden] {
   display: none;
