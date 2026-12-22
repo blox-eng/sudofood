@@ -415,11 +415,12 @@ describe("an attachment uploads in three steps", () => {
   });
 });
 
+// Cook S uploads here: cook I's 20 files a day are spent by the tests above and tests/cron.test.ts.
 describe("a card-size photo comes through the photo route", () => {
-  async function shared(token = fixture.cookI) {
-    const { id } = await uploaded(gpsJpeg, token);
-    const cook = await started(token);
-    expect((await call("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, token, { attachment_ids: [id], status: "done" })).status).toBe(200);
+  async function shared() {
+    const { id } = await uploaded(gpsJpeg, fixture.cookS);
+    const cook = await started(fixture.cookS);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
     return id;
   }
   async function sized(url: string, token?: string, on = false, headers: Record<string, string> = {}) {
@@ -432,7 +433,7 @@ describe("a card-size photo comes through the photo route", () => {
   // The Workers runtime in tests has no image service, so these run with transformations off: the route serves the
   // original bytes under the width's own cache key.
   it("answers ?w=320 and ?w=640 on a photo anyone may read with the image, kept at the edge", async () => {
-    const id = await shared(fixture.cookS);
+    const id = await shared();
     for (const w of [320, 640]) {
       const first = await sized(`${api}/attachments/${id}/content?w=${w}`);
       expect(first.status, await first.clone().text()).toBe(200);
@@ -446,7 +447,7 @@ describe("a card-size photo comes through the photo route", () => {
   });
 
   it("refuses any other width with 400", async () => {
-    const id = await shared(fixture.cookS);
+    const id = await shared();
     for (const w of ["999", "480", "", "320px"]) {
       const res = await call("GET", `http://api.localhost:8787/attachments/${id}/content?w=${w}`);
       expect(res.status, w).toBe(400);
@@ -471,12 +472,12 @@ describe("a card-size photo comes through the photo route", () => {
       for (let n = 0; n < 2; n++) await (await sized(`${api}/attachments/${id}/content?w=${w}`)).arrayBuffer();
       expect((await sized(`${api}/attachments/${id}/content?w=${w}`)).headers.get("x-cache")).toBe("hit");
     }
-    const { client } = await connect(fixture.cookI);
+    const { client } = await connect(fixture.cookS);
     const result: any = await client.callTool({ name: "delete", arguments: { kind: "photo", id } });
     expect(result.isError, result.content[0]?.text).toBeFalsy();
     for (const w of [320, 640]) {
       expect((await sized(`${api}/attachments/${id}/content?w=${w}`)).status).toBe(404);
-      expect((await sized(`${api}/attachments/${id}/content?w=${w}`, fixture.cookI)).status).toBe(404);
+      expect((await sized(`${api}/attachments/${id}/content?w=${w}`, fixture.cookS)).status).toBe(404);
     }
     expect(await caches.default.match(new Request(`${api}/attachments/${id}/content?w=320&f=original`))).toBeUndefined();
   });
@@ -484,7 +485,7 @@ describe("a card-size photo comes through the photo route", () => {
   // With transformations on, the Worker asks Cloudflare's image service for the width through a subrequest to the
   // original; the test stands in for that service, so it checks the request the route makes, not the resizing.
   it("with transformations on, asks for the width from the original, in the format the browser takes", async () => {
-    const id = await shared(fixture.cookS);
+    const id = await shared();
     const original = `${api}/attachments/${id}/content`;
     const real = globalThis.fetch;
     const asked: { url: string; image: unknown }[] = [];
