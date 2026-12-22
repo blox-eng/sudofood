@@ -1,9 +1,10 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
 import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
-import { photoPlaces } from "../src/photos/places.ts";
+import { oldNames } from "../src/mcp/renamed.ts";
+import { photoPlaces, showsInTools } from "../src/photos/places.ts";
 import { commentSegment, intoJpeg, jpeg } from "./fixtures/images.ts";
-import { answerOf, modernTool, noForms } from "./mcp-client.ts";
+import { answerOf, connect, modernTool, noForms } from "./mcp-client.ts";
 
 const fixture = inject("auth");
 const [cook, author] = fixture.mcpAddPhotoCooks as [string, string];
@@ -158,7 +159,7 @@ describe("add_photo over MCP", () => {
         })),
       ]);
     }
-    for (const sentence of [photoPlaces.cover, photoPlaces.gallery, photoPlaces.step]) expect(form.message).toContain(sentence);
+    for (const sentence of [photoPlaces.cover, photoPlaces.gallery, showsInTools(photoPlaces.step)]) expect(form.message).toContain(sentence);
     expect(await rows()).toBe(before);
     expect(asked.length).toBe(fetched);
   });
@@ -213,6 +214,46 @@ describe("add_photo over MCP", () => {
     expect(await rows()).toBe(before);
     expect(asked.length).toBe(fetched);
     expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  // Each place's words are sudo.food's own, though they come under untrusted_text: an assistant that
+  // follows them must find the tool they name.
+  it("each place's words name only the cook's tools", async () => {
+    const { client } = await connect(cook);
+    const tools = new Set((await client.listTools()).tools.map((tool) => tool.name));
+    await client.close();
+    const recipe = await liveRecipe(cook);
+    const cookId = crypto.randomUUID();
+    const started = await exports.default.fetch(
+      new Request(`${api}/cooks/${cookId}`, {
+        method: "PUT",
+        headers: { authorization: `Bearer ${cook}`, "content-type": "application/json" },
+        body: JSON.stringify({ recipe_id: recipe, servings: 2 }),
+      }),
+    );
+    expect(started.status, await started.clone().text()).toBe(201);
+    const technique = await exports.default.fetch(
+      new Request(`${api}/techniques`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${cook}`, "content-type": "application/json" },
+        body: JSON.stringify({ name: `Photo sear ${crypto.randomUUID()}`, principle: "A dry surface browns.", heats: true }),
+      }),
+    );
+    expect(technique.status, await technique.clone().text()).toBe(201);
+    const { id: techniqueId } = (await technique.json()) as { id: string };
+
+    const shows: string[] = [];
+    for (const target of [{ recipe_id: recipe }, { cook_id: cookId }, { technique_id: techniqueId }]) {
+      const ask = answerOf(await modernTool(cook, "add_photo", { ...target, photos: [data] }, {}, noForms));
+      shows.push(...ask.untrusted_text.choices.map((choice: { shows: string }) => choice.shows));
+      shows.push(formOf(await modernTool(cook, "add_photo", { ...target, photos: [data] })).message);
+    }
+    await serviceCall(`/techniques?id=eq.${techniqueId}`, { method: "DELETE" });
+
+    const fields = new Set(["attachment_ids", "download_url"]);
+    const named = [...new Set(shows.flatMap((text) => text.match(/\b[a-z]+(?:_[a-z]+)+\b/g) ?? []))].filter((word) => !fields.has(word));
+    expect(named.filter((name) => Object.hasOwn(oldNames, name))).toEqual([]);
+    expect(named.filter((name) => !tools.has(name))).toEqual([]);
   });
 
   it("no forms: choices as text, then place", async () => {

@@ -352,6 +352,7 @@ These override the task text above where they differ.
 - Task 9: the end-date test spies on `Date.now`, as `tests/mcp-jobs.test.ts`'s expired-state test does, not `vi.setSystemTime` (answer 14): 100 days on, the sign-in's check, which reads `new Date()`, would refuse the token before the old name is read.
 - Task 9: the instructions are 1,594 characters; the parity test's limit goes from 2,400 to 1,600. `tests/mcp-read.test.ts`'s flow test checks "with record_step as answer" in place of "checkpoint-<step>", which record_step now names itself.
 - Task 9: get_shopping_list and list_exports over MCP are the old-name tests in `tests/mcp-renamed.test.ts`; their cases in `tests/not-implemented.test.ts` and `tests/mcp-errors.test.ts` go, and so does `tests/publish.test.ts`'s check of the shopping list's strangers' words over MCP. `tests/photos-off.test.ts`'s get_attachment_content case goes. get_me's answers in `tests/auth.test.ts` and `tests/mcp-auth.test.ts` are compared without `kitchen`, which other files change while they run.
+- After Task 9 (`fix(mcp): add_photo's choices name the tools that exist`): add_photo's `shows` named list_cook_steps, get_attachment and get_technique under untrusted_text, where the swap does not reach. The MCP path puts them in the job tools' words (`showsInTools` in `src/photos/places.ts`) before it marks the strangers' words; REST keeps the route names, as its callers call the routes.
 
 ## Cold read
 

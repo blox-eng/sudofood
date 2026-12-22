@@ -21,6 +21,7 @@ import { maxPhotos } from "../api/routes/photos.ts";
 import { downMessage } from "../api/errors.ts";
 import { readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
+import { showsInTools } from "../photos/places.ts";
 import { recordActivity } from "./activity.ts";
 import type { McpCaller } from "./http.ts";
 import { type Answer, badShape, done, errorMessage, errorResult, failed, refused } from "./errors.ts";
@@ -494,6 +495,13 @@ const photoBox = (asked: Record<string, unknown>, args: Record<string, unknown>)
     required: rows.map(([key]) => key),
   };
 };
+// add_photo's choices say where each place shows in the routes' words; an MCP assistant calls the job tools.
+function inToolWords(operationId: string, text: string): string {
+  if (operationId !== "add_photo") return text;
+  const answer = JSON.parse(text) as { choices?: PhotoChoice[] };
+  if (answer.choices === undefined) return text;
+  return JSON.stringify({ ...answer, choices: answer.choices.map((choice) => ({ ...choice, shows: showsInTools(choice.shows) })) });
+}
 const photoArgs = (content: Record<string, unknown>) => ({ place: photoRows.filter((key) => content[key] !== undefined).map((key) => content[key]) });
 const nothingAdded = "The cook cancelled. Nothing was added.";
 // A variation's form: what changed is the recipe author's words, so the message carries it inside untrusted_text.
@@ -566,8 +574,9 @@ async function answerConfirmable(
   // The route checks the arguments first (a 404 before any form), and says what would change.
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return errorResult(res);
-  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, await res.text()) }]);
-  const asked = (await res.json()) as Record<string, unknown>;
+  const text = inToolWords(tool, await res.text());
+  if (args.confirm === false) return done([{ type: "text", text: untrusted(tool, text) }]);
+  const asked = JSON.parse(text) as Record<string, unknown>;
   if (asked.confirm_needed === false) {
     const { confirm: _, ...sent } = args;
     const wrote = await callRoute(route, sent, env, caller);
@@ -607,7 +616,7 @@ async function answerTool(
   }
   const res = await callRoute(route, parsed.data, env, caller);
   if (!res.ok) return errorResult(res);
-  const text = await res.text();
+  const text = inToolWords(route.operationId, await res.text());
   const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
   if (route.operationId === "get_recipe") content.push(...(await coverLink(env, caller, JSON.parse(text) as RecipeRead)));
   if (route.operationId === "update_cook_step" && parsed.data.state === "done") {

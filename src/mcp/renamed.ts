@@ -8,7 +8,7 @@ export const renamedUntil = "2027-04-01";
 
 // Each route tool that went away, with the job that does its work now and how to call it for that work.
 // A name with no job is not built yet.
-const oldNames: Record<string, { tool: string; how: string } | undefined> = {
+export const oldNames: Record<string, { tool: string; how: string } | undefined> = {
   me: { tool: "get_me", how: "." },
   get_kitchen: { tool: "get_me", how: ": it gives the kitchen too." },
   put_kitchen: { tool: "save_kitchen", how: "." },
