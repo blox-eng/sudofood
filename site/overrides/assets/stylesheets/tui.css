@@ -318,7 +318,9 @@ body {
   margin: 2rem 0 1.2rem;
 }
 .md-typeset .assistants-pause,
-.md-typeset .hero-pause {
+.md-typeset .hero-pause,
+.md-typeset .slider .pause,
+.md-typeset .slider .cook {
   font: inherit;
   color: var(--muted);
   background: none;
@@ -329,7 +331,8 @@ body {
   cursor: pointer;
 }
 .md-typeset .assistants-pause[aria-pressed="true"],
-.md-typeset .hero-pause[aria-pressed="true"] {
+.md-typeset .hero-pause[aria-pressed="true"],
+.md-typeset .slider .pause[aria-pressed="true"] {
   color: var(--ground);
   background: var(--green);
   border-color: var(--green);

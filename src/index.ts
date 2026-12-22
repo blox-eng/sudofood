@@ -12,6 +12,7 @@ import { photoPages } from "./photos/link.ts";
 import { privileged } from "./store/privileged.ts";
 import { storageFetch } from "./storage.ts";
 import { cookieCook } from "./auth/session.ts";
+import { homeResponse } from "./web/home.ts";
 import { limitPage, notFoundPage, pageError, webPages } from "./web/pages.ts";
 import { recipeResponse } from "./web/recipe.ts";
 import { keptAtEdge, recipeIndexResponse, recipesResponse } from "./web/recipes.ts";
@@ -96,6 +97,7 @@ app.use(async (c, next) => {
   if (path === "/sitemap.xml" && (c.req.method === "GET" || c.req.method === "HEAD")) return sitemap(c);
   if (path === "/robots.txt" && (c.req.method === "GET" || c.req.method === "HEAD")) return robots(c);
   if (Object.hasOwn(recipeData, path) && (c.req.method === "GET" || c.req.method === "HEAD")) return recipeData[path]!(c);
+  if (path === "/" && (c.req.method === "GET" || c.req.method === "HEAD")) return homeResponse(c);
   // The site's built files come first, as they would with no Worker in front of them; the build makes
   // nothing at /recipes or under /recipes/, whose pages come from the database.
   if (c.req.method === "GET" || c.req.method === "HEAD") {

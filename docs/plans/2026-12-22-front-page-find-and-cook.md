@@ -324,6 +324,8 @@ The nits: the builder fixes each one in passing and writes one line for each und
 - 2026-12-22, Task 6: the section carries no `data-mcp`; the owner's answer 5 puts the MCP address on `<main data-mcp>`. `>_ cook` carries `data-id` and `data-title`; no prompt text is built in the markup.
 - 2026-12-22, Task 6 (the owner's nits): the section has `data-slider`; `data-reel` is on the first copy of each card only, and the `aria-hidden` repeats carry `data-id`. `src/web/slider.ts` exports `sliderCap = 24`, so Task 7 reads `recipeIndex(env, undefined, sliderCap)`.
 - 2026-12-22, Task 6: the cover `<img>` has `alt=""`, because the title is the link's text; an alt equal to the title would read it twice. The test file runs in the node pool (`vitest.config.ts`), as it needs no store.
+- 2026-12-22, Task 7: the slider's `[❚❚]` and `>_ cook` buttons take the hero pause button's style in `tui.css`, because the unstyled slider failed `e2e/landing.spec.ts`'s axe contrast check and each commit stays green; Task 8 restyles them.
+- 2026-12-22, Task 7: the slider page's `cache-control` is `public, max-age=60` (`cached`, now exported from `recipes.ts`) and it drops the built file's `etag`; the bare page keeps the asset's headers. The markup is one line, so the done-when's `grep -c` counts 1; `grep -o 'href="/recipes/[^"]*"' | sort -u | wc -l` counted 5 links for 5 published recipes on `wrangler dev`.
 
 ## Spec check
 

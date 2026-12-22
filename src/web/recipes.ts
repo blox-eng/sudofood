@@ -12,7 +12,7 @@ import { address, duration, plural, type View, views } from "./recipe-text.ts";
 // The page asks again on each key, so one read answers it: past this many, only the total grows.
 export const indexCap = 500;
 const maxCounts = 8;
-const cached = { "cache-control": "public, max-age=60" };
+export const cached = { "cache-control": "public, max-age=60" };
 
 // An empty query, as the page sends before anything is typed, matches everything.
 const filterOf = (text: string | undefined) => (text?.trim() ? text : undefined);
@@ -56,7 +56,7 @@ export type IndexItem = Awaited<ReturnType<typeof recipeIndex>>["items"][number]
 
 // An answer the same for every visitor, kept at the edge for a minute by its full URL: only a 200,
 // never a refusal. Tests may run without the edge cache or a context.
-async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>): Promise<Response> {
+export async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>): Promise<Response> {
   const cache = typeof caches === "undefined" ? undefined : caches.default;
   const head = c.req.method === "HEAD";
   const hit = await cache?.match(c.req.url);
