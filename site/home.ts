@@ -1,10 +1,11 @@
-// The front page's one script: the dish, the typed hero line and the hero's search box. Bundled by
+// The front page's one script: the dish, the typed hero line, the hero's search box and the recipe slider. Bundled by
 // scripts/build-site.ts into assets/home.js.
 
 import { cookPrompt } from "../src/web/agent-prompt.ts";
 import { SANDWICH, startHero, startMantra } from "./hero.ts";
 import { findKey } from "./keys.ts";
 import { h, searchBox } from "./search.ts";
+import { startSlider } from "./slider.ts";
 import { copyWithToast } from "./toast.ts";
 
 const shownMatches = 5;
@@ -67,3 +68,5 @@ const hint = document.querySelector<HTMLElement>(".find-key");
 if (hint) hint.textContent = findKey;
 const landing = document.querySelector<HTMLElement>(".landing");
 if (find?.form && landing?.dataset.mcp) startFind(find.form, find, landing.dataset.mcp);
+const slider = document.querySelector<HTMLElement>(".slider");
+if (slider && landing?.dataset.mcp) startSlider(slider, landing.dataset.mcp);

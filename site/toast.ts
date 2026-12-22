@@ -1,4 +1,5 @@
 // The copy toast of the front page's `>_` buttons. A refused clipboard shows the text, selected, to copy by hand.
+// It answers the toast, so a caller can keep what it copied from out from under it.
 
 const STAY = 5000;
 
@@ -19,7 +20,7 @@ function shown(): HTMLElement {
 
 const hide = () => toast && (toast.hidden = true);
 
-export async function copyWithToast(text: string) {
+export async function copyWithToast(text: string): Promise<HTMLElement> {
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -36,11 +37,14 @@ export async function copyWithToast(text: string) {
     close.addEventListener("click", hide);
     const line = document.createElement("p");
     line.textContent = "Press Ctrl+C or ⌘C, then paste it into your assistant.";
-    shown().replaceChildren(line, box, close);
+    const panel = shown();
+    panel.replaceChildren(line, box, close);
     box.focus();
     box.select();
-    return;
+    return panel;
   }
-  shown().textContent = "copied · Paste it into your assistant.";
+  const panel = shown();
+  panel.textContent = "copied · Paste it into your assistant.";
   timer = window.setTimeout(hide, STAY);
+  return panel;
 }

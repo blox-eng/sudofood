@@ -1,7 +1,10 @@
-import { expect, type Page } from "@playwright/test";
+import { devices, expect, type Locator, type Page } from "@playwright/test";
 import { cycle, dishes } from "../site/dishes.ts";
 import { mantras } from "../site/mantras.ts";
 import { cookPrompt } from "../src/web/agent-prompt.ts";
+import type { IndexItem } from "../src/web/recipes.ts";
+import { sliderMarkup } from "../src/web/slider.ts";
+import { jpeg } from "../tests/fixtures/images.ts";
 import { local, test } from "./hosts.ts";
 import { open, seriousIssues } from "./page-checks.ts";
 
@@ -350,6 +353,251 @@ test("each built dish sits centred, and a dish change never moves the page", asy
   }
 });
 
+// wrangler dev passes only the secrets wrangler.jsonc requires, so the local Worker has no Storage S3 key and
+// its cards have no photo. These tests serve the Worker's own page with a slider that sliderMarkup draws for
+// eight recipes whose photos are on this site: six play a cover and two step photos, porchetta has one photo
+// and the last none. Eight cards overflow the widest frame, so the row loops.
+const cover = (id: string) => `${local.site}/assets/e2e/${id}-0.jpg`;
+const played = (id: string) => [
+  { url: cover(id), alt: "", step: null },
+  { url: `${local.site}/assets/e2e/${id}-1.jpg`, alt: "", step: 2 },
+  { url: `${local.site}/assets/e2e/${id}-2.jpg`, alt: "", step: 5 },
+];
+const reelCard = (id: string, title: string, strip: { url: string; alt: string; step: number | null }[] = played(id)) =>
+  ({ id, title, level: "easy", total_minutes: 25, by: null, strip }) as unknown as IndexItem;
+const reelCards = [
+  reelCard("carbonara", "Spaghetti alla Carbonara"),
+  reelCard("calamari", "Calamari Fritti"),
+  reelCard("porchetta", "Porchetta di Ariccia", [{ url: cover("porchetta"), alt: "", step: null }]),
+  reelCard("doner", "Döner Kebab"),
+  reelCard("salmon", "Grilled Salmon"),
+  reelCard("e2e-six", "Six"),
+  reelCard("e2e-seven", "Seven"),
+  reelCard("e2e-eight", "Eight", []),
+];
+
+async function withReels(page: Page) {
+  await page.route(`${local.site}/assets/e2e/**`, (route) => route.fulfill({ contentType: "image/jpeg", body: Buffer.from(jpeg) }));
+  await page.route(`${local.site}/`, async (route) => {
+    const res = await route.fetch();
+    const slider = sliderMarkup(reelCards, reelCards.length, {} as Env).value;
+    await route.fulfill({ response: res, body: (await res.text()).replace(/<section class="slider"[\s\S]*?<\/section>/, slider) });
+  });
+}
+
+const track = (page: Page) => page.locator(".slider .track");
+const playState = (page: Page) => track(page).evaluate((row) => window.getComputedStyle(row).animationPlayState);
+const firstCopy = (page: Page, id: string) => page.locator(`.slider .card[data-id="${id}"]:not([aria-hidden])`);
+const where = (card: Locator) => card.locator(".where");
+const frame = (card: Locator) => card.locator(".photo img.frame:not([hidden])");
+const showRow = (page: Page) => track(page).evaluate((row) => row.scrollIntoView({ block: "center" }));
+const running = (page: Page) => page.evaluate(() => document.getAnimations().filter((animation: any) => animation.playState === "running").length);
+
+// The row moves, so a test points at a card where it is now: one that shows at least 100 px, and with
+// `frames`, one whose reel has that many. It answers the card and the middle of its part in view.
+async function cardInView(page: Page, frames?: number) {
+  const found = await page.evaluate((frames) => {
+    const reels = new Map([...document.querySelectorAll(".slider [data-reel]")].map((card: any) => [card.dataset.id, JSON.parse(card.dataset.reel).length]));
+    const cards = [...document.querySelectorAll(".slider .card")];
+    for (const [index, card] of cards.entries()) {
+      const box = card.getBoundingClientRect();
+      const left = Math.max(box.left, 10);
+      const right = Math.min(box.right, window.innerWidth - 10);
+      if (right - left >= 100 && box.top >= 0 && box.bottom <= window.innerHeight && (frames === undefined || reels.get(card.dataset.id) === frames))
+        return { index, id: card.dataset.id, x: (left + right) / 2, y: (box.top + box.bottom) / 2 };
+    }
+    return undefined;
+  }, frames);
+  expect(found, "a card in view").toBeDefined();
+  return { card: page.locator(".slider .card").nth(found!.index), ...found! };
+}
+
+test.describe("the slider", () => {
+  test("a hover stops the row and plays the steps", async ({ page }) => {
+    await withReels(page);
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await showRow(page);
+    expect(await playState(page)).toBe("running");
+    const { card, x, y } = await cardInView(page, 3);
+    await page.mouse.move(x, y);
+    await expect(page.locator(".slider")).toHaveAttribute("data-paused", "");
+    expect(await playState(page)).toBe("paused");
+    await page.clock.runFor(200);
+    await expect(frame(card)).toHaveCount(0);
+    await page.clock.runFor(50);
+    await expect(where(card)).toHaveText("step 2 · 1/3");
+    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg$/);
+    await page.clock.runFor(1800);
+    await expect(where(card)).toHaveText("step 5 · 2/3");
+    await expect(frame(card)).toHaveAttribute("src", /-2\.jpg$/);
+    await page.clock.runFor(1800);
+    await expect(where(card)).toHaveText("done · 3/3");
+    await expect(frame(card)).toHaveCount(0);
+    await expect(card.locator(".where .ticks i")).toHaveCount(3);
+    await page.clock.runFor(2999);
+    await expect(where(card)).toHaveText("done · 3/3");
+    await page.clock.runFor(1);
+    await expect(where(card)).toHaveText("step 2 · 1/3");
+    await page.mouse.move(x, y - 300, { steps: 4 });
+    await expect(where(card)).toHaveCount(0);
+    await expect(frame(card)).toHaveCount(0);
+    await expect(page.locator(".slider")).not.toHaveAttribute("data-paused");
+    expect(await playState(page)).toBe("running");
+  });
+
+  test("no step photo loads before a hover or tap", async ({ page }) => {
+    const asked: string[] = [];
+    page.on("request", (request) => asked.push(request.url()));
+    await withReels(page);
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await showRow(page);
+    const steps: string[] = await page.evaluate(() =>
+      [...document.querySelectorAll(".slider [data-reel]")].flatMap((card: any) => JSON.parse(card.dataset.reel).filter((frame: any) => frame.label !== "done").map((frame: any) => frame.src)),
+    );
+    expect(steps.length).toBeGreaterThan(0);
+    expect(asked.filter((url) => steps.includes(url))).toEqual([]);
+    const { id, x, y } = await cardInView(page, 3);
+    await page.mouse.move(x, y);
+    await page.clock.runFor(200);
+    expect(asked.filter((url) => steps.includes(url))).toEqual([]);
+    await page.clock.runFor(50);
+    await expect.poll(() => asked.filter((url) => steps.includes(url))).toEqual([`${local.site}/assets/e2e/${id}-1.jpg`]);
+  });
+
+  test("focus acts as hover, and Enter opens the card", async ({ page }) => {
+    await withReels(page);
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await page.locator(".slider .pause").focus();
+    await page.keyboard.press("Tab");
+    const card = firstCopy(page, "carbonara");
+    await expect(card.locator(".photo")).toBeFocused();
+    await expect(page.locator(".slider")).toHaveAttribute("data-paused", "");
+    await page.clock.runFor(250);
+    await expect(where(card)).toHaveText("step 2 · 1/3");
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/recipes\/carbonara$/);
+  });
+
+  test("[❚❚] stops and starts the row", async ({ page }) => {
+    await withReels(page);
+    await open(page);
+    const pause = page.getByRole("button", { name: "pause the slider" });
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "true");
+    await expect(page.locator(".slider")).toHaveAttribute("data-paused", "");
+    expect(await playState(page)).toBe("paused");
+    await pause.click();
+    await expect(pause).toHaveAttribute("aria-pressed", "false");
+    expect(await playState(page)).toBe("running");
+  });
+
+  test(">_ cook copies the card's prompt", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await withReels(page);
+    const problems = await open(page);
+    await page.getByRole("button", { name: "pause the slider" }).click();
+    const card = firstCopy(page, "carbonara");
+    await card.hover();
+    await card.getByRole("button", { name: ">_ cook" }).click();
+    await expect(page.getByRole("status")).toContainText("copied · Paste it into your assistant.");
+    expect(await page.evaluate(() => window.navigator.clipboard.readText())).toBe(cookPrompt({ id: "carbonara", title: "Spaghetti alla Carbonara" }, local.mcp));
+    expect(problems).toEqual([]);
+  });
+
+  test(">_ cook with the clipboard refused shows the prompt selected", async ({ page }) => {
+    await page.addInitScript(() => {
+      window.navigator.clipboard.writeText = () => Promise.reject(new window.DOMException("denied", "NotAllowedError"));
+    });
+    await withReels(page);
+    await open(page);
+    await page.getByRole("button", { name: "pause the slider" }).click();
+    const card = firstCopy(page, "carbonara");
+    await card.hover();
+    await card.getByRole("button", { name: ">_ cook" }).click();
+    const prompt = cookPrompt({ id: "carbonara", title: "Spaghetti alla Carbonara" }, local.mcp);
+    const box = page.getByRole("status").getByRole("textbox");
+    await expect(box).toBeFocused();
+    await expect(box).toHaveValue(prompt);
+    expect(await box.evaluate((area) => [area.selectionStart, area.selectionEnd])).toEqual([0, prompt.length]);
+  });
+
+  test("a card with one photo does not play", async ({ page }) => {
+    await withReels(page);
+    await page.clock.install();
+    await open(page);
+    await pauseClock(page);
+    await page.getByRole("button", { name: "pause the slider" }).click();
+    const card = firstCopy(page, "porchetta");
+    await card.hover();
+    await page.clock.runFor(10_000);
+    await expect(where(card)).toHaveText("1 photo");
+    await expect(card.locator(".photo img.frame")).toHaveCount(0);
+  });
+
+  test("a photo that fails becomes a tile", async ({ page }) => {
+    await withReels(page);
+    await page.route(cover("calamari"), (route) => route.abort());
+    await page.goto("/");
+    const card = firstCopy(page, "calamari");
+    await expect(card.locator(".tile")).toHaveText("# no photo yet");
+    await expect(card.locator(".photo img")).toHaveCount(0);
+    await expect(card.locator(".name")).toHaveText("Calamari Fritti");
+    await expect(card.locator(".name")).toHaveCSS("opacity", "1");
+  });
+
+  test("few recipes stand still", async ({ page }) => {
+    await open(page);
+    await expect(page.locator(".slider")).toHaveAttribute("data-still", "");
+    await expect(page.locator(".slider .card[aria-hidden]")).toHaveCount(0);
+    expect(await track(page).evaluate((row) => row.getAnimations().length)).toBe(0);
+    await expect(page.getByRole("button", { name: "pause the slider" })).toBeHidden();
+  });
+});
+
+test.describe("the slider on a phone", () => {
+  const { defaultBrowserType: _, ...iPhone } = devices["iPhone 13"];
+  test.use(iPhone);
+
+  test("touch: first tap plays, second tap opens", async ({ page }) => {
+    await withReels(page);
+    await open(page);
+    await showRow(page);
+    const { card, id, x, y } = await cardInView(page);
+    await page.touchscreen.tap(x, y);
+    await expect(card).toHaveClass(/active/);
+    await expect(card.locator(".facts")).toHaveCSS("opacity", "1");
+    await expect(page.locator(".slider")).toHaveAttribute("data-paused", "");
+    await expect(page).toHaveURL(`${local.site}/`);
+    await page.touchscreen.tap(x, y);
+    await expect(page).toHaveURL(new RegExp(`/recipes/${id}$`));
+  });
+
+  test("the toast leaves the card free", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await withReels(page);
+    await open(page);
+    // The worst case: the row at the bottom of the screen, where the toast comes up.
+    await track(page).evaluate((row) => window.scrollBy(0, row.getBoundingClientRect().bottom - window.innerHeight + 2));
+    const { card, x, y } = await cardInView(page);
+    await page.touchscreen.tap(x, y);
+    await card.getByRole("button", { name: ">_ cook" }).tap();
+    const toast = page.getByRole("status");
+    await expect(toast).toContainText("copied · Paste it into your assistant.");
+    await expect
+      .poll(async () => {
+        const [a, b] = [(await toast.boundingBox())!, (await card.boundingBox())!];
+        return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+      })
+      .toBe(false);
+  });
+});
+
 test.describe("under prefers-reduced-motion", () => {
   test.use({ reducedMotion: "reduce" });
 
@@ -360,6 +608,35 @@ test.describe("under prefers-reduced-motion", () => {
     expect(await page.locator(".hero").evaluate((hero) => hero.getAnimations({ subtree: true }).filter((animation: any) => animation.playState === "running").length)).toBe(0);
     await dishButton(page).click();
     expect(await page.locator(".hero").evaluate((hero) => hero.getAnimations({ subtree: true }).length)).toBe(0);
+    expect(problems).toEqual([]);
+  });
+
+  test("reduced motion: nothing on the page runs, and the slider's frames change only by hand", async ({ page }) => {
+    await withReels(page);
+    await page.clock.install();
+    const problems = await open(page);
+    await pauseClock(page);
+    await page.waitForTimeout(1000);
+    expect(await running(page)).toBe(0);
+    await expect(page.getByRole("button", { name: "pause the slider" })).toBeHidden();
+    await expect(page.locator(".slider .card[aria-hidden]").first()).toBeHidden();
+    const card = firstCopy(page, "carbonara");
+    await card.hover();
+    await page.clock.runFor(10_000);
+    await expect(where(card)).toHaveText("done · 3/3");
+    await expect(card.locator(".photo img.frame")).toHaveCount(0);
+    const next = card.getByRole("button", { name: "next photo" });
+    const back = card.getByRole("button", { name: "previous photo" });
+    await next.click();
+    await expect(where(card)).toHaveText("step 2 · 1/3");
+    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg$/);
+    await next.click();
+    await expect(where(card)).toHaveText("step 5 · 2/3");
+    await back.click();
+    await back.click();
+    await expect(where(card)).toHaveText("done · 3/3");
+    await expect(frame(card)).toHaveCount(0);
+    expect(await running(page)).toBe(0);
     expect(problems).toEqual([]);
   });
 

@@ -661,7 +661,9 @@ body:has(.landing) .tui-footer {
     opacity: 1;
   }
 }
-/* The recipes the Worker fills in: a row the visitor scrolls by hand. */
+/* The recipes the Worker fills in. Without script, a row the visitor scrolls by hand; site/slider.ts
+   runs it (--loop is one copy's width, --slide its time at 30 px a second) and pauses it with data-paused.
+   At rest a card is its photo; its details lie over the photo while it is open, so opening moves nothing. */
 .md-typeset .slider {
   margin: 1rem 0 0;
 }
@@ -685,38 +687,154 @@ body:has(.landing) .tui-footer {
   gap: 18px;
   overflow-x: auto;
 }
-.md-typeset .slider .card {
-  flex: 0 0 280px;
+.md-typeset .slider.live:not([data-still]) {
+  overflow: hidden;
 }
-.md-typeset .slider .card img {
+.md-typeset .slider.live:not([data-still]) .track {
+  overflow: visible;
+  /* A steady speed. */
+  animation: slide var(--slide) cubic-bezier(0, 0, 1, 1) infinite;
+}
+.md-typeset .slider.live[data-paused] .track {
+  animation-play-state: paused;
+}
+.md-typeset .slider[data-still] .pause {
+  display: none;
+}
+@keyframes slide {
+  to {
+    transform: translateX(calc(-1 * var(--loop)));
+  }
+}
+.md-typeset .slider .card {
+  position: relative;
+  flex: 0 0 280px;
+  height: 210px;
+  overflow: hidden;
+  font-size: 0.7rem;
+}
+.md-typeset .slider .photo {
+  display: block;
+  position: relative;
+  height: 210px;
+}
+.md-typeset .slider .photo img {
   display: block;
   width: 280px;
   height: 210px;
   object-fit: cover;
 }
+.md-typeset .slider .photo .frame {
+  position: absolute;
+  inset: 0;
+}
+.md-typeset .slider .photo img[hidden] {
+  display: none;
+}
 .md-typeset .slider .tile {
   display: flex;
   align-items: center;
   justify-content: center;
+  box-sizing: border-box;
   height: 210px;
   border: 1px dashed var(--line);
   color: var(--muted);
 }
-.md-typeset .slider .name {
-  display: block;
+.md-typeset .slider :is(.name, .facts, .where) {
+  position: absolute;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  margin: 0;
+  padding: 0.3rem 0.6rem;
+  background: var(--ground);
 }
-.md-typeset .slider .open {
-  margin-left: 0.6rem;
+.md-typeset .slider .name {
+  top: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.md-typeset .slider :is(.facts, .where) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.md-typeset .slider .facts {
+  bottom: 2.6rem;
+}
+.md-typeset .slider .where {
+  top: auto;
+  bottom: 4.1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.md-typeset .slider .ticks {
+  display: flex;
+  gap: 3px;
+}
+.md-typeset .slider .ticks i {
+  width: 6px;
+  height: 6px;
+  background: var(--line);
+}
+.md-typeset .slider .ticks i.on {
+  background: var(--green);
+}
+.md-typeset .slider :is(.cook, .open) {
+  position: absolute;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 2.2rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--ground);
 }
 .md-typeset .slider .cook {
+  left: 0;
   font: inherit;
   color: var(--orange);
-  background: none;
   border: 1px solid #5a3d2e;
-  padding: 0.4rem 0.6rem;
-  min-height: 2.2rem;
   white-space: nowrap;
   cursor: pointer;
+}
+.md-typeset .slider .open {
+  right: 0;
+}
+.md-typeset .slider .steps button {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  translate: 0 -50%;
+  min-width: 2.2rem;
+  min-height: 2.2rem;
+  font: inherit;
+  color: var(--ink);
+  background: var(--ground);
+  border: 1px solid var(--line-green);
+  cursor: pointer;
+}
+.md-typeset .slider .steps .back {
+  left: 0;
+}
+.md-typeset .slider .steps .next {
+  right: 0;
+}
+/* At rest the details are out of sight and out of reach, but still read: the title names the link. */
+.md-typeset .slider .card :is(.name, .facts, .cook, .open) {
+  opacity: 0;
+  pointer-events: none;
+}
+.md-typeset .slider .card.active :is(.name, .facts, .cook, .open),
+.md-typeset .slider:not(.live) .card:is(:hover, :focus-within) :is(.name, .facts, .cook, .open),
+.md-typeset .slider .card:has(.tile) .name {
+  opacity: 1;
+  pointer-events: auto;
 }
 .md-typeset .connect .panel {
   margin-top: 1.4rem;
@@ -914,8 +1032,17 @@ body:has(.landing) .tui-footer {
     animation: none;
   }
   .md-typeset .assistants .assistants-track [aria-hidden="true"],
-  .md-typeset .assistants-pause {
+  .md-typeset .assistants-pause,
+  .md-typeset .slider .card[aria-hidden="true"],
+  .md-typeset .slider .pause {
     display: none;
+  }
+  .md-typeset .slider.live:not([data-still]) {
+    overflow: visible;
+  }
+  .md-typeset .slider.live:not([data-still]) .track {
+    overflow-x: auto;
+    animation: none;
   }
 }
 /* On a phone the dish comes first, 220 px tall. */
