@@ -20,9 +20,10 @@ async function withSlider(c: Context<{ Bindings: Env }>): Promise<Response> {
 }
 
 // Without its recipes the page answers bare and is not kept, so the edge never keeps a page with none.
+// One copy whatever the query, so `/?anything` cannot make a database read each.
 export async function homeResponse(c: Context<{ Bindings: Env }>): Promise<Response> {
   try {
-    return await keptAMinute(c, () => withSlider(c));
+    return await keptAMinute(c, () => withSlider(c), new URL("/", c.req.url).href);
   } catch (err) {
     console.error("home: the slider's recipes did not load", err, err instanceof Error ? err.cause : undefined);
     const page = await builtPage(c);

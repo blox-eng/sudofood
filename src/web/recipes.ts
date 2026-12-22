@@ -54,12 +54,12 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
 
 export type IndexItem = Awaited<ReturnType<typeof recipeIndex>>["items"][number];
 
-// An answer the same for every visitor, kept at the edge for a minute by its full URL: only a 200,
-// never a refusal. Tests may run without the edge cache or a context.
-export async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>): Promise<Response> {
+// An answer the same for every visitor, kept at the edge for a minute by its full URL, or by `key`:
+// only a 200, never a refusal. Tests may run without the edge cache or a context.
+export async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>, key = c.req.url): Promise<Response> {
   const cache = typeof caches === "undefined" ? undefined : caches.default;
   const head = c.req.method === "HEAD";
-  const hit = await cache?.match(c.req.url);
+  const hit = await cache?.match(key);
   if (hit) {
     // A copy: the cache's own answer has headers that later middleware cannot set.
     const copy = new Response(head ? null : hit.body, hit);
@@ -68,7 +68,7 @@ export async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Pro
   }
   const res = await make();
   if (cache && res.status === 200) {
-    const stored = cache.put(c.req.url, res.clone());
+    const stored = cache.put(key, res.clone());
     try {
       c.executionCtx.waitUntil(stored);
     } catch {

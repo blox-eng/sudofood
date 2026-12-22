@@ -8,12 +8,13 @@ const fixture = inject("auth");
 const site = "https://sudo.food";
 const split = { ...env, PUBLIC_ORIGIN: site, API_URL: "https://api.sudo.food", MCP_URL: "https://mcp.sudo.food" };
 
-// Each request from its own address and at its own URL, so neither the read limit nor the edge cache
-// carries over from another test.
-async function home(init?: RequestInit): Promise<Response> {
+// Each request from its own address, so the read limit does not carry over from another test. The
+// edge keeps one copy of the front page whatever the query, so a fresh request drops it first.
+async function home(init?: RequestInit, query = "", fresh = true): Promise<Response> {
+  if (fresh) await caches.default.delete(`${site}/`);
   const address = `192.0.2.${1 + Math.floor(Math.random() * 250)}`;
   const ctx = createExecutionContext();
-  const res = await worker.fetch(new Request(`${site}/?try=${crypto.randomUUID()}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), split, ctx);
+  const res = await worker.fetch(new Request(`${site}/${query}`, { redirect: "manual", headers: { "cf-connecting-ip": address }, ...init }), split, ctx);
   await waitOnExecutionContext(ctx);
   return res;
 }
@@ -72,6 +73,26 @@ describe("the front page", () => {
       expect(body).not.toContain("data-slider");
       expect(body).not.toContain("0 recipes");
       expect(res.headers.get("cache-control")).not.toBe("public, max-age=60");
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("a query does not make a new database read", async () => {
+    const links = (body: string) => [...body.matchAll(/href="\/recipes\/[^"]+"/g)].map(([link]) => link);
+    const first = await home();
+    expect(first.status).toBe(200);
+    const expected = links(await first.text());
+    expect(expected.length).toBeGreaterThan(0);
+    const spy = vi.spyOn(globalThis, "fetch");
+    try {
+      for (const query of ["?bust=1", "?bust=2"]) {
+        const res = await home(undefined, query, false);
+        expect(res.status).toBe(200);
+        expect(links(await res.text()), query).toEqual(expected);
+      }
+      const store = spy.mock.calls.filter(([input]) => (input instanceof Request ? input.url : String(input)).startsWith(env.SUPABASE_URL));
+      expect(store.length).toBe(0);
     } finally {
       spy.mockRestore();
     }
