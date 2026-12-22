@@ -52,6 +52,8 @@ export async function recipeIndex(env: Env, text: string | undefined, cap = inde
   return { total, items };
 }
 
+export type IndexItem = Awaited<ReturnType<typeof recipeIndex>>["items"][number];
+
 // An answer the same for every visitor, kept at the edge for a minute by its full URL: only a 200,
 // never a refusal. Tests may run without the edge cache or a context.
 async function keptAMinute(c: Context<{ Bindings: Env }>, make: () => Promise<Response>): Promise<Response> {

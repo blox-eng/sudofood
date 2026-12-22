@@ -28,6 +28,7 @@ const nodeTests = [
   "tests/mantras.test.ts",
   "tests/daily-cap-words.test.ts",
   "tests/web-type-scale.test.ts",
+  "tests/web-slider.test.ts",
   "tests/fetch-link.test.ts",
   "tests/eval-grade.test.ts",
 ];
