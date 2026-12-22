@@ -112,11 +112,29 @@ describe("the front page", () => {
     await hit.body?.cancel();
   });
 
-  it("a new build's page never gets the previous build's kept copy", async () => {
-    await (await home()).text();
+  const deploy = (id: string) => ({ ...split, CF_VERSION_METADATA: { id, tag: "", timestamp: "" } }) as Env;
+
+  it("the front page's edge copy belongs to one deploy, whatever the query", async () => {
+    const [one, two] = [deploy(`${run}-1`), deploy(`${run}-2`)];
+    expect(await frontPageKey(one, site)).not.toBe(await frontPageKey(two, site));
+    expect(await frontPageKey(one, `${site}/?a=1`)).toBe(await frontPageKey(one, site));
+    await (await home(undefined, "", true, one)).text();
+    const other = await home(undefined, "", true, two);
+    expect(other.headers.get("x-cache")).toBeNull();
+    await other.text();
+    const same = await home(undefined, "?any=1", false, one);
+    expect(same.headers.get("x-cache")).toBe("hit");
+    await same.text();
+    for (const bindings of [one, two]) await caches.default.delete(await frontPageKey(bindings, site));
+  });
+
+  // A runtime without the version binding keys the copy on the built page's etag.
+  it("without a version id, a new build's page never gets the previous build's kept copy", async () => {
+    const { CF_VERSION_METADATA: _, ...unversioned } = split as Env & { CF_VERSION_METADATA?: unknown };
+    await (await home(undefined, "", true, unversioned as Env)).text();
     const marker = `<meta name="build" content="${run}">`;
     const rebuilt = {
-      ...split,
+      ...unversioned,
       ASSETS: {
         async fetch(input: RequestInfo | URL, init?: RequestInit) {
           const built = await env.ASSETS.fetch(new Request(input, init));

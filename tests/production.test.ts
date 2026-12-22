@@ -48,6 +48,8 @@ describe("env.production", () => {
     expect(Object.keys(vars).sort()).toEqual([...Object.keys(local.vars), "API_URL", "MCP_URL", "SUPABASE_PUBLISHABLE_KEY", "IMAGE_TRANSFORMS"].sort());
     expect(production.ratelimits).toEqual(local.ratelimits);
     expect(production.durable_objects).toEqual(local.durable_objects);
+    expect(local.version_metadata).toEqual({ binding: "CF_VERSION_METADATA" });
+    expect(production.version_metadata).toEqual(local.version_metadata);
     expect(production.secrets).toEqual(local.secrets);
     expect(production.assets).toEqual(local.assets);
     expect(production.triggers).toEqual(local.triggers);

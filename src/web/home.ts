@@ -19,13 +19,15 @@ async function withSlider(c: Context<{ Bindings: Env }>): Promise<Response> {
   return new Response(res.body, { status: res.status, headers });
 }
 
-// home.js and tui.css keep their names across deploys, so the edge keeps one copy per build (the built
-// page's etag) and the browser asks again each time: an old page never meets a new script.
+// home.js, tui.css and the slider's markup change with a deploy while index.html may not, so the edge
+// keeps one copy per deploy and the browser asks again each time: an old page never meets a new script.
+// A runtime without the version binding keys it on the built page's etag.
 export async function frontPageKey(env: Env, url: string): Promise<string> {
   const page = new URL("/", url);
-  const built = await env.ASSETS.fetch(new Request(page, { method: "HEAD" }));
   const key = new URL(page);
-  key.searchParams.set("build", built.headers.get("etag") ?? "");
+  const version = env.CF_VERSION_METADATA?.id;
+  if (version) key.searchParams.set("deploy", version);
+  else key.searchParams.set("build", (await env.ASSETS.fetch(new Request(page, { method: "HEAD" }))).headers.get("etag") ?? "");
   return key.href;
 }
 
