@@ -35,12 +35,17 @@ describe("env.production", () => {
     expect(local.build.command).toBeUndefined();
   });
 
+  it("turns on the zone's image transformations, which only the production zone has", () => {
+    expect(vars.IMAGE_TRANSFORMS).toBe("on");
+    expect(local.vars.IMAGE_TRANSFORMS).toBeUndefined();
+  });
+
   it("keeps the Worker's name, so its Durable Objects stay the same namespace", () => {
     expect(production.name).toBe("sudofood");
   });
 
   it("has every var, binding and required secret of the local Worker", () => {
-    expect(Object.keys(vars).sort()).toEqual([...Object.keys(local.vars), "API_URL", "MCP_URL", "SUPABASE_PUBLISHABLE_KEY"].sort());
+    expect(Object.keys(vars).sort()).toEqual([...Object.keys(local.vars), "API_URL", "MCP_URL", "SUPABASE_PUBLISHABLE_KEY", "IMAGE_TRANSFORMS"].sort());
     expect(production.ratelimits).toEqual(local.ratelimits);
     expect(production.durable_objects).toEqual(local.durable_objects);
     expect(production.secrets).toEqual(local.secrets);

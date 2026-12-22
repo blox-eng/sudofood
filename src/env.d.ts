@@ -5,6 +5,8 @@ interface Env {
   SUPABASE_S3_SECRET_ACCESS_KEY?: string;
   // Only in tests: vitest.config.ts passes it for scripts/dump-tools.sh.
   DUMP_TOOLS?: string;
+  // "on" only in production, where the zone has image transformations (src/web/renditions.ts).
+  IMAGE_TRANSFORMS?: string;
 }
 
 declare namespace Cloudflare {
@@ -12,5 +14,6 @@ declare namespace Cloudflare {
     SUPABASE_S3_ACCESS_KEY_ID?: string;
     SUPABASE_S3_SECRET_ACCESS_KEY?: string;
     DUMP_TOOLS?: string;
+    IMAGE_TRANSFORMS?: string;
   }
 }
