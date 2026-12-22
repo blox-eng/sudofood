@@ -290,6 +290,16 @@ describe("the static pages' headers", () => {
     }
   });
 
+  it("let pages show images from the site and the API's photo route, and nowhere else", () => {
+    const dir = pageWith("<p>cook logs</p>");
+    try {
+      expect(headers(dir, local)).toContain("; img-src 'self' data: http://api.localhost:8787; ");
+      expect(headers(dir, split)).toContain("; img-src 'self' data: https://api.sudo.food; ");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("let pages connect to the site and the API host, and nowhere else", () => {
     const dir = pageWith("<p>cook logs</p>");
     try {

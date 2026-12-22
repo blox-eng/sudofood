@@ -248,7 +248,7 @@ export function headers(dist: string, hosts: Hosts): string {
     "default-src 'none'",
     `script-src 'self' ${[...hashes].sort().join(" ")}`,
     "style-src 'self'",
-    "img-src 'self' data:",
+    `img-src 'self' data: ${apiOrigin}`,
     "font-src 'self'",
     "manifest-src 'self'",
     `connect-src 'self' ${apiOrigin}`,

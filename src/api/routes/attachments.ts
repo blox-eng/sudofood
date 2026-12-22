@@ -159,6 +159,9 @@ export const deleteAttachment = createRoute({
   },
 });
 
+const cardWidths = ["320", "640"] as const;
+type CardWidth = (typeof cardWidths)[number];
+
 export const getAttachmentContent = createRoute({
   ...publicRead,
   path: "/attachments/{id}/content",
@@ -167,10 +170,15 @@ export const getAttachmentContent = createRoute({
   description:
     "Answers with the bytes of a file you can read. A file anyone may read is kept at the edge; a private one needs your sign-in. " +
     "Through MCP, it returns the file's address as download_url, to fetch with the same sign-in.",
-  request: { params: z.object({ id: attachmentId }) },
+  request: {
+    params: z.object({ id: attachmentId }),
+    query: z.object({
+      w: z.enum(cardWidths, { error: "w is 320 or 640." }).optional().openapi({ description: "A width in pixels, for a card: 320 or 640." }),
+    }),
+  },
   responses: {
     200: {
-      description: "The file, stripped of its metadata.",
+      description: "The file, stripped of its metadata; with w, scaled down to that width.",
       content: Object.fromEntries(photoTypes.map((type) => [type, { schema: z.string().openapi({ format: "binary" }) }])),
     },
     ...oneResponses,
@@ -200,6 +208,43 @@ async function readable(c: Context<ApiEnv>, id: string): Promise<Row> {
 // alone: a new query string fetches nothing from Storage. A private file is read from Storage each time.
 const contentKey = (url: string, id: string) => new Request(new URL(`/attachments/${id}/content`, url));
 
+// A card-size copy is kept under its width and format, so the delete removes every one of them.
+const formats = ["avif", "webp", "original"] as const;
+type Format = (typeof formats)[number];
+const sizedKey = (url: string, id: string, width: CardWidth, format: Format) =>
+  new Request(new URL(`/attachments/${id}/content?w=${width}&f=${format}`, url));
+const contentKeys = (url: string, id: string) => [
+  contentKey(url, id),
+  ...cardWidths.flatMap((width) => formats.map((format) => sizedKey(url, id, width, format))),
+];
+
+function formatFor(env: Env, accept: string | undefined): Format {
+  if (env.IMAGE_TRANSFORMS !== "on") return "original";
+  if (/image\/avif/.test(accept ?? "")) return "avif";
+  return /image\/webp/.test(accept ?? "") ? "webp" : "original";
+}
+
+const keptForAYear = "public, max-age=31536000, immutable";
+
+// Cloudflare's image service reads the original through this same route, so a deleted or hidden photo
+// is refused here before any copy is served.
+async function scaled(original: string, width: CardWidth, format: Format): Promise<Response> {
+  const image = { width: Number(width), fit: "scale-down", ...(format !== "original" && { format }) } as const;
+  const res = await fetch(original, { cf: { image } });
+  if (!res.ok) {
+    console.error("attachments: the image service answered a resize", original, width, res.status, await res.text());
+    throw unavailable();
+  }
+  return new Response(res.body, {
+    headers: {
+      "content-type": res.headers.get("content-type") ?? "application/octet-stream",
+      "cache-control": keptForAYear,
+      "x-content-type-options": "nosniff",
+      vary: "accept",
+    },
+  });
+}
+
 const resting = "Photos are resting until tomorrow; everything else works.";
 
 // Counts a read from Storage against the reader's share and the day's byte budget (0022, 0023): false past either.
@@ -216,19 +261,25 @@ async function withinBudget(env: Env, bytes: number, reader: string | null): Pro
   return (await res.json()) === true;
 }
 
-async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
+async function content(c: Context<ApiEnv>, id: string, width?: CardWidth): Promise<Response> {
   let caller: Promise<Cook | undefined> | undefined;
   const cook = () => (caller ??= readerCook(c));
   const shared = await readOne(db(c.env), id);
   const row = shared ?? (c.req.header("authorization") === undefined ? undefined : await readOne(db(c.env, (await cook())?.token), id));
   if (row === undefined) throw noAttachment(id);
   if (row.status !== "uploaded") throw new ApiError(404, "not-found", `The file '${id}' has no content yet: its upload is not confirmed.`);
-  const key = contentKey(c.req.url, id);
+  const format = formatFor(c.env, c.req.header("accept"));
+  const key = width ? sizedKey(c.req.url, id, width, format) : contentKey(c.req.url, id);
   if (shared) {
     const hit = await caches.default.match(key);
     if (hit) {
       const res = new Response(hit.body, hit);
       res.headers.set("x-cache", "hit");
+      return res;
+    }
+    if (width && c.env.IMAGE_TRANSFORMS === "on") {
+      const res = await scaled(contentKey(c.req.url, id).url, width, format);
+      await caches.default.put(key, res.clone());
       return res;
     }
   }
@@ -245,7 +296,7 @@ async function content(c: Context<ApiEnv>, id: string): Promise<Response> {
     headers: {
       "content-type": row.content_type ?? "application/octet-stream",
       "content-length": stored.headers.get("content-length") ?? String(row.bytes),
-      "cache-control": shared ? "public, max-age=31536000, immutable" : "private, no-store",
+      "cache-control": shared ? keptForAYear : "private, no-store",
       "x-content-type-options": "nosniff",
     },
   });
@@ -422,8 +473,8 @@ export function addAttachmentRoutes(app: OpenAPIHono<ApiEnv>) {
       if (((await res.json()) as unknown[]).length === 0) throw noAttachment(id);
       // A file left behind here has no row, so the hourly cron removes it.
       await Promise.all([fileKey(id), uploadKey(id)].map(async (key) => (await storageFetch(c.env, "DELETE", key)).body?.cancel()));
-      await Promise.all([caches.default.delete(new Request(new URL(`/attachments/${id}`, c.req.url))), caches.default.delete(contentKey(c.req.url, id))]);
+      await Promise.all([new Request(new URL(`/attachments/${id}`, c.req.url)), ...contentKeys(c.req.url, id)].map((key) => caches.default.delete(key)));
       return c.body(null, 204);
     })
-    .openapi(getAttachmentContent, (c) => content(c, c.req.valid("param").id));
+    .openapi(getAttachmentContent, (c) => content(c, c.req.valid("param").id, c.req.valid("query").w));
 }

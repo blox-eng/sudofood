@@ -23,7 +23,7 @@ function startFind(form: HTMLFormElement, input: HTMLInputElement, mcp: string) 
   input.setAttribute("aria-autocomplete", "list");
   input.setAttribute("aria-describedby", "find-err");
 
-  // The CSP lets only this site's photos in, and the index names the photo host's originals.
+  // The index names each photo's original, too large for a thumbnail.
   const box = searchBox({ input, list, matches, error, limit: shownMatches, photos: false, copy: (item) => void copyWithToast(cookPrompt(item.id, mcp)) });
   const query = () => input.value.trim();
   const show = () => (drop.hidden = !query() || query().toLowerCase() === SANDWICH);

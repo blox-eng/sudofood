@@ -380,7 +380,7 @@ async function withReels(page: Page) {
   await page.route(`${local.site}/assets/e2e/**`, (route) => route.fulfill({ contentType: "image/jpeg", body: Buffer.from(jpeg) }));
   await page.route(`${local.site}/`, async (route) => {
     const res = await route.fetch();
-    const slider = sliderMarkup(reelCards, reelCards.length, {} as Env).value;
+    const slider = sliderMarkup(reelCards, reelCards.length).value;
     await route.fulfill({ response: res, body: (await res.text()).replace(/<section class="slider"[\s\S]*?<\/section>/, slider) });
   });
 }
@@ -428,10 +428,10 @@ test.describe("the slider", () => {
     await expect(frame(card)).toHaveCount(0);
     await page.clock.runFor(50);
     await expect(where(card)).toHaveText("step 2 · 1/3");
-    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg$/);
+    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg\?w=320$/);
     await page.clock.runFor(1800);
     await expect(where(card)).toHaveText("step 5 · 2/3");
-    await expect(frame(card)).toHaveAttribute("src", /-2\.jpg$/);
+    await expect(frame(card)).toHaveAttribute("src", /-2\.jpg\?w=320$/);
     await page.clock.runFor(1800);
     await expect(where(card)).toHaveText("done · 3/3");
     await expect(frame(card)).toHaveCount(0);
@@ -465,7 +465,7 @@ test.describe("the slider", () => {
     await page.clock.runFor(200);
     expect(asked.filter((url) => steps.includes(url))).toEqual([]);
     await page.clock.runFor(50);
-    await expect.poll(() => asked.filter((url) => steps.includes(url))).toEqual([`${local.site}/assets/e2e/${id}-1.jpg`]);
+    await expect.poll(() => asked.filter((url) => steps.includes(url))).toEqual([`${local.site}/assets/e2e/${id}-1.jpg?w=320`]);
   });
 
   test("focus acts as hover, and Enter opens the card", async ({ page }) => {
@@ -542,7 +542,7 @@ test.describe("the slider", () => {
 
   test("a photo that fails becomes a tile", async ({ page }) => {
     await withReels(page);
-    await page.route(cover("calamari"), (route) => route.abort());
+    await page.route((url) => url.href.startsWith(cover("calamari")), (route) => route.abort());
     await page.goto("/");
     const card = firstCopy(page, "calamari");
     await expect(card.locator(".tile")).toHaveText("# no photo yet");
@@ -629,7 +629,7 @@ test.describe("under prefers-reduced-motion", () => {
     const back = card.getByRole("button", { name: "previous photo" });
     await next.click();
     await expect(where(card)).toHaveText("step 2 · 1/3");
-    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg$/);
+    await expect(frame(card)).toHaveAttribute("src", /-1\.jpg\?w=320$/);
     await next.click();
     await expect(where(card)).toHaveText("step 5 · 2/3");
     await back.click();

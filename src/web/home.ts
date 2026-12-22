@@ -9,7 +9,7 @@ const builtPage = (c: Context<{ Bindings: Env }>) => c.env.ASSETS.fetch(new Requ
 
 async function withSlider(c: Context<{ Bindings: Env }>): Promise<Response> {
   const { items, total } = await recipeIndex(c.env, undefined, sliderCap);
-  const markup = sliderMarkup(items, total, c.env).value;
+  const markup = sliderMarkup(items, total).value;
   const page = await builtPage(c);
   const res = new HTMLRewriter().on(slot, { element: (el) => void el.replace(markup, { html: true }) }).transform(page);
   const headers = new Headers(res.headers);
