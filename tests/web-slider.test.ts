@@ -1,3 +1,4 @@
+import { parseFragment } from "parse5";
 import { describe, expect, it } from "vitest";
 import type { IndexItem } from "../src/web/recipes.ts";
 import { rendition } from "../src/web/renditions.ts";
@@ -32,9 +33,10 @@ const item = (id: string, strip: Photo[] = [], over: Partial<IndexItem> = {}): I
 });
 const items = (n: number) => Array.from({ length: n }, (_, i) => item(`r${i}`, [own(`c${i}`)]));
 
-const entities: Record<string, string> = { lt: "<", gt: ">", quot: '"', "#39": "'", amp: "&" };
-// One pass, as a browser reads it: a tag is dropped, an entity is its character, never read again as a tag.
-const text = (markup: string) => markup.replace(/<[^>]*>|&(lt|gt|quot|#39|amp);/g, (_, entity?: string) => (entity ? entities[entity]! : "")).trim();
+// The text a browser would show: parse5 drops the tags and decodes the entities.
+type Node = { nodeName: string; value?: string; childNodes?: Node[] };
+const textOf = (node: Node): string => (node.nodeName === "#text" ? node.value! : (node.childNodes ?? []).map(textOf).join(""));
+const text = (markup: string) => textOf(parseFragment(markup) as Node).trim();
 const cards = (markup: string) => markup.match(/<article[\s\S]*?<\/article>/g) ?? [];
 const opening = (card: string) => card.match(/<article[^>]*>/)![0];
 const shown = (markup: string) => cards(markup).filter((card) => !opening(card).includes('aria-hidden="true"'));
