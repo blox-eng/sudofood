@@ -763,11 +763,11 @@ describe("recipeDocument", () => {
     expect(/<meta name="description" content="([^"]*)">/.exec(long.markup)?.[1]!.length).toBeLessThanOrEqual(160);
   });
 
-  it("lets this page show images from the API and lets the edge keep it for five minutes", async () => {
+  it("lets this page show images from the API and lets the edge keep it for a minute", async () => {
     const { res } = await draw(carbonara);
 
     expect(res.headers.get("content-security-policy")).toContain(`img-src 'self' ${split.API_URL}`);
-    expect(res.headers.get("cache-control")).toBe("public, max-age=300");
+    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
   });
 
   it("tells the cook how to connect their assistant", async () => {

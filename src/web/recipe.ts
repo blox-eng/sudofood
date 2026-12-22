@@ -146,7 +146,7 @@ function stepFigures({ minutes, target }: RecipePage["steps"][number]): string {
   return [time, core].filter(Boolean).join(" · ");
 }
 const stepText = (step: RecipePage["steps"][number]) => [step.text, stepFigures(step)].filter(Boolean).join(" ");
-const pageSeconds = 300;
+const pageSeconds = 60;
 const day = (timestamp: string) => timestamp.slice(0, 10);
 
 // 160 characters is what a search result shows; the facts stay and the title gives way.
@@ -265,10 +265,12 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
 
 const pageKey = (env: Env, slug: string) => `${readHosts(env).site}/recipes/${slug}`;
 
-// The owner's change goes live: the page leaves the edge. Only this data centre's copy, the one the owner reads.
-export const forgetRecipePage = (env: Env, slug: string) => caches.default.delete(pageKey(env, slug));
+// The owner's change goes live: the page leaves this data centre's edge. Another data centre's copy, as
+// when a cloud assistant adds the photos, lives out its minute. The change is saved either way.
+export const forgetRecipePage = (env: Env, slug: string) =>
+  caches.default.delete(pageKey(env, slug)).catch((err) => console.error("recipe page: the edge copy was not cleared", slug, err));
 
-// The page at /recipes/<slug>, kept at the edge for five minutes; the browser asks again each time. Only a
+// The page at /recipes/<slug>, kept at the edge for a minute; the browser asks again each time. Only a
 // page is kept, never a 404, so a recipe the owner publishes is live at once, and forgetRecipePage makes
 // their change show at once. Tests may run without the edge cache or a context.
 export async function recipeResponse(c: Context<{ Bindings: Env }>, slug: string): Promise<Response> {
