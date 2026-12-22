@@ -20,19 +20,11 @@ export const breatherMessage = "sudo.food is taking a breather. Try again tomorr
 export const maxBatch = 20;
 export const batchMessage = `Send at most ${maxBatch} calls in one batch.`;
 
-// The address of a request from outside, or undefined for one from inside: Cloudflare sets CF-Connecting-IP
-// on every request from outside, so a request without it comes from the Worker itself (an MCP tool calling
-// the API in-process). The image service fetches an original back as loopback, through its proxy: the
-// visitor's own request for the size was counted where it came in. No outside request carries loopback.
-export function outsideAddress(request: Request): string | undefined {
-  const address = request.headers.get("cf-connecting-ip") ?? undefined;
-  const resizing = address === "127.0.0.1" && (request.headers.get("via") ?? "").includes("image-resizing-proxy");
-  return resizing ? undefined : address;
-}
-
 // The address is only a key of the binding's counter at the edge; it is never stored.
+// Cloudflare sets CF-Connecting-IP on every request from outside, so a request without it comes from
+// inside the Worker (an MCP tool calling the API in-process) and was counted where it came in.
 async function allowed(env: Env, limiter: RateLimit, request: Request, cookId: string | undefined, calls: number): Promise<boolean> {
-  const address = outsideAddress(request);
+  const address = request.headers.get("cf-connecting-ip");
   if (!address || calls === 0) return true;
   // The binding takes a call while the count is below its limit, whatever the call's delta, so a
   // delta larger than a batch may be is never sent.
@@ -137,12 +129,12 @@ export const formAllowed = (env: Env, request: Request) => allowed(env, env.FORM
 export const assetAllowed = (env: Env, request: Request, cookId: string | undefined) => allowed(env, env.ASSET_LIMIT, request, cookId, 1);
 
 // A public read's refusal, if any: the minute's reads of the cook, or with no sign-in of the address
-// under the anonymous limit, then the day's pool. A read from inside (no outside address)
+// under the anonymous limit, then the day's pool. A read from inside the Worker (no CF-Connecting-IP)
 // was counted where it came in and has no execution context of its own, so it never reaches the pool.
 export async function publicReadRefusal<E extends { Bindings: Env }>(c: Context<E>, cookId: string | undefined): Promise<ApiError | undefined> {
   const within = cookId === undefined ? await anonymousReadAllowed(c.env, c.req.raw) : await readAllowed(c.env, c.req.raw, cookId);
   if (!within) return new ApiError(429, "rate-limited", readLimitMessage(cookId));
-  const outside = outsideAddress(c.req.raw) !== undefined;
+  const outside = c.req.header("cf-connecting-ip") !== undefined;
   if (cookId === undefined && outside && !(await anonymousDayOpen(c.env, (promise) => c.executionCtx.waitUntil(promise)))) {
     return new ApiError(503, "daily-limit", breatherMessage);
   }

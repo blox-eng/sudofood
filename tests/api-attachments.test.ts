@@ -6,6 +6,7 @@ import worker from "../src/index.ts";
 import { concat, exifWithGps, fakeGps, intoJpeg, jpeg, png, resized, webp } from "./fixtures/images.ts";
 import { connect } from "./mcp-client.ts";
 import { resetAnonymousReads } from "../src/limits.ts";
+import { resizeMark } from "../src/api/routes/attachments.ts";
 
 const fixture = inject("auth");
 const cookI = decodeJwt(fixture.cookI).sub!;
@@ -418,24 +419,32 @@ describe("a download_url is the API's own address, never Storage's", () => {
     }
   });
 
-  // Production: the image service fetches the original back from this route as 127.0.0.1, via its proxy. Every
-  // visitor's resize in a data centre shares that address; each visitor's own request was already counted.
-  it("does not count the image service's fetch of an original against a minute's limit, and counts a bare loopback", async () => {
-    const resizer = { "cf-connecting-ip": "127.0.0.1", via: "1.1 image-resizing-proxy" };
-    for (let n = 0; n < inject("anonReadsPerMinute") + 3; n++) {
-      const res = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, resizer);
-      expect(res.status, `read ${n + 1}`).toBe(404);
-      await res.arrayBuffer();
-    }
-    // The same address without the proxy's mark is an outside address like any other.
-    const bare = { "cf-connecting-ip": "127.0.0.1" };
-    const answers: number[] = [];
+  // Production: the image service fetches the original back from this route as 127.0.0.1, so every visitor's
+  // resize in a data centre would share one address. The fetch scaled() sends carries a mark of its photo's
+  // id; anyone can send loopback through /cdn-cgi/image, but no one else can make the mark.
+  it("lets scaled()'s marked fetch of a shared original past the minute's limits, and nothing unmarked or mismarked", async () => {
+    const { id } = await uploaded(gpsJpeg, fixture.cookS);
+    const cook = await started(fixture.cookS);
+    expect((await asS("PATCH", `http://api.localhost:8787/cooks/${cook.id}`, { attachment_ids: [id], status: "done" })).status).toBe(200);
+    const resizer = { "cf-connecting-ip": `2001:db8:c01d::d:${crypto.randomUUID().slice(0, 4)}`, via: "1.1 image-resizing-proxy" };
+    // The address's minute, spent on unknown ids: the proxy's mark on the request alone lifts nothing.
+    const spent: number[] = [];
     for (let n = 0; n <= inject("anonReadsPerMinute"); n++) {
-      const res = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, bare);
-      answers.push(res.status);
+      const res = await download(`${api}/attachments/${crypto.randomUUID()}/content`, undefined, resizer);
+      spent.push(res.status);
       await res.arrayBuffer();
     }
-    expect(answers.at(-1), answers.join(" ")).toBe(429);
+    expect(spent.at(-1), spent.join(" ")).toBe(429);
+
+    const other = crypto.randomUUID();
+    for (const wrong of ["", "?r=forged", `?r=${await resizeMark(env, other)}`]) {
+      const res = await download(`${api}/attachments/${id}/content${wrong}`, undefined, resizer);
+      expect(res.status, wrong || "no mark").toBe(429);
+      await res.arrayBuffer();
+    }
+    const marked = await download(`${api}/attachments/${id}/content?r=${await resizeMark(env, id)}`, undefined, resizer);
+    expect(marked.status).toBe(200);
+    expect(new Uint8Array(await marked.arrayBuffer()).length).toBeGreaterThan(0);
   });
 
   it("still counts a private photo's reads, and an unknown id's, against the anonymous minute's reads", async () => {
@@ -620,11 +629,13 @@ describe("a card-size photo comes through the photo route", () => {
   it("with transformations on, asks for the width from the original, in the format the browser takes", async () => {
     const id = await shared();
     const original = `${api}/attachments/${id}/content`;
+    // The original's address, with the mark that lets the image service's fetch past the minute's limits.
+    const fetched = `${original}?r=${await resizeMark(env, id)}`;
     const real = globalThis.fetch;
     const asked: { url: string; image: unknown }[] = [];
     const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = input instanceof Request ? input.url : String(input);
-      if (url !== original) return real(input, init);
+      if (!url.startsWith(`${original}?`)) return real(input, init);
       asked.push({ url, image: (init as RequestInit & { cf?: { image?: unknown } })?.cf?.image });
       return new Response(webp, { headers: { "content-type": "image/webp" } });
     });
@@ -635,7 +646,7 @@ describe("a card-size photo comes through the photo route", () => {
       expect(res.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
       expect(res.headers.get("vary")?.split(/,\s*/)).toContain("accept");
       expect(new Uint8Array(await res.arrayBuffer())).toEqual(webp);
-      expect(asked).toEqual([{ url: original, image: { width: 640, fit: "scale-down", format: "webp" } }]);
+      expect(asked).toEqual([{ url: fetched, image: { width: 640, fit: "scale-down", format: "webp" } }]);
     } finally {
       spy.mockRestore();
     }
