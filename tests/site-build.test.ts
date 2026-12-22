@@ -136,6 +136,14 @@ describe("the built site", () => {
     expect(nav).toMatch(/<a href="\/connect\/"[^>]*>[^<]*connect<\/a>/);
   });
 
+  // The headline's bold words are its largest paint: a bold face found only through the CSS cost mobile a round trip.
+  it("preloads both faces the headline paints in", () => {
+    const page = readFileSync(join(out, "index.html"), "utf8");
+    for (const face of ["Regular", "Bold"]) {
+      expect(page).toContain(`<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-${face}.woff2">`);
+    }
+  });
+
   it("titles the landing page with the headline, and every other page with its own name first", () => {
     expect(readFileSync(join(out, "index.html"), "utf8")).toContain(`<title>sudo.food · ${HEADLINE}</title>`);
     expect(readFileSync(join(out, "docs", "filters", "index.html"), "utf8")).toMatch(/<title>[^<]+ · sudo\.food<\/title>/);

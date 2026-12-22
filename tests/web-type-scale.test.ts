@@ -27,6 +27,16 @@ const page: RecipePage = {
   estimatedServings: false,
 };
 
+describe("the fonts", () => {
+  it("a recipe page preloads both faces its headings paint in", async () => {
+    const app = new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page));
+    const markup = await (await app.request("/", {}, hosts)).text();
+    for (const face of ["Regular", "Bold"]) {
+      expect(markup).toContain(`<link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-${face}.woff2">`);
+    }
+  });
+});
+
 describe("reading levels", () => {
   it("the docs carry the same type scale", () => {
     const css = readFileSync("site/overrides/assets/stylesheets/tui.css", "utf8");
