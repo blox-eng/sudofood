@@ -391,14 +391,16 @@ describe("a download_url is the API's own address, never Storage's", () => {
         Array.from({ length: 40 }, async () => {
           const res = await download(url, undefined, address);
           await res.arrayBuffer();
-          return res.status;
+          return { status: res.status, hit: res.headers.get("x-cache") === "hit" };
         }),
       );
-      const served = answers.filter((status) => status === 200).length;
+      // A request that lands after the first copy is kept is a cache hit: served, and charged nothing.
+      const served = answers.filter((each) => each.status === 200 && !each.hit).length;
       expect(served).toBeGreaterThan(0);
       expect(downloads.count()).toBeLessThanOrEqual(inject("anonReadsPerMinute"));
       expect(downloads.count()).toBe(served);
-      expect(answers.filter((status) => status !== 200).every((status) => status === 429), answers.join(" ")).toBe(true);
+      const said = answers.map((each) => `${each.status}${each.hit ? " hit" : ""}`).join(", ");
+      expect(answers.filter((each) => each.status !== 200).every((each) => each.status === 429), said).toBe(true);
 
       // A second address spends its anonymous minute on unknown ids; the cached photo still answers it.
       const spent = { "cf-connecting-ip": `2001:db8:c01d::b:${crypto.randomUUID().slice(0, 4)}` };
