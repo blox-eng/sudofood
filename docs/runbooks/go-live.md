@@ -213,18 +213,20 @@ gh secret set SUPABASE_SECRET_KEY --env production --repo "$ORG/sudofood"
 
 Check: `gh secret list --env production --repo "$ORG/sudofood"` shows six names: the five of step 2 and this one. Until the two S3 keys are added there, the deploy's photo step prints a warning and the deploy goes on.
 
-### 11. Cloudflare: the zone's rate-limiting rule
+### 11. Cloudflare: the zone's edge rules
 
 The free plan has one rate-limiting rule, with one period (10 seconds) and one block time (10 seconds). It is the outer guard for the 100,000 Worker requests of the day: a request that the rule blocks never reaches the Worker, so it does not count.
 Rule shape (2026-12-11, chosen at the MCP deploy; kept 2026-12-13): one rule for all three hosts, `sudo.food`, `api.sudo.food` and `mcp.sudo.food`, at 40 requests per 10 seconds per address in each Cloudflare data centre, blocked for 10 seconds. It is the only edge guard for the site's sign-in and for requests to `mcp.sudo.food` that carry no token. The Worker's own limits (`ANON_READ_LIMIT`, `READ_LIMIT`) guard what gets past it.
-`scripts/edge-rate-rule.sh` puts this rule on the zone. It replaces its own earlier rule, found by its description `sudo.food: 40 requests per 10 s per address`, and keeps any other rule, so run it again after any change to it. When the rule is already in place, a run changes nothing.
+The second rule (2026-12-23) blocks every request whose path starts with `/cdn-cgi/image/`, on every host. The Worker resizes photos itself, through `fetch` with `cf.image`, and the rule does not see those requests. Without the rule, anyone can resize any photo of the zone through that path, past the Worker's limits.
+`scripts/edge-rules.sh` puts both rules on the zone. Each rule replaces its own earlier copy, found by its description (`sudo.food: 40 requests per 10 s per address`, `sudo.food: no direct image transformations`), and keeps any other rule, so run it again after any change to it. When the rules are already in place, a run changes nothing.
 1. Make an API token with **Zone WAF: Edit** for the zone `sudo.food`, and find the zone id (the zone's **Overview** page, right column). Set both in your own shell only: `CLOUDFLARE_ZONE_ID` and `CLOUDFLARE_API_TOKEN`.
-2. Read what it would do: `scripts/edge-rate-rule.sh --dry-run`.
-   Check: it prints the request address and the rule, and sends nothing.
+2. Read what it would do: `scripts/edge-rules.sh --dry-run`.
+   Check: it prints two request addresses and two rules, and sends nothing.
 3. Delete the dashboard rule of an earlier go-live, if one exists: the free plan holds one rule, and Cloudflare refuses the second.
-4. Run it once, after step 12 has created the hosts: `scripts/edge-rate-rule.sh`.
-   Check: it prints `Rule 'sudo.food: 40 requests per 10 s per address' is in place: 1 rule(s) in the phase.`
-5. Check that the rule blocks: `for i in $(seq 60); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/recipes; done` shows `200` at first and `429` at the end.
+4. Run it once, after step 12 has created the hosts: `scripts/edge-rules.sh`.
+   Check: it prints `Rule 'sudo.food: 40 requests per 10 s per address' is in place: 1 rule(s) in the phase.` and `Rule 'sudo.food: no direct image transformations' is in place`.
+5. Check that the rate rule blocks: `for i in $(seq 60); do curl -s -o /dev/null -w '%{http_code} ' https://api.sudo.food/recipes; done` shows `200` at first and `429` at the end.
+6. Check that the image rule blocks: `curl -s -o /dev/null -w '%{http_code}\n' https://sudo.food/cdn-cgi/image/width=50/https://api.sudo.food/attachments/<a photo id>/content` shows `403`, and the same photo through the Worker, `https://api.sudo.food/attachments/<a photo id>/content?w=640`, shows `200`.
 
 ### 12. The first deploy
 
@@ -288,7 +290,7 @@ What the check of `list_activity` looks at: the activity record keeps, for 90 da
 2. `pnpm check` exits 0.
 3. Migrations 0024 to 0027 are applied. `pnpm exec supabase migration list --remote="<the Session pooler URL>"` shows `0024`, `0025`, `0026` and `0027` in both the local and the remote column.
 4. Supabase's auth settings carry the new mail: `curl -s "https://api.supabase.com/v1/projects/$REF/config/auth" -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" | jq '{mailer_otp_exp, mailer_subjects_magic_link, mailer_subjects_confirmation}'` shows `3600` and `Sign in to sudo.food` twice. If it does not, do the PATCH of step 8.6 again (it holds the link and code template, the subject and `mailer_otp_exp`).
-5. The edge rule is on (step 11): `scripts/edge-rate-rule.sh` printed `is in place`, and `curl -s "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/http_ratelimit/entrypoint" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '[.result.rules[].description]'` lists `sudo.food: 40 requests per 10 s per address`.
+5. The edge rules are on (step 11): `scripts/edge-rules.sh` printed `is in place` twice, and `curl -s "https://api.cloudflare.com/client/v4/zones/$CLOUDFLARE_ZONE_ID/rulesets/phases/http_ratelimit/entrypoint" -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" | jq '[.result.rules[].description]'` lists `sudo.food: 40 requests per 10 s per address`.
 6. Deploy: `CLOUDFLARE_ENV=production pnpm exec wrangler deploy` ends with the Worker's three routes. The `v2` migration deletes `McpSession`. The deploy builds the site for production first (`env.production.build` in `wrangler.jsonc`), so the local build that `pnpm check` leaves in `dist/`, with `localhost:8787` as the MCP address, never ships. Check: `curl -s https://sudo.food/ | grep -c localhost` shows `0`.
    Check: the output shows `Deleted class McpSession` (or the Durable Objects page lists none).
 7. A request with no token, a foreign origin and the discovery document:
