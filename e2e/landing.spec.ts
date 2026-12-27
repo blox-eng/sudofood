@@ -564,6 +564,31 @@ test.describe("the slider on a phone", () => {
   const { defaultBrowserType: _, ...iPhone } = devices["iPhone 13"];
   test.use(iPhone);
 
+  // 2026-12-27: on a phone the row only slid by itself, and a swipe moved nothing.
+  test("a swipe moves the row, which then runs on by itself", async ({ page }) => {
+    await withReels(page);
+    await open(page);
+    await showRow(page);
+    const at = () => track(page).evaluate((row) => row.scrollLeft);
+    const before = await at();
+    await expect.poll(at, { message: "the row runs by itself" }).toBeGreaterThan(before + 10);
+    // A finger drags 200 px to the left.
+    const box = (await track(page).boundingBox())!;
+    const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+    const cdp = await page.context().newCDPSession(page);
+    const swiped = await at();
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+    for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - i * 20, y }] });
+    await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+    await expect.poll(at, { message: "the swipe moved the row" }).toBeGreaterThan(swiped + 150);
+    // The fling settles before the row rests.
+    await page.waitForTimeout(500);
+    const left = await at();
+    await page.waitForTimeout(1000);
+    expect(await at(), "it rests after a swipe").toBeLessThan(left + 5);
+    await expect.poll(at, { message: "and then runs on", timeout: 6000 }).toBeGreaterThan(left + 10);
+  });
+
   test("touch: first tap plays, second tap opens", async ({ page }) => {
     await withReels(page);
     await open(page);
