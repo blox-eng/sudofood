@@ -3,6 +3,10 @@ import { test } from "./hosts.ts";
 
 // What page.evaluate reads in the browser; the project's lib has no DOM types.
 declare const getComputedStyle: (element: unknown) => { fontSize: string; fontWeight: string; color: string };
+declare const document: {
+  documentElement: { scrollWidth: number };
+  querySelector(selector: string): { insertAdjacentHTML(where: string, markup: string): void } | null;
+};
 
 type Look = { size: number; weight: string; color: string; top: number };
 
@@ -99,6 +103,17 @@ for (const width of [390, 1280]) {
 
 test.describe("at 390 px", () => {
   test.use({ viewport: { width: 390, height: 800 } });
+
+  // A phone zoomed out to fit a recipe whose photo strip ran wider than the screen, header and all
+  // (2026-12-27: White Sandwich Bread with eight photos drew 745 px wide).
+  test("a recipe with many photos stays as wide as the phone", async ({ page }) => {
+    await page.goto("/recipes/carbonara");
+    await page.evaluate(() => {
+      const thumb = '<a href="#"><img src="data:," alt="" style="width:96px;height:64px"><small>step 1</small></a>';
+      document.querySelector("main > section")!.insertAdjacentHTML("afterbegin", `<nav class="strip" aria-label="Photos">${thumb.repeat(8)}</nav>`);
+    });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  });
 
   test("the menu closes on a tap outside it and on Escape", async ({ page }) => {
     for (const path of barPages) {

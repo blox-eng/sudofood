@@ -38,6 +38,7 @@ const style = `
 @font-face{font-family:'JetBrains Mono';font-weight:700;font-display:swap;src:url(/assets/fonts/JetBrainsMono-Bold.woff2) format('woff2')}
 body{margin:0;min-height:100vh;background:#0f1110;color:#d9d4c7;font:14px/22px 'JetBrains Mono','JetBrains Mono fallback',ui-monospace,Menlo,Consolas,monospace;display:grid;grid-template-rows:auto 1fr;justify-items:center}
 main{width:min(560px,calc(100vw - 24px));padding:24px 0;display:grid;gap:22px;align-self:center}
+main>*{min-width:0}
 main.wide{width:min(1200px,calc(100vw - 24px));align-self:start;container-type:inline-size}
 body>header{width:min(1200px,calc(100vw - 24px));display:flex;gap:0 16px}
 body>header a{color:#d9d4c7;text-decoration:none;gap:7px}
