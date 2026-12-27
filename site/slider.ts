@@ -1,13 +1,15 @@
-// The front page's recipe slider, drawn by src/web/slider.ts. The row runs by CSS at 30 px a second and
-// stops while a card is open: hovered, focused or tapped. An open card shows its details and plays its
-// reel, the step photos then the cover; a step photo is fetched only when its frame first shows. With
-// reduced motion nothing runs, and ‹ › step the open card's frames. Without script the row scrolls by hand.
+// The front page's recipe slider, drawn by src/web/slider.ts. The row runs at 30 px a second: by CSS, or
+// on a touch screen by scrolling, so a finger can swipe it. It stops while a card is open: hovered,
+// focused or tapped. An open card shows its details and plays its reel, the step photos then the cover;
+// a step photo is fetched only when its frame first shows. With reduced motion nothing runs, and ‹ ›
+// step the open card's frames. Without script the row scrolls by hand.
 
 import { cookPrompt } from "../src/web/agent-prompt.ts";
 import { h } from "./search.ts";
 import { copyWithToast } from "./toast.ts";
 
 const pxPerSecond = 30;
+const restAfterTouch = 2000;
 const hoverIntent = 250;
 const stepFor = 1800;
 const coverFor = 3000;
@@ -37,10 +39,11 @@ export function startSlider(section: HTMLElement, mcp: string) {
   // One copy's width, the distance the row runs before it starts again.
   const cards = track.children;
   const unique = track.querySelectorAll(".card:not([aria-hidden])").length;
-  if (cards[unique] instanceof HTMLElement && cards[0] instanceof HTMLElement) {
-    const loop = cards[unique].offsetLeft - cards[0].offsetLeft;
+  const loop = cards[unique] instanceof HTMLElement && cards[0] instanceof HTMLElement ? cards[unique].offsetLeft - cards[0].offsetLeft : 0;
+  if (loop > 0) {
     track.style.setProperty("--loop", `${loop}px`);
     track.style.setProperty("--slide", `${loop / pxPerSecond}s`);
+    if (!reduced && window.matchMedia("(hover: none)").matches) runByScroll(section, track, loop);
   }
 
   // A cover that failed before this script ran. A zero width alone is not enough: a tiny photo has one at this size.
@@ -152,6 +155,41 @@ export function startSlider(section: HTMLElement, mcp: string) {
 
   document.addEventListener("visibilitychange", () => document.hidden && rest());
   section.classList.add("live");
+}
+
+// A touch screen has no hover, and a finger swipes: there the row is a scroller that this moves, not
+// the CSS animation. A touch or a swipe stops it for restAfterTouch; an open card stops it too.
+function runByScroll(section: HTMLElement, track: HTMLElement, loop: number) {
+  section.setAttribute("data-scroll", "");
+  // scrollLeft rounds to whole pixels; pos keeps the fraction, and a gap over 2 px is the finger's.
+  let pos = track.scrollLeft;
+  let last = performance.now();
+  let restUntil = 0;
+  const hold = () => (restUntil = performance.now() + restAfterTouch);
+  track.addEventListener("touchstart", hold, { passive: true });
+  track.addEventListener("touchmove", hold, { passive: true });
+  track.addEventListener(
+    "scroll",
+    () => {
+      if (Math.abs(track.scrollLeft - pos) <= 2) return;
+      pos = track.scrollLeft;
+      hold();
+    },
+    { passive: true },
+  );
+  const tick = (now: number) => {
+    const elapsed = Math.min(now - last, 100);
+    last = now;
+    if (now >= restUntil && !section.hasAttribute("data-paused")) {
+      pos += (pxPerSecond * elapsed) / 1000;
+      // Past one copy the row starts again; swiped back to the start, it moves on a copy.
+      if (pos >= loop) pos -= loop;
+      if (pos <= 0) pos += loop;
+      track.scrollLeft = pos;
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
 }
 
 // On a phone the toast spans the bottom of the screen: the page moves up so it never hides the card.

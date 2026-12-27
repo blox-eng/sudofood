@@ -698,6 +698,15 @@ body:has(.landing) .tui-footer {
 .md-typeset .slider.live[data-paused] .track {
   animation-play-state: paused;
 }
+/* A touch screen: the script scrolls the row, so a finger can swipe it. */
+.md-typeset .slider.live[data-scroll] .track {
+  overflow-x: auto;
+  animation: none;
+  scrollbar-width: none;
+}
+.md-typeset .slider.live[data-scroll] .track::-webkit-scrollbar {
+  display: none;
+}
 .md-typeset .slider[data-still] .pause {
   display: none;
 }
