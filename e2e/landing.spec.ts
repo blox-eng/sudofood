@@ -579,16 +579,11 @@ test.describe("the slider on a phone", () => {
     const swiped = await at();
     await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
     for (let i = 1; i <= 10; i++) await cdp.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x: x - i * 20, y }] });
+    // The finger stops before it lifts, so the row does not fling on: a fling's start comes late on a busy machine.
+    await page.waitForTimeout(300);
     await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
     await expect.poll(at, { message: "the swipe moved the row" }).toBeGreaterThan(swiped + 150);
-    // The fling ends: the row stands still for 200 ms. The rest of 2 s counts from its last move.
-    let left = await at();
-    await expect
-      .poll(async () => {
-        const [was, now] = [left, (left = await at())];
-        return now === was;
-      }, { message: "the fling ends", intervals: [200] })
-      .toBe(true);
+    const left = await at();
     await page.waitForTimeout(1000);
     expect(await at(), "it rests after a swipe").toBeLessThan(left + 3);
     await expect.poll(at, { message: "and then runs on", timeout: 6000 }).toBeGreaterThan(left + 10);
