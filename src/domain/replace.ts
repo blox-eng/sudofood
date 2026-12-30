@@ -72,8 +72,32 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
 
 const weighed = (grams: number) => `${forDisplay(grams)} g`;
 
+type CookLine = Cook["ingredients"][number];
+
+// The standard of a food the cook put in, when it is one the recipe did not reckon with: an added food,
+// or one in the cook's words or from their pantry that needs more heat than the food it replaces. What the
+// recipe itself holds or offers as a swap is its author's choice. Null for no such food.
+function newStandard({ name, tags, added, left_out, replacement }: CookLine): Standard | null {
+  if (added !== undefined) return hottestFor(tags, name);
+  if (left_out || (replacement?.from !== "own" && replacement?.from !== "pantry")) return null;
+  const standard = hottestFor(replacement.tags, replacement.name);
+  return standard !== null && standard.core_c > (hottestFor(tags, name)?.core_c ?? Number.NEGATIVE_INFINITY) ? standard : null;
+}
+
+// The later step that heats a food whose own steps do not, such as the baking of an egg in the dough: the
+// last one that lists all the recipe's other ingredients of each of the food's steps, so the food is in
+// what it heats. Undefined when one of those steps lists none, or when the recipe's own target there is
+// cooler than the food needs: that target is never raised for a food the step does not name.
+function laterHeat(version: Version, line: CookLine, holding: number[], standard: Standard, heats: (technique: string) => boolean): number | undefined {
+  const beside = holding.map((n) => version.steps[n]!.ingredient_ids.filter((id) => id !== line.id));
+  if (beside.length === 0 || beside.some((ids) => ids.length === 0)) return undefined;
+  const last = version.steps.findLastIndex((step, n) => n > holding.at(-1)! && heats(step.technique) && beside.flat().every((id) => step.ingredient_ids.includes(id)));
+  const step = version.steps[last];
+  return step === undefined || (step.target !== undefined && step.target.core_c < standard.core_c) ? undefined : last;
+}
+
 // The cook's steps with every change applied again from the recipe's own steps: a note on each step of a
-// changed line, and an added line in the step it goes in. A line left out stays in its steps, which
+// changed line, and an added line in the step it goes in and in the later step that heats it. A line left out stays in its steps, which
 // safety.ts checks. A swap or an added food with a standard hotter than a target of its steps raises that
 // target, and gives its last heating step a target when it has none (the step targetProblems reads). For a
 // food with no known standard that replaces one with a standard, a warning there.
@@ -103,6 +127,19 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
     }
   };
 
+  // A food that none of its own steps heats: a later step does, or the cook hears that nothing does.
+  const heatLater = (line: CookLine, name: string, holding: number[]) => {
+    const standard = newStandard(line);
+    if (standard === null || lastHeating(holding) !== undefined) return;
+    const later = laterHeat(version, line, holding, standard, heats);
+    if (later !== undefined) {
+      steps[later]!.ingredient_ids.push(line.id);
+      reach(standard, name, [later]);
+    }
+    const note = later === undefined ? `${name} is not heated in this step. It must reach ${standard.core_c} °C before you serve.` : `${name} must reach ${standard.core_c} °C in step ${later + 1}.`;
+    for (const n of holding) notes[n]!.push(note);
+  };
+
   for (const line of cook.ingredients) {
     const { replacement } = line;
     const holding = steps.flatMap((step, n) => (step.ingredient_ids.includes(line.id) ? [n] : []));
@@ -112,7 +149,7 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
       const standard = hottestFor(line.tags, line.name);
       if (standard === null) continue;
       reach(standard, line.name, holding);
-      if (lastHeating(holding) === undefined) say(`${line.name} is not heated in this step. It must reach ${standard.core_c} °C before you serve.`);
+      heatLater(line, line.name, holding);
     } else if (line.left_out) {
       say(`left out: ${line.name}`);
     } else if (replacement?.from === "amount") {
@@ -125,21 +162,16 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
       else if (last !== undefined && hottestFor(line.tags, line.name) !== null) {
         notes[last]!.push(`sudo.food has no safe temperature for ${replacement.name}; check it before you serve.`);
       }
+      heatLater(line, replacement.name, holding);
     }
   }
   return { ...cook, steps: steps.map((step, n) => (notes[n]!.length > 0 ? { ...step, replacement_notes: notes[n] } : step)) };
 }
 
-// Whether the cook put in a food with a safe temperature that no step heats: one they added, or one in
-// their own words or from their pantry in place of a food that has none. A raw food the recipe itself
-// holds or offers as a swap is its author's choice.
+// Whether no step heats a food the cook put in that needs it. The steps are withReplacements', so a food
+// that a later step heats is listed there.
 export function neverHeated(cook: Cook, heats: (technique: string) => boolean): boolean {
-  return cook.ingredients.some(({ id, name, tags, added, left_out, replacement }) => {
-    const swapped = replacement?.from === "own" || replacement?.from === "pantry";
-    const food = added !== undefined ? { name, tags } : swapped && !left_out && hottestFor(tags, name) === null ? replacement : undefined;
-    if (food === undefined || hottestFor(food.tags, food.name) === null) return false;
-    return !cook.steps.some((step) => step.ingredient_ids.includes(id) && heats(step.technique));
-  });
+  return cook.ingredients.some((line) => newStandard(line) !== null && !cook.steps.some((step) => step.ingredient_ids.includes(line.id) && heats(step.technique)));
 }
 
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
@@ -197,7 +229,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
     if (line.added === undefined) return [];
     const id = freeId(idFor(line.name));
     ingredients.push({ id, name: line.name, tags: line.tags, grams: scaleBack(line.grams ?? 0), part: "added", role: "seasoning" });
-    return [{ id, name: line.name, step: line.added.step }];
+    return [{ id, from: line.id, name: line.name, step: line.added.step }];
   });
 
   // A pointer names its ingredient by position, so it follows the line, or goes with it.
@@ -215,7 +247,12 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
     if (raised) verify.add(`/steps/${n}/target`);
     return {
       ...step,
-      ingredient_ids: [...step.ingredient_ids.filter((id) => !out.has(id)).map((id) => renamed.get(id) ?? id), ...added.filter((line) => line.step === n + 1).map((line) => line.id)],
+      ingredient_ids: [
+        ...step.ingredient_ids.filter((id) => !out.has(id)).map((id) => renamed.get(id) ?? id),
+        // A step that heats a food put in at an earlier one lists it in the cook alone.
+        ...[...renamed].filter(([from]) => !step.ingredient_ids.includes(from) && cook.steps[n]?.ingredient_ids.includes(from)).map(([, id]) => id),
+        ...added.filter((line) => line.step === n + 1 || cook.steps[n]?.ingredient_ids.includes(line.from)).map((line) => line.id),
+      ],
       ...(raised && { target }),
     };
   });

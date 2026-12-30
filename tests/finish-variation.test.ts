@@ -4,6 +4,7 @@ import { decodeJwt } from "jose";
 import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import worker from "../src/index.ts";
 import { sandwichBread } from "./fixtures/bread.ts";
+import { beefTartare } from "./fixtures/tartare.ts";
 import { answerOf, modernTool, noForms } from "./mcp-client.ts";
 
 // A finished cook with changes becomes the cook's own variation (docs/specs/2026-12-30-cook-it-your-way.md).
@@ -106,9 +107,9 @@ const raw = "An ingredient you added is never heated in this recipe, and it need
 
 describe("raw chicken that no step heats never goes live", () => {
   for (const [name, step, extra] of [
-    ["added to a step with no heat", { step: 2 }, {}],
+    ["added to a step with no heat", { step: 8 }, {}],
     ["added to no step", {}, {}],
-    ["with the cook's yes", { step: 2 }, { as_variation: true }],
+    ["with the cook's yes", { step: 8 }, { as_variation: true }],
   ] as const) {
     it(name, async () => {
       const before = await recipesBy(cookC);
@@ -129,9 +130,33 @@ describe("raw chicken that no step heats never goes live", () => {
     });
   }
 
+  it("raw chicken for raw beef that no step heats never goes live", async () => {
+    const tartare = `${bread}-tartare`;
+    await publish(beefTartare(), `Selfpub finish ${run} tartare`, tartare);
+    const before = await recipesBy(cookC);
+    for (const extra of [{}, { as_variation: true }]) {
+      const id = await startCook(cookC, tartare);
+      await replace(cookC, id, "beef", { name: "chicken thigh", tags: ["chicken"] });
+      const done = await finish(cookC, id, extra);
+      expect(done.body, done.text).toMatchObject({ status: "done", no_variation: raw });
+      expect((await send(cookC, "POST", `/cooks/${id}/recipe`, { confirm: true })).status).toBe(422);
+      await expectNone(cookC, id, before);
+    }
+  });
+
+  it("an egg added to the dough takes its target in the baking step, and the variation goes live", async () => {
+    const id = await startCook(cookC);
+    await add(cookC, id, { name: "egg", tags: ["egg"], grams: 50, step: 1 });
+    const done = await finish(cookC, id);
+    expect(done.body.variation, done.text).toBeDefined();
+    const { steps } = (await send(undefined, "GET", `/recipes/${done.body.variation.id}`)).body;
+    expect(steps[5]).toMatchObject({ technique: "bake", target: { core_c: 72 } });
+    expect(steps[5].ingredient_ids).toContain("egg");
+  });
+
   it("a draft that an earlier save left waiting", async () => {
     const id = await startCook(cookC);
-    await add(cookC, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, step: 2 });
+    await add(cookC, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, step: 8 });
     await finish(cookC, id, { as_variation: false });
     const waiting = await send(cookC, "POST", "/recipes", { ...quiet(), title: `Selfpub finish ${run} waiting` });
     expect((await rest(`/cooks?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ recipe_draft_id: waiting.body.recipe_id }) })).ok).toBe(true);
@@ -553,7 +578,7 @@ describe("finish_cook asks once", () => {
 
   it("a cook that cannot be a variation is finished with the reason, and no form", async () => {
     const id = await startCook(maker);
-    await add(maker, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, step: 2 });
+    await add(maker, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, step: 8 });
     const done = await modernTool(maker, "finish_cook", { id, status: "done", rating: 5 });
     expect(asked(done), JSON.stringify(done)).toBe(false);
     expect(answerOf(done)).toMatchObject({ status: "done", rating: 5, no_variation: raw });
