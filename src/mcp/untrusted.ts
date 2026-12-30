@@ -68,6 +68,9 @@ const versionOrAsk: Marking = { written: (key, row) => (asks(row) ? askWords(key
 // sometimes names the keys that only some rows mark, as body is only for a cook with an ingredient of the cook's own.
 type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; sometimes?: (key: string) => boolean };
 
+// A variation's title names ingredients, and so does what finishing a changed cook asks first.
+const finishWords: Written = (key, row) =>
+  cookAnswer(key, row) || key === "variation_title" || ((row === undefined || asks(row)) && (askWords(key) || key === "changes"));
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
 // An offered swap is its recipe author's but for what the server sets.
@@ -76,7 +79,7 @@ const offerServerSet = new Set(["n", "from", "id", "grams", "recipe_written_by_c
 const byOperation: Record<string, Marking> = {
   put_cook: cookMarking,
   get_cook: cookMarking,
-  update_cook: cookMarking,
+  update_cook: { written: finishWords, sometimes: (key) => key === "body" || askWords(key) || key === "changes" },
   update_cook_step: cookMarking,
   replace_ingredient: cookMarking,
   clear_replacement: cookMarking,

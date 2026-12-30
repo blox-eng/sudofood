@@ -37,7 +37,7 @@ import {
   slug,
 } from "./catalog.ts";
 import { swap, variationCheck, variationConfirm } from "./recipes.ts";
-import { savableLink, saveVariation } from "../save-variation.ts";
+import { type Finished, previewFinish, savableLink, saveVariation, variationAtFinish } from "../save-variation.ts";
 
 const cooks: FieldList = {
   noun: "cooks",
@@ -172,6 +172,9 @@ const ratingMessage = "rating is a whole number from 1 to 5.";
 const voteMessage = "vote is up or down.";
 const voteCommentMessage = "vote_comment is at most 500 characters.";
 
+const variationTitle = z.string().min(1).max(200, "A title is at most 200 characters.").regex(/^[^<>]*$/, "A title holds no < or >.");
+const variationNote = z.string().min(1).max(4000, "A note is at most 4,000 characters.");
+
 const patchBody = z.strictObject({
   status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),
   rating: z
@@ -205,6 +208,20 @@ const patchBody = z.strictObject({
     .nullable()
     .optional()
     .openapi({ description: "A comment with the vote, at most 500 characters. Public, with your handle." }),
+  as_variation: z
+    .boolean({ error: "as_variation is true or false." })
+    .optional()
+    .openapi({
+      description:
+        "The cook's answer, when status done finishes a cook with changed ingredients: true makes it their own variation, live at once, and false keeps it a cook only. " +
+        "Left out, it goes live unless a step still names an ingredient that is gone.",
+    }),
+  variation_title: variationTitle.optional().openapi({ description: "The variation's title. Left out, the recipe's and the changes." }),
+  variation_note: variationNote.optional().openapi({ description: "A note the variation shows everyone. notes stay on the cook." }),
+  confirm: z
+    .literal(false, { error: "confirm is false, or left out. as_variation: true is the cook's yes." })
+    .optional()
+    .openapi({ description: "false writes nothing and answers what to ask the cook before a changed cook is finished." }),
 });
 
 const stepBody = z.strictObject({ state: stepState });
@@ -294,6 +311,19 @@ export const getCook = createRoute({
   },
 });
 
+const finishCheck = z
+  .object({
+    confirm_needed: z.boolean().openapi({ description: "true: ask the cook with message, then finish with as_variation. false: nothing to ask. Nothing was written." }),
+    message: z.string().optional(),
+    changes: z.array(z.string()).optional().openapi({ description: "What the cook changed, such as 40 g sugar." }),
+    diff: variationCheck.shape.diff,
+    variation_title: z.string().optional().openapi({ description: "The title the variation would have." }),
+    can_vote: z.boolean().optional().openapi({ description: "true when the cook can also be asked for a vote." }),
+    no_variation: z.string().optional().openapi({ description: "Why this cook cannot become a variation now." }),
+  })
+  .openapi("CookFinishCheck");
+export type FinishCheck = z.infer<typeof finishCheck>;
+
 export const updateCook = createRoute({
   ...cookWrite,
   method: "patch",
@@ -303,6 +333,8 @@ export const updateCook = createRoute({
   description:
     "Changes the fields it is sent (a JSON Merge Patch): status done (the cook becomes public) or abandoned, a rating of 1 to 5, notes, " +
     "attachment_ids (your confirmed uploads), and on a done cook of someone else's recipe a vote, up or down, with a vote_comment. " +
+    "The call that turns a cook with changed ingredients done also makes it the cook's own variation, live at once, credited to their handle: " +
+    "as_variation: false keeps it a cook only, and confirm: false only says what to ask. A cook as written stays a cook. " +
     `${photoPlaces.cook} ${photoPlaces.observation} ` +
     "With If-Match, it changes only the cook of that ETag. Needs a sudo.food sign-in.",
   request: {
@@ -312,13 +344,28 @@ export const updateCook = createRoute({
   },
   responses: {
     200: {
-      description: "The changed cook.",
+      description: "The changed cook, with the variation it became or why it did not; or, with confirm: false, what to ask the cook.",
       headers: etagHeader,
       content: {
         "application/json": {
-          schema: cookSchema.extend({
-            can_vote: z.boolean().openapi({ description: "true when the cook is done, has no vote yet, and its recipe is someone else's: ask the cook for one." }),
-          }),
+          schema: z.union([
+            cookSchema.extend({
+              can_vote: z.boolean().openapi({ description: "true when the cook is done, has no vote yet, and its recipe is someone else's: ask the cook for one." }),
+              variation: z
+                .object({
+                  id: z.string(),
+                  url: z.string().openapi({ description: "Its page: give it to the cook." }),
+                  kept: z.array(z.string()).optional().openapi({ description: "Where the recipe's core temperature stayed, as the cook's was below the safe one." }),
+                  photo_note: z.string().optional().openapi({ description: "How many of the cook's photos it kept, when it could not take them all." }),
+                })
+                .optional()
+                .openapi({ description: "The cook's own variation, live, when this call finished a cook with changes." }),
+              variation_title: z.string().optional(),
+              rewrite: z.string().optional().openapi({ description: "The steps that still name an ingredient the variation no longer has." }),
+              no_variation: z.string().optional().openapi({ description: "Why the finished cook did not become a variation, and what to do." }),
+            }),
+            finishCheck,
+          ]),
         },
       },
     },
@@ -696,8 +743,8 @@ export const saveCookAsRecipe = createRoute({
       content: {
         "application/json": {
           schema: z.strictObject({
-            title: z.string().min(1).max(200).regex(/^[^<>]*$/, "A title holds no < or >.").optional(),
-            note: z.string().min(1).max(4000).optional(),
+            title: variationTitle.optional(),
+            note: variationNote.optional(),
             confirm: variationConfirm,
           }),
         },
@@ -864,6 +911,7 @@ function noSwap(cook: CookRow, line: CookLine, n: number, swapId: string) {
   return new ApiError(404, "not-found", swaps.length === 0 ? `The line '${line.id}' has no swaps.` : `The line '${line.id}' has no swap '${clip(swapId)}'. Its swaps: ${swaps.join(", ")}.`);
 }
 
+const notFinishing = "Only the call that finishes a cook with changed ingredients makes its variation. To save a done cook, call save_cook_as_recipe.";
 const notReplacing = () => new ApiError(409, "cook-not-cooking", "A replacement is chosen while the cook is cooking.");
 
 const differs = "This cook now differs from the recipe. When it is finished, it becomes the cook's own variation. Ask the cook now if they want that.";
@@ -1127,31 +1175,54 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     })
     .openapi(updateCook, async (c) => {
       const { id } = c.req.valid("param");
-      const patch = c.req.valid("json");
+      const { as_variation, variation_title: title, variation_note: note, confirm, ...patch } = c.req.valid("json");
       const wanted = c.req.valid("header")["if-match"];
-      const { userId } = c.get("cook");
+      const caller = c.get("cook");
+      const { userId } = caller;
       const { read, cook: before, own } = await readCook(c, id);
       if (!own) throw noCook(id);
       if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
 
+      const finishing = patch.status === "done" && before.status === "cooking";
+      if (confirm === false) {
+        if (!finishing || changesIn(before).length === 0) return c.json({ confirm_needed: false }, 200);
+        const asked = await previewFinish(c.env, caller, before, { title, note });
+        if (!asked.confirm_needed) return c.json(asked, 200);
+        const [voting] = await readRows<WithAuthor>(read, `/cooks?id=eq.${id}&select=vote,${authorEmbed}`);
+        return c.json({ ...asked, can_vote: voting !== undefined && voteAsked({ ...voting, status: "done" }, userId).can_vote }, 200);
+      }
+
       const unchanged = wanted === undefined ? "" : `&updated_at=eq.${encodeURIComponent(before.updated_at)}`;
+      const write = async (only = "") =>
+        (await written(
+          await read(`/cooks?id=eq.${id}${only}${unchanged}&select=${columns},${authorEmbed}`, {
+            method: "PATCH",
+            headers: { prefer: "return=representation" },
+            body: JSON.stringify(patch),
+          }),
+          "a change",
+        )) as WithAuthor[];
+      // Of two calls that finish a cook at once, one finds it still cooking, and only that one makes a
+      // variation. The other then writes what it was sent, as on any done cook.
+      const [finished] = finishing ? await write("&status=eq.cooking") : [];
       const [row] =
-        Object.keys(patch).length === 0
-          ? await readRows<WithAuthor>(read, `/cooks?id=eq.${id}&select=${columns},${authorEmbed}`)
-          : ((await written(
-              await read(`/cooks?id=eq.${id}${unchanged}&select=${columns},${authorEmbed}`, {
-                method: "PATCH",
-                headers: { prefer: "return=representation" },
-                body: JSON.stringify(patch),
-              }),
-              "a change",
-            )) as WithAuthor[]);
+        finished !== undefined
+          ? [finished]
+          : Object.keys(patch).length === 0
+            ? await readRows<WithAuthor>(read, `/cooks?id=eq.${id}&select=${columns},${authorEmbed}`)
+            : await write();
       if (row === undefined) throw wanted === undefined ? noCook(id) : changed();
       const { cook, can_vote } = voteAsked(row, userId);
-      const answered = { ...cook, retry_of: before.retry_of };
+      let answered: CookRow = { ...cook, retry_of: before.retry_of };
+      let made: Finished = {};
+      if (finished !== undefined && as_variation !== false && changesIn(answered).length > 0) {
+        made = await variationAtFinish(c.env, caller, answered, { title, note }, as_variation === true);
+        // The link to the variation moves updated_at, and so the ETag. The cook is finished: a read that fails is no error.
+        answered = (await ownCook(c.env, id, userId).catch(() => undefined)) ?? answered;
+      } else if (as_variation === true) made = { no_variation: notFinishing };
       // can_vote is not the cook's: the ETag stays the one every read of the cook gives.
       c.header("etag", await etagOf(answered));
-      return c.json({ ...(await withCodes(db(c.env), answered)), can_vote }, 200);
+      return c.json({ ...(await withCodes(db(c.env), answered)), can_vote, ...made }, 200);
     })
     .openapi(deleteCook, async (c) => {
       const { id } = c.req.valid("param");

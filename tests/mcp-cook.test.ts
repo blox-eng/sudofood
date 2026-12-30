@@ -291,7 +291,7 @@ describe("an ingredient the cook adds is a cook's words", () => {
     const unknown = JSON.stringify(await client.callTool({ name: "change_ingredient", arguments: { id, line: "no-such-line", left_out: true } }));
     expect(unknown).toContain("no line with that id");
     expect(unknown).not.toMatch(words);
-    await call(client, "finish_cook", { id, status: "done", rating: 4 });
+    await call(client, "finish_cook", { id, status: "done", rating: 4, as_variation: false });
 
     const { client: other } = await connect(fixture.cookB);
     clients.push(other);
@@ -309,7 +309,7 @@ describe("a cook's own replacement is a cook's words", () => {
     const client = await open();
     const { id } = await call(client, "start_cook", { id: crypto.randomUUID(), recipe_id: "carbonara", servings: 2 });
     await call(client, "change_ingredient", { id, line: "guanciale", name: hostile, tags: ["chicken"] });
-    await call(client, "finish_cook", { id, status: "done", rating: 4 });
+    await call(client, "finish_cook", { id, status: "done", rating: 4, as_variation: false });
 
     const { client: other } = await connect(fixture.cookB);
     clients.push(other);
@@ -333,7 +333,7 @@ describe("a variation from a cook is live, and its words are the cook's", () => 
     expect(parent).toMatchObject({ published: true, id: `selfpub-mcp-${run}` });
     const { id } = await call(client, "start_cook", { id: crypto.randomUUID(), recipe_id: parent.id, servings: 2 });
     await call(client, "change_ingredient", { id, line: "pancetta", name, tags: ["chicken"] });
-    await call(client, "finish_cook", { id, status: "done", rating: 5 });
+    await call(client, "finish_cook", { id, status: "done", rating: 5, as_variation: false });
     const variation = await call(client, "save_cook_as_recipe", { id, title: `Selfpub mcp ${run} chicken`, confirm: true });
 
     const { client: other } = await connect(fixture.cookB);

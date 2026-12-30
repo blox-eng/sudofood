@@ -366,7 +366,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     const id = crypto.randomUUID();
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: parent, servings: 2 })).status).toBe(201);
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}/ingredients/pancetta/replacement`, { name: "chicken thigh", tags: ["chicken"] })).status).toBe(200);
-    expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5 })).status).toBe(200);
+    expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5, as_variation: false })).status).toBe(200);
 
     const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, { title: `Selfpub owner ${run} chicken`, confirm: true });
     expect(first.status, await first.clone().text()).toBe(201);

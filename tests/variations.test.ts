@@ -71,7 +71,7 @@ async function startCook(token: string, recipe = parent): Promise<string> {
   return id;
 }
 async function finish(token: string, id: string, extra: Record<string, unknown> = {}) {
-  const res = await send(token, "PATCH", `/cooks/${id}`, { status: "done", rating: 5, ...extra });
+  const res = await send(token, "PATCH", `/cooks/${id}`, { status: "done", rating: 5, as_variation: false, ...extra });
   expect(res.status, res.text).toBe(200);
 }
 async function doneCook(token: string, recipe = parent): Promise<string> {
@@ -541,7 +541,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
     const id = await cookOf(cookE);
     await tool(cookE, "change_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
     await tool(cookE, "record_step", { cook_id: id, n: 6, actual: { minutes: 3 } });
-    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5, as_variation: false });
     const title = `Selfpub var ${run} with gouda`;
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title, confirm: true });
     const { handle } = (await send(cookE, "GET", `/cooks/${id}`)).body as { handle: string };
@@ -558,7 +558,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a done cook with no replacement saves", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5, as_variation: false });
     const saved = await save(cookE, id, { title: `Selfpub var ${run} dw plain` });
     expect(saved.status, saved.text).toBe(201);
     expect(saved.body.id).toEqual(expect.any(String));
@@ -567,7 +567,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
   it("a cook who lowered a core temperature under the floor saves the safe one, and the answer says so", async () => {
     const id = await cookOf(cookE);
     await tool(cookE, "record_step", { cook_id: id, n: 3, actual: { core_c: 50 } });
-    await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
+    await tool(cookE, "finish_cook", { id, status: "done", rating: 5, as_variation: false });
     const saved = await tool(cookE, "save_cook_as_recipe", { id, title: `Selfpub var ${run} dw cool` });
     expect(saved.kept).toContain("Kept 63 °C at step 3: sudo.food does not publish below the safe core temperature.");
     expect((await tool(cookB, "get_recipe", { id: saved.id })).untrusted_text.steps[2].target.core_c).toBe(63);

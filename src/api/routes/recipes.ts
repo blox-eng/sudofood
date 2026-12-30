@@ -304,7 +304,7 @@ export const variationCheck = z
   .openapi("VariationCheck");
 export type VariationCheck = z.infer<typeof variationCheck>;
 
-const staleSaid = (diff: VariationDiff) =>
+export const staleSaid = (diff: VariationDiff) =>
   diff.stale.map(({ step, names }) => `Step ${step} still says ${names.join(", ")}. This recipe has none of them.`);
 function changedFrom(diff: VariationDiff, title: string): string[] {
   if (diff.same) return [`This is the same recipe as ${title}. Save it anyway?`];

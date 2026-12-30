@@ -1,0 +1,408 @@
+import { env, exports } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { decodeJwt } from "jose";
+import { afterAll, afterEach, beforeAll, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
+import { sandwichBread } from "./fixtures/bread.ts";
+
+// A finished cook with changes becomes the cook's own variation (docs/specs/2026-12-30-cook-it-your-way.md).
+const fixture = inject("auth");
+const [author, cookA, cookB, cookC, spent] = fixture.finishCooks as [string, string, string, string, string];
+const api = "http://api.localhost:8787";
+const site = "http://localhost:8787";
+const run = crypto.randomUUID().slice(0, 6);
+const userOf = (token: string) => decodeJwt(token).sub as string;
+
+const rest = (path: string, init: RequestInit = {}) =>
+  fetch(`${env.SUPABASE_URL}/rest/v1${path}`, { ...init, headers: { apikey: env.SUPABASE_SECRET_KEY!, "content-type": "application/json", prefer: "return=representation" } });
+const rows = async (path: string) => (await (await rest(path)).json()) as any[];
+
+// In this isolate, so a spy on fetch sees the Worker's own calls.
+async function send(token: string | undefined, method: string, path: string, body?: unknown) {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(
+    new Request(`${api}${path}`, {
+      method,
+      headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body !== undefined && { "content-type": "application/json" }) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+    env,
+    ctx,
+  );
+  const text = await res.text();
+  await waitOnExecutionContext(ctx);
+  return { status: res.status, text, etag: res.headers.get("etag"), body: (text ? JSON.parse(text) : null) as any };
+}
+
+async function page(slug: string): Promise<string> {
+  await caches.default.delete(`${site}/recipes/${slug}`);
+  const res = await exports.default.fetch(new Request(`${site}/recipes/${slug}`));
+  expect(res.status).toBe(200);
+  return res.text();
+}
+
+// The bread whose steps name the butter, and the same one whose steps do not.
+const stale = `selfpub-finish-${run}-stale`;
+const bread = `selfpub-finish-${run}`;
+const quiet = () => {
+  const body = sandwichBread();
+  return { ...body, steps: body.steps.map((step) => ({ ...step, text: step.text.replaceAll(/ ?\b(the |soft )?butter\b/g, " fat") })) };
+};
+async function publish(body: object, title: string, slug: string) {
+  const made = await send(author, "POST", "/recipes", { ...body, title });
+  expect(made.status, made.text).toBe(201);
+  const live = await send(author, "POST", `/recipes/${made.body.recipe_id}/publication`, { slug, confirm: true });
+  expect(live.status, live.text).toBe(200);
+}
+
+const started: [string, string][] = [];
+async function startCook(token: string, recipe = bread, servings = 2): Promise<string> {
+  const id = crypto.randomUUID();
+  const res = await send(token, "PUT", `/cooks/${id}`, { recipe_id: recipe, servings });
+  expect(res.status, res.text).toBe(201);
+  started.push([token, id]);
+  return id;
+}
+const replace = async (token: string, id: string, line: string, body: object) => {
+  const res = await send(token, "PUT", `/cooks/${id}/ingredients/${line}/replacement`, body);
+  expect(res.status, res.text).toBe(200);
+};
+const add = async (token: string, id: string, body: object) => {
+  const res = await send(token, "POST", `/cooks/${id}/ingredients`, body);
+  expect(res.status, res.text).toBe(201);
+};
+// A changed cook, never with the changes of another test: those would join its variation.
+let grams = 20;
+async function changedCook(token: string, recipe = bread): Promise<string> {
+  const id = await startCook(token, recipe);
+  await replace(token, id, "sugar", { grams: ++grams });
+  return id;
+}
+const finish = (token: string, id: string, body: object = {}) => send(token, "PATCH", `/cooks/${id}`, { status: "done", rating: 5, ...body });
+const recipesBy = async (token: string) => (await rows(`/recipes?select=id,status&author_id=eq.${userOf(token)}&order=created_at`)) as { id: string; status: string }[];
+const linkOf = async (id: string) => (await rows(`/cooks?select=recipe_draft_id&id=eq.${id}`))[0].recipe_draft_id as string | null;
+
+async function expectNone(token: string, id: string, before: unknown[]) {
+  expect((await send(token, "GET", `/cooks/${id}`)).body.status).toBe("done");
+  expect(await recipesBy(token)).toEqual(before);
+  expect(await linkOf(id)).toBeNull();
+}
+
+beforeAll(async () => {
+  await publish(quiet(), `Selfpub finish ${run}`, bread);
+  await publish(sandwichBread(), `Selfpub finish ${run} stale`, stale);
+}, 60_000);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+afterAll(async () => {
+  for (const [token, id] of started) await send(token, "DELETE", `/cooks/${id}`);
+});
+
+const raw = "An ingredient you added is never heated in this recipe, and it needs a safe temperature. sudo.food does not publish that. Your cook is saved.";
+
+describe("raw chicken that no step heats never goes live", () => {
+  for (const [name, step, extra] of [
+    ["added to a step with no heat", { step: 2 }, {}],
+    ["added to no step", {}, {}],
+    ["with the cook's yes", { step: 2 }, { as_variation: true }],
+  ] as const) {
+    it(name, async () => {
+      const before = await recipesBy(cookC);
+      const id = await startCook(cookC);
+      await add(cookC, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, ...step });
+      const preview = await send(cookC, "PATCH", `/cooks/${id}`, { status: "done", confirm: false });
+      expect(preview.body).toEqual({ confirm_needed: false, no_variation: raw });
+      const done = await finish(cookC, id, extra);
+      expect(done.status, done.text).toBe(200);
+      expect(done.body).toMatchObject({ status: "done", no_variation: raw });
+      expect(done.body).not.toHaveProperty("variation");
+      for (const body of [{}, { confirm: true }]) {
+        const saved = await send(cookC, "POST", `/cooks/${id}/recipe`, body);
+        expect(saved.status, saved.text).toBe(422);
+        expect(saved.body.detail).toBe(raw);
+      }
+      await expectNone(cookC, id, before);
+    });
+  }
+
+  it("a draft that an earlier save left waiting", async () => {
+    const id = await startCook(cookC);
+    await add(cookC, id, { name: "chicken thigh", tags: ["chicken"], grams: 200, step: 2 });
+    await finish(cookC, id, { as_variation: false });
+    const waiting = await send(cookC, "POST", "/recipes", { ...quiet(), title: `Selfpub finish ${run} waiting` });
+    expect((await rest(`/cooks?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ recipe_draft_id: waiting.body.recipe_id }) })).ok).toBe(true);
+    const saved = await send(cookC, "POST", `/cooks/${id}/recipe`, { confirm: true });
+    expect(saved.status, saved.text).toBe(422);
+    expect(await rows(`/recipes?select=status&id=eq.${waiting.body.recipe_id}`)).toEqual([{ status: "draft" }]);
+  });
+});
+
+describe("finishing a cook", () => {
+  it("a no makes nothing", async () => {
+    const before = await recipesBy(cookA);
+    const id = await changedCook(cookA);
+    const done = await finish(cookA, id, { as_variation: false });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body).toMatchObject({ status: "done", rating: 5 });
+    expect(done.body).not.toHaveProperty("variation");
+    expect(done.body).not.toHaveProperty("no_variation");
+    await expectNone(cookA, id, before);
+    const again = await send(cookA, "PATCH", `/cooks/${id}`, { rating: 4 });
+    expect(again.body).toMatchObject({ status: "done", rating: 4 });
+    await expectNone(cookA, id, before);
+  });
+
+  it("a cook as written makes nothing", async () => {
+    const before = await recipesBy(cookA);
+    const id = await startCook(cookA, bread, 4);
+    expect((await send(cookA, "PUT", `/cooks/${id}/observations/time-6`, { step: 6, actual: { minutes: 40 }, note: "Browner." })).status).toBe(201);
+    // A change taken back is no change.
+    await replace(cookA, id, "sugar", { grams: 90 });
+    expect((await send(cookA, "DELETE", `/cooks/${id}/ingredients/sugar/replacement`)).status).toBe(200);
+    const done = await finish(cookA, id, { notes: "Good." });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body).not.toHaveProperty("variation");
+    expect(done.body).not.toHaveProperty("no_variation");
+    await expectNone(cookA, id, before);
+  });
+
+  it("a changed cook goes live as the cook's variation", async () => {
+    const id = await startCook(cookA);
+    await replace(cookA, id, "milk", { name: "whole milk kefir", tags: ["kefir"] });
+    await replace(cookA, id, "sugar", { grams: 40 });
+    await replace(cookA, id, "butter", { left_out: true });
+    await add(cookA, id, { name: "honey", grams: 10, step: 2 });
+    const done = await finish(cookA, id);
+    expect(done.status, done.text).toBe(200);
+    const { variation, variation_title, handle } = done.body;
+    expect(variation).toEqual({ id: expect.any(String), url: expect.stringMatching(new RegExp(`/recipes/${variation.id}$`)) });
+    expect(variation_title).toBe(`Selfpub finish ${run} with whole milk kefir, honey and no butter`);
+    const read = await send(undefined, "GET", `/recipes/${variation.id}`);
+    expect(read.body).toMatchObject({ status: "published", title: variation_title });
+    const gramsOf = Object.fromEntries(read.body.ingredients.map((line: any) => [line.name, line.grams]));
+    expect(gramsOf).toEqual({ flour: 500, "whole milk kefir": 300, sugar: 40, yeast: 7, honey: 10 });
+    const shown = await page(variation.id);
+    for (const words of ["whole milk kefir", "honey", "40", `by ${handle}`]) expect(shown).toContain(words);
+    const listed = /ingredients<\/span>([^]*?)<\/section>/.exec(shown)![1]!;
+    expect(listed).not.toContain("butter");
+    // The answer is the cook as it is now, its link made: its ETag still changes the cook.
+    expect((await send(cookA, "GET", `/cooks/${id}`)).etag).toBe(done.etag);
+  });
+
+  it("the finishing notes stay on the cook", async () => {
+    const id = await changedCook(cookA);
+    const secret = `Private ${run}`;
+    const done = await finish(cookA, id, { notes: secret, variation_note: "Less sweet", variation_title: `Selfpub finish ${run} noted` });
+    expect(done.body).toMatchObject({ notes: secret, variation_title: `Selfpub finish ${run} noted` });
+    const read = await send(undefined, "GET", `/recipes/${done.body.variation.id}`);
+    const shown = await page(done.body.variation.id);
+    expect(read.body.note).toBe("Less sweet");
+    expect(shown).toContain("Less sweet");
+    for (const text of [read.text, shown]) expect(text).not.toContain(secret);
+  });
+
+  it("only the call that finishes makes one", async () => {
+    const before = await recipesBy(cookA);
+    const id = await changedCook(cookA);
+    // Finished before this change, as far as the database can tell.
+    await rest(`/cooks?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ status: "done" }) });
+    for (const body of [{ rating: 5 }, { status: "done" }, { status: "done", as_variation: true }]) {
+      const res = await send(cookA, "PATCH", `/cooks/${id}`, body);
+      expect(res.status, res.text).toBe(200);
+      expect(res.body).not.toHaveProperty("variation");
+    }
+    await expectNone(cookA, id, before);
+  });
+
+  it("two finishes at once make one variation", async () => {
+    const before = await recipesBy(cookA);
+    const id = await changedCook(cookA);
+    // Both read the cook as cooking before either writes it.
+    const real = globalThis.fetch;
+    let writes = 0;
+    const { promise: both, resolve } = Promise.withResolvers<void>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      if (init?.method === "PATCH" && String(input).includes(`/cooks?id=eq.${id}`) && String(init.body).includes('"done"') && writes < 2) {
+        if (++writes === 2) resolve();
+        await both;
+      }
+      return real(input, init);
+    });
+    const answers = await Promise.all([finish(cookA, id), finish(cookA, id, { notes: "Second" })]);
+    vi.restoreAllMocks();
+    expect(writes).toBe(2);
+    expect(answers.map((res) => res.status), answers.map((res) => res.text).join(" ")).toEqual([200, 200]);
+    expect(answers.filter((res) => res.body.variation !== undefined)).toHaveLength(1);
+    const after = await recipesBy(cookA);
+    expect(after.slice(before.length)).toEqual([{ id: await linkOf(id), status: "published" }]);
+    // The call that lost still wrote what it was sent.
+    expect((await send(cookA, "GET", `/cooks/${id}`)).body.notes).toBe("Second");
+  });
+
+  it("the same changes again join the first", async () => {
+    const amount = ++grams;
+    const changed = async (token: string, servings: number) => {
+      const id = await startCook(token, bread, servings);
+      await replace(token, id, "sugar", { grams: (amount * servings) / 2 });
+      return id;
+    };
+    const first = await finish(cookA, await changed(cookA, 2));
+    expect(first.body.variation, first.text).toBeDefined();
+    const before = await recipesBy(cookA);
+
+    const id = await changed(cookA, 4);
+    const [photo] = (await (await fetch(`${fixture.setupUrl}/attachments/${userOf(cookA)}/1`, { method: "POST" })).json()) as string[];
+    const second = await finish(cookA, id, { notes: "Again.", attachment_ids: [photo] });
+    expect(second.status, second.text).toBe(200);
+    expect(second.body).toMatchObject({ variation: first.body.variation, notes: "Again.", attachment_ids: [photo] });
+    const saved = await send(cookA, "POST", `/cooks/${id}/recipe`, {});
+    expect(saved).toMatchObject({ status: 200, body: { id: first.body.variation.id } });
+    expect(await recipesBy(cookA)).toEqual(before);
+
+    const other = await finish(cookB, await changed(cookB, 2));
+    expect(other.body.variation.id).not.toBe(first.body.variation.id);
+    expect((await recipesBy(cookB)).at(-1)).toEqual({ id: other.body.variation.id, status: "published" });
+  });
+
+  it("an abandoned cook makes nothing", async () => {
+    const before = await recipesBy(cookB);
+    const id = await changedCook(cookB);
+    const res = await send(cookB, "PATCH", `/cooks/${id}`, { status: "abandoned", as_variation: true });
+    expect(res.body, res.text).toMatchObject({ status: "abandoned" });
+    expect(res.body).not.toHaveProperty("variation");
+    expect(await recipesBy(cookB)).toEqual(before);
+    expect(await linkOf(id)).toBeNull();
+  });
+
+  it("a step that still says butter stops it", async () => {
+    const before = await recipesBy(cookB);
+    const id = await startCook(cookB, stale);
+    await replace(cookB, id, "butter", { left_out: true });
+    const done = await finish(cookB, id);
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.no_variation).toBe(
+      "Steps 2 and 5 still name an ingredient this cook does not use. Ask the cook, then call save_cook_as_recipe with confirm: true and rewrite them with save_recipe.",
+    );
+    await expectNone(cookB, id, before);
+  });
+
+  it("a spent day still finishes the cook", async () => {
+    const id = await changedCook(spent);
+    const left = fixture.limits.limit_draft_per_day!;
+    expect((await fetch(`${fixture.setupUrl}/ledger/${userOf(spent)}/draft/${left}`, { method: "POST" })).status).toBe(204);
+    const done = await finish(spent, id);
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.no_variation).toBe(
+      "Your cook is saved. You have used today's drafts, so it did not become a variation. Save it as your version tomorrow with save_cook_as_recipe.",
+    );
+    await expectNone(spent, id, []);
+  });
+
+  it("a taken-down recipe, a hidden cook and a failed publish still finish the cook", async () => {
+    const down = `${bread}-down`;
+    await publish(quiet(), `Selfpub finish ${run} down`, down);
+    const before = await recipesBy(cookB);
+    const orphan = await changedCook(cookB, down);
+    await rest(`/recipes?id=eq.${down}`, { method: "PATCH", body: JSON.stringify({ status: "taken_down" }) });
+    const one = await finish(cookB, orphan);
+    expect(one.status, one.text).toBe(200);
+    expect(one.body.no_variation).toBe("Your cook is saved. Its recipe was taken down, so it did not become a variation.");
+    await expectNone(cookB, orphan, before);
+
+    const hidden = await changedCook(cookB);
+    // Hidden as soon as it is done, before its variation is made: a cook hidden earlier takes no change at all.
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const res = await real(input, init);
+      if (init?.method === "PATCH" && String(input).includes(`/cooks?id=eq.${hidden}&status=eq.cooking`)) {
+        await real(`${env.SUPABASE_URL}/rest/v1/cooks?id=eq.${hidden}`, {
+          method: "PATCH",
+          headers: { apikey: env.SUPABASE_SECRET_KEY!, "content-type": "application/json" },
+          body: JSON.stringify({ hidden: true }),
+        });
+      }
+      return res;
+    });
+    const two = await finish(cookB, hidden);
+    vi.restoreAllMocks();
+    expect(two.status, two.text).toBe(200);
+    expect(two.body.no_variation).toBe("Your cook is saved. sudo.food's owner hid it, so it did not become a variation.");
+    expect(await rows(`/cooks?select=status,recipe_draft_id&id=eq.${hidden}`)).toEqual([{ status: "done", recipe_draft_id: null }]);
+    expect(await recipesBy(cookB)).toEqual(before);
+
+    const failures = [async () => new Response("{}", { status: 500 }), async () => Promise.reject(new TypeError("connection lost"))];
+    for (const fail of failures) {
+      const id = await changedCook(cookB);
+      vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => (String(input).includes("/rpc/publish_own_recipe") ? fail() : real(input, init)));
+      const three = await finish(cookB, id);
+      vi.restoreAllMocks();
+      expect(three.status, three.text).toBe(200);
+      expect(three.body).toMatchObject({
+        status: "done",
+        no_variation: "Your cook is saved. Publishing it failed, so it did not become a variation. Save it as your version in a few minutes with save_cook_as_recipe.",
+      });
+    }
+    expect((await recipesBy(cookB)).filter((recipe) => recipe.status === "published")).toEqual(before.filter((recipe) => recipe.status === "published"));
+  });
+
+  it("a yes makes it, stale steps and all", async () => {
+    const id = await startCook(cookB, stale);
+    await replace(cookB, id, "butter", { left_out: true });
+    const done = await finish(cookB, id, { as_variation: true });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.rewrite).toMatch(/^Steps that still name an ingredient this recipe no longer has: 2, 5\./);
+    expect((await send(undefined, "GET", `/recipes/${done.body.variation.id}`)).body.status).toBe("published");
+  });
+
+  it("confirm: false writes nothing", async () => {
+    const before = await recipesBy(cookB);
+    const id = await startCook(cookB, stale);
+    await replace(cookB, id, "butter", { left_out: true });
+    await replace(cookB, id, "sugar", { grams: 40 });
+    const asked = await send(cookB, "PATCH", `/cooks/${id}`, { status: "done", rating: 5, notes: "Later.", confirm: false });
+    expect(asked.status, asked.text).toBe(200);
+    expect(asked.body).toMatchObject({
+      confirm_needed: true,
+      changes: ["40 g sugar", "no butter"],
+      variation_title: `Selfpub finish ${run} stale with no butter`,
+      can_vote: true,
+      diff: { stale: [{ step: 2, names: ["butter"] }, { step: 5, names: ["butter"] }] },
+    });
+    expect((await send(cookB, "GET", `/cooks/${id}`)).body).toMatchObject({ status: "cooking", rating: null, notes: null });
+    expect(await recipesBy(cookB)).toEqual(before);
+
+    const plain = await startCook(cookB);
+    expect((await send(cookB, "PATCH", `/cooks/${plain}`, { status: "done", confirm: false })).body).toEqual({ confirm_needed: false });
+    expect((await send(cookB, "GET", `/cooks/${plain}`)).body.status).toBe("cooking");
+  });
+
+  it("another cook cannot finish it, nor see its changes", async () => {
+    const id = await changedCook(cookB);
+    for (const body of [{ status: "done" }, { status: "done", as_variation: true }, { status: "done", confirm: false }]) {
+      expect(await send(cookA, "PATCH", `/cooks/${id}`, body)).toMatchObject({ status: 404, body: { detail: `No cook '${id}'.` } });
+    }
+    expect((await send(cookB, "GET", `/cooks/${id}`)).body.status).toBe("cooking");
+  });
+
+  it("stays inside a Worker's 50 subrequests", async () => {
+    const id = await changedCook(cookB);
+    const photos = (await (await fetch(`${fixture.setupUrl}/attachments/${userOf(cookB)}/3`, { method: "POST" })).json()) as string[];
+    expect((await send(cookB, "PUT", `/cooks/${id}/observations/seen-3`, { step: 3, attachment_ids: photos.slice(1) })).status).toBe(201);
+    const calls: string[] = [];
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      calls.push(`${init?.method ?? "GET"} ${new URL(input instanceof Request ? input.url : String(input)).pathname}`);
+      return real(input, init);
+    });
+    const done = await finish(cookB, id, { attachment_ids: photos.slice(0, 1) });
+    vi.restoreAllMocks();
+    expect(done.body.variation, done.text).toBeDefined();
+    const read = await send(undefined, "GET", `/recipes/${done.body.variation.id}`);
+    expect(read.body.photos).toHaveLength(3);
+    expect(calls.length, calls.join("\n")).toBeGreaterThan(10);
+    expect(calls.length, calls.join("\n")).toBeLessThanOrEqual(45);
+  });
+});

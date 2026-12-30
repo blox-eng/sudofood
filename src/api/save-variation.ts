@@ -1,15 +1,16 @@
 // The save that turns a cook into its cook's own variation, live at once.
 import type { z } from "@hono/zod-openapi";
 import { readConfig } from "../config.ts";
-import { variationFromCook } from "../domain/replace.ts";
+import { changeKey, changesOf } from "../domain/changes.ts";
+import { neverHeated, variationFromCook } from "../domain/replace.ts";
 import type { Cook } from "../domain/resolve.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
 import { privileged } from "../store/privileged.ts";
 import { ApiError, rewriteAfterSave, unavailable } from "./errors.ts";
 import { byLink, draftError, type Read, readRows } from "./routes/catalog.ts";
-import { type CookRow, noCook, type Variation } from "./routes/cooks.ts";
-import { addressTaken, askFirst, checkRecipeDraft, freeSlug, publishError, type variationCheck } from "./routes/recipes.ts";
+import { type CookRow, type FinishCheck, noCook, type Variation } from "./routes/cooks.ts";
+import { addressTaken, askFirst, checkRecipeDraft, freeSlug, publishError, staleSaid, type variationCheck } from "./routes/recipes.ts";
 import { variationDiff } from "./variation-diff.ts";
 
 const recipeHolds = 50;
@@ -102,14 +103,40 @@ export async function savableLink(env: Env, id: string, userId: string) {
   return link;
 }
 
-type Saved = { status: 200; body: Variation | z.infer<typeof variationCheck> } | { status: 201; body: Variation };
+// The variation that an earlier done cook of the same recipe, with the same changes, became: the first
+// one, while it is live. The newest 100 of the caller's cooks are compared.
+async function sameChangesBefore(env: Env, userId: string, cook: CookRow): Promise<string | undefined> {
+  const service = byLink(env);
+  const earlier = await readRows<Pick<Cook, "ingredients" | "servings"> & { recipe_draft_id: string }>(
+    service,
+    `/cooks?select=recipe_draft_id,servings,ingredients:body->ingredients&user_id=eq.${userId}&recipe_id=eq.${cook.recipe_id}` +
+      `&status=eq.done&recipe_draft_id=not.is.null&id=neq.${cook.id}&order=created_at.desc&limit=100`,
+  );
+  const key = changeKey(cook.body as unknown as Cook);
+  const same = earlier.filter((one) => changeKey(one) === key).map((one) => one.recipe_draft_id);
+  if (same.length === 0) return undefined;
+  const live = await readRows<{ id: string }>(service, `/recipes?select=id&author_id=eq.${userId}&status=eq.published&id=in.(${[...new Set(same)].join(",")})`);
+  return same.findLast((id) => live.some((recipe) => recipe.id === id));
+}
 
-// The caller's own cook, already read, as their variation. The caller checks that the cook is done.
+const rawFood = () =>
+  new ApiError(
+    422,
+    "raw-food",
+    "An ingredient you added is never heated in this recipe, and it needs a safe temperature. sudo.food does not publish that. Your cook is saved.",
+  );
+
+type Check = z.infer<typeof variationCheck>;
+// asks: nothing was written. Its title is the one the variation would have.
+type Saved = { status: 200; body: Variation } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string };
+
+// The caller's own cook, already read, as their variation. The caller checks that the cook is done. With
+// join, a cook with the changes of an earlier one takes that one's live variation.
 export async function saveVariation(
   env: Env,
   { userId, token }: { userId: string; token: string },
   cook: CookRow,
-  { title, note, confirm }: { title?: string; note?: string; confirm?: boolean },
+  { title, note, confirm, join = false }: { title?: string; note?: string; confirm?: boolean; join?: boolean },
 ): Promise<Saved> {
   const { id } = cook;
   const service = byLink(env);
@@ -156,6 +183,19 @@ export async function saveVariation(
     if (now === null || recipe?.status !== "published") throw unavailable();
     return live(now, kept, photoNote, stale);
   };
+  // The version cooked. No way to a live variation goes past a raw food that no step heats. A technique the
+  // cook cannot read counts as one that does not heat.
+  const cookedVersion = async (): Promise<Version> => {
+    const cooked = cook.body as unknown as Cook;
+    const ids = [...new Set(cooked.steps.map((step) => step.technique))];
+    const [[version], techniques] = await Promise.all([
+      readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`),
+      readRows<{ id: string; heats: boolean }>(write, `/techniques?select=id,heats&id=in.(${ids.join(",")})`),
+    ]);
+    if (version === undefined) throw unavailable();
+    if (neverHeated(cooked, (id) => techniques.find((one) => one.id === id)?.heats ?? false)) throw rawFood();
+    return version.body;
+  };
   // The variation an earlier save of this cook made: answered as it is, or published now. A new
   // title or note is refused, never dropped: a save does not change a live variation.
   const resave = async (linked: string): Promise<Saved> => {
@@ -182,21 +222,28 @@ export async function saveVariation(
     if (recipe?.status === "taken_down") throw new ApiError(409, "variation-taken-down", `Your variation '${draftId}' was taken down by sudo.food's owner.`);
     if (recipe?.status === "rejected") throw new ApiError(409, "already-a-recipe", `This cook became the recipe '${draftId}' already.`);
     if (recipe?.status !== "draft") throw unavailable();
+    await cookedVersion();
     // A waiting draft goes live only crediting the recipe it came from.
     if (recipe.based_on_uuid === null && !(await patch(`/recipes?id=eq.${draftId}&author_id=eq.${userId}&based_on_uuid=is.null`, credit)).ok) throw unavailable();
     return goLive(draftId, []);
   };
 
-  if (made.recipe_draft_id) return confirm === false ? { status: 200, body: { confirm_needed: false } } : resave(made.recipe_draft_id);
+  if (made.recipe_draft_id) return confirm === false ? { status: 200, asks: true, body: { confirm_needed: false } } : resave(made.recipe_draft_id);
 
-  const [version] = await readRows<{ body: Version }>(service, `/recipe_versions?select=body&recipe_id=eq.${cook.recipe_id}&version=eq.${cook.version}`);
-  if (version === undefined) throw unavailable();
+  const version = await cookedVersion();
+  const link = (recipeId: string) =>
+    patch(`/cooks?id=eq.${id}&user_id=eq.${userId}&recipe_draft_id=is.null&select=id`, { recipe_draft_id: recipeId }, "return=representation");
+  const earlier = join ? await sameChangesBefore(env, userId, cook) : undefined;
+  if (earlier !== undefined) {
+    if (!(await link(earlier)).ok) throw unavailable();
+    return live(earlier);
+  }
   // Every observation, a photo-only one too; in the order recorded, which orders a step's photos.
   const observations = await readRows<Parameters<typeof variationFromCook>[2][number] & { attachment_ids: string[] }>(
     write,
     `/observations?select=step,actual,attachment_ids,created_at&cook_id=eq.${id}&order=created_at,id`,
   );
-  const { body: variant, kept } = variationFromCook(version.body, cook.body as unknown as Cook, observations, { title, note });
+  const { body: variant, kept } = variationFromCook(version, cook.body as unknown as Cook, observations, { title, note });
   // Only files still there: a deleted one stays listed on the cook, and would refuse the whole save.
   const listed = [...new Set([...cook.attachment_ids, ...observations.flatMap((o) => o.attachment_ids)])];
   const there = new Set(
@@ -212,9 +259,9 @@ export async function saveVariation(
   const built = photos.body;
   // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
   await checkRecipeDraft(write, built);
-  const diff = variationDiff(version.body, built);
-  const asked = askFirst(diff, confirm, version.body.title, rewriteAfterSave);
-  if (asked !== undefined) return { status: 200, body: asked };
+  const diff = variationDiff(version, built);
+  const asked = askFirst(diff, confirm, version.title, rewriteAfterSave);
+  if (asked !== undefined) return { status: 200, asks: true, body: asked, title: built.title };
   const res = await write("/rpc/create_recipe_draft", {
     method: "POST",
     body: JSON.stringify({ title: built.title, attachment_ids: photos.attachment_ids, body: built }),
@@ -225,9 +272,7 @@ export async function saveVariation(
   // Only the Worker writes where a draft came from (0030). The link holds only while the cook has
   // none, so two saves at once link one draft.
   const credited = await patch(`/recipes?id=eq.${draftId}`, credit);
-  const linked = credited.ok
-    ? await patch(`/cooks?id=eq.${id}&user_id=eq.${userId}&recipe_draft_id=is.null&select=id`, { recipe_draft_id: draftId }, "return=representation")
-    : credited;
+  const linked = credited.ok ? await link(draftId) : credited;
   if (!linked.ok) {
     // A draft without its credit must never go live: reject it, and say to try again.
     console.error("cooks: a recipe from a cook lost its credit", linked.status, await linked.text());
@@ -243,4 +288,69 @@ export async function saveVariation(
   }
   // A draft that fails to go live stays linked: the cook's next save publishes it.
   return goLive(draftId, kept, photos.note, diff.stale.map(({ step }) => step));
+}
+
+// Why a finished cook did not become a variation, and the way on. It names no ingredient: the words may be
+// another cook's, and the answer gives them outside untrusted_text.
+function whyNot(err: unknown): string {
+  const slug = err instanceof ApiError ? err.slug : undefined;
+  if (err instanceof ApiError && slug === "raw-food") return err.message;
+  if (err instanceof ApiError && err.extra.resets === "tomorrow") {
+    return "Your cook is saved. You have used today's drafts, so it did not become a variation. Save it as your version tomorrow with save_cook_as_recipe.";
+  }
+  if (slug === "daily-limit") {
+    return "Your cook is saved. sudo.food takes no more recipes today, so it did not become a variation. Save it as your version tomorrow with save_cook_as_recipe.";
+  }
+  if (slug === "recipe-taken-down") return "Your cook is saved. Its recipe was taken down, so it did not become a variation.";
+  if (slug === "cook-hidden") return "Your cook is saved. sudo.food's owner hid it, so it did not become a variation.";
+  if (err instanceof ApiError && err.status < 500 && err.status !== 409) {
+    return "Your cook is saved. The variation does not pass sudo.food's checks, so it did not go live. save_cook_as_recipe says why.";
+  }
+  if (!(err instanceof ApiError)) console.error("cooks: a finished cook's variation failed", err);
+  return "Your cook is saved. Publishing it failed, so it did not become a variation. Save it as your version in a few minutes with save_cook_as_recipe.";
+}
+
+type Caller = { userId: string; token: string };
+type Wanted = { title?: string; note?: string };
+export type Finished = { variation?: { id: string; url: string; kept?: string[]; photo_note?: string }; variation_title?: string; rewrite?: string; no_variation?: string };
+
+// The variation of a cook that was just finished. It never throws: the cook is finished whatever happens
+// here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it.
+export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted, yes: boolean): Promise<Finished> {
+  try {
+    const saved = await saveVariation(env, caller, cook, { ...wanted, join: true, ...(yes && { confirm: true }) });
+    if ("asks" in saved) {
+      const steps = (saved.body.diff?.stale ?? []).map(({ step }) => step);
+      const [which, still, them] = steps.length === 1 ? ["Step", "names", "it"] : ["Steps", "name", "them"];
+      const numbers = steps.length === 1 ? steps[0] : `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}`;
+      return {
+        no_variation:
+          `${which} ${numbers} still ${still} an ingredient this cook does not use. ` +
+          `Ask the cook, then call save_cook_as_recipe with confirm: true and rewrite ${them} with save_recipe.`,
+      };
+    }
+    const { id, url, title, kept, photo_note, rewrite } = saved.body;
+    return {
+      variation: { id, url, ...(kept.length > 0 && { kept }), ...(photo_note !== undefined && { photo_note }) },
+      variation_title: title,
+      ...(rewrite !== undefined && { rewrite }),
+    };
+  } catch (err) {
+    return { no_variation: whyNot(err) };
+  }
+}
+
+// What finishing this changed cook would ask, with nothing written.
+export async function previewFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted): Promise<FinishCheck> {
+  try {
+    const saved = await saveVariation(env, caller, cook, { ...wanted, confirm: false });
+    if (!("asks" in saved) || saved.body.diff === undefined) return { confirm_needed: false };
+    const { diff } = saved.body;
+    const changes = changesOf(cook.body as unknown as Cook);
+    const things = changes.length === 1 ? "1 thing" : `${changes.length} things`;
+    const asked = `This cook changed ${things}: ${changes.join(", ")}. Save it as your own version of ${cook.body.title}?`;
+    return { confirm_needed: true, message: [asked, ...staleSaid(diff)].join(" "), changes, diff, variation_title: saved.title };
+  } catch (err) {
+    return { confirm_needed: false, no_variation: whyNot(err) };
+  }
 }

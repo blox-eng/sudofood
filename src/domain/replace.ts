@@ -130,6 +130,18 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
   return { ...cook, steps: steps.map((step, n) => (notes[n]!.length > 0 ? { ...step, replacement_notes: notes[n] } : step)) };
 }
 
+// Whether the cook put in a food with a safe temperature that no step heats: one they added, or one in
+// their own words or from their pantry in place of a food that has none. A raw food the recipe itself
+// holds or offers as a swap is its author's choice.
+export function neverHeated(cook: Cook, heats: (technique: string) => boolean): boolean {
+  return cook.ingredients.some(({ id, name, tags, added, left_out, replacement }) => {
+    const swapped = replacement?.from === "own" || replacement?.from === "pantry";
+    const food = added !== undefined ? { name, tags } : swapped && !left_out && hottestFor(tags, name) === null ? replacement : undefined;
+    if (food === undefined || hottestFor(food.tags, food.name) === null) return false;
+    return !cook.steps.some((step) => step.ingredient_ids.includes(id) && heats(step.technique));
+  });
+}
+
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 // An id for a name, as a recipe line's: Latin letters and digits, or "added" when it has none.

@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import type { Kitchen } from "../src/domain/fit.ts";
-import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
+import { neverHeated, pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
 import { problems, type Version, versionSchema } from "../src/domain/version.ts";
@@ -130,6 +130,37 @@ describe("replacementsFor", () => {
   it("never carries a pantry item's codes into the offer", () => {
     const [offer] = replacementsFor(body("carbonara"), "pancetta", pantry({ ingredient_id: "pork", link_ids: ["22222222-2222-4222-8222-222222222222"] }), catalog);
     expect(offer).not.toHaveProperty("link_ids");
+  });
+});
+
+describe("neverHeated", () => {
+  const bread = sandwichBread();
+  // The bread with its butter in no step that heats.
+  const spread: Version = { ...bread, steps: bread.steps.map((step) => ({ ...step, ingredient_ids: step.ingredient_ids.filter((id) => id !== "butter" || step.technique !== "bake") })) };
+  const chicken = own("chicken thigh", ["chicken"], 100);
+
+  it("finds an added food with a safe temperature in a step with no heat, or in none", () => {
+    expect(neverHeated(adding(started(bread), { ...chickenThigh, step: 2 }), heats)).toBe(true);
+    expect(neverHeated(adding(started(bread), chickenThigh), heats)).toBe(true);
+    // Known by its name alone, with no tags sent.
+    expect(neverHeated(adding(started(bread), { ...chickenThigh, tags: [], step: 2 }), heats)).toBe(true);
+    const cook = adding(started(bread), { ...chickenThigh, step: 6 });
+    expect(neverHeated(withReplacements(bread, cook, heats), heats)).toBe(false);
+    expect(neverHeated(adding(started(bread), { id: "added-honey", name: "honey", grams: 10, step: 2 }), heats)).toBe(false);
+  });
+
+  it("finds one that replaces a food with none, in the cook's words or from the pantry", () => {
+    expect(neverHeated(replaced(started(spread), "butter", chicken), heats)).toBe(true);
+    expect(neverHeated(replaced(started(spread), "butter", { from: "pantry", id: "pork", name: "Pork", tags: ["pork"], grams: 40 }), heats)).toBe(true);
+    expect(neverHeated(replaced(started(bread), "butter", chicken), heats)).toBe(false);
+    expect(neverHeated(leftOut(replaced(started(spread), "butter", chicken), "butter"), heats)).toBe(false);
+  });
+
+  it("leaves the recipe's own raw foods and swaps to its author", () => {
+    const tartare: Version = { ...spread, ingredients: spread.ingredients.map((line) => (line.id === "butter" ? { ...line, name: "beef", tags: ["beef"] } : line)) };
+    expect(neverHeated(started(tartare), heats)).toBe(false);
+    expect(neverHeated(amount(started(tartare), "butter", 20), heats)).toBe(false);
+    expect(neverHeated(replaced(started(spread), "butter", { ...chicken, from: "swap" }), heats)).toBe(false);
   });
 });
 

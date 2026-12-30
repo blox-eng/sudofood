@@ -27,7 +27,7 @@ export function changesOf(cook: Cook): string[] {
 }
 
 // Equal for two cooks of one recipe with the same changes, whatever their servings.
-export function changeKey(cook: Cook): string {
+export function changeKey(cook: Pick<Cook, "ingredients" | "servings">): string {
   const perServing = (grams: number | undefined) => roundTo((grams ?? 0) / cook.servings, 1);
   const changes = cook.ingredients.flatMap((line) => {
     const kind = kindOf(line);

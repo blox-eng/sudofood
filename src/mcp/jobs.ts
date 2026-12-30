@@ -378,7 +378,7 @@ const changeIngredient: Job = {
   },
 };
 
-const { attachment_ids: _photos, ...finishFields } = fieldsOf("update_cook", "body");
+const { attachment_ids: _photos, confirm: _confirm, ...finishFields } = fieldsOf("update_cook", "body");
 
 const finishCook: Job = {
   name: "finish_cook",

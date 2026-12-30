@@ -332,7 +332,7 @@ describe("the owner takes a recipe down", () => {
     const line = template!.ingredients as { id: string }[];
     const replaced = await send(cookA, "PUT", `/cooks/${cookId}/ingredients/${line[0]!.id}/replacement`, { name: "fresh pasta", tags: ["pasta"] });
     expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
-    expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4, as_variation: false })).status).toBe(200);
     expect((await exports.default.fetch(new Request(`${api}/cooks/${cookId}`))).status).toBe(200);
 
     const asked = await modernTool(fixture.owner, "moderate", { action: "take_down", id: down });
