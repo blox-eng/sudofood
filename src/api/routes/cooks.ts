@@ -2,6 +2,7 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import { type ApiEnv, readerCook } from "../../auth/verify.ts";
 import { readConfig } from "../../config.ts";
+import { changesOf } from "../../domain/changes.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { offCredit } from "../../domain/links.ts";
 import { pantryMatches, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../../domain/replace.ts";
@@ -88,7 +89,7 @@ const stepSchema = z
     replacement_notes: z
       .array(z.string())
       .optional()
-      .openapi({ description: "What the cook's replacements change in this step: what to use, and a target raised for a hotter food. Read them out." }),
+      .openapi({ description: "What the cook's changes mean for this step: what to use, add or leave out, and a target raised for a hotter food. Read them out." }),
     verify_fields: z
       .array(z.string())
       .optional()
@@ -122,6 +123,7 @@ const cookSchema = z
     ...cookFields,
     retry_of: z.uuid().nullable().optional().openapi({ description: "Only to the cook's own cook: the earlier cook this one redoes." }),
     credit: z.string().optional().openapi({ description: `When a replacement shows a code, "${offCredit}": show it wherever you show a code.` }),
+    message: z.string().optional().openapi({ description: "What to ask the cook now, after a change to the ingredients. Only in the answer to that change." }),
     body: z
       .looseObject({
         title: z.string(),
@@ -549,22 +551,24 @@ export const listReplacements = createRoute({
   },
 });
 
+const ownName = z.string().min(1).max(200, "A name is at most 200 characters.").regex(/^[^<>]*$/, "A name holds no < or >.");
+const ownTags = z.array(z.string().min(1).max(200)).max(20).optional();
+
 const replaceBody = z
   .strictObject({
     swap_id: z.string().regex(slug).optional().openapi({ description: "One of the recipe's swaps for this ingredient (list_replacements)." }),
     ingredient_id: z.string().regex(slug).optional().openapi({ description: "An ingredient kind (list_ingredients), in your pantry or not." }),
-    name: z
-      .string()
-      .min(1)
-      .max(200, "A name is at most 200 characters.")
-      .regex(/^[^<>]*$/, "A name holds no < or >.")
-      .optional()
-      .openapi({ description: "The cook's own replacement, in their words, such as chicken thigh." }),
-    tags: z.array(z.string().min(1).max(200)).max(20).optional().openapi({ description: "With name: what it is, such as chicken, so sudo.food finds its safe temperature." }),
+    name: ownName.optional().openapi({ description: "The cook's own replacement, in their words, such as chicken thigh." }),
+    tags: ownTags.openapi({ description: "With name: what it is, such as chicken, so sudo.food finds its safe temperature." }),
     codes: z.array(offCode).max(10).optional().openapi({ description: "With name: its Open Food Facts codes, such as a barcode." }),
-    grams: z.number().positive().max(100_000).optional().openapi({ description: "Grams for this cook's servings; else the ingredient's own." }),
+    grams: z.number().positive().max(100_000).optional().openapi({ description: "Grams for this cook's servings; else the ingredient's own. Alone, it changes only the amount." }),
+    left_out: z.literal(true, "left_out is true, or left out of the body.").optional().openapi({ description: "true, alone: the cook leaves the ingredient out." }),
   })
-  .refine((body) => [body.swap_id, body.ingredient_id, body.name].filter((one) => one !== undefined).length === 1, "Name one of swap_id, ingredient_id or name.")
+  .refine((body) => body.left_out === undefined || Object.values(body).filter((one) => one !== undefined).length === 1, "left_out goes alone.")
+  .refine((body) => {
+    const named = [body.swap_id, body.ingredient_id, body.name].filter((one) => one !== undefined).length;
+    return named === 1 || (named === 0 && (body.left_out ?? body.grams) !== undefined && (body.tags ?? body.codes) === undefined);
+  }, "Name one of swap_id, ingredient_id or name.")
   .refine((body) => body.swap_id === undefined || (body.tags ?? body.codes ?? body.grams) === undefined, "A swap brings its own tags, codes and grams.");
 
 export const replaceIngredient = createRoute({
@@ -572,9 +576,10 @@ export const replaceIngredient = createRoute({
   method: "put",
   path: "/cooks/{id}/ingredients/{line}/replacement",
   operationId: "replace_ingredient",
-  summary: "Replace an ingredient",
+  summary: "Replace, re-weigh or leave out an ingredient",
   description:
     "Records what stands in for one ingredient of your cook while it cooks: a swap_id, an ingredient_id, or the cook's own name with tags. " +
+    "grams alone changes only the amount, and left_out: true leaves the ingredient out, but not the recipe's main one. " +
     "Each step of that ingredient then says what to use, and a step that heats it takes the safe target of a hotter food. " +
     "Read the steps' replacement_notes to the cook. Returns the cook. Needs a sudo.food sign-in.",
   request: {
@@ -583,10 +588,11 @@ export const replaceIngredient = createRoute({
     body: { required: true, content: { "application/json": { schema: replaceBody } } },
   },
   responses: {
-    200: cookResponse("The cook, with the replacement."),
-    400: errorResponse("The body names no replacement, or more than one."),
+    200: cookResponse("The cook, with the change."),
+    400: errorResponse("The body names no change, or more than one."),
     ...conditional,
-    409: errorResponse("The cook is done or abandoned: a replacement is chosen while it cooks."),
+    409: errorResponse("The cook is done or abandoned: a replacement is chosen while it cooks. Or the cook added this ingredient: take it out, then add it again."),
+    422: errorResponse("It is the recipe's main ingredient, which cannot be left out."),
     ...cookResponses,
     404: errorResponse("No cook of yours has that id, or it has no such ingredient, swap or kind."),
   },
@@ -598,7 +604,7 @@ export const clearReplacement = createRoute({
   path: "/cooks/{id}/ingredients/{line}/replacement",
   operationId: "clear_replacement",
   summary: "Clear a replacement",
-  description: "Puts one ingredient of your cook back as the recipe has it, and its steps with it. Returns the cook. Needs a sudo.food sign-in.",
+  description: "Puts one ingredient of your cook back as the recipe has it, and its steps with it; one the cook added is taken out. Returns the cook. Needs a sudo.food sign-in.",
   request: { params: z.object({ id: cookId, line: lineId }), headers: ifMatch },
   responses: {
     200: cookResponse("The cook, as the recipe has that ingredient."),
@@ -606,6 +612,50 @@ export const clearReplacement = createRoute({
     409: errorResponse("The cook is done or abandoned: a replacement is chosen while it cooks."),
     ...cookResponses,
     404: errorResponse("No cook of yours has that id, or it has no such ingredient."),
+  },
+});
+
+const wholeStep = "step is a whole number from 1, such as 2.";
+
+export const addIngredient = createRoute({
+  ...cookWrite,
+  method: "post",
+  path: "/cooks/{id}/ingredients",
+  operationId: "add_ingredient",
+  summary: "Add an ingredient",
+  description:
+    "Adds an ingredient of the cook's own to your cook while it cooks, to the step it goes in. That step then says to add it, and takes its safe target when it heats it. " +
+    "The same name sent again changes the one added: its grams, its tags or its step. clear_replacement takes it out. " +
+    "Read the step's replacement_notes and the message to the cook. Returns the cook. Needs a sudo.food sign-in.",
+  request: {
+    params: z.object({ id: cookId }),
+    headers: ifMatch,
+    body: {
+      required: true,
+      content: {
+        "application/json": {
+          schema: z.strictObject({
+            name: ownName.openapi({ description: "What the cook adds, in their words, such as honey." }),
+            tags: ownTags.openapi({ description: "What it is, such as chicken, so sudo.food finds its safe temperature. Send them for meat, fish, egg or dairy." }),
+            grams: z
+              .number("Send the grams for this cook's servings.")
+              .positive()
+              .max(100_000)
+              .openapi({ description: "Grams for this cook's servings." }),
+            step: z.int({ error: wholeStep }).min(1, wholeStep).optional().openapi({ description: "The step it goes in, from 1. Without it, the answer asks for it." }),
+          }),
+        },
+      },
+    },
+  },
+  responses: {
+    200: cookResponse("The cook, with the ingredient it had added changed."),
+    201: cookResponse("The cook, with the ingredient added."),
+    400: errorResponse("The body has no name or no grams, or the recipe has no such step."),
+    ...conditional,
+    409: errorResponse("The cook is done or abandoned: an ingredient is added while it cooks."),
+    422: errorResponse("The cook holds 100 ingredients already, or the step 50."),
+    ...cookResponses,
   },
 });
 
@@ -731,6 +781,7 @@ export const cookRoutes = [
   listReplacements,
   replaceIngredient,
   clearReplacement,
+  addIngredient,
   saveCookAsRecipe,
   getPhotoLink,
   reportCook,
@@ -877,10 +928,11 @@ async function withCodes(read: Read, cook: CookRow): Promise<CookRow> {
   return { ...cook, body: { ...cook.body, ingredients }, credit: offCredit } as CookRow;
 }
 
-// A cook-written recipe's line ids are its author's words, so no message names one; sudo.food's own are listed.
+// A cook-written recipe's line ids are its author's words, and an added line's the cook's, so no message
+// names one; sudo.food's own are listed.
 function noLine(cook: CookRow, lineId: string) {
   const lines = cook.body.ingredients as CookLine[];
-  const detail = cook.recipe_written_by_cook
+  const detail = cook.recipe_written_by_cook || lines.some((one) => one.added !== undefined)
     ? `The cook has no line with that id. It has ${lines.length} lines; get_cook lists them.`
     : `The cook has no line '${clip(lineId)}'. Its lines: ${lines.map((one) => one.id).join(", ")}.`;
   return new ApiError(404, "not-found", detail);
@@ -896,19 +948,54 @@ function noSwap(cook: CookRow, line: CookLine, n: number, swapId: string) {
 
 const notReplacing = () => new ApiError(409, "cook-not-cooking", "A replacement is chosen while the cook is cooking.");
 
-// The cook's own cook and the line asked for, ready for a replacement.
-async function cookLine(c: Context<ApiEnv>, id: string, lineId: string) {
+const differs = "This cook now differs from the recipe. When it is finished, it becomes the cook's own variation. Ask the cook now if they want that.";
+const whichStep = "The ingredient you added is in no step yet. Which step does it go in?";
+
+const cookHolds = 100;
+const cookStepHolds = 50;
+
+const changesIn = (cook: CookRow) => changesOf(cook.body as unknown as Cook);
+
+// A line's id for the cook's own name: Latin letters and digits, or "own" when it has none.
+const ownId = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "own";
+
+// An added line's id, never one the cook has, within the 63 characters of an id.
+function addedId(lines: CookLine[], name: string): string {
+  const base = `added-${ownId(name)}`.slice(0, 60).replace(/-$/, "");
+  let id = base;
+  for (let n = 2; lines.some((line) => line.id === id); n++) id = `${base}-${n}`;
+  return id;
+}
+
+// The caller's own cook, to change.
+async function cookToChange(c: Context<ApiEnv>, id: string) {
   const { read, cook, own } = await readCook(c, id);
   if (!own) throw noCook(id);
+  return { read, cook };
+}
+
+// The cook's own cook and the line asked for, ready for a replacement.
+async function cookLine(c: Context<ApiEnv>, id: string, lineId: string) {
+  const { read, cook } = await cookToChange(c, id);
   const lines = cook.body.ingredients as CookLine[];
   const line = lines.find((one) => one.id === lineId);
   if (line === undefined) throw noLine(cook, lineId);
   return { read, cook, line, n: lines.indexOf(line) + 1 };
 }
 
-// Sets or clears one line's replacement, replays every replacement from the version's own targets,
-// checks the result and writes it as the Worker, for the caller's own cooking cook alone.
-async function replaced(c: Context<ApiEnv>, before: CookRow, lineId: string, replacement: Replacement | undefined, wanted: string | undefined) {
+// One line changed, the others as they are. A change replaces the one before it.
+const changing = (lineId: string, change: Pick<CookLine, "replacement" | "left_out">) => (lines: CookLine[]) =>
+  lines.map((line) => {
+    if (line.id !== lineId) return line;
+    const { replacement: _, left_out: __, ...rest } = line;
+    return { ...rest, ...change };
+  });
+
+// Changes the cook's lines, replays every change from the version's own targets, checks the result and
+// writes it as the Worker, for the caller's own cooking cook alone. The answer's message, which is never
+// stored, asks what the cook must now decide.
+async function changeLines(c: Context<ApiEnv>, before: CookRow, change: (lines: CookLine[]) => CookLine[], ask?: string): Promise<CookRow> {
+  const wanted = c.req.header("if-match");
   if (wanted !== undefined && !ifMatches(wanted, await etagOf(before))) throw changed();
   if (before.status !== "cooking") throw notReplacing();
   const read = db(c.env, c.get("cook").token);
@@ -917,14 +1004,10 @@ async function replaced(c: Context<ApiEnv>, before: CookRow, lineId: string, rep
     readRows<{ body: Version }>(byLink(c.env), `/recipe_versions?select=body&recipe_id=eq.${before.recipe_id}&version=eq.${before.version}`),
   ]);
   if (version === undefined) throw unavailable();
-  const ingredients = (before.body.ingredients as CookLine[]).map((line) => {
-    if (line.id !== lineId) return line;
-    const { replacement: _, ...rest } = line;
-    return replacement === undefined ? rest : { ...rest, replacement };
-  });
+  const ingredients = change(before.body.ingredients as CookLine[]);
   const heats = (technique: string) => catalog.techniques.find((t) => t.id === technique)?.heats ?? true;
   const cook = withReplacements(version.body, { ...(before.body as unknown as Cook), ingredients }, heats);
-  // The equipment is the one the cook started with: a replacement changes no step's equipment.
+  // The equipment is the one the cook started with: a change of ingredients changes no step's equipment.
   check(version.body, cook, null, catalog);
   const [row] = await written(
     await privileged(
@@ -936,7 +1019,10 @@ async function replaced(c: Context<ApiEnv>, before: CookRow, lineId: string, rep
     "a replacement",
   );
   if (row === undefined) throw changed();
-  return withEtag(c, { ...row, retry_of: before.retry_of });
+  const after = { ...row, retry_of: before.retry_of };
+  c.header("etag", await etagOf(after));
+  const message = [ask, changesIn(before).length === 0 && changesIn(after).length > 0 && differs].filter(Boolean).join(" ");
+  return { ...(await withCodes(read, after)), ...(message !== "" && { message }) };
 }
 
 // The cook's own cook while it cooks: each line says what the caller's pantry holds for it, read now
@@ -1092,7 +1178,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       if (row === undefined) throw unavailable();
       const cook = { ...row, retry_of: wanted.retry_of ?? null };
       c.header("etag", await etagOf(cook));
-      return c.json(cook, 201);
+      return c.json({ ...cook, ...(changesIn(cook).length > 0 && { message: differs }) }, 201);
     })
     .openapi(listCooks, async (c) => {
       const caller = await readerCook(c);
@@ -1207,8 +1293,13 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       const { read, cook, line, n } = await cookLine(c, id, lineId);
       // Before any link is made: a link is a row no role deletes.
       if (cook.status !== "cooking") throw notReplacing();
+      if (line.added !== undefined) throw new ApiError(409, "added-ingredient", "Take it out, then add it again.");
+      if (sent.left_out) {
+        if (line.id === cook.body.main) throw new ApiError(422, "main-ingredient", "That is what this recipe is. Find another recipe with find_recipes.");
+        return c.json(await changeLines(c, cook, changing(lineId, { left_out: true })), 200);
+      }
       const grams = sent.grams ?? line.grams ?? 0;
-      let replacement: Replacement;
+      let replacement: Replacement | undefined;
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
         if (swap === undefined) throw noSwap(cook, line, n, sent.swap_id);
@@ -1225,18 +1316,57 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         }
         const grade = kitchen?.pantry.find((item) => item.ingredient_id === kind.id)?.grade;
         replacement = { from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(grade !== undefined && { grade }), grams };
+      } else if (sent.name === undefined) {
+        const swapped = line.replacement !== undefined && line.replacement.from !== "amount";
+        // The amount the cook was shown is the recipe's own, and no change.
+        const own = line.grams !== undefined && forDisplay(grams) === forDisplay(line.grams);
+        if (swapped) replacement = { ...line.replacement!, grams };
+        else if (!own) replacement = { from: "amount", id: line.id, name: line.name, tags: line.tags, grams };
       } else {
-        const name = sent.name!;
+        const { name } = sent;
         const link_ids = sent.codes && sent.codes.length > 0 ? await linkIdsFor(c.env, sent.codes, c.get("cook").userId) : undefined;
-        const ownId = name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "own";
-        replacement = { from: "own", id: ownId, name, tags: sent.tags ?? [], grams, ...(link_ids !== undefined && { link_ids }) };
+        replacement = { from: "own", id: ownId(name), name, tags: sent.tags ?? [], grams, ...(link_ids !== undefined && { link_ids }) };
       }
-      return replaced(c, cook, lineId, replacement, c.req.valid("header")["if-match"]);
+      return c.json(await changeLines(c, cook, changing(lineId, replacement === undefined ? {} : { replacement })), 200);
     })
     .openapi(clearReplacement, async (c) => {
       const { id, line } = c.req.valid("param");
-      const { cook } = await cookLine(c, id, line);
-      return replaced(c, cook, line, undefined, c.req.valid("header")["if-match"]);
+      const { cook, line: { added } } = await cookLine(c, id, line);
+      const back = added === undefined ? changing(line, {}) : (lines: CookLine[]) => lines.filter((one) => one.id !== line);
+      return c.json(await changeLines(c, cook, back), 200);
+    })
+    .openapi(addIngredient, async (c) => {
+      const { name, tags, grams, step } = c.req.valid("json");
+      const { cook } = await cookToChange(c, c.req.valid("param").id);
+      if (cook.status !== "cooking") throw notReplacing();
+      const lines = cook.body.ingredients as CookLine[];
+      // The same name again is the same ingredient: what is not sent stays, its tags for its safe temperature.
+      const had = lines.find((line) => line.added !== undefined && line.name.toLowerCase() === name.toLowerCase());
+      if (had === undefined && lines.length >= cookHolds) throw new ApiError(422, "cook-full", `This cook holds ${cookHolds} ingredients already. Take one out first.`);
+      const into = step ?? had?.added?.step;
+      if (into !== undefined) {
+        const holds = cook.body.steps[into - 1]?.ingredient_ids;
+        if (holds === undefined) throw new ApiError(400, "bad-request", `Step ${into} does not exist. This recipe has ${cook.body.steps.length} steps.`);
+        if (holds.filter((id) => id !== had?.id).length >= cookStepHolds) {
+          throw new ApiError(422, "step-full", `Step ${into} holds ${cookStepHolds} ingredients already. Add it to another step.`);
+        }
+      }
+      const line: CookLine = {
+        id: had?.id ?? addedId(lines, name),
+        name,
+        tags: tags ?? had?.tags ?? [],
+        grams,
+        part: "added",
+        role: "seasoning",
+        added: into === undefined ? {} : { step: into },
+      };
+      const answer = await changeLines(
+        c,
+        cook,
+        (all) => (had === undefined ? [...all, line] : all.map((one) => (one.id === had.id ? line : one))),
+        into === undefined ? whichStep : undefined,
+      );
+      return had === undefined ? c.json(answer, 201) : c.json(answer, 200);
     })
     .openapi(saveCookAsRecipe, async (c) => {
       const { id } = c.req.valid("param");

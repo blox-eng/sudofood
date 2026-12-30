@@ -577,7 +577,10 @@ describe("swap_ingredient", () => {
   it("sets a swap, and clear: true puts the recipe's ingredient back", async () => {
     const swapped = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", ingredient_id: "pork" }, {}, noForms);
     expect(swapped.result.isError, swapped.result.content[0].text).toBeFalsy();
-    expect(answerOf(swapped)).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
+    // The first change asks the cook something, which no read of the cook repeats.
+    const { message, ...cook } = answerOf(swapped);
+    expect(message).toMatch(/^This cook now differs from the recipe\. /);
+    expect(cook).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
     expect(line(answerOf(swapped))?.replacement).toMatchObject({ id: "pork" });
 
     const cleared = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", clear: true }, {}, noForms);
