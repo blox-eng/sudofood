@@ -20,7 +20,7 @@ export const requests: EvalRequest[] = [
     n: 6,
     text: "I don't have guanciale, use bacon.",
     old: ["list_replacements", "replace_ingredient", "list_cooks"],
-    new: ["get_cook", "swap_ingredient", "find_cooks"],
+    new: ["get_cook", "change_ingredient", "find_cooks"],
   },
   { n: 7, text: "Add these 3 photos to steps 2, 4 and 6.", old: ["add_photo"], new: ["add_photo"] },
   { n: 8, text: "I'm done, 5 stars, a bit salty.", old: ["update_cook", "list_cooks"], new: ["finish_cook", "find_cooks"] },

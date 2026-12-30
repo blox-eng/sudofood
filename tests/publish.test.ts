@@ -249,7 +249,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(swap.untrusted_text.name).toBe(injected);
     expect(swap.tags).toBeUndefined();
     expect(Array.isArray(swap.untrusted_text.tags)).toBe(true);
-    const wrong = await modernTool(cookB, "swap_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
+    const wrong = await modernTool(cookB, "change_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
     expect(JSON.stringify(wrong)).not.toContain(injected);
     await modernTool(cookB, "delete", { kind: "cook", id });
   });

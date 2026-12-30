@@ -14,17 +14,24 @@ function marked(row: Row, written: Written): Row {
 }
 
 const cookWords: Written = (key) => key === "handle" || key === "notes" || key === "vote_comment";
-// A cook's own replacement is the cook's words, and its name runs through the body's steps.
-const ownReplacement = (row: Row) =>
-  ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
+// A cook's own replacement, and an ingredient the cook added, is the cook's words, and its name runs
+// through the body's steps.
+const ownIngredient = (row: Row) =>
+  ((row.body as { ingredients?: { replacement?: { from?: string }; added?: object }[] } | undefined)?.ingredients ?? []).some(
+    (line) => line.replacement?.from === "own" || line.added !== undefined,
+  );
 // A cook of a recipe a cook wrote copies that cook's steps and weights into its body.
 const recipeByCook = (row?: Row) => row === undefined || row.recipe_written_by_cook === true;
-const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row) || recipeByCook(row)));
+const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownIngredient(row) || recipeByCook(row)));
 const cookSummaryWords: Written = (key, row) => cookWords(key) || (key === "title" && recipeByCook(row));
 // A step's replacement notes can name a cook's own replacement; a step of a cook-written recipe is all
 // its author's words but for what the server sets.
 const stepServerSet = new Set(["n", "state", "technique", "equipment_ids", "ingredient_ids", "verify_fields", "recipe_written_by_cook"]);
-const stepWords: Written = (key, row) => key === "replacement_notes" || (recipeByCook(row) && !stepServerSet.has(key));
+// An added line's id is made from its name (addedId in src/api/routes/cooks.ts), so a step that lists one
+// holds the cook's words there too.
+const listsAdded = (row?: Row) => row === undefined || ((row.ingredient_ids as string[] | undefined) ?? []).some((id) => id.startsWith("added-"));
+const stepWords: Written = (key, row) =>
+  key === "replacement_notes" || (key === "ingredient_ids" && listsAdded(row)) || (recipeByCook(row) && !stepServerSet.has(key));
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
 const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at", "written_by_cook"]);
@@ -58,7 +65,7 @@ const versionOrAsk: Marking = { written: (key, row) => (asks(row) ? askWords(key
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
 // rows it picks are marked: a published row is not a stranger's.
-// sometimes names the keys that only some rows mark, as body is only for a cook with an own replacement.
+// sometimes names the keys that only some rows mark, as body is only for a cook with an ingredient of the cook's own.
 type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; sometimes?: (key: string) => boolean };
 
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
@@ -73,7 +80,8 @@ const byOperation: Record<string, Marking> = {
   update_cook_step: cookMarking,
   replace_ingredient: cookMarking,
   clear_replacement: cookMarking,
-  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && !stepServerSet.has(key) },
+  add_ingredient: cookMarking,
+  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && (key === "ingredient_ids" || !stepServerSet.has(key)) },
   list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },

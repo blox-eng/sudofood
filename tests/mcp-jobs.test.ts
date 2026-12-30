@@ -561,7 +561,7 @@ describe("start_cook", () => {
   });
 });
 
-describe("swap_ingredient", () => {
+describe("change_ingredient", () => {
   let id: string;
   const line = (cook: { body: { ingredients: { id: string; replacement?: unknown }[] } }) => cook.body.ingredients.find((one) => one.id === "guanciale");
 
@@ -575,7 +575,7 @@ describe("swap_ingredient", () => {
   });
 
   it("sets a swap, and clear: true puts the recipe's ingredient back", async () => {
-    const swapped = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", ingredient_id: "pork" }, {}, noForms);
+    const swapped = await modernTool(writer, "change_ingredient", { id, line: "guanciale", ingredient_id: "pork" }, {}, noForms);
     expect(swapped.result.isError, swapped.result.content[0].text).toBeFalsy();
     // The first change asks the cook something, which no read of the cook repeats.
     const { message, ...cook } = answerOf(swapped);
@@ -583,7 +583,7 @@ describe("swap_ingredient", () => {
     expect(cook).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
     expect(line(answerOf(swapped))?.replacement).toMatchObject({ id: "pork" });
 
-    const cleared = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", clear: true }, {}, noForms);
+    const cleared = await modernTool(writer, "change_ingredient", { id, line: "guanciale", clear: true }, {}, noForms);
     expect(cleared.result.isError, cleared.result.content[0].text).toBeFalsy();
     expect(answerOf(cleared)).toEqual(await marked("get_cook", `/cooks/${id}`, writer));
     expect(line(answerOf(cleared))?.replacement).toBeUndefined();
@@ -591,10 +591,56 @@ describe("swap_ingredient", () => {
 
   it("refuses clear with a replacement, and changes nothing", async () => {
     const before = await rest(writer, "GET", `/cooks/${id}`);
-    const reply = await modernTool(writer, "swap_ingredient", { id, line: "guanciale", clear: true, ingredient_id: "pork" }, {}, noForms);
+    const reply = await modernTool(writer, "change_ingredient", { id, line: "guanciale", clear: true, ingredient_id: "pork" }, {}, noForms);
 
     expect(reply.result.isError).toBe(true);
-    expect(answerOf(reply).message).toBe('clear puts the recipe\'s own ingredient back: send it without swap_id, ingredient_id or name. Example: { id, line: "guanciale", clear: true }.');
+    expect(answerOf(reply).message).toBe('clear puts the recipe\'s own ingredient back: send only id, line and clear. Example: { id, line: "guanciale", clear: true }.');
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
+  });
+
+  it("change_ingredient swaps, re-weighs, adds, leaves out and puts back", async () => {
+    const before = await rest(writer, "GET", `/cooks/${id}`);
+    const change = async (args: Record<string, unknown>) => {
+      const reply = await modernTool(writer, "change_ingredient", { id, ...args }, {}, noForms);
+      expect(reply.result.isError, reply.result.content[0].text).toBeFalsy();
+      const answer = answerOf(reply);
+      const body = answer.body ?? answer.untrusted_text.body;
+      return (body.steps as { replacement_notes?: string[] }[]).flatMap((step, n) => (step.replacement_notes ?? []).map((note) => `${n + 1}: ${note}`));
+    };
+    expect(await change({ line: "guanciale", ingredient_id: "pork" })).toContainEqual(expect.stringMatching(/: Use Pork in place of Guanciale, 75 g\.$/));
+    expect(await change({ line: "guanciale", grams: 60 })).toContainEqual(expect.stringMatching(/: Use Pork in place of Guanciale, 60 g\.$/));
+    expect(await change({ name: "honey", grams: 10, step: 2 })).toContain("2: Add 10 g honey.");
+    expect(await change({ line: "guanciale", left_out: true })).toContainEqual(expect.stringMatching(/: left out: Guanciale$/));
+    expect(await change({ line: "guanciale", clear: true })).toEqual(["2: Add 10 g honey."]);
+    expect(await change({ line: "added-honey", clear: true })).toEqual([]);
+    expect((await rest(writer, "GET", `/cooks/${id}`)).body).toEqual(before.body);
+  });
+
+  it("refuses two changes in one call", async () => {
+    const before = await rest(writer, "GET", `/cooks/${id}`);
+    for (const [args, words] of [
+      [{ left_out: true, name: "oil" }, "left_out leaves the ingredient out: send it alone, or send name without it."],
+      [{ left_out: true, grams: 40 }, "left_out leaves the ingredient out: send it alone, or send grams without it."],
+      [{ name: "oil", step: 2 }, "step is for an ingredient you add. To add one, leave out line; else leave out step."],
+    ] as const) {
+      const reply = await modernTool(writer, "change_ingredient", { id, line: "guanciale", ...args }, {}, noForms);
+      expect(reply.result.isError, JSON.stringify(args)).toBe(true);
+      expect(answerOf(reply)).toEqual({ code: "INVALID_INPUT", message: words, retryable: false });
+    }
+    expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
+  });
+
+  it("to add, send a name", async () => {
+    const before = await rest(writer, "GET", `/cooks/${id}`);
+    for (const args of [{ ingredient_id: "pork" }, { swap_id: "pork" }, { grams: 10 }, { name: "honey", codes: ["en:honeys"], grams: 10 }]) {
+      const reply = await modernTool(writer, "change_ingredient", { id, ...args }, {}, noForms);
+      expect(reply.result.isError, JSON.stringify(args)).toBe(true);
+      expect(answerOf(reply).message, JSON.stringify(args)).toBe("To add an ingredient, send its name, tags and grams.");
+    }
+    for (const args of [{ clear: true }, { left_out: true }]) {
+      const reply = await modernTool(writer, "change_ingredient", { id, ...args }, {}, noForms);
+      expect(answerOf(reply).message, JSON.stringify(args)).toBe("Send line too: the ingredient of the cook to change.");
+    }
     expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
   });
 
@@ -608,15 +654,20 @@ describe("swap_ingredient", () => {
     expect(res.status).toBe(404);
     const { detail } = (await res.json()) as { detail: string };
 
-    for (const args of [{ ingredient_id: "pork" }, { clear: true }]) {
-      const reply = await modernTool(noKitchen, "swap_ingredient", { id, line: "guanciale", ...args }, {}, noForms);
+    for (const args of [
+      { line: "guanciale", ingredient_id: "pork" },
+      { line: "guanciale", clear: true },
+      { line: "guanciale", left_out: true },
+      { name: "honey", grams: 10 },
+    ]) {
+      const reply = await modernTool(noKitchen, "change_ingredient", { id, ...args }, {}, noForms);
       expect(answerOf(reply), JSON.stringify(args)).toEqual({ code: "NOT_FOUND", message: detail, retryable: false });
     }
     expect(await rest(writer, "GET", `/cooks/${id}`)).toEqual(before);
   });
 
   it("is a write that repeats safely", async () => {
-    expect(await annotationsOf(writer, "swap_ingredient")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
+    expect(await annotationsOf(writer, "change_ingredient")).toEqual({ readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false });
   });
 });
 

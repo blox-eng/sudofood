@@ -336,32 +336,45 @@ const startCook: Job = {
   run: (args, { answer }) => answer("put_cook", args),
 };
 
-const replacements = ["swap_id", "ingredient_id", "name", "tags", "codes", "grams"];
-
-const swapIngredient: Job = {
-  name: "swap_ingredient",
-  title: "Swap an ingredient",
+const changeIngredient: Job = {
+  name: "change_ingredient",
+  title: "Change an ingredient",
   description:
-    "Sets what stands in for one ingredient line of the cook's cook while it cooks: a swap_id (get_cook's swaps_for lists them), an ingredient_id, " +
-    "or the cook's own name with tags. Each step of that ingredient then says what to use, and a step that heats it takes the safe target of a hotter food: " +
-    "read the steps' replacement_notes to the cook. clear: true puts the recipe's own ingredient back. Returns the cook. " +
-    'Example: { id: "<cook id>", line: "guanciale", ingredient_id: "pork" }. Needs a sudo.food sign-in.',
+    "Changes one ingredient of the cook's cook while it cooks. With line: a swap_id (get_cook's swaps_for lists them), an ingredient_id or the cook's own name swaps it, " +
+    "grams alone changes its amount, left_out: true leaves it out, and clear: true puts the recipe's back, or takes out one the cook added. " +
+    "With no line, name, tags and grams add an ingredient to step. Always send tags for meat, fish, egg or dairy: a step that heats it then takes its safe target. " +
+    "Read the steps' replacement_notes to the cook, and ask what message says. Returns the cook. " +
+    'Examples: { id: "<cook id>", line: "guanciale", ingredient_id: "pork" }; { id: "<cook id>", name: "honey", grams: 10, step: 2 }. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: true,
   access: "cook",
-  input: strictInput("swap_ingredient", {
-    ...fieldsOf("replace_ingredient", "params"),
-    clear: z.literal(true, { error: "clear is true, or left out." }).optional().openapi({ description: "true puts the recipe's own ingredient back." }),
+  input: strictInput("change_ingredient", {
+    id: fieldsOf("replace_ingredient", "params").id!,
+    line: fieldsOf("replace_ingredient", "params").line!.optional().openapi({ description: "The ingredient's id in the cook. Leave it out to add one." }),
+    clear: z.literal(true, { error: "clear is true, or left out." }).optional().openapi({ description: "true undoes the change." }),
     ...fieldsOf("replace_ingredient", "body"),
+    tags: fieldsOf("add_ingredient", "body").tags!,
+    step: fieldsOf("add_ingredient", "body").step!,
   }),
-  routes: ["replace_ingredient", "clear_replacement"],
+  routes: ["replace_ingredient", "clear_replacement", "add_ingredient"],
   run: async (args, { answer }) => {
-    const { id, line, clear, ...replacement } = args;
-    if (clear !== true) return answer("replace_ingredient", { id, line, ...replacement });
-    if (replacements.some((field) => replacement[field] !== undefined)) {
-      return refused('clear puts the recipe\'s own ingredient back: send it without swap_id, ingredient_id or name. Example: { id, line: "guanciale", clear: true }.');
+    const { id, line, clear, ...change } = args;
+    const sent = Object.keys(change).filter((field) => change[field] !== undefined);
+    if (line === undefined) {
+      if (clear || change.left_out) return refused("Send line too: the ingredient of the cook to change.");
+      if (change.name === undefined || sent.some((field) => !["name", "tags", "grams", "step"].includes(field))) {
+        return refused("To add an ingredient, send its name, tags and grams.");
+      }
+      return answer("add_ingredient", { id, ...change });
     }
-    return answer("clear_replacement", { id, line });
+    if (clear) {
+      if (sent.length > 0) return refused('clear puts the recipe\'s own ingredient back: send only id, line and clear. Example: { id, line: "guanciale", clear: true }.');
+      return answer("clear_replacement", { id, line });
+    }
+    if (change.step !== undefined) return refused("step is for an ingredient you add. To add one, leave out line; else leave out step.");
+    const other = sent.find((field) => field !== "left_out");
+    if (change.left_out && other !== undefined) return refused(`left_out leaves the ingredient out: send it alone, or send ${other} without it.`);
+    return answer("replace_ingredient", { id, line, ...change });
   },
 };
 
@@ -775,7 +788,7 @@ export const jobs: Job[] = [
   saveKitchen,
   startCook,
   recordStep,
-  swapIngredient,
+  changeIngredient,
   finishCook,
   addPhoto,
   saveCookAsRecipe,

@@ -539,7 +539,7 @@ describe("done when: a cook's variation over MCP, end to end", () => {
 
   it("a cook who boiled 3 minutes where it says 2 saves a variation live at once, by their handle, listed on the original", async () => {
     const id = await cookOf(cookE);
-    await tool(cookE, "swap_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
+    await tool(cookE, "change_ingredient", { id, line: "parmigiano", name: "gouda", tags: ["cheese"] });
     await tool(cookE, "record_step", { cook_id: id, n: 6, actual: { minutes: 3 } });
     await tool(cookE, "finish_cook", { id, status: "done", rating: 5 });
     const title = `Selfpub var ${run} with gouda`;

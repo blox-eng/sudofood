@@ -6,7 +6,7 @@ import { type Answer, toolErrorFor } from "./errors.ts";
 // last days of 2026, with a few days' slack. After it, an old name is an unknown tool.
 export const renamedUntil = "2027-04-01";
 
-// Each route tool that went away, with the job that does its work now and how to call it for that work.
+// Each route tool or job that went away, with the job that does its work now and how to call it for that work.
 // A name with no job is not built yet.
 export const oldNames: Record<string, { tool: string; how: string } | undefined> = {
   me: { tool: "get_me", how: "." },
@@ -35,8 +35,9 @@ export const oldNames: Record<string, { tool: string; how: string } | undefined>
   put_cook: { tool: "start_cook", how: "." },
   update_cook_step: { tool: "record_step", how: ". Call record_step with the same cook_id and n." },
   put_observation: { tool: "record_step", how: ": send answer, actual, failure_mode_id or note, with the cook as cook_id and the step as n." },
-  replace_ingredient: { tool: "swap_ingredient", how: "." },
-  clear_replacement: { tool: "swap_ingredient", how: " with clear: true." },
+  replace_ingredient: { tool: "change_ingredient", how: "." },
+  clear_replacement: { tool: "change_ingredient", how: " with clear: true." },
+  swap_ingredient: { tool: "change_ingredient", how: "." },
   update_cook: { tool: "finish_cook", how: ". Add photos with add_photo." },
   delete_cook: { tool: "delete", how: " with kind: cook." },
   delete_attachment: { tool: "delete", how: " with kind: photo." },
