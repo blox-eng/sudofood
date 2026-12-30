@@ -128,7 +128,8 @@ const rawFood = () =>
 
 type Check = z.infer<typeof variationCheck>;
 // asks: nothing was written. Its title is the one the variation would have.
-type Saved = { status: 200; body: Variation } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string };
+// joined: the variation is an earlier cook's, as it was.
+type Saved = { status: 200; body: Variation; joined?: true } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string };
 
 // The caller's own cook, already read, as their variation. The caller checks that the cook is done. With
 // join, a cook with the changes of an earlier one takes that one's live variation.
@@ -236,7 +237,7 @@ export async function saveVariation(
   const earlier = join ? await sameChangesBefore(env, userId, cook) : undefined;
   if (earlier !== undefined) {
     if (!(await link(earlier)).ok) throw unavailable();
-    return live(earlier);
+    return { status: 200, body: variation(earlier, await liveBody(earlier), []), joined: true };
   }
   // Every observation, a photo-only one too; in the order recorded, which orders a step's photos.
   const observations = await readRows<Parameters<typeof variationFromCook>[2][number] & { attachment_ids: string[] }>(
@@ -312,7 +313,9 @@ function whyNot(err: unknown): string {
 
 type Caller = { userId: string; token: string };
 type Wanted = { title?: string; note?: string };
-export type Finished = { variation?: { id: string; url: string; kept?: string[]; photo_note?: string }; variation_title?: string; rewrite?: string; no_variation?: string };
+export type Finished = { variation?: { id: string; url: string; kept?: string[]; photo_note?: string }; variation_title?: string; rewrite?: string; no_variation?: string; message?: string };
+
+const joinedBefore = "You made these changes before, so this cook joined that variation. Its title and note stay as they are.";
 
 // The variation of a cook that was just finished. It never throws: the cook is finished whatever happens
 // here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it.
@@ -334,6 +337,7 @@ export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow,
       variation: { id, url, ...(kept.length > 0 && { kept }), ...(photo_note !== undefined && { photo_note }) },
       variation_title: title,
       ...(rewrite !== undefined && { rewrite }),
+      ...("joined" in saved && (wanted.title ?? wanted.note) !== undefined && { message: joinedBefore }),
     };
   } catch (err) {
     return { no_variation: whyNot(err) };

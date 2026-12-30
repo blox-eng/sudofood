@@ -121,7 +121,7 @@ const cookSchema = z
     ...cookFields,
     retry_of: z.uuid().nullable().optional().openapi({ description: "Only to the cook's own cook: the earlier cook this one redoes." }),
     credit: z.string().optional().openapi({ description: `When a replacement shows a code, "${offCredit}": show it wherever you show a code.` }),
-    message: z.string().optional().openapi({ description: "What to ask the cook now, after a change to the ingredients. Only in the answer to that change." }),
+    message: z.string().optional().openapi({ description: "What to ask or tell the cook now, after a change to the ingredients or a finish. Only in the answer to that call." }),
     body: z
       .looseObject({
         title: z.string(),
