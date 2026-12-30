@@ -329,7 +329,7 @@ describe("a variation from a cook is live, and its words are the cook's", () => 
     // A live recipe of its own, never the library's: a variation of it joins no list other files read.
     const { body: template } = await call(client, "get_recipe", { id: "carbonara", version: 1 });
     const { recipe_id } = await call(client, "save_recipe", { ...template, title: `Selfpub mcp ${run}`, total_minutes: 70 });
-    const parent = await call(client, "publish_recipe", { id: recipe_id, slug: `selfpub-mcp-${run}`, confirm: true });
+    const parent = await call(client, "publish_recipe", { id: recipe_id, confirm: true });
     expect(parent).toMatchObject({ published: true, id: `selfpub-mcp-${run}` });
     const { id } = await call(client, "start_cook", { id: crypto.randomUUID(), recipe_id: parent.id, servings: 2 });
     await call(client, "change_ingredient", { id, line: "pancetta", name, tags: ["chicken"] });

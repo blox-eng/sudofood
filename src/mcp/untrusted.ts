@@ -40,9 +40,9 @@ const authorWords: Written = (key) => !serverSet.has(key);
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
 const failureModeWords: Written = (key) => !failureModeServerSet.has(key);
 
-// The owner's queue: a draft's title, suggested slug and content are its author's; a report's reason is
+// The owner's queue: a draft's title and content are its author's; a report's reason is
 // its reporter's, and the cook's handle and title are the cook's.
-const draftWords: Written = (key) => key === "title" || key === "slug" || key === "content";
+const draftWords: Written = (key) => key === "title" || key === "content";
 const reportWords: Written = (key) => key === "reason" || key === "handle" || key === "title";
 
 // A client names itself, and a cook picks the handle: both are strangers' words.

@@ -13,7 +13,7 @@ const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.
 const run = Math.random().toString(16).slice(2, 8);
 const expiredWords = "This confirm form expired. Call the tool again to be asked again.";
 const bareRefusal = "Invalid or expired requestState";
-const accepted = (slug: string) => ({ confirm: { action: "accept", content: { slug, confirm: true } } });
+const accepted = () => ({ confirm: { action: "accept", content: { confirm: true } } });
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -73,7 +73,7 @@ describe("an expired confirm form", () => {
     const { id, requestState } = await asked();
     const before = (await refusedRows()).length;
 
-    const answer = await afterTenMinutes(() => modernTool(author, "publish_recipe", { id }, { requestState, inputResponses: accepted(id) }));
+    const answer = await afterTenMinutes(() => modernTool(author, "publish_recipe", { id }, { requestState, inputResponses: accepted() }));
 
     expect(answer.result?.isError, JSON.stringify(answer)).toBe(true);
     const { message } = JSON.parse(answer.result.content[0].text);
@@ -92,7 +92,7 @@ describe("a hostile confirm form answer", () => {
   it("a tampered state is refused and publishes nothing", async () => {
     const { id, requestState } = await asked();
 
-    const answer = await modernTool(author, "publish_recipe", { id }, { requestState: tamper(requestState), inputResponses: accepted(id) });
+    const answer = await modernTool(author, "publish_recipe", { id }, { requestState: tamper(requestState), inputResponses: accepted() });
 
     expect(answer.error, JSON.stringify(answer)).toMatchObject({ code: -32602, message: bareRefusal });
     expect(await statusOf(id)).toBe("draft");
@@ -101,7 +101,7 @@ describe("a hostile confirm form answer", () => {
   it("a state minted for another account is refused and publishes nothing", async () => {
     const { id, requestState } = await asked();
 
-    const answer = await modernTool(stranger, "publish_recipe", { id }, { requestState, inputResponses: accepted(id) });
+    const answer = await modernTool(stranger, "publish_recipe", { id }, { requestState, inputResponses: accepted() });
 
     expect(answer.error, JSON.stringify(answer)).toMatchObject({ code: -32602, message: bareRefusal });
     expect(await statusOf(id)).toBe("draft");
@@ -110,7 +110,7 @@ describe("a hostile confirm form answer", () => {
   it("a tampered state past its 10 minutes gets the bare refusal, not the expiry words", async () => {
     const { id, requestState } = await asked();
 
-    const answer = await afterTenMinutes(() => modernTool(author, "publish_recipe", { id }, { requestState: tamper(requestState), inputResponses: accepted(id) }));
+    const answer = await afterTenMinutes(() => modernTool(author, "publish_recipe", { id }, { requestState: tamper(requestState), inputResponses: accepted() }));
 
     expect(answer.error, JSON.stringify(answer)).toMatchObject({ code: -32602, message: bareRefusal });
     expect(JSON.stringify(answer)).not.toContain(expiredWords);

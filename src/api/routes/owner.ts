@@ -9,7 +9,7 @@ import { privileged } from "../../store/privileged.ts";
 import { ApiError, errorResponse, serverErrorResponse, strictQuery } from "../errors.ts";
 import type { FieldList } from "../filter.ts";
 import { type ListQuery, listItems, listPage, listParams, listQuery, listRows, listSchema } from "../list.ts";
-import { deleteCook, draftTitle, drafts, hideCook, noSuchCook, publish, reject, reports, suggestedSlug } from "./admin.ts";
+import { deleteCook, draftTitle, drafts, hideCook, noSuchCook, publish, reject, reports } from "./admin.ts";
 import { byLink, listResponses, readRows, slug } from "./catalog.ts";
 import { forgetAtEdge } from "./cooks.ts";
 
@@ -129,7 +129,6 @@ const draftSchema = z
     kind,
     id: z.string(),
     version: z.int().nullable(),
-    slug: z.string().openapi({ description: "A slug to publish it under, from its title." }),
     sha256: z.string().openapi({ description: "The hash of the content shown, which publish_draft checks." }),
     title: z.string(),
     content: z.record(z.string(), z.unknown()),
@@ -156,7 +155,7 @@ export const listDrafts = createRoute({
   operationId: "list_drafts",
   summary: "List drafts",
   description:
-    "Lists the drafts that wait for the owner, oldest first: each with its kind, id, version, a suggested slug, its sha256, title and content. " +
+    "Lists the drafts that wait for the owner, oldest first: each with its kind, id, version, sha256, title and content. " +
     "Filter with Lucene, for example kind:recipe. Only sudo.food's owner can do this.",
   request: { query: strictQuery(listQuery(draftList).shape) },
   responses: {
@@ -174,7 +173,7 @@ export const publishDraft = createRoute({
   operationId: "publish_draft",
   summary: "Publish a draft",
   description:
-    "Publishes a draft under a slug, when its content still has the sha256 list_drafts gave. Everyone can then read it. " +
+    "Publishes a draft, when its content still has the sha256 list_drafts gave. Everyone can then read it at slug, or at an address made from its title or name. " +
     "Only sudo.food's owner can do this.",
   request: {
     body: {
@@ -184,7 +183,7 @@ export const publishDraft = createRoute({
           schema: z.strictObject({
             ...named,
             sha256,
-            slug: z.string().regex(slug, { error: "slug is lowercase words joined by hyphens, such as tomato-soup." }),
+            slug: z.string().regex(slug, { error: "slug is lowercase words joined by hyphens, such as tomato-soup." }).optional(),
           }),
         },
       },
@@ -194,7 +193,7 @@ export const publishDraft = createRoute({
     200: { description: "Published.", content: { "application/json": { schema: z.object({ kind, id: z.string(), status: z.literal("published") }) } } },
     400: errorResponse("The body does not name a draft, or the slug is not lowercase words joined by hyphens."),
     404: errorResponse("No draft has that kind, id and version."),
-    409: errorResponse("The draft changed since list_drafts, or the slug is taken. The detail says which."),
+    409: errorResponse("The draft changed since list_drafts, or the slug or the name is taken. The detail says which."),
     422: errorResponse("The draft is not valid or not safe to publish. The detail says why."),
     ...ownerResponses,
   },
@@ -504,7 +503,6 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
         kind: draft.kind,
         id: draft.id,
         version: draft.version,
-        slug: suggestedSlug(draft),
         sha256: draft.sha256,
         title: draftTitle(draft),
         content: draft.content,
@@ -515,9 +513,9 @@ export function addOwnerRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(publishDraft, async (c) => {
       const body = c.req.valid("json");
       const draft = draftNamed(body);
-      const refused = await publish(c.env, { ...draft, sha256: body.sha256, slug: body.slug });
-      if (refused) throw new ApiError(refused.status, refused.status === 404 ? "not-found" : refused.status === 409 ? "conflict" : "unprocessable", refused.message);
-      return c.json({ kind: draft.kind, id: body.slug, status: "published" as const }, 200);
+      const answer = await publish(c.env, { ...draft, sha256: body.sha256, slug: body.slug });
+      if ("message" in answer) throw new ApiError(answer.status, answer.status === 404 ? "not-found" : answer.status === 409 ? "conflict" : "unprocessable", answer.message);
+      return c.json({ kind: draft.kind, id: answer.id, status: "published" as const }, 200);
     })
     .openapi(rejectDraft, async (c) => {
       const draft = draftNamed(c.req.valid("json"));

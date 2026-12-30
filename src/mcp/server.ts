@@ -461,15 +461,6 @@ const confirmBox = (asked: Record<string, unknown>): ConfirmForm => ({
   properties: { confirm: { type: "boolean", title: "Confirm", default: true } },
   required: ["confirm"],
 });
-// The cook may change the address in the form; it starts at the one the route offers.
-const publishBox = (asked: Record<string, unknown>): ConfirmForm => ({
-  message: String(asked.message),
-  properties: {
-    slug: { type: "string", title: "Address", default: String(asked.slug) },
-    confirm: { type: "boolean", title: "Publish", default: true },
-  },
-  required: ["slug", "confirm"],
-});
 // add_photo's form: one row per photo, named by its file or its link's host, each choosing among the
 // places the route offers, the route's pick filled in. The rows hold no image: MCP forms carry none.
 type PhotoChoice = { place: string; label: string; shows: string };
@@ -533,7 +524,7 @@ const confirmable: Record<string, Confirmable> = {
   save_cook_as_recipe: saveCook,
   create_recipe: variation,
   update_recipe: variation,
-  publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: ["slug"], form: publishBox },
+  publish_recipe: { declined: "Not published. Say the word when you want it live.", formFields: [], form: confirmBox },
   take_down_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   restore_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },
   credit_recipe: { declined: "Not done. Nothing changed.", formFields: [], form: confirmBox },

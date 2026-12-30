@@ -581,18 +581,21 @@ const saveCookAsRecipe: Job = {
   run: (args, { answer }) => answer("save_cook_as_recipe", args),
 };
 
+// REST callers may name the address; an assistant never does, and never asks the cook about one.
+const { slug: _, ...publicationFields } = fieldsOf("publish_recipe", "body");
+
 const publishRecipe: Job = {
   name: "publish_recipe",
   title: "Put my recipe live",
   description:
-    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. A new recipe goes live at slug, its address, made from the title " +
-    "when left out; a live recipe keeps its address. It asks first: a client that shows forms asks the cook, who may change the address; without forms, " +
-    "confirm_needed gives the address to ask the cook about, then call again with confirm: true. Uses none of the cook's daily drafts. " +
-    'Example: { id: "<recipe id>", slug: "my-carbonara", confirm: true }. Needs a sudo.food sign-in.',
+    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. sudo.food makes a new recipe's address from its title; " +
+    "a live recipe keeps its own. It asks first: a client that shows forms asks the cook; without forms, message is the question to ask the cook, " +
+    "then call again with confirm: true. Uses none of the cook's daily drafts. Once it is live, give the cook the url. " +
+    'Example: { id: "<recipe id>", confirm: true }. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: false,
   access: "cook",
-  input: strictInput("publish_recipe", { ...fieldsOf("publish_recipe", "params"), ...fieldsOf("publish_recipe", "body") }),
+  input: strictInput("publish_recipe", { ...fieldsOf("publish_recipe", "params"), ...publicationFields }),
   routes: ["publish_recipe"],
   run: (args, { answer }) => answer("publish_recipe", args),
 };
@@ -651,7 +654,7 @@ const reviewQueue: Job = {
   title: "Review the owner's queue",
   description:
     "Lists what waits for the owner, by kind. drafts: the recipes, techniques and equipment cooks sent, oldest first, each with its kind, id, version, " +
-    "sha256 and a suggested slug, which decide_draft takes. reports: the reported cooks, newest first, each with the reason and whether the cook is hidden; " +
+    "and sha256, which decide_draft takes. reports: the reported cooks, newest first, each with the reason and whether the cook is hidden; " +
     "act on one with moderate or remove_cook. activity: who called which tool, newest first, how it went and how long it took; it holds no arguments, tokens or emails. " +
     `Example: { kind: "drafts", filter: "kind:recipe" }. ${ownerOnly}`,
   effect: "read",
@@ -677,18 +680,18 @@ const reviewQueue: Job = {
 
 const decisions = { publish: "publish_draft", reject: "reject_draft", credit: "credit_recipe" } as const;
 type Decision = keyof typeof decisions;
-const decisionFields: Record<Decision, string[]> = { publish: ["kind", "version", "sha256", "slug"], reject: ["kind", "version"], credit: ["confirm"] };
+const decisionFields: Record<Decision, string[]> = { publish: ["kind", "version", "sha256"], reject: ["kind", "version"], credit: ["confirm"] };
 const draftFields = fieldsOf("publish_draft", "body");
 
 const decideDraft: Job = {
   name: "decide_draft",
   title: "Decide on a draft",
   description:
-    "The owner's decision on a draft from review_queue. publish puts it live under slug, when its content still has the sha256 review_queue gave: send kind, id, version, sha256 and slug. " +
+    "The owner's decision on a draft from review_queue. publish puts it live, when its content still has the sha256 review_queue gave: send kind, id, version and sha256. The answer gives its id. " +
     "reject rejects it, with kind, id and version: a recipe never published goes with it; a published recipe keeps its published versions. " +
     "credit makes the owner the author of a library recipe (id is the recipe's id), or of one the owner wrote that does not yet read as theirs; it asks first: " +
     "a client that shows forms asks the owner; without forms the answer says what would change, then call again with confirm: true. " +
-    `Example: { decision: "publish", kind: "recipe", id: "<draft id>", version: 1, sha256: "<sha256>", slug: "tomato-soup" }. ${ownerOnly}`,
+    `Example: { decision: "publish", kind: "recipe", id: "<draft id>", version: 1, sha256: "<sha256>" }. ${ownerOnly}`,
   effect: "write",
   idempotent: false,
   access: "owner",
@@ -698,7 +701,6 @@ const decideDraft: Job = {
     kind: draftFields.kind!.optional(),
     version: draftFields.version!.optional().openapi({ description: "The draft's version, as review_queue gives it: null for a technique or equipment." }),
     sha256: draftFields.sha256!.optional().openapi({ description: "The draft's sha256, as review_queue gives it." }),
-    slug: draftFields.slug!.optional().openapi({ description: "The address to publish it at: lowercase words joined by hyphens, such as tomato-soup." }),
     confirm: fieldsOf("credit_recipe", "body").confirm!,
   }),
   routes: Object.values(decisions),

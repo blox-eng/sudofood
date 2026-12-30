@@ -135,8 +135,8 @@ webPages.post("/admin/publish", async (c) => {
   const form = await fields(c);
   const draft = namedDraft(form);
   if (draft === undefined || !/^[0-9a-f]{64}$/.test(form.sha256 ?? "") || form.slug === undefined) return badForm(c);
-  const refused = await publish(c.env, { ...draft, sha256: form.sha256!, slug: form.slug });
-  return refused ? adminPage(c, refused.message, refused.status) : c.redirect("/admin", 303);
+  const answer = await publish(c.env, { ...draft, sha256: form.sha256!, slug: form.slug });
+  return "message" in answer ? adminPage(c, answer.message, answer.status) : c.redirect("/admin", 303);
 });
 
 webPages.post("/admin/reject", async (c) => {

@@ -38,7 +38,7 @@ import {
   readRows,
   slug,
 } from "./catalog.ts";
-import { askFirst, checkRecipeDraft, freeSlug, publishError, swap, variationCheck, variationConfirm } from "./recipes.ts";
+import { addressTaken, askFirst, checkRecipeDraft, freeSlug, publishError, swap, variationCheck, variationConfirm } from "./recipes.ts";
 import { variationDiff } from "../variation-diff.ts";
 
 const cooks: FieldList = {
@@ -887,11 +887,6 @@ async function publishVariation(env: Env, read: Read, author: string, draftId: s
 }
 
 const databaseCode = async (res: Response) => ((await res.clone().json().catch(() => ({}))) as { code?: string }).code;
-
-async function addressTaken(res: Response): Promise<boolean> {
-  const { code, message } = (await res.clone().json().catch(() => ({}))) as { code?: string; message?: string };
-  return code === "PT409" && message === "That address is taken. Pick another.";
-}
 
 export async function forgetAtEdge(apiUrl: string, id: string) {
   const paths = [`/cooks/${id}`, `/cooks/${id}/steps`, `/cooks/${id}/observations`];

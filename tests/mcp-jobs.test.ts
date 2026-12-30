@@ -1184,7 +1184,7 @@ describe("the owner's five tools", () => {
   it("a cook's decide_draft gets the owner-only words, and changes nothing", async () => {
     const id = await draft(`Jobs owner hostile ${run}`);
 
-    const publish = await modernTool(author, "decide_draft", { id, decision: "publish", kind: "recipe", version: 1, sha256: "0".repeat(64), slug: `hostile-${run}` }, {}, noForms);
+    const publish = await modernTool(author, "decide_draft", { id, decision: "publish", kind: "recipe", version: 1, sha256: "0".repeat(64) }, {}, noForms);
     const credit = await modernTool(author, "decide_draft", { id: "carbonara", decision: "credit", confirm: true });
 
     for (const reply of [publish, credit]) {
@@ -1193,6 +1193,36 @@ describe("the owner's five tools", () => {
     }
     expect(await service(`/recipe_versions?select=status&recipe_id=eq.${id}`)).toEqual([{ status: "draft" }]);
     expect(await service("/recipes?select=author_id&id=eq.carbonara")).toEqual([{ author_id: null }]);
+  });
+
+  it("no MCP tool takes a slug", async () => {
+    const { client } = await connect(owner);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(expect.arrayContaining(["publish_recipe", ...ownerJobs]));
+    const fields = (schema: unknown): string[] =>
+      typeof schema === "object" && schema !== null
+        ? Object.entries(schema).flatMap(([key, value]) => [...(key === "properties" ? Object.keys(value as object) : []), ...fields(value)])
+        : [];
+    for (const tool of tools) {
+      expect(fields(tool.inputSchema), tool.name).not.toContain("slug");
+      expect(tool.description, tool.name).not.toMatch(/\bslug\b/);
+    }
+  });
+
+  it("review_queue shows no address", async () => {
+    const id = await draft(`Jobs owner quiet ${run}`);
+    const { client } = await connect(owner);
+    // The client checks the answer against the output schema it listed.
+    const listed = (await client.listTools()).tools.find((tool) => tool.name === "review_queue")!;
+    expect(JSON.stringify(listed.outputSchema)).not.toContain("slug");
+
+    const reply: any = await client.callTool({ name: "review_queue", arguments: { kind: "drafts", filter: `id:"${id}"` } });
+
+    expect(reply.isError, JSON.stringify(reply)).toBeFalsy();
+    const [shown] = JSON.parse(reply.content[0].text).items;
+    expect(shown).toMatchObject({ id, untrusted_text: { title: `Jobs owner quiet ${run}` } });
+    expect(shown).not.toHaveProperty("slug");
+    expect(shown.untrusted_text).not.toHaveProperty("slug");
   });
 
   it("review_queue answers each kind as its list", async () => {
@@ -1240,9 +1270,9 @@ describe("the owner's five tools", () => {
     const kept = await draft(`Jobs owner kept ${run}`);
     const dropped = await draft(`Jobs owner dropped ${run}`);
     const [shown] = answerOf(await modernTool(owner, "review_queue", { kind: "drafts", filter: `id:"${kept}"` }, {}, noForms)).items;
-    const slug = `jobs-owner-${run}`;
+    const slug = `jobs-owner-kept-${run}`;
 
-    const published = await modernTool(owner, "decide_draft", { id: kept, decision: "publish", kind: "recipe", version: 1, sha256: shown.sha256, slug }, {}, noForms);
+    const published = await modernTool(owner, "decide_draft", { id: kept, decision: "publish", kind: "recipe", version: 1, sha256: shown.sha256 }, {}, noForms);
     expect(published.result.isError, JSON.stringify(published)).toBeFalsy();
     live.push(slug);
     expect(answerOf(published)).toEqual({ kind: "recipe", id: slug, status: "published" });
@@ -1271,8 +1301,8 @@ describe("the owner's five tools", () => {
   it("refuses a field another decision or action takes, and names where it goes", async () => {
     const credit = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "credit", sha256: "0".repeat(64) }, {}, noForms);
     expect(answerOf(credit).message).toBe("sha256 is for decision publish.");
-    const reject = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "reject", kind: "recipe", version: 1, slug: "carbonara" }, {}, noForms);
-    expect(answerOf(reject).message).toBe("slug is for decision publish.");
+    const reject = await modernTool(owner, "decide_draft", { id: "carbonara", decision: "reject", kind: "recipe", version: 1, sha256: "0".repeat(64) }, {}, noForms);
+    expect(answerOf(reject).message).toBe("sha256 is for decision publish.");
     const hide = await modernTool(owner, "moderate", { action: "hide", id: crypto.randomUUID(), confirm: true }, {}, noForms);
     expect(answerOf(hide).message).toBe("confirm is for action take_down or restore.");
   });
