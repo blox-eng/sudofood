@@ -392,3 +392,6 @@ Architecture:
 - Task 12: `upload_link` with a `place` that is no step, or with two, answers "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place." The refusal of photos beside `upload_link` no longer names `place`.
 - Task 12: a link whose step is gone since it was signed answers 410, "There is no step 8 any more. Ask your assistant for a new link." One file field takes any number of files, so more than 10 is refused by the page: "Send at most 10 photos at once."
 - Task 12: the page for one step does not list where photos show. That list helps a cook who picks a place, and here nobody picks.
+- Task 13: a library recipe with no author answers 403 to a send, as another cook's does, because `add_photo` finds it "not yours". A library recipe credited to the cook answers 409. The test holds both.
+- Task 13: a recipe that changed while its photos were sent answers 412, "The recipe changed while the photos were sent, so none was added. Send them again." The API's words tell an assistant to read the draft again. The upload link's page says the same now. Test: `two sends at once lose no photo, and one that is refused says to send again`.
+- Task 13: the recipe page's tests use an account of their own (`tests/auth-setup.ts`), because one account's day of uploads does not hold the whole file.

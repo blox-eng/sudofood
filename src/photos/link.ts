@@ -1,5 +1,5 @@
 import { type Context, Hono } from "hono";
-import { columns, type Row } from "../api/attachment.ts";
+import { columns, contentUrl, type Row } from "../api/attachment.ts";
 import { ApiError, photosMessage, unavailable } from "../api/errors.ts";
 import { confirmUpload, photoTypes } from "../api/routes/attachments.ts";
 import { cookFull } from "../api/routes/cooks.ts";
@@ -83,6 +83,11 @@ const words = {
   tooMany: `Send at most ${maxPhotos} photos at once.`,
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
+  tooBig: "That photo is over 5 MB. Choose a smaller one.",
+  changed: "The recipe changed while the photos were sent, so none was added. Send them again.",
+  signInAsAuthor: "Sign in to sudo.food as the recipe's author, then send the photo again.",
+  notAuthor: "This recipe is not yours. Only its author adds photos to it.",
+  notFromPage: "Send photos from the recipe's own page.",
   person: "Confirm you're a person, then send again.",
   full: cookFull,
   added: "Photo added. Your assistant can show it with the cook now.",
@@ -278,43 +283,76 @@ ${rows.slice(0, shownRows).map(row)}
 
 const isSent = (file: unknown): file is File => file instanceof File && file.size > 0;
 
-async function sendPhotos(c: Context<ApiEnv>, open: Placing): Promise<Response> {
-  const { target, only } = open;
+type Sent = { file: File; place: string };
+type Taken = Awaited<ReturnType<typeof placePhotos>> | { refused: string; status: number };
+
+// One send, checked and stored on the target, or why nothing was. sentIn finds the photos in the form.
+async function takePhotos(c: Context<ApiEnv>, target: Target, sentIn: (form: FormData) => Sent[], tooBig: string): Promise<Taken> {
   const max = Number(c.env.PHOTO_MAX_BYTES);
-  if (Number(c.req.header("content-length") ?? 0) > maxSend) return photosPage(c, open, words.tooMuch, 413);
+  if (Number(c.req.header("content-length") ?? 0) > maxSend) return { refused: words.tooMuch, status: 413 };
   const sending = capped(c.req.raw.body, maxSend);
   let form: FormData;
   try {
     form = await new Response(sending.body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
   } catch {
-    return sending.over() ? photosPage(c, open, words.tooMuch, 413) : photosPage(c, open, words.badFile, 400);
+    return sending.over() ? { refused: words.tooMuch, status: 413 } : { refused: words.badFile, status: 400 };
   }
   if (!(await passesTurnstile(c.env, form.get("cf-turnstile-response"), "photo", c.req.header("cf-connecting-ip")))) {
-    return photosPage(c, open, words.person, 400);
+    return { refused: words.person, status: 400 };
   }
-  const sent = only
-    ? form.getAll("photos").filter(isSent).map((file) => ({ file, place: only.place }))
-    : rows.flatMap((n) => {
-        const file = form.get(`photo_${n}`);
-        return isSent(file) ? [{ file, place: String(form.get(`place_${n}`) ?? target.unplaced) }] : [];
-      });
-  if (sent.length === 0) return photosPage(c, open, noPhoto, 400);
-  if (sent.length > maxPhotos) return photosPage(c, open, words.tooMany, 400);
-  if (sent.some(({ file }) => file.size > max)) return photosPage(c, open, words.badFile, 413);
+  const sent = sentIn(form);
+  if (sent.length === 0) return { refused: noPhoto, status: 400 };
+  if (sent.length > maxPhotos) return { refused: words.tooMany, status: 400 };
+  if (sent.some(({ file }) => file.size > max)) return { refused: tooBig, status: 413 };
   const place = sent.map((each) => each.place);
   try {
     checkPlaces(target, place, sent.length);
-    const { message } = await placePhotos(
+    return await placePhotos(
       c,
       target,
       place,
       sent.map(({ file }) => async () => ({ bytes: new Uint8Array(await file.arrayBuffer()), type: file.type as PhotoType })),
     );
-    return notice(c, 200, `Photos added. ${message}`);
   } catch (err) {
-    if (isRefusal(err)) return photosPage(c, open, err.message, err.status);
+    // The API's words for this are for an assistant that read the recipe.
+    if (err instanceof ApiError && err.status === 412) return { refused: words.changed, status: 412 };
+    if (isRefusal(err)) return { refused: err.message, status: err.status };
     throw err;
   }
+}
+
+const inOneField = (form: FormData, place: string): Sent[] => form.getAll("photos").filter(isSent).map((file) => ({ file, place }));
+
+async function sendPhotos(c: Context<ApiEnv>, open: Placing): Promise<Response> {
+  const { target, only } = open;
+  const inRows = (form: FormData) =>
+    rows.flatMap((n) => {
+      const file = form.get(`photo_${n}`);
+      return isSent(file) ? [{ file, place: String(form.get(`place_${n}`) ?? target.unplaced) }] : [];
+    });
+  const taken = await takePhotos(c, target, only ? (form) => inOneField(form, only.place) : inRows, words.badFile);
+  return "refused" in taken ? photosPage(c, open, taken.refused, taken.status) : notice(c, 200, `Photos added. ${taken.message}`);
+}
+
+// --- "+ photo" on the recipe page: its script asks whose recipe it is, then sends a step's photos ---
+
+// The recipe as the signed-in cook's own to add photos to, or why it is not. Signed out, it asks nobody.
+async function ownRecipeTarget(c: Context<ApiEnv>, recipe_id: string): Promise<{ target: Target } | { status: 401 | 403 | 409; text: string }> {
+  const session = await currentSession(c);
+  if (session === null) return { status: 401, text: words.signInAsAuthor };
+  c.set("cook", session);
+  try {
+    return { target: await photoTarget(c, { recipe_id }, 0) };
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) return { status: 403, text: words.notAuthor };
+    if (err instanceof ApiError && err.status === 409) return { status: 409, text: err.message };
+    throw err;
+  }
+}
+
+function answerJson(c: Context<ApiEnv>, body: object, status = 200) {
+  c.header("cache-control", "no-store");
+  return c.json(body, status as 200);
 }
 
 export const photoPages = new Hono<ApiEnv>();
@@ -386,4 +424,21 @@ photoPages.post("/photos/add/:link", async (c) => {
   if (linkedAs === "linked") return notice(c, 200, words.added);
   await discard(c.env, pending.id, linked.userId);
   return linkedAs === "full" ? notice(c, 409, words.full) : refused(c, linkedAs);
+});
+
+const recipePhotos = "/photos/recipe/:slug{[a-z0-9]+(?:-[a-z0-9]+)*}";
+
+photoPages.get(recipePhotos, async (c) => {
+  const own = photosReady(c.env) && "target" in (await ownRecipeTarget(c, c.req.param("slug")));
+  return answerJson(c, { mine: own });
+});
+
+photoPages.post(recipePhotos, async (c) => {
+  if (c.req.header("origin") !== readConfig(c.env).publicOrigin) return answerJson(c, { message: words.notFromPage }, 403);
+  if (!photosReady(c.env)) return answerJson(c, { message: photosMessage }, 503);
+  const own = await ownRecipeTarget(c, c.req.param("slug"));
+  if (!("target" in own)) return answerJson(c, { message: own.text }, own.status);
+  const taken = await takePhotos(c, own.target, (form) => inOneField(form, `step:${form.get("step")}`), words.tooBig);
+  if ("refused" in taken) return answerJson(c, { message: taken.refused }, taken.status);
+  return answerJson(c, { photos: taken.added.map(({ id }) => contentUrl(c.env, id)), message: taken.message }, 201);
 });

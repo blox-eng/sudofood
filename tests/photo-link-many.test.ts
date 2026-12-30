@@ -1,6 +1,8 @@
 import { env, exports } from "cloudflare:workers";
+import { createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { decodeJwt } from "jose";
-import { afterAll, describe, expect, inject, it } from "vitest";
+import { afterAll, describe, expect, inject, it, vi } from "vitest";
+import worker from "../src/index.ts";
 import { photoPlaces } from "../src/photos/places.ts";
 import { escape } from "../src/web/layout.ts";
 import { sandwichBread } from "./fixtures/bread.ts";
@@ -8,7 +10,8 @@ import { exifWithGps, intoJpeg, jpeg, jpegSegment } from "./fixtures/images.ts";
 import { answerOf, modernTool } from "./mcp-client.ts";
 
 const fixture = inject("auth");
-const [owner, stranger] = fixture.photoLinkCooks as [{ session: string; api: string }, { session: string; api: string }];
+type Who = { session: string; api: string };
+const [owner, stranger, author] = fixture.photoLinkCooks as [Who, Who, Who];
 const api = "http://api.localhost:8787";
 const origin = "http://localhost:8787";
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
@@ -101,12 +104,12 @@ function sendToStep(path: string, files: Uint8Array<ArrayBuffer>[], extra: Recor
   return fetchWorker(`${origin}${path}`, { method: "POST", headers: { origin, ...cookie(as) }, body: form });
 }
 
-const bread = () => liveRecipe(owner, { from: sandwichBread() });
+const bread = (who = owner) => liveRecipe(who, { from: sandwichBread() });
 const withGps = new Uint8Array(intoJpeg(jpeg, exifWithGps(1)));
 
 // The stored file as anyone reads it: the photo with none of its camera data.
-async function expectNoGps(id: string) {
-  const res = await fetchWorker(`${api}/attachments/${id}/content`, { headers: { authorization: `Bearer ${owner.api}` } });
+async function expectNoGps(id: string, who = owner) {
+  const res = await fetchWorker(`${api}/attachments/${id}/content`, { headers: { authorization: `Bearer ${who.api}` } });
   expect(res.status).toBe(200);
   const stored = new TextDecoder("latin1").decode(await res.arrayBuffer());
   expect(stored.length).toBeGreaterThan(100);
@@ -123,14 +126,14 @@ function photoOf(size: number): Uint8Array<ArrayBuffer> {
 const page = (path: string, as?: { session: string }) => fetchWorker(`${origin}${path}`, { headers: as ? cookie(as) : {} });
 const filesOf = async (who: { api: string }) => ((await serviceCall(`/attachments?user_id=eq.${decodeJwt(who.api).sub}&select=id`)) as unknown[]).length;
 
-async function current(id: string) {
-  const res = await fetchWorker(`${api}/recipes/${id}`, { headers: { authorization: `Bearer ${owner.api}` } });
+async function current(id: string, who = owner) {
+  const res = await fetchWorker(`${api}/recipes/${id}`, { headers: { authorization: `Bearer ${who.api}` } });
   expect(res.status).toBe(200);
   return (await res.json()) as { version: number; attachment_ids: string[]; steps: { attachment_ids?: string[] }[] };
 }
 
 afterAll(async () => {
-  for (const each of [owner, stranger]) {
+  for (const each of [owner, stranger, author]) {
     const user = decodeJwt(each.api).sub;
     await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?user_id=eq.${user}`, { method: "DELETE", headers: service });
     await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${user}`, { method: "DELETE", headers: service });
@@ -462,5 +465,140 @@ describe("the upload link for one step", () => {
     expect(new URL(answerOf(reply).url).pathname).toContain(`/r.${recipe}.s3.`);
     expect(answerOf(reply).message).toContain("step 3");
     expect(answerOf(reply).message).not.toContain("pick");
+  });
+});
+
+describe("the recipe page's own check and upload", () => {
+  const at = (slug: string) => `${origin}/photos/recipe/${slug}`;
+  const mine = (slug: string, as?: { session: string }) => fetchWorker(at(slug), { headers: as ? cookie(as) : {} });
+  type Sending = { as?: { session: string } | null; from?: string | null; token?: string; step?: string; type?: string };
+  function sendTo(slug: string, files: Uint8Array<ArrayBuffer>[], { as = author, from = origin, token = dummyToken, step = "3", type = "image/jpeg" }: Sending = {}) {
+    const form = new FormData();
+    form.set("step", step);
+    files.forEach((file, i) => form.append("photos", new File([file], `photo-${i + 1}`, { type })));
+    if (token) form.set("cf-turnstile-response", token);
+    return fetchWorker(at(slug), { method: "POST", headers: { ...(from && { origin: from }), ...(as ? cookie(as) : {}) }, body: form });
+  }
+  const answer = async (res: Response) => ({ status: res.status, body: (await res.json()) as { message: string; photos?: string[] } });
+  // A library recipe whose words are sudo.food's: credited to the cook, and not written by them.
+  async function libraryRecipe() {
+    const id = await liveRecipe(author, { from: sandwichBread() });
+    await serviceCall(`/recipes?id=eq.${id}`, { method: "PATCH", body: JSON.stringify({ written_by_cook: false }) });
+    return id;
+  }
+
+  it("only the author can send", async () => {
+    const recipe = await bread(author);
+    const library = await libraryRecipe();
+    const before = [await filesOf(author), await filesOf(stranger)];
+    const refusals: [string, string, Sending, number][] = [
+      ["signed out", recipe, { as: null }, 401],
+      ["another cook", recipe, { as: stranger }, 403],
+      ["a library recipe credited to the cook", library, {}, 409],
+      ["a library recipe with no author", "carbonara", {}, 403],
+      ["no recipe", "no-such-recipe", {}, 403],
+      ["another origin", recipe, { from: "https://evil.example" }, 403],
+      ["the API's own origin", recipe, { from: api }, 403],
+      ["no origin", recipe, { from: null }, 403],
+      ["no Turnstile token", recipe, { token: "" }, 400],
+    ];
+    for (const [who, slug, how, status] of refusals) {
+      const res = await answer(await sendTo(slug, [jpeg], how));
+      expect(res.status, who).toBe(status);
+      expect(res.body.message, who).toMatch(/\.$/);
+    }
+    expect([await filesOf(author), await filesOf(stranger)]).toEqual(before);
+    for (const slug of [recipe, library]) expect(await current(slug, author)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("says mine only to the author", async () => {
+    const recipe = await bread(author);
+    const cases: [string, string, { session: string } | undefined, boolean][] = [
+      ["the author", recipe, author, true],
+      ["another cook", recipe, stranger, false],
+      ["signed out", recipe, undefined, false],
+      ["a bad cookie", recipe, { session: "not.a.token" }, false],
+      ["a library recipe", "carbonara", author, false],
+      ["a library recipe credited to the cook", await libraryRecipe(), author, false],
+    ];
+    for (const [who, slug, as, is] of cases) {
+      const res = await mine(slug, as);
+      expect(res.status, who).toBe(200);
+      expect(await res.json(), who).toEqual({ mine: is });
+      expect(res.headers.get("cache-control"), who).toBe("no-store");
+      expect(res.headers.has("access-control-allow-origin"), who).toBe(false);
+    }
+  });
+
+  it("a signed-out reader costs no database call", async () => {
+    const recipe = await bread(author);
+    const spy = vi.spyOn(globalThis, "fetch");
+    try {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(at(recipe)), env, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(await res.json()).toEqual({ mine: false });
+      expect(spy).toHaveBeenCalledTimes(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it("stores the photos on the step", async () => {
+    const recipe = await bread(author);
+    const readPage = async () => (await fetchWorker(`${origin}/recipes/${recipe}`)).text();
+    expect(await readPage()).toContain("Shape the loaf");
+    const { status, body } = await answer(await sendTo(recipe, [jpeg, jpeg]));
+    expect(status, JSON.stringify(body)).toBe(201);
+    expect(body).toEqual({ photos: [expect.any(String), expect.any(String)], message: expect.stringContaining("Step 3: 2 photos.") });
+    expect((await current(recipe, author)).steps.map((step) => step.attachment_ids?.length ?? 0)).toEqual([0, 0, 2, 0, 0, 0, 0, 0]);
+    // The edge kept the page from before the photos: the send forgot it.
+    const third = /<h3>3 Shape the loaf<\/h3>[\s\S]*?<\/li>/.exec(await readPage())![0];
+    for (const url of body.photos!) expect(third).toContain(`src="${url}"`);
+  });
+
+  it("says why in words", async () => {
+    const recipe = await bread(author);
+    const before = await filesOf(author);
+    const gif = new Uint8Array([...new TextEncoder().encode("GIF89a"), ...new Array(40).fill(0)]);
+    const wrong = "Photos must be JPEG, PNG or WebP under 5 MB.";
+    for (const [files, how, status, message] of [
+      [[photoOf(6 * 1024 * 1024)], {}, 413, "That photo is over 5 MB. Choose a smaller one."],
+      [[gif], { type: "image/gif" }, 422, wrong],
+      [[gif], {}, 422, wrong],
+      [[], {}, 400, "Send at least one photo."],
+      [Array.from({ length: 11 }, () => jpeg), {}, 400, "Send at most 10 photos at once."],
+      [[1, 2, 3, 4, 5].map(() => photoOf(4.2 * 1024 * 1024)), {}, 413, "This send is over 20 MB. Send fewer photos at once."],
+      [[jpeg], { step: "99" }, 400, "Step 99 does not exist. This recipe has 8 steps."],
+      [[jpeg], { token: "" }, 400, "Confirm you're a person, then send again."],
+    ] as [Uint8Array<ArrayBuffer>[], Sending, number, string][]) {
+      expect(await answer(await sendTo(recipe, files, how)), message).toEqual({ status, body: { message } });
+    }
+    expect(await filesOf(author)).toBe(before);
+    expect(await current(recipe, author)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("two sends at once lose no photo, and one that is refused says to send again", async () => {
+    const recipe = await bread(author);
+    const sent = await Promise.all(["3", "4"].map(async (step) => answer(await sendTo(recipe, [jpeg], { step }))));
+    for (const { status, body } of sent) {
+      if (status !== 201) expect({ status, body }).toEqual({ status: 412, body: { message: "The recipe changed while the photos were sent, so none was added. Send them again." } });
+    }
+    const stored = sent.filter(({ status }) => status === 201).length;
+    expect(stored).toBeGreaterThan(0);
+    expect((await current(recipe, author)).attachment_ids).toHaveLength(stored);
+  });
+
+  it("puts a photo on a step only, whatever the form says", async () => {
+    const recipe = await bread(author);
+    for (const step of ["cover", "", "3:cover", "0"]) expect((await sendTo(recipe, [jpeg], { step })).status, step).toBe(400);
+    expect(await current(recipe, author)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("drops the photo's GPS", async () => {
+    const recipe = await bread(author);
+    const { status, body } = await answer(await sendTo(recipe, [withGps]));
+    expect(status, JSON.stringify(body)).toBe(201);
+    await expectNoGps((await current(recipe, author)).steps[2]!.attachment_ids![0]!, author);
   });
 });

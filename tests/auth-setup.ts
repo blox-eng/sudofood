@@ -133,7 +133,8 @@ export type AuthFixture = {
   formExpiryCooks: string[];
   // Accounts of their own for tests/mcp-jobs.test.ts: a cook with a kitchen, a cook without one, and a cook whose writes the file tests.
   jobsCooks: string[];
-  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
+  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, a stranger to it, and
+  // the author of the recipe pages, whose uploads count apart from the first cook's day. session is the
   // browser's sign-in (the page's cookie); api is the same account's token for the API.
   photoLinkCooks: { session: string; api: string }[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
@@ -645,7 +646,7 @@ select current_setting('setup.id');`;
       jobsCooks.push(await forResource(firstParty));
     }
     const photoLinkCooks: { session: string; api: string }[] = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
