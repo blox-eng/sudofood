@@ -7,7 +7,8 @@ import { problems, type Version, versionSchema, wellFormed } from "./version.ts"
 // One recipe version resolved for one kitchen and a number of servings: its own copy of the steps
 // and the weights, every swap with its reason, and the notes the cook should read.
 export type Cook = Omit<Version, "base_servings" | "steps" | "ingredients"> & {
-  ingredients: (Version["ingredients"][number] & { replacement?: Replacement })[];
+  // left_out: the cook leaves the recipe's line out. added: the cook's own line, and the step it goes in, from 1.
+  ingredients: (Version["ingredients"][number] & { replacement?: Replacement; left_out?: true; added?: { step?: number } })[];
   steps: (Version["steps"][number] & { notes?: string[]; replacement_notes?: string[] })[];
   servings: number;
   swaps: Swap[];

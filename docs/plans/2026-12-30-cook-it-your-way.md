@@ -350,3 +350,8 @@ Architecture:
 ## Cold read
 
 2026-12-30: one fresh reader, no context. The paraphrase matched the intent. 2 Blockers, 12 Majors, 4 Nits. All 18 are fixed in this text, except the notes, which the owner decides above. Changed after the read: File map, Tasks 1 to 5, 7 to 11 and 14, Lens findings.
+
+## Changes during build
+
+- Task 1: `changesOf` puts what is left out last, after the other changes in line order. An added line comes after the recipe's own lines, so plain line order gives "no butter, 10 g honey added", not the order the test and Task 3's title name.
+- Task 1: `changeKey` leaves out an added line's id, which depends on what else was added before, and compares an own replacement by its name, because two names with no Latin letter share the id `own`.

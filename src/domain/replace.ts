@@ -6,9 +6,10 @@ import type { Ingredient, Version } from "./version.ts";
 const maxTitle = 200;
 
 // What stands in for a recipe line in one cook: one of the recipe's swaps, a kind from the pantry, or
-// the cook's own words. A pantry replacement's id is the kind's id; never the pantry item's codes.
+// the cook's own words; from "amount", it is the line itself at other grams. A pantry replacement's id is
+// the kind's id; never the pantry item's codes.
 export type Replacement = {
-  from: "swap" | "pantry" | "own";
+  from: "swap" | "pantry" | "own" | "amount";
   id: string;
   name: string;
   tags: string[];
@@ -16,6 +17,8 @@ export type Replacement = {
   grade?: string;
   link_ids?: string[];
 };
+
+type Offer = Replacement & { from: "swap" | "pantry" };
 
 export type PantryMatch = { match: "have" } | { match: "swap"; swap_id: string } | { match: "can-replace"; ingredient_id: string };
 
@@ -43,10 +46,10 @@ export function pantryMatches(version: Pick<Version, "ingredients">, pantry: Pan
 
 // The offers for one line (spec §3.1): the recipe's own swaps, then each pantry kind the line's tags or
 // links share. Grams are the line's as given: base servings for a version, the cook's for a cook body.
-export function replacementsFor(version: Pick<Version, "ingredients">, lineId: string, pantry: PantryItem[], catalog: Pick<Catalog, "ingredients">): Replacement[] {
+export function replacementsFor(version: Pick<Version, "ingredients">, lineId: string, pantry: PantryItem[], catalog: Pick<Catalog, "ingredients">): Offer[] {
   const line = version.ingredients.find((one) => one.id === lineId);
   if (line === undefined) return [];
-  const swaps: Replacement[] = (line.swaps ?? []).map((swap) => ({
+  const swaps: Offer[] = (line.swaps ?? []).map((swap) => ({
     from: "swap",
     id: swap.id,
     name: swap.name,
@@ -56,7 +59,7 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
   }));
   const links = new Set([...(line.link_ids ?? []), ...(line.swaps ?? []).flatMap((swap) => swap.link_ids ?? [])]);
   const tagged = new Set(kindsTagged(line.tags, catalog).map((kind) => kind.id));
-  const pantryKinds: Replacement[] = [];
+  const pantryKinds: Offer[] = [];
   for (const item of pantry) {
     const kind = catalog.ingredients.find((one) => one.id === item.ingredient_id);
     const shares = tagged.has(item.ingredient_id) || (item.link_ids ?? []).some((id) => links.has(id));
