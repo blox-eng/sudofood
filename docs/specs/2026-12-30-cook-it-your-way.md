@@ -92,12 +92,13 @@ Evidence: the owner's report of 2026-12-28 about this cook.
 
 - 2026-12-30 — A done cook with at least one change becomes the cook's variation. A cook with no change stays a cook. Recorded times, temperatures and notes are not changes. — because a variation of each plain cook fills the list with copies and splits the votes, and a plain cook already shows on its recipe. — the owner.
 - 2026-12-30 — Step photos, recipe addresses and cooking with changes go in one spec. — because all four came from one cook on one evening. — the owner.
-- 2026-12-30 — The variation is made inside `finish_cook`, by the same code as `save_cook_as_recipe`. The ways: (a) `finish_cook` makes it: one tool, no step to miss; (b) the database makes it when a cook turns done: hidden, and photos and forms live in the Worker; (c) two tools stay and `finish_cook`'s answer says "now call save_cook_as_recipe": an assistant can still miss it, which is how this cook was lost. Pick (a). — proposed, not confirmed.
-- 2026-12-30 — "+ photo" shows from a script after the page loads, for the signed-in author only, and the page HTML stays the same for every reader. — because the recipe page is one shared edge copy for every reader. — proposed, not confirmed.
-- 2026-12-30 — The question before a recipe goes live stays, without the address. — because going live is public and the owner asked to drop the address, not the question. — proposed, not confirmed.
+- 2026-12-30 — The variation is made inside `finish_cook`, by the same code as `save_cook_as_recipe`. The ways: (a) `finish_cook` makes it: one tool, no step to miss; (b) the database makes it when a cook turns done: hidden, and photos and forms live in the Worker; (c) two tools stay and `finish_cook`'s answer says "now call save_cook_as_recipe": an assistant can still miss it, which is how this cook was lost. Pick (a). — proposed by the agent, confirmed by the owner with the approval.
+- 2026-12-30 — "+ photo" shows from a script after the page loads, for the signed-in author only, and the page HTML stays the same for every reader. — because the recipe page is one shared edge copy for every reader. — proposed by the agent, confirmed by the owner with the approval.
+- 2026-12-30 — The question before a recipe goes live stays, without the address. — because going live is public and the owner asked to drop the address, not the question. — proposed by the agent, confirmed by the owner with the approval.
 - 2026-12-28 — A taken title gets a short random ending, not "-2". — because the owner asked for "some random symbols at the end". — the owner.
-- 2026-12-30 — With no forms, a step that still names a removed ingredient stops the variation, and the cook still finishes. — because the 2026-12-20 spec makes an assistant ask before such a variation goes live. — proposed, not confirmed.
-- 2026-12-30 — The cook cannot drop the recipe's main ingredient. — because a bread with no flour is another recipe, not a variation. — proposed, not confirmed.
+- 2026-12-30 — With no forms, a step that still names a removed ingredient stops the variation, and the cook still finishes. — because the 2026-12-20 spec makes an assistant ask before such a variation goes live. — proposed by the agent, confirmed by the owner with the approval.
+- 2026-12-30 — The cook cannot drop the recipe's main ingredient. — because a bread with no flour is another recipe, not a variation. — proposed by the agent, confirmed by the owner with the approval.
+- 2026-12-30: spec approved. Decided by: the owner.
 
 ## Left to the builder
 
