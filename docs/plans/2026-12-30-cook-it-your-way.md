@@ -355,3 +355,5 @@ Architecture:
 
 - Task 1: `changesOf` puts what is left out last, after the other changes in line order. An added line comes after the recipe's own lines, so plain line order gives "no butter, 10 g honey added", not the order the test and Task 3's title name.
 - Task 1: `changeKey` leaves out an added line's id, which depends on what else was added before, and compares an own replacement by its name, because two names with no Latin letter share the id `own`.
+- Task 2: two foods with a standard in one step with no recipe target crashed `withReplacements` (`target` of undefined), with two swaps today and more often with added foods. Fixed, with a test: the hottest wins.
+- Task 2: notes show grams as the recipe page does, so 3.5 g of yeast no longer reads "4 g". Swap notes under 10 g change the same way.

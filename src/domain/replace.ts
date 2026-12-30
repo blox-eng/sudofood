@@ -1,5 +1,6 @@
 import type { Catalog, Kitchen } from "./fit.ts";
 import type { Cook } from "./resolve.ts";
+import { forDisplay } from "./scale.ts";
 import { hottestFor, type Standard } from "./standards.ts";
 import type { Ingredient, Version } from "./version.ts";
 
@@ -69,42 +70,61 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
   return [...swaps, ...pantryKinds];
 }
 
-const wholeGrams = (grams: number) => `${Math.round(grams)} g`;
+const weighed = (grams: number) => `${forDisplay(grams)} g`;
 
-// The cook's steps with every line's replacement applied again from the recipe's own targets: a use
-// note on each step of the line; for a food with a standard hotter than a target of the line's steps,
-// that target raised, and a target on the line's last heating step when it has none (the step
-// targetProblems reads); for a food with no known standard that replaces one with a standard, a warning there.
+// The cook's steps with every change applied again from the recipe's own steps: a note on each step of a
+// changed line, and an added line in the step it goes in. A line left out stays in its steps, which
+// safety.ts checks. A swap or an added food with a standard hotter than a target of its steps raises that
+// target, and gives its last heating step a target when it has none (the step targetProblems reads). For a
+// food with no known standard that replaces one with a standard, a warning there.
 export function withReplacements(version: Version, cook: Cook, heats: (technique: string) => boolean): Cook {
   const steps = cook.steps.map((step, n) => {
     const { replacement_notes: _, target: __, ...rest } = step;
     const own = version.steps[n]?.target;
-    return { ...rest, ...(own !== undefined && { target: { ...own } }) } as Cook["steps"][number];
+    const added = cook.ingredients.filter((line) => line.added?.step === n + 1).map((line) => line.id);
+    const ingredient_ids = [...(version.steps[n]?.ingredient_ids ?? []), ...added];
+    return { ...rest, ingredient_ids, ...(own !== undefined && { target: { ...own } }) } as Cook["steps"][number];
   });
   const notes: string[][] = steps.map(() => []);
-  for (const line of cook.ingredients) {
-    const replacement = line.replacement;
-    if (replacement === undefined) continue;
-    const holding = steps.flatMap((step, n) => (step.ingredient_ids.includes(line.id) ? [n] : []));
-    for (const n of holding) notes[n]!.push(`Use ${replacement.name} in place of ${line.name}, ${wholeGrams(replacement.grams)}.`);
-    const last = holding.filter((n) => heats(steps[n]!.technique)).at(-1);
-    const standard = hottestFor(replacement.tags, replacement.name);
-    if (standard === null) {
-      if (last !== undefined && hottestFor(line.tags, line.name) !== null) {
-        notes[last]!.push(`sudo.food has no safe temperature for ${replacement.name}; check it before you serve.`);
-      }
-      continue;
-    }
+
+  const lastHeating = (holding: number[]) => holding.filter((n) => heats(steps[n]!.technique)).at(-1);
+  const reach = (standard: Standard, name: string, holding: number[]) => {
     for (const n of holding) {
       const step = steps[n]!;
       if (step.target === undefined || step.target.core_c >= standard.core_c) continue;
-      notes[n]!.push(`raised from ${version.steps[n]!.target!.core_c} °C for ${replacement.name}`);
+      notes[n]!.push(`raised from ${(version.steps[n]!.target ?? step.target).core_c} °C for ${name}`);
       // The recipe's note speaks of the old temperature, so a raised target drops it.
       step.target = { core_c: standard.core_c, rest_minutes: step.target.rest_minutes };
     }
+    const last = lastHeating(holding);
     if (last !== undefined && steps[last]!.target === undefined) {
-      notes[last]!.push(`a target of ${standard.core_c} °C for ${replacement.name}`);
+      notes[last]!.push(`a target of ${standard.core_c} °C for ${name}`);
       steps[last]!.target = { core_c: standard.core_c, rest_minutes: 0 };
+    }
+  };
+
+  for (const line of cook.ingredients) {
+    const { replacement } = line;
+    const holding = steps.flatMap((step, n) => (step.ingredient_ids.includes(line.id) ? [n] : []));
+    const say = (note: string) => holding.forEach((n) => notes[n]!.push(note));
+    if (line.added !== undefined) {
+      say(`Add ${weighed(line.grams ?? 0)} ${line.name}.`);
+      const standard = hottestFor(line.tags, line.name);
+      if (standard === null) continue;
+      reach(standard, line.name, holding);
+      if (lastHeating(holding) === undefined) say(`${line.name} is not heated in this step. It must reach ${standard.core_c} °C before you serve.`);
+    } else if (line.left_out) {
+      say(`left out: ${line.name}`);
+    } else if (replacement?.from === "amount") {
+      say(`Use ${weighed(replacement.grams)} ${line.name}${line.grams === undefined ? "" : `, not ${weighed(line.grams)}`}.`);
+    } else if (replacement !== undefined) {
+      say(`Use ${replacement.name} in place of ${line.name}, ${weighed(replacement.grams)}.`);
+      const standard = hottestFor(replacement.tags, replacement.name);
+      const last = lastHeating(holding);
+      if (standard !== null) reach(standard, replacement.name, holding);
+      else if (last !== undefined && hottestFor(line.tags, line.name) !== null) {
+        notes[last]!.push(`sudo.food has no safe temperature for ${replacement.name}; check it before you serve.`);
+      }
     }
   }
   return { ...cook, steps: steps.map((step, n) => (notes[n]!.length > 0 ? { ...step, replacement_notes: notes[n] } : step)) };

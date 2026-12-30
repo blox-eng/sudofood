@@ -5,9 +5,10 @@ import type { Kitchen } from "../src/domain/fit.ts";
 import { pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
-import { problems, versionSchema } from "../src/domain/version.ts";
+import { problems, type Version, versionSchema } from "../src/domain/version.ts";
 import { codeKind, offCredit } from "../src/domain/links.ts";
 import { hottestFor, targetProblems } from "../src/domain/standards.ts";
+import { sandwichBread } from "./fixtures/bread.ts";
 import { take } from "./fixtures/takes.ts";
 
 describe("links: codeKind", () => {
@@ -60,6 +61,27 @@ const replaced = (cook: Cook, lineId: string, replacement: Replacement | undefin
     return replacement === undefined ? rest : { ...rest, replacement };
   }),
 });
+const started = (version: Version, servings = version.base_servings): Cook => {
+  const result = resolve(version, everything, servings, catalog);
+  if (!result.ok) throw new Error(`${version.title} does not resolve`);
+  return result.cook;
+};
+const amount = (cook: Cook, lineId: string, grams: number) => {
+  const { id, name, tags } = cook.ingredients.find((line) => line.id === lineId)!;
+  return replaced(cook, lineId, { from: "amount", id, name, tags, grams });
+};
+const leftOut = (cook: Cook, lineId: string): Cook => ({ ...cook, ingredients: cook.ingredients.map((line) => (line.id === lineId ? { ...line, left_out: true } : line)) });
+const adding = (cook: Cook, line: { id: string; name: string; tags?: string[]; grams: number; step?: number }): Cook => {
+  const { step, ...rest } = line;
+  return { ...cook, ingredients: [...cook.ingredients, { tags: [], part: "added", role: "seasoning", ...rest, added: step === undefined ? {} : { step } }] };
+};
+const chickenThigh = { id: "added-chicken-thigh", name: "chicken thigh", tags: ["chicken"], grams: 200 };
+// The library's salmon, whose recipe says why its grill step (6) stops under the standard.
+const notedSalmon = (core_c: number): Version => {
+  const version = structuredClone(library.recipes.find((r) => r.id === "salmon")!.body);
+  version.steps[5]!.target = { core_c, rest_minutes: 0, note: `the salmon stays moist at about ${core_c} °C` };
+  return version;
+};
 
 describe("pantryMatches", () => {
   it("says you have a line whose id is the kind's, and that the kind can replace a line it only tags", () => {
@@ -155,6 +177,82 @@ describe("withReplacements", () => {
     expect(cleared.steps[2]).toEqual(start.steps[2]);
     expect(cleared.steps[3]!.replacement_notes).toEqual(["Use peas in place of Frozen asparagus spears, thawed, 120 g."]);
     expect(() => check(carbonara, cleared, everything, catalog)).not.toThrow();
+  });
+
+  it("an added chicken raises the step it goes in to its safe temperature", () => {
+    const salmon = notedSalmon(60);
+    const cook = withReplacements(salmon, adding(started(salmon), { ...chickenThigh, step: 6 }), heats);
+    expect(cook.steps[5]!.target).toEqual({ core_c: 74, rest_minutes: 0 });
+    expect(cook.steps[5]!.replacement_notes).toEqual(["Add 200 g chicken thigh.", "raised from 60 °C for chicken thigh"]);
+    expect(() => check(salmon, cook, everything, catalog)).not.toThrow();
+  });
+
+  it("an added chicken in a step that does not heat says it must be cooked", () => {
+    const bread = sandwichBread();
+    const cook = withReplacements(bread, adding(started(bread), { ...chickenThigh, step: 3 }), heats);
+    expect(cook.steps[2]!.replacement_notes).toContain("chicken thigh is not heated in this step. It must reach 74 °C before you serve.");
+    expect(cook.steps[2]).not.toHaveProperty("target");
+  });
+
+  it("an added chicken gives a heating step with no target one, by its name alone", () => {
+    const bread = sandwichBread();
+    const cook = withReplacements(bread, adding(started(bread), { ...chickenThigh, tags: [], step: 6 }), heats);
+    expect(cook.steps[5]!.target).toEqual({ core_c: 74, rest_minutes: 0 });
+    expect(cook.steps[5]!.replacement_notes).toContain("a target of 74 °C for chicken thigh");
+  });
+
+  it("the hottest of two foods wins in a step the recipe gives no target, in either order", () => {
+    const bread = sandwichBread();
+    const pork = { id: "added-pork", name: "pork", tags: ["pork"], grams: 100, step: 6 };
+    const chicken = { ...chickenThigh, step: 6 };
+    const porkFirst = withReplacements(bread, adding(adding(started(bread), pork), chicken), heats);
+    expect(porkFirst.steps[5]!.target!.core_c).toBe(74);
+    expect(porkFirst.steps[5]!.replacement_notes).toContain("raised from 63 °C for chicken thigh");
+    expect(withReplacements(bread, adding(adding(started(bread), chicken), pork), heats).steps[5]!.target!.core_c).toBe(74);
+  });
+
+  it("says the new amount", () => {
+    const bread = sandwichBread();
+    const cook = withReplacements(bread, amount(started(bread), "sugar", 40), heats);
+    for (const n of [0, 5]) expect(cook.steps[n]!.replacement_notes).toEqual(["Use 40 g sugar, not 60 g."]);
+    const small = withReplacements(bread, amount(started(bread), "yeast", 3.5), heats);
+    expect(small.steps[0]!.replacement_notes).toEqual(["Use 3.5 g yeast, not 7 g."]);
+  });
+
+  it("says what to add, in its step only", () => {
+    const bread = sandwichBread();
+    const start = started(bread);
+    const cook = withReplacements(bread, adding(start, { id: "honey", name: "honey", grams: 10, step: 2 }), heats);
+    expect(cook.steps[1]!.replacement_notes).toEqual(["Add 10 g honey."]);
+    expect(cook.steps[1]!.ingredient_ids).toEqual(["butter", "honey"]);
+    expect(cook.steps.filter((_, n) => n !== 1)).toEqual(start.steps.filter((_, n) => n !== 1));
+    expect(withReplacements(bread, start, heats).steps).toEqual(start.steps);
+    expect(withReplacements(bread, { ...cook, ingredients: start.ingredients }, heats)).toEqual(start);
+  });
+
+  it("says left out, and keeps the line for the safety check", () => {
+    const bread = sandwichBread();
+    const cook = withReplacements(bread, leftOut(started(bread), "butter"), heats);
+    for (const n of [1, 4, 5]) {
+      expect(cook.steps[n]!.replacement_notes).toEqual(["left out: butter"]);
+      expect(cook.steps[n]!.ingredient_ids).toContain("butter");
+    }
+    expect(() => check(bread, cook, null, catalog)).not.toThrow();
+  });
+
+  it("a new amount never moves a target", () => {
+    const salmon = notedSalmon(45);
+    const cook = withReplacements(salmon, amount(started(salmon), "salmon", 816), heats);
+    expect(cook.steps[5]!.target).toEqual(salmon.steps[5]!.target);
+    expect(cook.steps[5]!.replacement_notes).toEqual(["Use 816 g Salmon fillets, not 680 g."]);
+  });
+
+  it("applied two times gives the same cook", () => {
+    const salmon = notedSalmon(45);
+    const marked = leftOut(amount(adding(started(salmon), { ...chickenThigh, step: 6 }), "milk", 30), "butter");
+    const once = withReplacements(salmon, marked, heats);
+    expect(once.steps[5]!.target!.core_c).toBe(74);
+    expect(withReplacements(salmon, once, heats)).toEqual(once);
   });
 });
 
