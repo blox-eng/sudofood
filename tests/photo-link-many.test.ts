@@ -544,6 +544,26 @@ describe("the recipe page's own check and upload", () => {
     }
   });
 
+  it("a sign-in service that cannot answer signs nobody out, and one that says no does", async () => {
+    const recipe = await bread(author);
+    const real = globalThis.fetch;
+    const refreshAnswers = async (status: number) => {
+      const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) =>
+        String(input instanceof Request ? input.url : input).includes("grant_type=refresh_token") ? new Response("{}", { status }) : real(input, init),
+      );
+      try {
+        const res = await fetchWorker(at(recipe), { headers: { cookie: "__Host-sf_refresh=a-refresh-token" } });
+        await res.body?.cancel();
+        expect(spy).toHaveBeenCalled();
+        return res.headers.getSetCookie().join();
+      } finally {
+        spy.mockRestore();
+      }
+    };
+    for (const status of [429, 500, 503]) expect(await refreshAnswers(status), String(status)).toBe("");
+    expect(await refreshAnswers(400)).toContain("__Host-sf_refresh=;");
+  });
+
   it("stores the photos on the step", async () => {
     const recipe = await bread(author);
     const readPage = async () => (await fetchWorker(`${origin}/recipes/${recipe}`)).text();

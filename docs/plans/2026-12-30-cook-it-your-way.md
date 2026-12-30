@@ -402,3 +402,4 @@ Architecture:
 - Task 14: `wrangler dev` passes only the secrets that `wrangler.jsonc` requires, so photos are off in the Worker of the "chromium" project. `playwright.config.ts` gives Storage's local keys to the "split hosts" Worker, and `e2e/step-photos.spec.ts` runs there: `pnpm exec playwright test --project="split hosts" -g "photo"`.
 - Task 14: `codeFor` and `turnstilePassed` moved from `e2e/signin.spec.ts` to `e2e/cook.ts`, for both specs.
 - Task 14: `tests/web-type-scale.test.ts` finds the step list by `<ol class="steps">`, which now carries the site key. Only the pattern that finds it changed.
+- Added Task 14a: a sign-in service that is busy or down (429 or 5xx) signs nobody out. `currentSession` cleared the cookies on any failed refresh, and each recipe page view of a signed-in cook now runs it. Test: `a sign-in service that cannot answer signs nobody out, and one that says no does`. Commit: `fix(auth): a busy sign-in service signs nobody out`.
