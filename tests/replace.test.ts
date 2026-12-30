@@ -577,4 +577,95 @@ describe("variationFromCook", () => {
     const { body: variation } = vary([], {}, carbonara, bits);
     expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
   });
+
+  it("never goes live below the safe temperature of an added food", () => {
+    const salmon = notedSalmon(45);
+    const cook = withReplacements(salmon, adding(started(salmon), { ...chickenThigh, step: 6 }), heats);
+    const { body: variation, kept } = vary([at(6, { core_c: 45 })], {}, salmon, cook);
+    expect(variation.steps[5]!.target).toEqual({ core_c: 74, rest_minutes: 0 });
+    expect(variation.verify_fields).toContain("/steps/5/target");
+    expect(kept).toEqual(["Kept 74 °C at step 6: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("raises the recipe's noted target for an added food though the cook's steps were never replayed", () => {
+    const salmon = notedSalmon(45);
+    const raw = adding(started(salmon), { ...chickenThigh, tags: [], step: 6 });
+    expect(vary([], {}, salmon, raw).body.steps[5]!.target).toEqual({ core_c: 74, rest_minutes: 0 });
+  });
+
+  it("an added food never lowers a noted target above the standard: pork added to the rolled porchetta read at 65 °C keeps 70", () => {
+    const porchetta = body("porchetta");
+    const cook = withReplacements(porchetta, adding(cookOf("porchetta"), { id: "added-pork", name: "pork", tags: ["pork"], grams: 200, step: 7 }), heats);
+    const { body: variation, kept } = vary([at(7, { core_c: 65 })], {}, porchetta, cook);
+    expect(variation.steps[6]!.target!.core_c).toBe(70);
+    expect(kept).toEqual(["Kept 70 °C at step 7: sudo.food does not publish below the safe core temperature."]);
+  });
+
+  it("holds the pancetta's 63 when it was only left out or re-weighed, under a 50 °C reading", () => {
+    for (const marked of [leftOut(cookOf("carbonara"), "pancetta"), amount(cookOf("carbonara"), "pancetta", 90)]) {
+      const { body: variation } = vary([at(3, { core_c: 50 })], {}, carbonara, withReplacements(carbonara, marked, heats));
+      expect(variation.steps[2]!.target).toEqual({ core_c: 63, rest_minutes: 3 });
+    }
+  });
+
+  it("keeps the recipe's noted target when an ingredient was only left out or re-weighed", () => {
+    const salmon = notedSalmon(45);
+    const target = salmon.steps[5]!.target;
+    salmon.steps[5]!.ingredient_ids.push("olive-oil");
+    for (const marked of [amount(started(salmon), "salmon", 816), leftOut(started(salmon), "olive-oil"), adding(started(salmon), { id: "honey", name: "honey", grams: 10, step: 6 })]) {
+      const { body: variation, kept } = vary([], {}, salmon, withReplacements(salmon, marked, heats));
+      expect(variation.steps[5]!.target).toEqual(target);
+      expect(kept).toEqual([]);
+    }
+  });
+
+  const bread = sandwichBread();
+  const breadCook = (mark: (cook: Cook) => Cook, servings = 2) => withReplacements(bread, mark(started(bread, servings)), heats);
+
+  it("carries an amount, an added line and a left-out line", () => {
+    const cook = breadCook((start) => leftOut(adding(amount(start, "sugar", 80), { id: "added-honey", name: "honey", grams: 20, step: 2 }), "butter"), 4);
+    const { body: variation } = vary([], {}, bread, cook);
+    const sugar = bread.ingredients.find((line) => line.id === "sugar")!;
+    expect(variation.ingredients.find((line) => line.id === "sugar")).toEqual({ ...sugar, grams: 40 });
+    expect(variation.ingredients.at(-1)).toEqual({ id: "honey", name: "honey", tags: [], grams: 10, part: "added", role: "seasoning" });
+    expect(variation.ingredients.map((line) => line.id)).toEqual(["flour", "milk", "sugar", "yeast", "honey"]);
+    expect(variation.steps[1]!.ingredient_ids).toEqual(["honey"]);
+    expect(JSON.stringify(variation.steps.map((step) => step.ingredient_ids))).not.toContain("butter");
+  });
+
+  it("keeps each figure to verify on its own ingredient when a line leaves", () => {
+    const { body: variation } = vary([], {}, bread, breadCook((start) => leftOut(start, "butter")));
+    // Butter was /ingredients/3, and yeast /ingredients/4.
+    expect(variation.verify_fields).toEqual(["/ingredients/2/grams", "/ingredients/3/grams", "/steps/5/minutes"]);
+    expect(variation.ingredients[3]!.id).toBe("yeast");
+  });
+
+  it("gives an added line an id of its own", () => {
+    const { body: variation } = vary([], {}, bread, breadCook((start) => adding(start, { id: "added-milk", name: "Milk", grams: 20, step: 5 })));
+    expect(variation.ingredients.map((line) => line.id)).toEqual(["flour", "milk", "sugar", "butter", "yeast", "milk-2"]);
+    expect(variation.steps[4]!.ingredient_ids).toEqual(["butter", "milk-2"]);
+  });
+
+  it("makes a body the version schema accepts", () => {
+    const cook = breadCook((start) =>
+      [
+        { id: "added-own", name: "мед", grams: 10, step: 2 },
+        { id: "added-own-2", name: "сол", grams: 0.1 },
+        { id: "added-long", name: "very ".repeat(39).trim(), grams: 5, step: 99 },
+      ].reduce(adding, leftOut(amount(replaced(start, "milk", own("kefir", [], 1200)), "sugar", 160), "butter")), 8);
+    const { body: variation } = variationFromCook(bread, cook, [], {});
+    expect(problems(versionSchema, variation)).toEqual([]);
+    // Four of the recipe's five lines, and the three added ones, each with an id of its own.
+    expect(new Set(variation.ingredients.map((line) => line.id)).size).toBe(7);
+  });
+
+  it("names itself by its changes", () => {
+    const changed = (start: Cook) => leftOut(adding(amount(replaced(start, "milk", own("kefir", [], 300)), "sugar", 40), { id: "added-honey", name: "honey", grams: 10, step: 2 }), "butter");
+    expect(vary([], {}, bread, breadCook(changed)).body.title).toBe("White sandwich bread with kefir, honey and no butter");
+    expect(vary([], {}, bread, breadCook((start) => amount(start, "sugar", 40))).body.title).toBe("White sandwich bread, a cook's way");
+    expect(vary([], {}, bread, breadCook((start) => leftOut(start, "butter"))).body.title).toBe("White sandwich bread with no butter");
+    const long = vary([], {}, bread, breadCook((start) => adding(start, { id: "added-x", name: "smoked ".repeat(28).trim(), grams: 5 }))).body.title;
+    expect(long.length).toBeLessThanOrEqual(200);
+    expect(long.endsWith("smoked")).toBe(true);
+  });
 });

@@ -357,3 +357,5 @@ Architecture:
 - Task 1: `changeKey` leaves out an added line's id, which depends on what else was added before, and compares an own replacement by its name, because two names with no Latin letter share the id `own`.
 - Task 2: two foods with a standard in one step with no recipe target crashed `withReplacements` (`target` of undefined), with two swaps today and more often with added foods. Fixed, with a test: the hottest wins.
 - Task 2: notes show grams as the recipe page does, so 3.5 g of yeast no longer reads "4 g". Swap notes under 10 g change the same way.
+- Task 3: a food added to a step keeps the recipe's noted target as a floor beside the food's own standard. With the standard alone, pork added to a porchetta noted at 70 °C and read at 65 °C would publish 65.
+- Task 3: a line's id is cut to fit the schema's 63 characters, and a trace never scales back to 0 g. Either one made a body the schema refuses, so the variation would not save.

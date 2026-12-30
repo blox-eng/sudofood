@@ -132,44 +132,85 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
 
 const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
+// An id for a name, as a recipe line's: Latin letters and digits, or "added" when it has none.
+const idFor = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "added";
+
 // The cook as a recipe of its own (spec §4.2): the version it started from, at its base servings, with
-// each replaced line written as its replacement and every raised target kept, its path in verify_fields.
+// each changed line at its new grams, written as its replacement or gone, the added lines last, and
+// every raised target kept, its path in verify_fields.
 export function recipeFromCook(version: Version, cook: Cook, title?: string): Version {
-  const scaleBack = (grams: number) => Math.round((grams * version.base_servings * 10) / cook.servings) / 10;
+  // A trace never scales back to 0 g, which no recipe line may hold.
+  const scaleBack = (grams: number) => (grams > 0 ? Math.max(0.1, Math.round((grams * version.base_servings * 10) / cook.servings) / 10) : 0);
   const taken = new Set(version.ingredients.map((line) => line.id));
-  const renamed = new Map<string, string>();
-  const replacements = cook.ingredients.flatMap((line) => (line.replacement ? [line.replacement] : []));
-  const ingredients = version.ingredients.map((line) => {
-    const replacement = cook.ingredients.find((one) => one.id === line.id)?.replacement;
-    if (replacement === undefined) return line;
-    let id = replacement.id;
-    for (let n = 2; taken.has(id) && id !== line.id; n++) id = `${replacement.id}-${n}`;
+  const freeId = (wanted: string, own?: string) => {
+    // Room for a number within the schema's 63 characters.
+    const base = wanted.slice(0, 60).replace(/-$/, "");
+    let id = base;
+    for (let n = 2; taken.has(id) && id !== own; n++) id = `${base}-${n}`;
     taken.add(id);
-    renamed.set(line.id, id);
-    return {
-      id,
-      name: replacement.name,
-      tags: replacement.tags,
-      grams: scaleBack(replacement.grams),
-      part: line.part,
-      role: line.role,
-      ...(replacement.from === "own" && replacement.link_ids !== undefined && { link_ids: replacement.link_ids }),
-    };
+    return id;
+  };
+  const renamed = new Map<string, string>();
+  const out = new Set<string>();
+  const swappedIn: string[] = [];
+  const leftOut: string[] = [];
+  const moved = new Map<number, number>();
+  const ingredients: Version["ingredients"] = [];
+  version.ingredients.forEach((line, n) => {
+    const { replacement, left_out } = cook.ingredients.find((one) => one.id === line.id) ?? {};
+    if (left_out) {
+      out.add(line.id);
+      leftOut.push(`no ${line.name}`);
+      return;
+    }
+    moved.set(n, ingredients.length);
+    if (replacement === undefined) ingredients.push(line);
+    else if (replacement.from === "amount") ingredients.push({ ...line, grams: scaleBack(replacement.grams) });
+    else {
+      const id = freeId(replacement.id, line.id);
+      renamed.set(line.id, id);
+      swappedIn.push(replacement.name);
+      ingredients.push({
+        id,
+        name: replacement.name,
+        tags: replacement.tags,
+        grams: scaleBack(replacement.grams),
+        part: line.part,
+        role: line.role,
+        ...(replacement.from === "own" && replacement.link_ids !== undefined && { link_ids: replacement.link_ids }),
+      });
+    }
   });
-  const verify = new Set(version.verify_fields);
+  const added = cook.ingredients.flatMap((line) => {
+    if (line.added === undefined) return [];
+    const id = freeId(idFor(line.name));
+    ingredients.push({ id, name: line.name, tags: line.tags, grams: scaleBack(line.grams ?? 0), part: "added", role: "seasoning" });
+    return [{ id, name: line.name, step: line.added.step }];
+  });
+
+  // A pointer names its ingredient by position, so it follows the line, or goes with it.
+  const verify = new Set(
+    version.verify_fields.flatMap((field) => {
+      const [, at, rest] = /^\/ingredients\/(\d+)(.*)$/.exec(field) ?? [];
+      if (at === undefined) return [field];
+      const to = moved.get(Number(at));
+      return to === undefined ? [] : [`/ingredients/${to}${rest}`];
+    }),
+  );
   const steps = version.steps.map((step, n) => {
     const target = cook.steps[n]?.target;
     const raised = target !== undefined && (step.target === undefined || target.core_c > step.target.core_c);
     if (raised) verify.add(`/steps/${n}/target`);
     return {
       ...step,
-      ingredient_ids: step.ingredient_ids.map((id) => renamed.get(id) ?? id),
+      ingredient_ids: [...step.ingredient_ids.filter((id) => !out.has(id)).map((id) => renamed.get(id) ?? id), ...added.filter((line) => line.step === n + 1).map((line) => line.id)],
       ...(raised && { target }),
     };
   });
+  const changes = [...swappedIn, ...added.map((line) => line.name), ...leftOut];
   return {
     ...version,
-    title: title ?? defaultTitle(`${version.title} with ${listed(replacements.map((one) => one.name))}`),
+    title: title ?? defaultTitle(changes.length > 0 ? `${version.title} with ${listed(changes)}` : `${version.title}, a cook's way`),
     main: renamed.get(version.main) ?? version.main,
     verify_fields: [...verify],
     ingredients,
@@ -207,17 +248,16 @@ function hottestOf(lines: Version["ingredients"]): Standard | null {
 
 // A cook's own variation (spec §4.2): recipeFromCook's body with the cook's latest minutes, numeric
 // step parameters and core temperatures carried over. A core temperature never goes under the floor:
-// the recipe's own target when the recipe notes why and the step's lines are the recipe's, otherwise
-// the hottest standard of every food the step held. A target under it rises to it, read or not.
+// the recipe's own target when the recipe notes why and the step's foods are the recipe's, otherwise
+// the hottest standard of every food the step held; both when the cook added a food with a standard.
+// A target under it rises to it, read or not.
 export function variationFromCook(
   version: Version,
   cook: Cook,
   observations: Observation[],
   wanted: { title?: string; note?: string },
 ): { body: Version; kept: string[] } {
-  const replaced = cook.ingredients.some((line) => line.replacement !== undefined);
-  const title = wanted.title ?? (replaced ? undefined : defaultTitle(`${version.title}, a cook's way`));
-  const { note: _, ...base } = recipeFromCook(version, cook, title);
+  const { note: _, ...base } = recipeFromCook(version, cook, wanted.title);
 
   const latest = new Map<number, Record<string, number>>();
   for (const { step, actual } of [...observations].sort((a, b) => byTime(a.created_at, b.created_at))) {
@@ -251,9 +291,13 @@ export function variationFromCook(
       ...base.ingredients.filter((line) => step.ingredient_ids.includes(line.id)),
       ...version.ingredients.filter((line) => recipeStep.ingredient_ids.includes(line.id)),
     ]);
-    const unchanged = !cook.ingredients.some((line) => line.replacement !== undefined && recipeStep.ingredient_ids.includes(line.id));
-    const noted = recipeStep.target?.note !== undefined && unchanged;
-    const floor = noted ? recipeStep.target!.core_c : (standard?.core_c ?? Number.NEGATIVE_INFINITY);
+    const swapped = cook.ingredients.some(
+      (line) => line.replacement !== undefined && line.replacement.from !== "amount" && !line.left_out && recipeStep.ingredient_ids.includes(line.id),
+    );
+    const joined = cook.ingredients.some((line) => line.added?.step === n + 1 && hottestFor(line.tags, line.name) !== null);
+    const safest = standard?.core_c ?? Number.NEGATIVE_INFINITY;
+    const noted = recipeStep.target?.note !== undefined && !swapped;
+    const floor = noted ? Math.max(recipeStep.target!.core_c, joined ? safest : Number.NEGATIVE_INFINITY) : safest;
 
     const core = read.core_c;
     const readable = typeof core === "number" && Number.isFinite(core) && core >= 0 && core <= 300 && core !== target.core_c;
