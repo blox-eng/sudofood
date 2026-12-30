@@ -78,6 +78,7 @@ ul.plain{list-style:none;padding:0}
 // formAction: where a form may send the browser besides sudo.food itself (the consent's redirect).
 // For a page a search engine reads: description, canonical, image (for Open Graph) and jsonLd (a schema.org object).
 // imgOrigin: where the page's images may come from besides sudo.food. cacheSeconds: kept by browsers and the edge for that long.
+// turnstile: its script, or "on demand" the leave for the page's own script to load it.
 // scriptSrc: one same-origin script file (the site build's /assets/), run with the page's nonce. Each one imports
 // site/menu.ts; a page without its own runs that alone, so the header menu closes alike everywhere.
 // For a page the edge keeps: the browser asks again each time, so a change the Worker purges shows at once.
@@ -89,7 +90,7 @@ export type Page = {
   status?: number;
   scripts?: Markup;
   scriptSrc?: string;
-  turnstile?: boolean;
+  turnstile?: boolean | "on demand";
   formAction?: string;
   description?: string;
   canonical?: string;
@@ -148,7 +149,7 @@ export function renderPage(
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-Regular.woff2">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/fonts/JetBrainsMono-Bold.woff2">${search}
 <style nonce="${nonce}">${new Markup(style + css)}</style>
-${turnstile ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
+${turnstile === true ? html`<script nonce="${nonce}" src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ""}
 </head>
 <body>
 ${header(c.req.path)}

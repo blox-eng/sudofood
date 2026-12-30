@@ -17,7 +17,7 @@ import {
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
 import { declineVote, type FinishCheck, variationTitle } from "../api/routes/cooks.ts";
-import { maxPhotos } from "../api/routes/photos.ts";
+import { maxPhotos } from "../photos/send.ts";
 import { staleSaid } from "../api/routes/recipes.ts";
 import { type Finished, thingsIn } from "../api/save-variation.ts";
 import { downMessage } from "../api/errors.ts";

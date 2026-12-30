@@ -7,6 +7,9 @@ import { split, splitDir, splitVars } from "./e2e/hosts.ts";
 // the runner; its workers inherit it.
 const run = (process.env.E2E_RUN ??= new Date().toISOString().replace(/[:.]/g, "-"));
 
+// wrangler dev passes only the secrets wrangler.jsonc requires, so Storage's keys go to the split Worker by hand:
+// photos are on there, as at go-live. The shell reads them from .dev.vars, which the first server wrote.
+const photoKeys = ["SUPABASE_S3_ACCESS_KEY_ID", "SUPABASE_S3_SECRET_ACCESS_KEY"].map((name) => `--var ${name}:$${name}`).join(" ");
 const vars = Object.entries(splitVars).map(([name, value]) => `--var ${name}:${value}`).join(" ");
 
 export default defineConfig<{ hosts: Hosts }>({
@@ -18,7 +21,7 @@ export default defineConfig<{ hosts: Hosts }>({
   reporter: "list",
   use: { baseURL: "http://localhost:8787", trace: "retain-on-failure" },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", testIgnore: /step-photos/, use: { ...devices["Desktop Chrome"] } },
     { name: "split hosts", grep: /@hosts/, use: { ...devices["Desktop Chrome"], baseURL: split.site, hosts: split } },
   ],
   // Started in order: the second Worker builds its own copy of the site once the first is up.
@@ -30,7 +33,7 @@ export default defineConfig<{ hosts: Hosts }>({
       timeout: 180_000,
     },
     {
-      command: `node e2e/split-hosts.ts && pnpm exec wrangler dev --port ${new URL(split.site).port} --assets ${splitDir}/dist --persist-to ${splitDir}/state ${vars}`,
+      command: `node e2e/split-hosts.ts && . ./.dev.vars && pnpm exec wrangler dev --port ${new URL(split.site).port} --assets ${splitDir}/dist --persist-to ${splitDir}/state ${vars} ${photoKeys}`,
       url: `${split.site}/health`,
       reuseExistingServer: false,
       timeout: 300_000,

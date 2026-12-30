@@ -1045,3 +1045,42 @@ describe("the photo strip, servings and checkpoints", () => {
     expect(markup).toContain('src="/assets/recipe.js"');
   });
 });
+
+// Surface: authentication. The page is one edge copy for every reader, so the author's "+ photo" comes from the page's script.
+describe("a recipe page whose author can add photos", () => {
+  const author = fixture.photoLinkCooks[0]!;
+
+  it("the page is the same bytes for the author and for a stranger", async () => {
+    const slug = "selfpub-same-bytes";
+    const v1 = ((await (await service("/recipe_versions?recipe_id=eq.carbonara&version=eq.1&select=body", { method: "GET" })).json()) as { body: object }[])[0]!.body;
+    await service("/recipes", { method: "POST", body: JSON.stringify({ id: slug, title: "Same bytes", author_id: decodeJwt(author.session).sub, written_by_cook: true }) });
+    try {
+      await service("/recipe_versions", { method: "POST", body: JSON.stringify({ recipe_id: slug, version: 1, body: { ...v1, title: "Same bytes" } }) });
+      expect((await fetch(`${fixture.setupUrl}/versions/${slug}/1/publish`, { method: "POST" })).status).toBe(204);
+      const read = async (headers: HeadersInit) => {
+        // Each reader's page is made anew: the edge copy would be the same by itself.
+        await caches.default.delete(`${site}/recipes/${slug}`);
+        const res = await at(`${site}/recipes/${slug}`, { headers });
+        const body = await res.text();
+        const nonce = /<style nonce="([^"]+)"/.exec(body)![1]!;
+        expect(res.status).toBe(200);
+        expect(res.headers.has("x-cache")).toBe(false);
+        expect(res.headers.has("set-cookie")).toBe(false);
+        return { body: body.replaceAll(nonce, ""), csp: res.headers.get("content-security-policy")!.replaceAll(nonce, "") };
+      };
+      const mine = await read({ cookie: `__Host-sf_access=${author.session}; __Host-sf_refresh=a-refresh-token` });
+      const theirs = await read({});
+
+      expect(mine).toEqual(theirs);
+      expect(mine.body).toContain(`<ol class="steps" data-sitekey="${env.TURNSTILE_SITE_KEY}">`);
+      for (const absent of ["+ photo", 'type="file"', decodeJwt(author.session).sub!]) expect(mine.body).not.toContain(absent);
+      // The script loads Turnstile on the author's first tap; a reader's page never does.
+      expect(mine.csp).toMatch(/script-src 'nonce-' https:\/\/challenges\.cloudflare\.com;.*frame-src https:\/\/challenges\.cloudflare\.com;/);
+      expect(mine.body).not.toContain("challenges.cloudflare.com");
+    } finally {
+      await fetch(`${fixture.setupUrl}/versions/${slug}/1`, { method: "DELETE" });
+      await service(`/recipes?id=eq.${slug}`, { method: "DELETE" });
+      await caches.default.delete(`${site}/recipes/${slug}`);
+    }
+  });
+});

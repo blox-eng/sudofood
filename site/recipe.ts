@@ -1,8 +1,9 @@
 // A recipe page's keys and controls: esc goes back to the list it came from, or to /recipes (an esc that
 // closes the header menu only closes it); h and l
-// move along the photo strip; − and + change the servings and every gram with them.
+// move along the photo strip; − and + change the servings and every gram with them; its author adds photos (step-photos.ts).
 import { forDisplay } from "../src/domain/scale.ts";
 import "./menu.ts";
+import "./step-photos.ts";
 
 const strip = [...document.querySelectorAll<HTMLAnchorElement>(".strip a")];
 const shown = document.querySelector<HTMLImageElement>(".shown img");

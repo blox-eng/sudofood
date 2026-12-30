@@ -1,9 +1,9 @@
 import { type Context, Hono } from "hono";
 import { columns, contentUrl, type Row } from "../api/attachment.ts";
 import { ApiError, photosMessage, unavailable } from "../api/errors.ts";
-import { confirmUpload, photoTypes } from "../api/routes/attachments.ts";
+import { confirmUpload } from "../api/routes/attachments.ts";
 import { cookFull } from "../api/routes/cooks.ts";
-import { checkPlaces, maxPhotos, noPhoto, photoTarget, placePhotos, type Target } from "../api/routes/photos.ts";
+import { checkPlaces, noPhoto, photoTarget, placePhotos, type Target } from "../api/routes/photos.ts";
 import { checkSigned, currentSession, sign } from "../auth/session.ts";
 import type { ApiEnv } from "../auth/verify.ts";
 import type { PhotoType } from "./strip.ts";
@@ -14,6 +14,7 @@ import { privileged } from "../store/privileged.ts";
 import { passesTurnstile } from "../turnstile.ts";
 import { html, type Markup, panel, renderPage } from "../web/layout.ts";
 import { readCapped } from "./fetch-link.ts";
+import { maxPhotos, maxSend, photoTooBig, photoTypes, tooManySent, tooMuchSent } from "./send.ts";
 
 export const photoLinkMs = 24 * 60 * 60 * 1000;
 const purpose = "photo-link";
@@ -68,22 +69,14 @@ async function checkPhotosLink(env: Env, value: string, now = Date.now()): Promi
 type Linked = { cookId: string; userId: string; expires: string };
 type CookState = { user_id: string; hidden: boolean; photo_link_spent_until: string | null; attachment_ids: string[] };
 
-// One send is parsed in memory, and a Worker holds 128 MB: 20 MB keeps the form and a photo's copies well inside it.
-// add_photo holds no more of a call's photos.
-export const maxSend = 20 * 1024 * 1024;
-export const tooMuchSent = "This send is over 20 MB. Send fewer photos at once.";
-
 const words = {
   invalid: "This photo link is not one sudo.food made. Ask your assistant for a new one.",
   signIn: "Sign in to sudo.food as the cook who asked for this link, then open it again.",
   stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
-  tooMuch: tooMuchSent,
   expired: "This photo link expired. Ask your assistant for a new one.",
   noStep: (step: number) => `There is no step ${step} any more. Ask your assistant for a new link.`,
-  tooMany: `Send at most ${maxPhotos} photos at once.`,
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
-  tooBig: "That photo is over 5 MB. Choose a smaller one.",
   changed: "The recipe changed while the photos were sent, so none was added. Send them again.",
   signInAsAuthor: "Sign in to sudo.food as the recipe's author, then send the photo again.",
   notAuthor: "This recipe is not yours. Only its author adds photos to it.",
@@ -289,20 +282,20 @@ type Taken = Awaited<ReturnType<typeof placePhotos>> | { refused: string; status
 // One send, checked and stored on the target, or why nothing was. sentIn finds the photos in the form.
 async function takePhotos(c: Context<ApiEnv>, target: Target, sentIn: (form: FormData) => Sent[], tooBig: string): Promise<Taken> {
   const max = Number(c.env.PHOTO_MAX_BYTES);
-  if (Number(c.req.header("content-length") ?? 0) > maxSend) return { refused: words.tooMuch, status: 413 };
+  if (Number(c.req.header("content-length") ?? 0) > maxSend) return { refused: tooMuchSent, status: 413 };
   const sending = capped(c.req.raw.body, maxSend);
   let form: FormData;
   try {
     form = await new Response(sending.body, { headers: { "content-type": c.req.header("content-type") ?? "" } }).formData();
   } catch {
-    return sending.over() ? { refused: words.tooMuch, status: 413 } : { refused: words.badFile, status: 400 };
+    return sending.over() ? { refused: tooMuchSent, status: 413 } : { refused: words.badFile, status: 400 };
   }
   if (!(await passesTurnstile(c.env, form.get("cf-turnstile-response"), "photo", c.req.header("cf-connecting-ip")))) {
     return { refused: words.person, status: 400 };
   }
   const sent = sentIn(form);
   if (sent.length === 0) return { refused: noPhoto, status: 400 };
-  if (sent.length > maxPhotos) return { refused: words.tooMany, status: 400 };
+  if (sent.length > maxPhotos) return { refused: tooManySent, status: 400 };
   if (sent.some(({ file }) => file.size > max)) return { refused: tooBig, status: 413 };
   const place = sent.map((each) => each.place);
   try {
@@ -438,7 +431,7 @@ photoPages.post(recipePhotos, async (c) => {
   if (!photosReady(c.env)) return answerJson(c, { message: photosMessage }, 503);
   const own = await ownRecipeTarget(c, c.req.param("slug"));
   if (!("target" in own)) return answerJson(c, { message: own.text }, own.status);
-  const taken = await takePhotos(c, own.target, (form) => inOneField(form, `step:${form.get("step")}`), words.tooBig);
+  const taken = await takePhotos(c, own.target, (form) => inOneField(form, `step:${form.get("step")}`), photoTooBig);
   if ("refused" in taken) return answerJson(c, { message: taken.refused }, taken.status);
   return answerJson(c, { photos: taken.added.map(({ id }) => contentUrl(c.env, id)), message: taken.message }, 201);
 });

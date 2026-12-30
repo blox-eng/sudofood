@@ -395,3 +395,10 @@ Architecture:
 - Task 13: a library recipe with no author answers 403 to a send, as another cook's does, because `add_photo` finds it "not yours". A library recipe credited to the cook answers 409. The test holds both.
 - Task 13: a recipe that changed while its photos were sent answers 412, "The recipe changed while the photos were sent, so none was added. Send them again." The API's words tell an assistant to read the draft again. The upload link's page says the same now. Test: `two sends at once lose no photo, and one that is refused says to send again`.
 - Task 13: the recipe page's tests use an account of their own (`tests/auth-setup.ts`), because one account's day of uploads does not hold the whole file.
+- Task 14: a step's `<li>` has no `data-step`. Its place in the list is its number, and the tests of the step markup stay as they are.
+- Task 14: `src/photos/send.ts` holds what one send may hold (types, sizes, count) and the words for it. The Worker and the page's script both read it, so they never disagree. The script checks the count and the 20 MB of a send too.
+- Task 14: one send waits for the one before it, because each makes a new version of the recipe. Test: `photos for two steps at once all arrive`.
+- Task 14: offline, Turnstile's script can come from the browser's cache and then never answer, so "sending…" stayed for good. The script now checks the connection first, and gives up after 30 seconds unless Turnstile asks the person something. Test: `a person check for a photo that never answers says what to do`.
+- Task 14: `wrangler dev` passes only the secrets that `wrangler.jsonc` requires, so photos are off in the Worker of the "chromium" project. `playwright.config.ts` gives Storage's local keys to the "split hosts" Worker, and `e2e/step-photos.spec.ts` runs there: `pnpm exec playwright test --project="split hosts" -g "photo"`.
+- Task 14: `codeFor` and `turnstilePassed` moved from `e2e/signin.spec.ts` to `e2e/cook.ts`, for both specs.
+- Task 14: `tests/web-type-scale.test.ts` finds the step list by `<ol class="steps">`, which now carries the site key. Only the pattern that finds it changed.
