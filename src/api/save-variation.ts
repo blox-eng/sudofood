@@ -340,6 +340,8 @@ export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow,
   }
 }
 
+export const thingsIn = (changes: string[]) => (changes.length === 1 ? "1 thing" : `${changes.length} things`);
+
 // What finishing this changed cook would ask, with nothing written.
 export async function previewFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted): Promise<FinishCheck> {
   try {
@@ -347,9 +349,9 @@ export async function previewFinish(env: Env, caller: Caller, cook: CookRow, wan
     if (!("asks" in saved) || saved.body.diff === undefined) return { confirm_needed: false };
     const { diff } = saved.body;
     const changes = changesOf(cook.body as unknown as Cook);
-    const things = changes.length === 1 ? "1 thing" : `${changes.length} things`;
-    const asked = `This cook changed ${things}: ${changes.join(", ")}. Save it as your own version of ${cook.body.title}?`;
-    return { confirm_needed: true, message: [asked, ...staleSaid(diff)].join(" "), changes, diff, variation_title: saved.title };
+    const asked = `This cook changed ${thingsIn(changes)}: ${changes.join(", ")}. Save it as your own version of ${cook.body.title}?`;
+    const message = [asked, ...staleSaid(diff)].join(" ");
+    return { confirm_needed: true, message, changes, diff, variation_title: saved.title, recipe_title: cook.body.title, recipe_written_by_cook: cook.recipe_written_by_cook };
   } catch (err) {
     return { confirm_needed: false, no_variation: whyNot(err) };
   }

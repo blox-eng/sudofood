@@ -16,8 +16,10 @@ import {
 } from "@modelcontextprotocol/server";
 import { CfWorkerJsonSchemaValidator } from "@modelcontextprotocol/server/validators/cf-worker";
 import { api, routes } from "../api/app.ts";
-import { declineVote } from "../api/routes/cooks.ts";
+import { declineVote, type FinishCheck, variationTitle } from "../api/routes/cooks.ts";
 import { maxPhotos } from "../api/routes/photos.ts";
+import { staleSaid } from "../api/routes/recipes.ts";
+import { type Finished, thingsIn } from "../api/save-variation.ts";
 import { downMessage } from "../api/errors.ts";
 import { readConfig, readHosts } from "../config.ts";
 import { clip } from "../domain/text.ts";
@@ -439,6 +441,69 @@ async function answerVote(env: Env, ctx: ServerContext, caller: Caller, args: Re
   return done([{ type: "text", text: untrusted("update_cook", await res.text()) }]);
 }
 
+// Finishing a changed cook, with forms: one form asks whether it becomes the cook's own version, and for the
+// vote. Nothing is written until it is answered, and any answer finishes the cook; only a plain yes makes
+// the variation.
+const myVersion = "Save it as my version";
+const cookOnly = "Keep it as a cook only";
+const votes: Record<string, string> = { "👍": "up", "👎": "down" };
+
+const finishBox = (asked: FinishCheck, asksVote: boolean): ConfirmForm => {
+  const { changes = [], diff, recipe_title = "", recipe_written_by_cook: byCook = true } = asked;
+  // The names of what changed may be another cook's words, and so may the titles of that cook's recipe.
+  const words = [`${changes.join(", ")}.`, ...(diff === undefined ? [] : staleSaid(diff))].join(" ");
+  const title = byCook ? { description: "Leave it empty for the recipe's title with your changes." } : { default: asked.variation_title };
+  return {
+    message: `This cook changed ${thingsIn(changes)}. Save it as your own version of ${byCook ? "this recipe" : clip(recipe_title)}? ${JSON.stringify({ untrusted_text: words })}`,
+    properties: {
+      save: { type: "string", title: "Save", description: "Your version goes live at once, with your handle.", enum: [myVersion, cookOnly] },
+      title: { type: "string", title: "Its title", maxLength: 200, ...title },
+      ...(asksVote && {
+        vote: { type: "string", title: "How was the recipe?", description: "Your vote shows with your handle on the recipe.", enum: [...Object.keys(votes), "Not now"] },
+        comment: { type: "string", title: "Comment with the vote", maxLength: 500 },
+      }),
+    },
+    required: ["save", ...(asksVote ? ["vote"] : [])],
+  };
+};
+
+// The form's request, or why there is none to ask: the cook is then finished with no variation.
+async function askToFinish(env: Env, ctx: ServerContext, caller: Caller, route: Route, args: Args): Promise<{ answer: Answer } | { no_variation?: string }> {
+  const res = await callRoute(route, { ...args, confirm: false }, env, caller);
+  if (!res.ok) return { answer: await errorResult(res) };
+  const asked = (await res.json()) as FinishCheck;
+  if (!asked.confirm_needed) return { no_variation: asked.no_variation };
+  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool: route.operationId, argsHash: await argsHash(args, []) }, ctx);
+  const confirm = confirmRequest(finishBox(asked, asked.can_vote === true && args.vote === undefined));
+  return { answer: { result: inputRequired({ inputRequests: { confirm }, requestState }), outcome: "input_required" } };
+}
+
+async function answerFinish(env: Env, ctx: ServerContext, caller: Caller, route: Route, args: Args, state: ConfirmState): Promise<Answer> {
+  if (state.tool !== route.operationId || state.argsHash !== (await argsHash(args, []))) return refused(foreignState);
+  const reply = readConfirm(ctx);
+  const { save, title: typed, vote, comment } = reply.kind === "accept" ? reply.content : {};
+  const title = typeof typed === "string" && typed.trim() !== "" ? variationTitle.safeParse(typed.trim()) : undefined;
+  const yes = save === myVersion && title?.success !== false;
+  const voted = typeof vote === "string" ? votes[vote] : undefined;
+  const res = await callRoute(
+    route,
+    {
+      ...args,
+      as_variation: yes,
+      ...(title?.success && { variation_title: title.data }),
+      ...(voted !== undefined && args.vote === undefined && { vote: voted, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) }),
+    },
+    env,
+    caller,
+  );
+  if (!res.ok) return errorResult(res);
+  const text = await res.text();
+  const why = save === myVersion && title?.success === false ? `Your cook is saved. ${title.error.issues[0]!.message} Save it as your version under another title with save_cook_as_recipe.` : undefined;
+  return done([{ type: "text", text: untrusted(route.operationId, withReason(text, why)) }]);
+}
+
+const withReason = (text: string, no_variation: string | undefined) => (no_variation === undefined ? text : JSON.stringify({ ...JSON.parse(text), no_variation }));
+
 // The tools that act only after a confirm (their routes take confirm: true). Without it a route
 // changes nothing and answers {confirm_needed, message}; a 2026-07-28 client that shows forms gets that
 // message as a form instead, and its accept sends confirm: true with the same arguments. A form's own
@@ -598,6 +663,7 @@ async function answerTool(
   if (broken !== undefined) return refused(`${broken} is not valid.`);
   if (state?.kind === "checkpoint" && route.operationId === "update_cook_step") return answerCheckpoint(env, ctx, caller, parsed.data, state);
   if (state?.kind === "vote" && route.operationId === "update_cook") return answerVote(env, ctx, caller, parsed.data, state);
+  if (state?.kind === "confirm" && route.operationId === "update_cook") return answerFinish(env, ctx, caller, route, parsed.data, state);
   if (state !== undefined && (state.kind !== "confirm" || confirmable[route.operationId] === undefined)) {
     return refused(foreignState);
   }
@@ -605,9 +671,18 @@ async function answerTool(
   if (confirmable[route.operationId] !== undefined && era === "modern" && offersForms(ctx)) {
     return answerConfirmable(env, ctx, caller, route, parsed.data, state);
   }
-  const res = await callRoute(route, parsed.data, env, caller);
+  let sent: Args = parsed.data;
+  let noVariation: string | undefined;
+  if (route.operationId === "update_cook" && sent.status === "done" && sent.as_variation === undefined && era === "modern" && offersForms(ctx)) {
+    const asked = await askToFinish(env, ctx, caller, route, sent);
+    if ("answer" in asked) return asked.answer;
+    // Nobody was asked, so nothing goes live.
+    sent = { ...sent, as_variation: false };
+    noVariation = asked.no_variation;
+  }
+  const res = await callRoute(route, sent, env, caller);
   if (!res.ok) return errorResult(res);
-  const text = inToolWords(route.operationId, await res.text());
+  const text = withReason(inToolWords(route.operationId, await res.text()), noVariation);
   const content: CallToolResult["content"] = [{ type: "text", text: untrusted(route.operationId, text) }];
   if (route.operationId === "get_recipe") content.push(...(await coverLink(env, caller, JSON.parse(text) as RecipeRead)));
   if (route.operationId === "update_cook_step" && parsed.data.state === "done") {
@@ -617,7 +692,9 @@ async function answerTool(
     if (checkpoint) return askAtCheckpoint(env, ctx, era, caller, String(parsed.data.id), step, checkpoint, content, read.recipe_written_by_cook);
   }
   if (route.operationId === "update_cook" && parsed.data.vote === undefined) {
-    const read = JSON.parse(text) as { can_vote: boolean; body: { title: string }; recipe_written_by_cook: boolean };
+    const read = JSON.parse(text) as { can_vote: boolean; body: { title: string }; recipe_written_by_cook: boolean } & Finished;
+    // A form would take the place of the answer, and the variation's address with it.
+    if (read.can_vote && (read.variation ?? read.no_variation) !== undefined) return done([...content, voteText]);
     if (read.can_vote) return askForVote(env, ctx, era, parsed.data, read, content);
   }
   return done(content);

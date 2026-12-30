@@ -172,7 +172,7 @@ const ratingMessage = "rating is a whole number from 1 to 5.";
 const voteMessage = "vote is up or down.";
 const voteCommentMessage = "vote_comment is at most 500 characters.";
 
-const variationTitle = z.string().min(1).max(200, "A title is at most 200 characters.").regex(/^[^<>]*$/, "A title holds no < or >.");
+export const variationTitle = z.string().min(1).max(200, "A title is at most 200 characters.").regex(/^[^<>]*$/, "A title holds no < or >.");
 const variationNote = z.string().min(1).max(4000, "A note is at most 4,000 characters.");
 
 const patchBody = z.strictObject({
@@ -318,6 +318,8 @@ const finishCheck = z
     changes: z.array(z.string()).optional().openapi({ description: "What the cook changed, such as 40 g sugar." }),
     diff: variationCheck.shape.diff,
     variation_title: z.string().optional().openapi({ description: "The title the variation would have." }),
+    recipe_title: z.string().optional(),
+    recipe_written_by_cook: z.boolean().optional(),
     can_vote: z.boolean().optional().openapi({ description: "true when the cook can also be asked for a vote." }),
     no_variation: z.string().optional().openapi({ description: "Why this cook cannot become a variation now." }),
   })

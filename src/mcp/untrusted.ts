@@ -70,7 +70,7 @@ type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; so
 
 // A variation's title names ingredients, and so does what finishing a changed cook asks first.
 const finishWords: Written = (key, row) =>
-  cookAnswer(key, row) || key === "variation_title" || ((row === undefined || asks(row)) && (askWords(key) || key === "changes"));
+  cookAnswer(key, row) || key === "variation_title" || key === "recipe_title" || ((row === undefined || asks(row)) && (askWords(key) || key === "changes"));
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
 // An offered swap is its recipe author's but for what the server sets.

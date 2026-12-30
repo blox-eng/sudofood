@@ -379,3 +379,6 @@ Architecture:
 - Task 9: a hidden cook takes no change today (row-level security answers 404), so the test hides the cook between the finish and the save.
 - Task 9: the fixture's steps that name butter are 2 and 5, so the test expects those numbers. `as_variation: true` in a call that finishes nothing answers `no_variation` with the way on.
 - Task 9: `tests/owner.test.ts` and `tests/publish.test.ts` also finish a swapped cook before they save it, and now finish with `as_variation: false`. `finish_cook` does not take `confirm`: it is for the form.
+- Task 10: a form takes the place of a tool's answer. So a call that made a variation, or says why it made none, asks for the vote in words and not in a second form, and the address reaches the cook.
+- Task 10: when the preview says there is nothing to ask, the cook is finished with `as_variation: false`, so nothing goes live that nobody was asked about. The answer keeps the preview's reason.
+- Task 10: on a recipe a cook wrote, the form does not name the recipe, as today's vote form does not, and the title field is empty: the default title is made of that cook's words.
