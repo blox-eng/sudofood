@@ -291,10 +291,10 @@ describe("saving a variation", () => {
     expect(answerOf(reply).message).toBe(`This cook is already the variation '${plain}'. Change its title or note with save_recipe.`);
   });
 
-  it("takes the next free address when the title's is taken", async () => {
+  it("takes the title's address with a random ending when it is taken", async () => {
     const saved = await save(cookA, await doneCook(cookA), { title: `Selfpub var ${run} plain` });
     expect(saved.status, saved.text).toBe(201);
-    expect(saved.body.id).toBe(`${parent}-plain-2`);
+    expect(saved.body.id).toMatch(new RegExp(`^${parent}-plain-[a-z0-9]{4}$`));
   });
 
   it("keeps the safe core temperature when the cook recorded one under it, and says so", async () => {

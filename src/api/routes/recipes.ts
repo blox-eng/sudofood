@@ -507,14 +507,19 @@ export function slugFromTitle(title: string): string {
     .replace(/-+$/, "");
 }
 
-// The title's address, or its next free one: -2, -3, … within 63 characters.
+const endingLetters = "abcdefghijklmnopqrstuvwxyz0123456789";
+const randomEnding = (length: number) => Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) => endingLetters[byte % endingLetters.length]).join("");
+
+// The title's address, or, when it is taken, the title's with a random ending, such as carbonara-k7x2,
+// within 63 characters.
 export async function freeSlug(env: Env, title: string): Promise<string> {
   // No address starts with draft-: a title "Draft …" offers the rest.
   const fromTitle = slugFromTitle(title).replace(/^(draft(-|$))+/, "");
   const base = fromTitle.length >= 2 ? fromTitle : "recipe";
-  const tries = [base, ...Array.from({ length: 19 }, (_, n) => `${base.slice(0, 63 - String(n + 2).length - 1).replace(/-+$/, "")}-${n + 2}`)];
+  const ended = (length: number) => `${base.slice(0, 62 - length).replace(/-+$/, "")}-${randomEnding(length)}`;
+  const tries = [base, ...Array.from({ length: 5 }, () => ended(4))];
   const taken = new Set((await readRows<{ id: string }>(byLink(env), `/recipes?select=id&id=in.(${tries.join(",")})`)).map((row) => row.id));
-  return tries.find((one) => !taken.has(one)) ?? `${base.slice(0, 54)}-${crypto.randomUUID().slice(0, 8)}`;
+  return tries.find((one) => !taken.has(one)) ?? ended(8);
 }
 
 export async function publishError(res: Response): Promise<ApiError> {

@@ -102,10 +102,31 @@ describe("publish_recipe", () => {
     expect(await page(`selfpub-${run}-words`)).toBe(200);
   });
 
-  it("offers the next free address when the title's is taken, and refuses a taken one", async () => {
+  it("a taken title gets a random ending", async () => {
+    const title = `Selfpub ${run} twice`;
+    const base = `selfpub-${run}-twice`;
+    const first = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(first.body.id).toBe(base);
+    const second = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body.id).toMatch(new RegExp(`^${base}-[a-z0-9]{4}$`));
+    expect(await page(second.body.id)).toBe(200);
+  });
+
+  it("a 63-character title still fits", async () => {
+    // The ending cuts the title at a space, which leaves no second hyphen.
+    const title = `Selfpub ${run} ${"a".repeat(42)} bcdef`;
+    expect(title).toHaveLength(63);
+    const first = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(first.body.id).toHaveLength(63);
+    const second = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body.id).toMatch(new RegExp(`^selfpub-${run}-a{42}-[a-z0-9]{4}$`));
+    expect(second.body.id.length).toBeLessThanOrEqual(63);
+  });
+
+  it("refuses an address that is taken", async () => {
     const id = await draft(cookB, "Porchetta");
-    const asked = await send(cookB, "POST", `/recipes/${id}/publication`, {});
-    expect(asked.body).toMatchObject({ confirm_needed: true, slug: "porchetta-2" });
     const taken = await send(cookB, "POST", `/recipes/${id}/publication`, { slug: "porchetta", confirm: true });
     expect(taken.status).toBe(409);
     expect(taken.body.detail).toBe("That address is taken. Pick another.");

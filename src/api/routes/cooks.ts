@@ -867,7 +867,7 @@ const parentTakenDown = () => new ApiError(409, "recipe-taken-down", "Its recipe
 
 // A variation goes live with exactly the version 1 body the Worker checks here: a write to the draft
 // after the check makes publish_own_recipe refuse it (0043). Another recipe may take the address while it
-// publishes: then the next free one, once. Undefined when the draft is no longer one, as another save of
+// publishes: then another free one, once. Undefined when the draft is no longer one, as another save of
 // the same cook published it first.
 async function publishVariation(env: Env, read: Read, author: string, draftId: string): Promise<{ id: string; body: Version } | undefined> {
   const [row] = await readRows<{ body: Version }>(byLink(env), `/recipe_versions?select=body&recipe_id=eq.${draftId}&version=eq.1`);
