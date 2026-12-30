@@ -3,7 +3,7 @@
 Spec: docs/specs/2026-12-30-cook-it-your-way.md
 Spec approved: 2026-12-30
 Test command: pnpm check
-Plan approved: no
+Plan approved: 2026-12-30 by the owner
 Next: builder:build
 
 Cut the build branch `build/cook-it-your-way` from `spec/cook-it-your-way`. While you work, run one file at a time: `pnpm vitest run tests/<file>.test.ts` or `pnpm exec playwright test --project=chromium -g "<name>"`. Run `pnpm build:site` after a change in `site/`, or the browser tests run the old bundle. Run `pnpm check` before each commit. Test names below are exact.
@@ -345,7 +345,7 @@ Architecture:
 
 ## Changes to the spec, for the owner
 
-- The spec says that the finishing notes become the variation's note. The 2026-12-16 spec says that a variation never shows the cook's private notes. This plan keeps the notes on the cook. A note for the variation is its own optional field. It counts only when the owner approves this plan.
+- The spec says that the finishing notes become the variation's note. The 2026-12-16 spec says that a variation never shows the cook's private notes. This plan keeps the notes on the cook. A note for the variation is its own optional field. The owner approved it with this plan on 2026-12-30, and the spec now says it.
 
 ## Cold read
 

@@ -35,7 +35,7 @@ Evidence: the owner's report of 2026-12-28 about this cook.
 
 **Finishing.** The cook says they are done, with a rating.
 - Only the call that turns a cook done can make a variation. A cook that is already done, and each cook finished before this change, never becomes one by itself. Every way to turn a cook done (MCP and REST) does the same.
-- A done cook with at least one change becomes the cook's variation in the same call, live at once, credited to their handle. It is the variation that `save_cook_as_recipe` makes today: the changes, the recorded times and temperatures, and the photos. The cook's finishing notes become the variation's note: they are public on the done cook already.
+- A done cook with at least one change becomes the cook's variation in the same call, live at once, credited to their handle. It is the variation that `save_cook_as_recipe` makes today: the changes, the recorded times and temperatures, and the photos. The cook's finishing notes stay on the cook. The variation has a note of its own, which the cook can leave out.
 - A client that shows forms asks first, in one form with the rest of the finish (the vote too, on someone else's recipe): "This cook changed 3 things: kefir for milk, 40 g sugar, no butter. Save it as your own version of White sandwich bread?" with "Save it as my version" and "Keep it as a cook only", and the title to change. When a step still names an ingredient that the variation no longer has, the form says so by step, as today.
 - "Keep it as a cook only", a cancelled form, or a dismissed form: the cook is finished and no variation is made. sudo.food keeps the cook's choice and never asks again for this cook. `save_cook_as_recipe` still saves it later.
 - A client with no forms: `finish_cook` takes the cook's answer, for example `as_variation: false`. Without it, the variation goes live, and the answer gives its address and title. The assistant gives the cook the address.
@@ -99,6 +99,7 @@ Evidence: the owner's report of 2026-12-28 about this cook.
 - 2026-12-30 — With no forms, a step that still names a removed ingredient stops the variation, and the cook still finishes. — because the 2026-12-20 spec makes an assistant ask before such a variation goes live. — proposed by the agent, confirmed by the owner with the approval.
 - 2026-12-30 — The cook cannot drop the recipe's main ingredient. — because a bread with no flour is another recipe, not a variation. — proposed by the agent, confirmed by the owner with the approval.
 - 2026-12-30: spec approved. Decided by: the owner.
+- 2026-12-30 — The finishing notes stay on the cook, and the variation gets a separate optional note. — because the 2026-12-16 spec says that a variation never shows the cook's private notes. This replaces the line of the approved text that made the notes public. — the owner, with the approval of the plan.
 
 ## Left to the builder
 
