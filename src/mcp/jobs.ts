@@ -325,6 +325,7 @@ const startCook: Job = {
   title: "Start a cook",
   description:
     "Starts a cook of a published recipe for the cook's kitchen and servings, under an id you choose: a new UUID. " +
+    "Start one for a cook who will change ingredients too, then make each change with change_ingredient. " +
     "The same id and body again return the same cook, so a retry is safe. When the kitchen lacks what the recipe needs, the cook does not start: " +
     "the answer names what is missing and up to two recipes that fit. Without a saved kitchen the recipe is cooked as written. " +
     'Example: { id: "<new UUID>", recipe_id: "carbonara", servings: 2 }. Needs a sudo.food sign-in.',
@@ -386,6 +387,9 @@ const finishCook: Job = {
   description:
     "Finishes the cook's cook: status done (the cook becomes public) or abandoned, a rating of 1 to 5, and notes. On a done cook it also adds or changes " +
     "the rating, the notes and, on someone else's recipe, a vote (up or down) with a vote_comment, public with the cook's handle. " +
+    "A cook with changed ingredients becomes the cook's own variation when it is done, live at once and credited to their handle. " +
+    "A client that shows forms asks the cook, so leave as_variation out. Without forms, ask the cook first and send their answer: as_variation: false keeps it a cook only. " +
+    "Give the cook variation's url, or tell them what no_variation says. notes stay on the cook; variation_note shows on the variation. " +
     'Example: { id: "<cook id>", status: "done", rating: 5, notes: "a bit salty" }. Add photos with add_photo. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: false,
@@ -521,7 +525,7 @@ const addPhoto: Job = {
   description:
     "Adds photos to the cook's own cook (cook_id), own recipe (recipe_id) or own technique draft (technique_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
     "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, for a cook or a recipe, which answers an address for the cook to open on their phone, " +
-    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. A phone photo goes by link or by upload_link. " +
+    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. You cannot read a photo on the cook's phone: send them an upload_link for it. " +
     "place says where each photo goes. On a recipe: cover shows first on the recipe page and in lists; gallery shows only on the recipe page; step:N shows under step N " +
     "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. On a technique: technique. " +
     "A cook's photos are its cook's alone until it is done, then show on the recipe page it cooked. Without place, a client that shows forms asks the cook; " +
@@ -539,7 +543,7 @@ const saveRecipe: Job = {
   name: "save_recipe",
   title: "Write a recipe",
   description:
-    "Writes the cook's own recipe. Without id it sends a new recipe as a draft, version 1: the fields of get_recipe's body, in grams for base_servings; " +
+    "Writes the cook's own recipe. Not for cooking with changes: use start_cook, then change_ingredient. Without id it sends a new recipe as a draft, version 1: the fields of get_recipe's body, in grams for base_servings; " +
     "based_on names the published recipe it is a variation of. With id it changes the fields sent (each replaces the one before): a draft changes in place, " +
     "and a live recipe's change goes live at once as a new version. attachment_ids replaces the whole list of the recipe's photos; to add a photo, use add_photo. " +
     "A variation asks first: a client that shows forms asks the cook what changed. Without forms, a step that still names an ingredient the recipe no longer has " +
@@ -567,7 +571,8 @@ const saveCookAsRecipe: Job = {
   title: "Save my cook as my version",
   description:
     "Saves the cook's done cook as their own variation of its recipe, live at once at its own address, credited to their handle: each swapped ingredient as its swap, " +
-    "each time, temperature or number recorded with record_step, and their note. Their photos come along: a step's under that step, the cook's own on the recipe, " +
+    "each time, temperature or number recorded with record_step, and their note. finish_cook does this by itself for a cook with changed ingredients. " +
+    "Use this for a cook kept as a cook only, a done cook with no change, or when no_variation says so. Their photos come along: a step's under that step, the cook's own on the recipe, " +
     "the first as the cover; a recipe holds 50, and photo_note says when some stayed behind. A core temperature below the safe one is never published: kept says where. " +
     "A client that shows forms asks the cook first, with what changed from the version cooked. Without forms it saves at once, unless a step still names an ingredient " +
     "the variation no longer has: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
@@ -588,7 +593,7 @@ const publishRecipe: Job = {
   name: "publish_recipe",
   title: "Put my recipe live",
   description:
-    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. sudo.food makes a new recipe's address from its title; " +
+    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. Not for cooking with changes: use start_cook, then change_ingredient. sudo.food makes a new recipe's address from its title; " +
     "a live recipe keeps its own. It asks first: a client that shows forms asks the cook; without forms, message is the question to ask the cook, " +
     "then call again with confirm: true. Uses none of the cook's daily drafts. Once it is live, give the cook the url. " +
     'Example: { id: "<recipe id>", confirm: true }. Needs a sudo.food sign-in.',

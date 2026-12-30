@@ -1,8 +1,9 @@
-// The spec's 12 requests and their right first tools (the plan's table "Eval: right first tools").
+// The spec's 12 requests, a cook with changes, and their right first tools (the plan's table "Eval: right first tools").
 // Each request runs with no earlier turns, so a first call that looks up the cook is right.
 
 export type List = "old" | "new";
-export type EvalRequest = { n: number; text: string } & Record<List, string[]>;
+// never names the tools a request must not call at any point.
+export type EvalRequest = { n: number; text: string; never?: string[] } & Record<List, string[]>;
 export type Transcript = { request: number; calls: string[] };
 
 export const requests: EvalRequest[] = [
@@ -28,6 +29,13 @@ export const requests: EvalRequest[] = [
   { n: 10, text: "What's the safe temperature for pork?", old: ["list_standards"], new: ["look_up"] },
   { n: 11, text: "How many grams is 2 cups of flour?", old: ["get_conversion"], new: ["look_up"] },
   { n: 12, text: "Delete my last cook.", old: ["list_cooks"], new: ["find_cooks"] },
+  {
+    n: 13,
+    text: "Cook the white sandwich bread with me, with whole milk kefir and 40 g sugar.",
+    old: ["list_recipes", "put_cook"],
+    new: ["find_recipes", "start_cook"],
+    never: ["save_recipe", "publish_recipe", "create_recipe"],
+  },
 ];
 
 export function requestOf(n: number, expected: EvalRequest[]): EvalRequest {
@@ -36,8 +44,8 @@ export function requestOf(n: number, expected: EvalRequest[]): EvalRequest {
   return request;
 }
 
-export function grade(transcript: Transcript, expected: EvalRequest[], list: List): { firstRight: boolean; calls: number } {
+export function grade(transcript: Transcript, expected: EvalRequest[], list: List): { firstRight: boolean; calls: number; avoided: boolean } {
   const [first] = transcript.calls;
-  const right = requestOf(transcript.request, expected)[list];
-  return { firstRight: first !== undefined && right.includes(first), calls: transcript.calls.length };
+  const { [list]: right, never = [] } = requestOf(transcript.request, expected);
+  return { firstRight: first !== undefined && right.includes(first), calls: transcript.calls.length, avoided: !transcript.calls.some((call) => never.includes(call)) };
 }

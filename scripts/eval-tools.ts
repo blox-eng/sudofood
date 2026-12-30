@@ -1,4 +1,4 @@
-// Sends the spec's 12 requests to the Claude API with a saved MCP tool list and the server
+// Sends the 13 requests of src/eval/grade.ts to the Claude API with a saved MCP tool list and the server
 // instructions, and writes which tool the model calls first and how many calls it makes.
 // Usage: node scripts/eval-tools.ts <old|new> <tools.json> <instructions.json> <report.md>
 // The API key comes from ANTHROPIC_API_KEY only.
@@ -20,9 +20,9 @@ export const toApiTools = (tools: McpTool[]): ApiTool[] =>
 
 export function reportOf(toolsFile: string, list: List, transcripts: Transcript[]): string {
   const rows = transcripts.map((transcript) => {
-    const { firstRight, calls } = grade(transcript, requests, list);
+    const { firstRight, calls, avoided } = grade(transcript, requests, list);
     const { n, text } = requestOf(transcript.request, requests);
-    return { n, text, firstRight, calls, names: transcript.calls.join(", ") || "none" };
+    return { n, text, firstRight, calls, avoided, names: transcript.calls.join(", ") || "none" };
   });
   const right = rows.filter((row) => row.firstRight).length;
   const total = rows.reduce((sum, row) => sum + row.calls, 0);
@@ -36,6 +36,7 @@ export function reportOf(toolsFile: string, list: List, transcripts: Transcript[
     ...rows.map((row) => `| ${row.n} | ${row.text} | ${row.names} | ${row.firstRight ? "yes" : "no"} | ${row.calls} |`),
     "",
     `Right first tool: ${right} of ${rows.length}. Total calls: ${total}.`,
+    ...rows.filter((row) => !row.avoided).map((row) => `\nRequest ${row.n} called a tool it must never call.`),
     "",
   ].join("\n");
 }

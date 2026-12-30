@@ -382,3 +382,5 @@ Architecture:
 - Task 10: a form takes the place of a tool's answer. So a call that made a variation, or says why it made none, asks for the vote in words and not in a second form, and the address reaches the cook.
 - Task 10: when the preview says there is nothing to ask, the cook is finished with `as_variation: false`, so nothing goes live that nobody was asked about. The answer keeps the preview's reason.
 - Task 10: on a recipe a cook wrote, the form does not name the recipe, as today's vote form does not, and the title field is empty: the default title is made of that cook's words.
+- Task 11: the instructions no longer say what `change_ingredient` can do, nor that a checkpoint asks "as a form or text", to make room for the new sentence. The tools' own texts say both. `start_cook` also says that it is for a cook with changes.
+- Task 11: `grade` always answers `avoided`, so three older assertions in `tests/eval-grade.test.ts` name it, and the request that does not exist is now 14. Request 13 also never calls `create_recipe`, the old list's name for `save_recipe`.

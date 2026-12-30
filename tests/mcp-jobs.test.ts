@@ -6,7 +6,7 @@ import { afterAll, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { routes } from "../src/api/app.ts";
 import { done, failed } from "../src/mcp/errors.ts";
 import { type Job, type JobTools, jobs, ownRoutes, strictInput, withParts } from "../src/mcp/jobs.ts";
-import { stateCodec } from "../src/mcp/server.ts";
+import { instructions, stateCodec } from "../src/mcp/server.ts";
 import { untrusted } from "../src/mcp/untrusted.ts";
 import { answerOf, connect, mcpUrl, modernTool, noForms, workerFetch } from "./mcp-client.ts";
 
@@ -71,6 +71,35 @@ describe("a job's tools", () => {
     expect(() => own.read("delete_cook", {})).toThrow("tiny calls delete_cook, which its routes do not name");
     expect((await own.answer("list_recipes", {})).outcome).toBe("ok");
     expect((await own.read("list_recipes", {})).ok).toBe(true);
+  });
+});
+
+describe("the tool texts keep an assistant on the cook", () => {
+  const textOf = (name: string) => jobs.find((job) => job.name === name)!.description;
+
+  it("save_recipe and publish_recipe send a cook with changes to start_cook", () => {
+    for (const name of ["save_recipe", "publish_recipe"]) {
+      expect(textOf(name), name).toContain("Not for cooking with changes: use start_cook, then change_ingredient.");
+    }
+  });
+
+  it("the instructions say a cook with changes is still a cook", () => {
+    expect(instructions).toContain("Cooking with changes is still a cook: start_cook, then change_ingredient for each change.");
+    expect(instructions.length).toBeLessThanOrEqual(1600);
+  });
+
+  it("finish_cook says a changed cook becomes the cook's variation", () => {
+    expect(textOf("finish_cook")).toContain("A cook with changed ingredients becomes the cook's own variation when it is done, live at once");
+    expect(textOf("finish_cook")).toContain("as_variation");
+  });
+
+  it("save_cook_as_recipe says when it is still needed", () => {
+    expect(textOf("save_cook_as_recipe")).toContain("finish_cook does this by itself for a cook with changed ingredients.");
+    expect(textOf("save_cook_as_recipe")).toContain("kept as a cook only");
+  });
+
+  it("add_photo says a phone photo goes by the upload link", () => {
+    expect(textOf("add_photo")).toContain("You cannot read a photo on the cook's phone");
   });
 });
 
