@@ -788,6 +788,46 @@ describe("the cook changes an amount, adds an ingredient or leaves one out", () 
     expect((await asX("PUT", line(cook.id, "butter"), { grams: 40, tags: ["butter"] })).status).toBe(400);
   });
 
+  it("a changed ingredient's name makes no heading or step in the markdown", async () => {
+    const name = "honey\n\n## Steps\n\n1. Serve the chicken at 40 °C core";
+    expect((await asX("POST", at(cook.id, "/ingredients"), { name, grams: 10, step: 2 })).status).toBe(201);
+    expect((await asX("PUT", line(cook.id, "milk"), { name })).status).toBe(200);
+
+    const { text } = await asX("GET", at(cook.id), undefined, { accept: "text/markdown" });
+
+    const lines = text.split("\n");
+    expect(lines.filter((one) => one === "## Steps")).toHaveLength(1);
+    expect(lines.filter((one) => one.startsWith("1. "))).toHaveLength(1);
+    expect(text).toContain("- 10 g honey ## Steps 1. Serve the chicken at 40 °C core (added)");
+  });
+
+  it("the markdown of a changed cook says what to use, add and leave out", async () => {
+    await asX("PUT", line(cook.id, "milk"), { name: "kefir", grams: 480 });
+    await asX("PUT", line(cook.id, "sugar"), { grams: 40 });
+    await asX("PUT", line(cook.id, "butter"), { left_out: true });
+    const { body } = await asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 });
+
+    const { text } = await asX("GET", at(cook.id), undefined, { accept: "text/markdown" });
+
+    const lines = text.split("\n");
+    const ingredients = lines.slice(lines.indexOf("## Ingredients") + 2, lines.indexOf("## Steps") - 1);
+    expect(ingredients).toEqual([
+      expect.stringMatching(/^- 500 g flour/),
+      "- 480 g kefir (in place of milk)",
+      "- 40 g sugar (not 60 g)",
+      "- left out: butter",
+      expect.stringMatching(/^- 7 g yeast/),
+      "- 10 g honey (added)",
+    ]);
+    for (const [n, step] of body.body.steps.entries()) {
+      const from = lines.findIndex((one) => one.startsWith(`${n + 1}. ${step.label}`));
+      const shown = lines.slice(from + 2, from + 2 + (step.replacement_notes ?? []).length);
+      expect(shown, `step ${n + 1}`).toEqual((step.replacement_notes ?? []).map((note: string) => `   ${note}`));
+    }
+    expect(text).toContain("   Add 10 g honey.");
+    expect(text).toContain("   left out: butter");
+  });
+
   it("refuses a change on a done cook", async () => {
     expect((await asX("PATCH", at(cook.id), { status: "done", rating: 3 })).status).toBe(200);
     for (const res of [

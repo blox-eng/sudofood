@@ -1003,6 +1003,19 @@ const grams = (value: number | undefined) => (value === undefined ? "" : `${forD
 // The fields of one step or ingredient that verify_fields flags, such as ["target", "minutes"].
 const flagged = (verify: string[], prefix: string) => verify.filter((pointer) => pointer.startsWith(prefix)).map((pointer) => pointer.slice(prefix.length));
 
+// What the cook typed, on one line, so no heading or step of theirs reads as the recipe's.
+const oneLine = (words: string) => words.replaceAll(/\s+/g, " ");
+
+// An ingredient as the cook uses it. Only the recipe's own grams can be an estimate.
+function ingredientLine(line: CookLine, verify: boolean): string {
+  const { replacement } = line;
+  if (line.added !== undefined) return `${grams(line.grams)}${oneLine(line.name)} (added)`;
+  if (line.left_out) return `left out: ${line.name}`;
+  if (replacement?.from === "amount") return `${grams(replacement.grams)}${line.name}${line.grams === undefined ? "" : ` (not ${grams(line.grams).trim()})`}`;
+  if (replacement !== undefined) return `${grams(replacement.grams)}${oneLine(replacement.name)} (in place of ${line.name})`;
+  return `${grams(line.grams)}${line.name}${line.grams !== undefined && verify ? " (not yet verified)" : ""}`;
+}
+
 function markdown(cook: CookRow): string {
   const { body } = cook;
   const estimate = (fields: string[]) => (fields.length === 0 ? "" : ` (not yet verified: ${fields.join(", ")})`);
@@ -1014,11 +1027,7 @@ function markdown(cook: CookRow): string {
     "",
     "## Ingredients",
     "",
-    ...body.ingredients.map(
-      (ingredient, n) =>
-        `- ${grams(ingredient.grams)}${String(ingredient.name ?? ingredient.id)}` +
-        (ingredient.grams !== undefined && body.verify_fields.includes(`/ingredients/${n}/grams`) ? " (not yet verified)" : ""),
-    ),
+    ...(body.ingredients as CookLine[]).map((line, n) => `- ${ingredientLine(line, body.verify_fields.includes(`/ingredients/${n}/grams`))}`),
     "",
     "## Steps",
     "",
@@ -1026,6 +1035,7 @@ function markdown(cook: CookRow): string {
       `${n + 1}. ${step.label}${step.state === "done" ? " (done)" : ""}${estimate(flagged(body.verify_fields, `/steps/${n}/`))}`,
       `   ${step.text}`,
       ...(step.notes ?? []).map((note) => `   ${note}`),
+      ...(step.replacement_notes ?? []).map((note) => `   ${oneLine(note)}`),
     ]),
     ...(body.swaps.length > 0
       ? ["", "## Swaps", "", ...body.swaps.map((s) => `- Step ${s.step + 1}: ${s.from.join(", ")} to ${s.to.join(", ")}. ${s.reason}`)]
