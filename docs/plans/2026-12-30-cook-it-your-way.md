@@ -403,3 +403,16 @@ Architecture:
 - Task 14: `codeFor` and `turnstilePassed` moved from `e2e/signin.spec.ts` to `e2e/cook.ts`, for both specs.
 - Task 14: `tests/web-type-scale.test.ts` finds the step list by `<ol class="steps">`, which now carries the site key. Only the pattern that finds it changed.
 - Added Task 14a: a sign-in service that is busy or down (429 or 5xx) signs nobody out. `currentSession` cleared the cookies on any failed refresh, and each recipe page view of a signed-in cook now runs it. Test: `a sign-in service that cannot answer signs nobody out, and one that says no does`. Commit: `fix(auth): a busy sign-in service signs nobody out`.
+
+## Review, round 1 (at 717ef20): two Important, five Minor
+
+Each fix starts with the test that the review names. One commit each.
+
+- R1: heat that is only inferred never goes live unasked. A food whose heating step is a later one, found by what that step lists, asks first, as a stale step does. With no forms and no `as_variation`, `no_variation` is "An ingredient you added in step 1 must be cooked in step 2 to be safe. Ask the cook if step 2 cooks it. If it does, call save_cook_as_recipe with confirm: true." The form and the preview say the same. A yes makes it live with the food and its target in that step. A food that no step can heat still never goes live, with any answer. Commit: `fix(cooks): a food that a later step may heat asks before it goes live`.
+- R2: the variation's step says to add what the cook added: "Add the honey." at the end of the step's text. Commit: `fix(cooks): a variation's step says to add what was added`.
+- R3: an 11th photo on a step is refused before it is stored, in words: "Step 3 holds 10 photos already. Remove one first." It counts the photos of one send together with those that are there. Commit: `fix(photos): a full step says so before the photo is stored`.
+- R4: a cook joins an earlier variation only while its ingredients are still the ones that cook made. Commit: `fix(cooks): a cook joins only an unchanged variation`.
+- R5: the shopping list leaves out what the cook left out, takes the changed amounts, and names no ingredient the cook typed outside `untrusted_text`. Commit: `fix(cooks): the shopping list follows the cook's changes`.
+- R6: a swap for an ingredient with no grams has no grams either, not 0 g, so its variation can go live. Commit: `fix(cooks): a swap for an unweighed ingredient has no weight`.
+- R7: "+ photo" and the step's upload link send the step's label too. When the step has another label now, nothing is stored, and the answer is the 412 words of today. Commit: `fix(photos): a photo never lands on another step than the one shown`.
+- Slop: `idFor` in `replace.ts` and `ownId` in `cooks.ts` become one function. Commit: `refactor(cooks): one function makes an id from a name`.
