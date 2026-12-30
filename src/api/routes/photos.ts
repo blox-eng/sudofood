@@ -22,6 +22,7 @@ const dataPhotos = 3;
 // A link's fetch, every redirect and the body included, ends after this long.
 const linkMs = 10_000;
 const notFetchable = "That link is not a photo sudo.food can fetch. Send the file, or ask for an upload link.";
+const oneStep = "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place.";
 const askCook = "Ask the cook where each photo goes, then call add_photo again with place.";
 export const noPhoto = "Send at least one photo.";
 
@@ -56,19 +57,18 @@ const addPhotoBody = z
     place: z
       .array(z.string())
       .optional()
-      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Such as step:2." }),
+      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Such as step:2. With upload_link: one step, or none." }),
     confirm: z.boolean().optional().openapi({ description: "false asks where each photo goes and stores nothing, even with place." }),
     upload_link: z
       .literal(true)
       .optional()
-      .openapi({ description: `true answers an address for the cook instead, where they send up to ${maxPhotos} photos at once and pick where each goes. Send no photos with it.` }),
+      .openapi({ description: `true answers an address for the cook instead, where they send up to ${maxPhotos} photos at once and pick where each goes, or with one step as place, all to that step. Send no photos with it.` }),
   })
   .refine((body) => [body.recipe_id, body.cook_id, body.technique_id].filter((id) => id !== undefined).length === 1, {
     error: "Send recipe_id or cook_id, one of them. For a technique's photos, send technique_id alone.",
   })
-  .refine((body) => body.upload_link === undefined || (body.photos === undefined && body.place === undefined), {
-    error: "Send photos, or upload_link: true without photos or place.",
-  })
+  .refine((body) => body.upload_link === undefined || body.photos === undefined, { error: "Send photos, or upload_link: true without photos." })
+  .refine(({ upload_link, place }) => upload_link === undefined || place === undefined || (place.length === 1 && place[0]!.startsWith("step:")), { error: oneStep })
   .refine((body) => body.upload_link !== undefined || body.photos !== undefined, { error: noPhoto });
 
 const choice = z.object({
@@ -112,7 +112,7 @@ export const addPhoto = createRoute({
     "On a recipe, a second cover goes to the gallery, a step photo makes a new version of your live recipe at once, and a cover or gallery photo makes none. A library recipe is refused. " +
     "On a cook, a step photo is a new observation of that step, whose id is photo- followed by the photo's id; the step's other observations, its checkpoint answer included, stay as they are. " +
     "On a technique, add_photo takes what update_technique's attachment_ids takes: your own draft, up to 50 photos. " +
-    `upload_link: true, for a recipe or a cook and with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. ` +
+    `upload_link: true, for a recipe or a cook and with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. With place: ["step:3"] the page is for that step only. ` +
     `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ${photoPlaces.cook} ${photoPlaces.observation} ${photoPlaces.technique} ` +
     "Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: addPhotoBody } } } },
@@ -367,8 +367,11 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
         throw new ApiError(400, "bad-request", "upload_link is for a recipe or a cook. Send a technique's photos as link or data.");
       }
       const target = await photoTarget(c, body, 0);
-      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id);
-      const message = `Give the cook this address. Signed in to sudo.food as themselves, they pick where each photo goes and send up to ${maxPhotos} at once. It works for 24 hours.`;
+      if (place) checkPlaces(target, place, 1);
+      const step = place && Number(place[0]!.slice("step:".length));
+      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id, step);
+      const does = step === undefined ? `pick where each photo goes and send up to ${maxPhotos} at once` : `send up to ${maxPhotos} photos at once, all to step ${step}`;
+      const message = `Give the cook this address. Signed in to sudo.food as themselves, they ${does}. It works for 24 hours.`;
       return c.json({ ...link, message }, 200);
     }
     const photos = body.photos!;

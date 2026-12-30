@@ -389,3 +389,6 @@ Architecture:
 - Task 11a: for a swap, "the recipe's own ingredients that the food's step lists" leaves out the swapped line itself, or no later step could count. A food in more than one step needs a later step that holds what each of them lists. A food in a step after the last heat counts as not heated.
 - Task 11a: "no target" is the recipe's own, so two foods of the cook give the same answer in either order. A swap that nothing heats now says so in the cook's step, as an added food did.
 - Task 11a: four older cases in `tests/finish-variation.test.ts` add the raw chicken to step 2, which the baking step now heats. They add it to step 8, after the bake. Their assertions stay.
+- Task 12: `upload_link` with a `place` that is no step, or with two, answers "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place." The refusal of photos beside `upload_link` no longer names `place`.
+- Task 12: a link whose step is gone since it was signed answers 410, "There is no step 8 any more. Ask your assistant for a new link." One file field takes any number of files, so more than 10 is refused by the page: "Send at most 10 photos at once."
+- Task 12: the page for one step does not list where photos show. That list helps a cook who picks a place, and here nobody picks.

@@ -3,7 +3,8 @@ import { decodeJwt } from "jose";
 import { afterAll, describe, expect, inject, it } from "vitest";
 import { photoPlaces } from "../src/photos/places.ts";
 import { escape } from "../src/web/layout.ts";
-import { intoJpeg, jpeg, jpegSegment } from "./fixtures/images.ts";
+import { sandwichBread } from "./fixtures/bread.ts";
+import { exifWithGps, intoJpeg, jpeg, jpegSegment } from "./fixtures/images.ts";
 import { answerOf, modernTool } from "./mcp-client.ts";
 
 const fixture = inject("auth");
@@ -50,14 +51,14 @@ const carbonaraBody = async () =>
   (carbonara ??= ((await (await fetchWorker(`${api}/recipes/carbonara/versions/1`)).json()) as { body: { steps: Step[] } }).body);
 
 // A live recipe of the author's, carbonara's 8 steps under a selfpub- id the setup's teardown removes.
-async function liveRecipe(author: { api: string }, { title, label }: { title?: string; label?: (step: Step, i: number) => string } = {}): Promise<string> {
+async function liveRecipe(author: { api: string }, { title, label, from }: { title?: string; label?: (step: Step, i: number) => string; from?: { steps: Step[] } } = {}): Promise<string> {
   const id = `selfpub-photo-link-${Math.random().toString(16).slice(2, 10)}`;
-  const body = await carbonaraBody();
+  const body = from ?? { ...(await carbonaraBody()), total_minutes: 70 };
   const steps = body.steps.map((step, i) => ({ ...step, label: label?.(step, i) ?? step.label }));
   await serviceCall("/recipes", { method: "POST", body: JSON.stringify({ id, title: title ?? id, author_id: decodeJwt(author.api).sub }) });
   await serviceCall("/recipe_versions", {
     method: "POST",
-    body: JSON.stringify({ recipe_id: id, version: 1, body: { ...body, steps, title: title ?? id, total_minutes: 70 } }),
+    body: JSON.stringify({ recipe_id: id, version: 1, body: { ...body, steps, title: title ?? id } }),
   });
   const published = await fetchWorker(`${api}/recipes/${id}/publication`, {
     method: "POST",
@@ -75,7 +76,7 @@ async function startedCook(who: { api: string }, recipe = "carbonara"): Promise<
   return id;
 }
 
-async function uploadLink(who: { api: string }, target: { recipe_id: string } | { cook_id: string }): Promise<string> {
+async function uploadLink(who: { api: string }, target: ({ recipe_id: string } | { cook_id: string }) & { place?: [string] }): Promise<string> {
   const res = await asApi(who, "POST", "/photos", { ...target, upload_link: true });
   expect(res.status, JSON.stringify(res.body)).toBe(200);
   return new URL(res.body.url).pathname;
@@ -89,6 +90,28 @@ function send(path: string, photos: { place: string }[], { as = owner as { sessi
   });
   form.set("cf-turnstile-response", token);
   return fetchWorker(`${origin}${path}`, { method: "POST", headers: { origin, ...(as ? cookie(as) : {}) }, body: form });
+}
+
+// A send from the page of one step: every file in its one field, and whatever else a hand-made form holds.
+function sendToStep(path: string, files: Uint8Array<ArrayBuffer>[], extra: Record<string, string> = {}, as: { session: string } = owner) {
+  const form = new FormData();
+  files.forEach((file, i) => form.append("photos", new File([file], `photo-${i + 1}.jpg`, { type: "image/jpeg" })));
+  for (const [name, value] of Object.entries(extra)) form.set(name, value);
+  form.set("cf-turnstile-response", dummyToken);
+  return fetchWorker(`${origin}${path}`, { method: "POST", headers: { origin, ...cookie(as) }, body: form });
+}
+
+const bread = () => liveRecipe(owner, { from: sandwichBread() });
+const withGps = new Uint8Array(intoJpeg(jpeg, exifWithGps(1)));
+
+// The stored file as anyone reads it: the photo with none of its camera data.
+async function expectNoGps(id: string) {
+  const res = await fetchWorker(`${api}/attachments/${id}/content`, { headers: { authorization: `Bearer ${owner.api}` } });
+  expect(res.status).toBe(200);
+  const stored = new TextDecoder("latin1").decode(await res.arrayBuffer());
+  expect(stored.length).toBeGreaterThan(100);
+  expect(new TextDecoder("latin1").decode(withGps)).toContain("FAKE-GPS");
+  expect(stored).not.toContain("FAKE-GPS");
 }
 
 // A JPEG of about size bytes: comments, which storing strips, fill it out.
@@ -174,7 +197,7 @@ describe("the upload link for several photos", () => {
     const recipe = await liveRecipe(owner);
     // Imported here: as a test file's first import, link.ts would load before the modules it needs.
     const { photoLinkMs, photosLink } = await import("../src/photos/link.ts");
-    const old = new URL((await photosLink(env, "r", recipe, Date.now() - photoLinkMs - 1000)).url).pathname;
+    const old = new URL((await photosLink(env, "r", recipe, undefined, Date.now() - photoLinkMs - 1000)).url).pathname;
     const before = await filesOf(owner);
     for (const res of [await page(old, owner), await send(old, [{ place: "cover" }])]) {
       expect(res.status).toBe(410);
@@ -310,5 +333,134 @@ describe("the upload link for several photos", () => {
     expect(noStep.status).toBe(400);
     expect(await noStep.text()).toContain("Step 99 does not exist. This recipe has 8 steps.");
     expect(await filesOf(owner)).toBe(before);
+  });
+});
+
+describe("the upload link for one step", () => {
+  const stepsWithPhotos = (recipe: { steps: { attachment_ids?: string[] }[] }) => recipe.steps.flatMap((step, i) => (step.attachment_ids ?? []).map(() => i + 1));
+
+  it("a changed step in the link is refused", async () => {
+    const recipe = await bread();
+    const path = await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] });
+    expect(path).toMatch(new RegExp(`^/photos/add/r\\.${recipe}\\.s3\\.[1-9][0-9]{9}\\.[A-Za-z0-9_-]{43}$`));
+    const before = await filesOf(owner);
+    for (const forged of [path.replace(".s3.", ".s4."), path.replace(".s3.", "."), (await uploadLink(owner, { recipe_id: recipe })).replace(`${recipe}.`, `${recipe}.s3.`)]) {
+      for (const res of [await page(forged, owner), await sendToStep(forged, [jpeg])]) {
+        expect(res.status, forged).toBe(404);
+        expect(await res.text()).toContain(words.invalid);
+      }
+    }
+    expect(await filesOf(owner)).toBe(before);
+  });
+
+  it("the form cannot move the photo", async () => {
+    const recipe = await bread();
+    const path = await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] });
+    const sent = await sendToStep(path, [jpeg], { place_1: "cover", place: "cover", photos_place: "step:4", step: "4" });
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    expect(stepsWithPhotos(await current(recipe))).toEqual([3]);
+  });
+
+  it("another cook cannot open it", async () => {
+    const recipe = await bread();
+    const path = await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] });
+    const theirs = await filesOf(stranger);
+    for (const res of [await page(path, stranger), await sendToStep(path, [jpeg], {}, stranger)]) {
+      expect(res.status).toBe(403);
+      expect(await res.text()).toContain(words.stranger);
+    }
+    expect(await filesOf(stranger)).toBe(theirs);
+    expect(await current(recipe)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("drops the photo's GPS", async () => {
+    const recipe = await bread();
+    const sent = await sendToStep(await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] }), [withGps]);
+    expect(sent.status, await sent.clone().text()).toBe(200);
+    await expectNoGps((await current(recipe)).steps[2]!.attachment_ids![0]!);
+  });
+
+  it("the page is for that step", async () => {
+    const res = await page(await uploadLink(owner, { recipe_id: await bread(), place: ["step:3"] }), owner);
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).toContain("<h1>Add photos to step 3 — Shape the loaf</h1>");
+    expect(text.match(/<input[^>]*type="file"[^>]*>/g)).toEqual([`<input id="photos" name="photos" type="file" accept="image/jpeg,image/png,image/webp" multiple required>`]);
+    expect(text.match(/<button/g)).toHaveLength(1);
+    expect(text).not.toContain("<select");
+    expect(text).not.toContain("Pick where");
+  });
+
+  it("works for a cook and for a recipe", async () => {
+    const recipe = await bread();
+    const onRecipe = await sendToStep(await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] }), [jpeg, jpeg]);
+    expect(onRecipe.status, await onRecipe.clone().text()).toBe(200);
+    expect(await onRecipe.text()).toContain("Step 3: 2 photos.");
+    expect(stepsWithPhotos(await current(recipe))).toEqual([3, 3]);
+
+    const cook = await startedCook(owner, await bread());
+    const onCook = await sendToStep(await uploadLink(owner, { cook_id: cook, place: ["step:3"] }), [jpeg]);
+    expect(onCook.status, await onCook.clone().text()).toBe(200);
+    expect(await onCook.text()).toContain("Step 3: 1 observation photo.");
+    expect((await asApi(owner, "PUT", `/cooks/${cook}/ingredients/sugar/replacement`, { grams: 40 })).status).toBe(200);
+    const done = await asApi(owner, "PATCH", `/cooks/${cook}`, { status: "done", rating: 5, as_variation: true });
+    expect(done.status, JSON.stringify(done.body)).toBe(200);
+    // The steps name no ingredient that left, so the variation is live at once.
+    const variation = await current(new URL(done.body.variation.url).pathname.split("/").pop()!);
+    expect(stepsWithPhotos(variation)).toEqual([3]);
+  });
+
+  it("a step that is not there is refused", async () => {
+    const recipe = await bread();
+    for (const [place, detail] of [
+      [["step:99"], "Step 99 does not exist. This recipe has 8 steps."],
+      [["cover"], "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place."],
+      [["step:3", "step:4"], "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place."],
+    ] as const) {
+      const res = await asApi(owner, "POST", "/photos", { recipe_id: recipe, upload_link: true, place });
+      expect(res.status, JSON.stringify(res.body)).toBe(400);
+      expect(res.body.detail).toBe(detail);
+    }
+  });
+
+  it("a step that is gone since the link was made says so", async () => {
+    const recipe = await bread();
+    const path = await uploadLink(owner, { recipe_id: recipe, place: ["step:8"] });
+    const { steps } = await current(recipe);
+    expect((await asApi(owner, "PATCH", `/recipes/${recipe}`, { steps: steps.slice(0, 7), confirm: true })).status).toBe(200);
+    for (const res of [await page(path, owner), await sendToStep(path, [jpeg])]) {
+      expect(res.status).toBe(410);
+      expect(await res.text()).toContain("There is no step 8 any more. Ask your assistant for a new link.");
+    }
+  });
+
+  it("a send of 11 photos, or of none, stores nothing and says why", async () => {
+    const path = await uploadLink(owner, { recipe_id: await bread(), place: ["step:3"] });
+    const before = await filesOf(owner);
+    for (const [photos, why] of [[11, "Send at most 10 photos at once."], [0, "Send at least one photo."]] as const) {
+      const res = await sendToStep(path, Array.from({ length: photos }, () => jpeg));
+      expect(res.status).toBe(400);
+      expect(await res.text()).toContain(why);
+    }
+    expect(await filesOf(owner)).toBe(before);
+  });
+
+  it("a link with no step keeps today's page", async () => {
+    const recipe = await bread();
+    const { sign } = await import("../src/auth/session.ts");
+    const expires = String(Math.floor(Date.now() / 1000) + 3600);
+    // Signed by hand, as links were before they could name a step.
+    const res = await page(`/photos/add/r.${recipe}.${expires}.${await sign(env, ["photo-link-many", "r", recipe, expires])}`, owner);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toContain(`<label for="place_1">Where does it go?</label>`);
+  });
+
+  it("the assistant's answer says the photos go on that step, and shows no form", async () => {
+    const recipe = await bread();
+    const reply = await modernTool(owner.api, "add_photo", { recipe_id: recipe, upload_link: true, place: ["step:3"] });
+    expect(reply.result.resultType).not.toBe("input_required");
+    expect(new URL(answerOf(reply).url).pathname).toContain(`/r.${recipe}.s3.`);
+    expect(answerOf(reply).message).toContain("step 3");
+    expect(answerOf(reply).message).not.toContain("pick");
   });
 });

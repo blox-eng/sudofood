@@ -525,7 +525,7 @@ const addPhoto: Job = {
   description:
     "Adds photos to the cook's own cook (cook_id), own recipe (recipe_id) or own technique draft (technique_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
     "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, for a cook or a recipe, which answers an address for the cook to open on their phone, " +
-    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. You cannot read a photo on the cook's phone: send them an upload_link for it. " +
+    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours; with place: [\"step:3\"] they go on that step. You cannot read a photo on the cook's phone: send them an upload_link for it. " +
     "place says where each photo goes. On a recipe: cover shows first on the recipe page and in lists; gallery shows only on the recipe page; step:N shows under step N " +
     "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. On a technique: technique. " +
     "A cook's photos are its cook's alone until it is done, then show on the recipe page it cooked. Without place, a client that shows forms asks the cook; " +
