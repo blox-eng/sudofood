@@ -467,13 +467,17 @@ const finishBox = (asked: FinishCheck, asksVote: boolean): ConfirmForm => {
   };
 };
 
+// What a yes to the heat question answers: the question and the changes it was asked for. The question alone
+// names no food, and the cook can change while the form is open.
+const heatAsked = async ({ must_cook, changes }: FinishCheck) => (must_cook === undefined ? undefined : argsHash({ must_cook, changes }, []));
+
 // The form's request, or why there is none to ask: the cook is then finished with no variation.
 async function askToFinish(env: Env, ctx: ServerContext, caller: Caller, route: Route, args: Args): Promise<{ answer: Answer } | { no_variation?: string }> {
   const res = await callRoute(route, { ...args, confirm: false }, env, caller);
   if (!res.ok) return { answer: await errorResult(res) };
   const asked = (await res.json()) as FinishCheck;
   if (!asked.confirm_needed) return { no_variation: asked.no_variation };
-  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool: route.operationId, argsHash: await argsHash(args, []), heat: asked.must_cook !== undefined }, ctx);
+  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool: route.operationId, argsHash: await argsHash(args, []), heat: await heatAsked(asked) }, ctx);
   const confirm = confirmRequest(finishBox(asked, asked.can_vote === true && args.vote === undefined));
   return { answer: { result: inputRequired({ inputRequests: { confirm }, requestState }), outcome: "input_required" } };
 }
@@ -485,12 +489,18 @@ async function answerFinish(env: Env, ctx: ServerContext, caller: Caller, route:
   const title = typeof typed === "string" && typed.trim() !== "" ? variationTitle.safeParse(typed.trim()) : undefined;
   const yes = save === myVersion && title?.success !== false;
   const voted = typeof vote === "string" ? votes[vote] : undefined;
+  let heatHeard = false;
+  if (yes && state.heat !== undefined) {
+    const now = await callRoute(route, { ...args, confirm: false }, env, caller);
+    if (!now.ok) return errorResult(now);
+    heatHeard = state.heat === (await heatAsked((await now.json()) as FinishCheck));
+  }
   const res = await callRoute(
     route,
     {
       ...args,
       as_variation: yes,
-      ...(yes && state.heat && { confirm: true }),
+      ...(heatHeard && { confirm: true }),
       ...(title?.success && { variation_title: title.data }),
       ...(voted !== undefined && args.vote === undefined && { vote: voted, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) }),
     },

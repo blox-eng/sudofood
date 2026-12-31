@@ -255,6 +255,19 @@ describe("an egg in a cold sauce whose oil also fries the chicken never goes liv
     await expectNone(cookC, id, before);
   });
 
+  it("a yes about one raw food is no yes to another added while the form is open", async () => {
+    const before = await recipesBy(cookC);
+    const id = await withYolk(cookC);
+    const form = await modernTool(cookC, "finish_cook", { id, status: "done" });
+    // Into the same step, so the question reads the same.
+    await add(cookC, id, { ...yolk, name: "minced pork", tags: ["pork"] });
+    const yes = { action: "accept", content: { save: "Save it as my version", vote: "Not now" } };
+    const done = answerOf(await modernTool(cookC, "finish_cook", { id, status: "done" }, { requestState: form.result.requestState, inputResponses: { confirm: yes } }));
+    expect(done.status).toBe("done");
+    expect(done.no_variation).toContain("must be cooked in step 2");
+    await expectNone(cookC, id, before);
+  });
+
   it("the cook's yes over REST, with confirm: true, makes it live", async () => {
     const id = await withYolk(cookC, "duck egg yolk");
     const done = await finish(cookC, id, { as_variation: true, confirm: true });
@@ -357,7 +370,7 @@ describe("finishing a cook", () => {
     const gramsOf = Object.fromEntries(read.body.ingredients.map((line: any) => [line.name, line.grams]));
     expect(gramsOf).toEqual({ flour: 500, "whole milk kefir": 300, sugar: 40, yeast: 7, honey: 10 });
     const shown = await page(variation.id);
-    expect(shown).toContain("Add the honey.");
+    expect(shown).toContain("Add honey.");
     for (const words of ["whole milk kefir", "honey", "40", `by ${handle}`]) expect(shown).toContain(words);
     const listed = /ingredients<\/span>([^]*?)<\/section>/.exec(shown)![1]!;
     expect(listed).not.toContain("butter");

@@ -258,13 +258,13 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   );
   const steps = version.steps.map((step, n) => {
     // No grams: the words stay right at any servings.
-    const adds = added.filter((line) => line.step === n + 1).map((line) => line.name);
+    const adds = added.filter((line) => line.step === n + 1).map((line) => line.name.replace(/\.$/, ""));
     const target = cook.steps[n]?.target;
     const raised = target !== undefined && (step.target === undefined || target.core_c > step.target.core_c);
     if (raised) verify.add(`/steps/${n}/target`);
     return {
       ...step,
-      ...(adds.length > 0 && { text: `${step.text.trimEnd().replace(/[^.!?]$/, "$&.")} Add the ${listed(adds)}.` }),
+      ...(adds.length > 0 && { text: `${step.text.trimEnd().replace(/[^.!?]$/, "$&.")} Add ${listed(adds)}.` }),
       ingredient_ids: [
         ...step.ingredient_ids.filter((id) => !out.has(id)).map((id) => renamed.get(id) ?? id),
         // A step that heats a food put in at an earlier one lists it in the cook alone.

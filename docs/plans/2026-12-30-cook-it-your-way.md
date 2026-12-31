@@ -434,3 +434,8 @@ Each fix starts with the test that the review names. One commit each.
 - Slop: `idFor` in `replace.ts` and `ownId` in `cooks.ts` become one function. Commit: `refactor(cooks): one function makes an id from a name`.
 - R1a: `as_variation: true` alone is not the answer to the heat question, because an assistant with no forms sends it for "save as mine?" and may never have asked. The finish then makes no variation and answers the question in `no_variation`. The yes that counts is one given after the question was shown: the form's, or `save_cook_as_recipe` with `confirm: true`. Over REST, `confirm: true` beside `as_variation: true` says that the cook was asked; the form sends it, and `finish_cook` does not offer it. Stale steps stay as they are. Test, hostile and first: `a yes to "save as mine" is no yes to the heat question`. Commit: `fix(cooks): a yes to saving is no yes to the heat question`.
 - Two tests in `tests/api-recipes.test.ts` took the library's five recipes for the only ones, and failed two full runs while other files published recipes. They now ask for those five by id, with the same exact answers.
+
+Review, round 2 (at 7597394): ready to merge, two Minor, both fixed:
+
+- The form's yes to the heat question counts only for the changes that the form showed. A second raw food added while the form was open went live with the first one's yes. Test: `a yes about one raw food is no yes to another added while the form is open`.
+- A variation's step says "Add honey.", as the cook's own note does. "Add the a spoon of honey." came from the spec's own example. A full stop at the end of the name goes.
