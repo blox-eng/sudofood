@@ -42,10 +42,14 @@ async function service(path: string, init: RequestInit) {
 }
 
 describe("list_recipes", () => {
+  // The library's five: other test files publish recipes of their own meanwhile.
+  const library = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
+  const inLibrary = `(${library.map((id) => `id:${id}`).join(" OR ")})`;
+
   it("returns only the recipes of 40 minutes or less with eggs", async () => {
-    expect(await ids("total_minutes:[* TO 40] AND ingredients.tags:egg")).toEqual(["carbonara"]);
-    expect((await ids("total_minutes:[* TO 40]")).sort()).toEqual(["calamari", "carbonara"]);
-    expect(await ids("ingredients.tags:egg")).toEqual(["carbonara"]);
+    expect(await ids(`total_minutes:[* TO 40] AND ingredients.tags:egg AND ${inLibrary}`)).toEqual(["carbonara"]);
+    expect((await ids(`total_minutes:[* TO 40] AND ${inLibrary}`)).sort()).toEqual(["calamari", "carbonara"]);
+    expect(await ids(`ingredients.tags:egg AND ${inLibrary}`)).toEqual(["carbonara"]);
   });
 
   it("answers a stranger's filter on drafts with an empty list", async () => {
@@ -62,18 +66,14 @@ describe("list_recipes", () => {
   });
 
   it("pages by total time with next, and next is empty on the last page", async () => {
-    const items: any[] = [];
-    let page = await get("http://api.localhost:8787/recipes?sort=-total_minutes&limit=3");
-    items.push(...page.body.items);
-    for (let n = 0; page.body.next !== "" && n < 20; n++) {
-      page = await get(`http://api.localhost:8787/recipes?sort=-total_minutes&limit=3&next=${page.body.next}`);
-      items.push(...page.body.items);
-    }
-    expect(page.body.next).toBe("");
-    // The library's five; other test files may publish recipes of their own meanwhile.
-    const library = ["calamari", "carbonara", "doner", "porchetta", "salmon"];
-    const minutes = items.filter((item: any) => library.includes(item.id)).map((item: any) => item.total_minutes);
-    expect(minutes).toHaveLength(5);
+    const url = `http://api.localhost:8787/recipes?sort=-total_minutes&limit=3&filter=${encodeURIComponent(inLibrary)}`;
+    const first = (await get(url)).body;
+    expect(first.items).toHaveLength(3);
+    const last = (await get(`${url}&next=${first.next}`)).body;
+    expect(last.next).toBe("");
+    const items = [...first.items, ...last.items];
+    expect(items.map((item: any) => item.id).sort()).toEqual(library);
+    const minutes = items.map((item: any) => item.total_minutes);
     expect(minutes).toEqual([...minutes].sort((a, b) => b - a));
   });
 
