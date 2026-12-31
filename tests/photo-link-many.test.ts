@@ -141,6 +141,14 @@ async function photosOnStep3(recipe: string, count: number, who: Who) {
   expect(changed.status, JSON.stringify(changed.body)).toBe(200);
 }
 
+// The recipe changed by its author's assistant: a new first step, so each step moves one down.
+async function stepOnTop(recipe: string, who: Who) {
+  const { steps } = await current(recipe, who);
+  const first = { label: "Warm the milk", text: "Warm it to 30 °C.", technique: "mix", equipment_ids: [], ingredient_ids: ["milk"] };
+  const changed = await asApi(who, "PATCH", `/recipes/${recipe}`, { steps: [first, ...steps] });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+}
+
 afterAll(async () => {
   for (const each of [owner, stranger, author, filler]) {
     const user = decodeJwt(each.api).sub;
@@ -354,7 +362,7 @@ describe("the upload link for one step", () => {
   it("a changed step in the link is refused", async () => {
     const recipe = await bread();
     const path = await uploadLink(owner, { recipe_id: recipe, place: ["step:3"] });
-    expect(path).toMatch(new RegExp(`^/photos/add/r\\.${recipe}\\.s3\\.[1-9][0-9]{9}\\.[A-Za-z0-9_-]{43}$`));
+    expect(path).toMatch(new RegExp(`^/photos/add/r\\.${recipe}\\.s3\\.[A-Za-z0-9_-]{12}\\.[1-9][0-9]{9}\\.[A-Za-z0-9_-]{43}$`));
     const before = await filesOf(owner);
     for (const forged of [path.replace(".s3.", ".s4."), path.replace(".s3.", "."), (await uploadLink(owner, { recipe_id: recipe })).replace(`${recipe}.`, `${recipe}.s3.`)]) {
       for (const res of [await page(forged, owner), await sendToStep(forged, [jpeg])]) {
@@ -469,6 +477,31 @@ describe("the upload link for one step", () => {
     }
   });
 
+  it("a link for a step that moved stores nothing, and one signed before this change still opens", async () => {
+    const recipe = await bread(filler);
+    const path = await uploadLink(filler, { recipe_id: recipe, place: ["step:3"] });
+    const { sign } = await import("../src/auth/session.ts");
+    const expires = String(Math.floor(Date.now() / 1000) + 3600);
+    const older = `/photos/add/r.${recipe}.s3.${expires}.${await sign(env, ["photo-link-many", "r", recipe, "s3", expires])}`;
+    expect((await page(path, filler)).status).toBe(200);
+    await stepOnTop(recipe, filler);
+    const before = await filesOf(filler);
+    for (const res of [await page(path, filler), await sendToStep(path, [jpeg], {}, filler)]) {
+      expect(res.status).toBe(412);
+      expect(await res.text()).toContain("Step 3 is another step now, so no photo was added. Ask your assistant for a new link.");
+    }
+    expect(await filesOf(filler)).toBe(before);
+    expect(await current(recipe, filler)).toMatchObject({ version: 2, attachment_ids: [] });
+    // An older link names the number only, as its page does.
+    expect(await (await page(older, filler)).text()).toContain("<h1>Add photos to step 3 — Knead the dough</h1>");
+    expect((await sendToStep(older, [jpeg], {}, filler)).status).toBe(200);
+    // The mark of the step's words is signed too.
+    const mark = /\.s3\.([A-Za-z0-9_-]{12})\./.exec(path)![1]!;
+    for (const forged of [path.replace(`.${mark}.`, "."), path.replace(mark, "A".repeat(12)), older.replace(".s3.", `.s3.${mark}.`)]) {
+      expect((await page(forged, filler)).status, forged).toBe(404);
+    }
+  });
+
   it("a send of 11 photos, or of none, stores nothing and says why", async () => {
     const path = await uploadLink(owner, { recipe_id: await bread(), place: ["step:3"] });
     const before = await filesOf(owner);
@@ -503,10 +536,11 @@ describe("the upload link for one step", () => {
 describe("the recipe page's own check and upload", () => {
   const at = (slug: string) => `${origin}/photos/recipe/${slug}`;
   const mine = (slug: string, as?: { session: string }) => fetchWorker(at(slug), { headers: as ? cookie(as) : {} });
-  type Sending = { as?: { session: string } | null; from?: string | null; token?: string; step?: string; type?: string };
-  function sendTo(slug: string, files: Uint8Array<ArrayBuffer>[], { as = author, from = origin, token = dummyToken, step = "3", type = "image/jpeg" }: Sending = {}) {
+  type Sending = { as?: { session: string } | null; from?: string | null; token?: string; step?: string; label?: string | null; type?: string };
+  function sendTo(slug: string, files: Uint8Array<ArrayBuffer>[], { as = author, from = origin, token = dummyToken, step = "3", label = sandwichBread().steps[Number(step) - 1]?.label ?? "", type = "image/jpeg" }: Sending = {}) {
     const form = new FormData();
     form.set("step", step);
+    if (label !== null) form.set("label", label);
     files.forEach((file, i) => form.append("photos", new File([file], `photo-${i + 1}`, { type })));
     if (token) form.set("cf-turnstile-response", token);
     return fetchWorker(at(slug), { method: "POST", headers: { ...(from && { origin: from }), ...(as ? cookie(as) : {}) }, body: form });
@@ -637,6 +671,21 @@ describe("the recipe page's own check and upload", () => {
     expect(await answer(await sendTo(recipe, [jpeg]))).toEqual({ status: 422, body: { message: "Step 3 holds 10 photos already. Remove one first." } });
     expect(await filesOf(author)).toBe(before);
     expect(await current(recipe, author)).toMatchObject({ version: 2 });
+  });
+
+  it("a photo for a step that moved is refused", async () => {
+    const recipe = await bread(filler);
+    await stepOnTop(recipe, filler);
+    const before = await filesOf(filler);
+    // The page of before the change, and one whose script sends no words.
+    for (const label of ["Shape the loaf", null]) {
+      const res = await answer(await sendTo(recipe, [jpeg], { as: filler, label }));
+      expect(res).toEqual({ status: 412, body: { message: "The recipe changed since you opened this page, so no photo was added. Reload the page, then send it again." } });
+    }
+    expect(await filesOf(filler)).toBe(before);
+    expect(await current(recipe, filler)).toMatchObject({ version: 2, attachment_ids: [] });
+    const now = await answer(await sendTo(recipe, [jpeg], { as: filler, step: "4", label: "Shape  the loaf\n" }));
+    expect(now.status, now.body.message).toBe(201);
   });
 
   it("two sends at once lose no photo, and one that is refused says to send again", async () => {

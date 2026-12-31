@@ -415,6 +415,9 @@ Architecture:
 - R4: "still the ones that cook made" compares the live version with version 1, by ingredients and base servings. A new title, note, step text or photo still joins.
 - R5: a swap is on the list too, with its own name and grams: the list asked for the guanciale that the cook had swapped for pork. A name the cook typed reads "line 8" in the message and in `missing`, which has no `untrusted_text` over REST.
 - R6: the offers for an unweighed ingredient have no `grams` either. A cook stored with 0 g, from before this change, becomes a variation with no weight on that line.
+- R7: "Send them again." never works from a page or link whose step moved. The recipe page now says "The recipe changed since you opened this page, so no photo was added. Reload the page, then send it again.", and the upload link "Step 3 is another step now, so no photo was added. Ask your assistant for a new link." Both answer 412. The old words stay for a recipe that changes while its photos are being sent.
+- R7: the link holds a 12-character mark of the step's label, not its words, and signs it. A link signed before this change has none and opens by its number, as it did. A send from the recipe page with no label is refused, as one with another label.
+- R7: `a changed step in the link is refused` checks the link's form, which now has the mark.
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 

@@ -70,9 +70,10 @@ function refusal(files: File[]): string | undefined {
   if (files.reduce((sum, file) => sum + file.size, 0) > maxSend - 65_536) return tooMuchSent;
 }
 
-async function send(step: number, files: File[], box: HTMLElement): Promise<string[]> {
+async function send(step: number, label: string, files: File[], box: HTMLElement): Promise<string[]> {
   const form = new FormData();
   form.set("step", String(step));
+  form.set("label", label);
   for (const file of files) form.append("photos", file);
   form.set("cf-turnstile-response", await personToken(box));
   const res = await fetch(address, { method: "POST", body: form }).catch(() => {
@@ -120,7 +121,7 @@ function addButton(item: HTMLElement, step: number) {
     said.textContent = refusal(files) ?? "";
     if (said.textContent) return;
     show("sending…");
-    const sent = before.then(() => send(step, files, box));
+    const sent = before.then(() => send(step, label, files, box));
     before = sent.catch(() => undefined);
     try {
       for (const url of await sent) {

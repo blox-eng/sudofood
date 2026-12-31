@@ -383,7 +383,7 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
       const target = await photoTarget(c, body);
       if (place) checkPlaces(target, place, 1);
       const step = place && Number(place[0]!.slice("step:".length));
-      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id, step);
+      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id, step === undefined ? undefined : { n: step, label: target.steps[step - 1]!.label });
       const does = step === undefined ? `pick where each photo goes and send up to ${maxPhotos} at once` : `send up to ${maxPhotos} photos at once, all to step ${step}`;
       const message = `Give the cook this address. Signed in to sudo.food as themselves, they ${does}. It works for 24 hours.`;
       return c.json({ ...link, message }, 200);

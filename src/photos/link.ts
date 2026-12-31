@@ -40,28 +40,30 @@ async function checkPhotoLink(env: Env, value: string, now = Date.now()): Promis
 // The cook's "add photos" link to one recipe (r) or cook (c) of theirs, good for 24 hours: the kind,
 // the id, the expiry and their HMAC. The kind is signed, so a recipe's link never opens a cook. The
 // page at /photos/add/<signed> writes as the cook signed in on it, and only when the target is theirs.
-// A link for one step names it in a signed part of its own, s3, and its page puts every photo there.
-export async function photosLink(env: Env, kind: "r" | "c", id: string, step?: number, now = Date.now()): Promise<{ url: string; expires_at: string }> {
+// A link for one step names it in signed parts of its own, s3 and a mark of the step's label, and its page
+// puts every photo there, as long as step 3 is still that step.
+export async function photosLink(env: Env, kind: "r" | "c", id: string, step?: { n: number; label: string }, now = Date.now()): Promise<{ url: string; expires_at: string }> {
   const expires = Math.floor((now + photoLinkMs) / 1000);
-  const parts = [kind, id, ...(step === undefined ? [] : [`s${step}`]), String(expires)];
+  const parts = [kind, id, ...(step === undefined ? [] : [`s${step.n}`, await labelMark(env, step.label)]), String(expires)];
   const signature = await sign(env, [manyPurpose, ...parts]);
   return { url: `${readConfig(env).publicOrigin}/photos/add/${parts.join(".")}.${signature}`, expires_at: new Date(expires * 1000).toISOString() };
 }
 
 const manyPurpose = "photo-link-many";
-const many = /^(?:r\.([a-z0-9]+(?:-[a-z0-9]+)*)|c\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))(?:\.s([1-9][0-9]{0,3}))?\.([1-9][0-9]{9})\.([A-Za-z0-9_-]{43})$/;
+const labelMark = async (env: Env, label: string) => (await sign(env, ["photo-link-step", label])).slice(0, 12);
+const many = /^(?:r\.([a-z0-9]+(?:-[a-z0-9]+)*)|c\.([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}))(?:\.s([1-9][0-9]{0,3})(?:\.([A-Za-z0-9_-]{12}))?)?\.([1-9][0-9]{9})\.([A-Za-z0-9_-]{43})$/;
 const isMany = (value: string) => /^[rc]\./.test(value);
 
-type LinkedTo = { sent: { recipe_id: string } | { cook_id: string }; step?: number };
+type LinkedTo = { sent: { recipe_id: string } | { cook_id: string }; step?: number; mark?: string };
 
 // The target, and the step if any, a well-formed link signed for it names, or why not: one sudo.food did not sign, or expired.
 async function checkPhotosLink(env: Env, value: string, now = Date.now()): Promise<LinkedTo | "invalid" | "expired"> {
-  const [, recipe, cook, step, expires, signature] = many.exec(value) ?? [];
+  const [, recipe, cook, step, mark, expires, signature] = many.exec(value) ?? [];
   if (!expires || !signature) return "invalid";
   const [kind, id] = recipe ? ["r", recipe] : ["c", cook!];
-  if (!(await checkSigned(env, [manyPurpose, kind, id, ...(step ? [`s${step}`] : []), expires], signature))) return "invalid";
+  if (!(await checkSigned(env, [manyPurpose, kind, id, ...(step ? [`s${step}`] : []), ...(mark ? [mark] : []), expires], signature))) return "invalid";
   if (Number(expires) * 1000 <= now) return "expired";
-  return { sent: recipe ? { recipe_id: recipe } : { cook_id: cook! }, ...(step && { step: Number(step) }) };
+  return { sent: recipe ? { recipe_id: recipe } : { cook_id: cook! }, ...(step && { step: Number(step) }), ...(mark && { mark }) };
 }
 
 // --- the page: it prepares, uploads and confirms through the service key, as the cook's user ---
@@ -75,9 +77,11 @@ const words = {
   stranger: "This photo link is for another sudo.food account. Sign out, sign in as the cook who asked for it, then open the link again.",
   expired: "This photo link expired. Ask your assistant for a new one.",
   noStep: (step: number) => `There is no step ${step} any more. Ask your assistant for a new link.`,
+  otherStep: (step: number) => `Step ${step} is another step now, so no photo was added. Ask your assistant for a new link.`,
   used: "This photo link was already used. Ask your assistant for a new one.",
   badFile: "Photos must be JPEG, PNG or WebP under 5 MB.",
   changed: "The recipe changed while the photos were sent, so none was added. Send them again.",
+  changedBefore: "The recipe changed since you opened this page, so no photo was added. Reload the page, then send it again.",
   signInAsAuthor: "Sign in to sudo.food as the recipe's author, then send the photo again.",
   notAuthor: "This recipe is not yours. Only its author adds photos to it.",
   notFromPage: "Send photos from the recipe's own page.",
@@ -190,7 +194,7 @@ const isRefusal = (err: unknown): err is ApiError =>
 // --- the page for several photos: it writes as the cook signed in on it, through add_photo's own code ---
 
 // only: the one place of a step's link, which its page never asks about.
-type Opened = { target: Target; only?: Target["choices"][number] } | { status: 401 | 403 | 404 | 410; text: string; signIn?: boolean };
+type Opened = { target: Target; only?: Target["choices"][number] } | { status: 401 | 403 | 404 | 410 | 412; text: string; signIn?: boolean };
 
 // The link's target, read as the signed-in cook, or what the page says instead.
 async function opened(c: Context<ApiEnv>, link: string): Promise<Opened> {
@@ -204,7 +208,10 @@ async function opened(c: Context<ApiEnv>, link: string): Promise<Opened> {
     const target = await photoTarget(c, linked.sent);
     if (linked.step === undefined) return { target };
     const only = target.choices.find((choice) => choice.place === `step:${linked.step}`);
-    return only ? { target, only } : { status: 410, text: words.noStep(linked.step) };
+    if (only === undefined) return { status: 410, text: words.noStep(linked.step) };
+    // A link signed before links held a mark goes by the number alone.
+    if (linked.mark && linked.mark !== (await labelMark(c.env, target.steps[linked.step - 1]!.label))) return { status: 412, text: words.otherStep(linked.step) };
+    return { target, only };
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return { status: 403, text: words.stranger };
     throw err;
@@ -279,8 +286,9 @@ const isSent = (file: unknown): file is File => file instanceof File && file.siz
 type Sent = { file: File; place: string };
 type Taken = Awaited<ReturnType<typeof placePhotos>> | { refused: string; status: number };
 
-// One send, checked and stored on the target, or why nothing was. sentIn finds the photos in the form.
-async function takePhotos(c: Context<ApiEnv>, target: Target, sentIn: (form: FormData) => Sent[], tooBig: string): Promise<Taken> {
+// One send, checked and stored on the target, or why nothing was. sentIn finds the photos in the form;
+// moved says whether the form is for a step that is another one now.
+async function takePhotos(c: Context<ApiEnv>, target: Target, sentIn: (form: FormData) => Sent[], tooBig: string, moved: (form: FormData) => boolean = () => false): Promise<Taken> {
   const max = Number(c.env.PHOTO_MAX_BYTES);
   if (Number(c.req.header("content-length") ?? 0) > maxSend) return { refused: tooMuchSent, status: 413 };
   const sending = capped(c.req.raw.body, maxSend);
@@ -297,6 +305,7 @@ async function takePhotos(c: Context<ApiEnv>, target: Target, sentIn: (form: For
   if (sent.length === 0) return { refused: noPhoto, status: 400 };
   if (sent.length > maxPhotos) return { refused: tooManySent, status: 400 };
   if (sent.some(({ file }) => file.size > max)) return { refused: tooBig, status: 413 };
+  if (moved(form)) return { refused: words.changedBefore, status: 412 };
   const place = sent.map((each) => each.place);
   try {
     checkPlaces(target, place, sent.length);
@@ -419,6 +428,13 @@ photoPages.post("/photos/add/:link", async (c) => {
   return linkedAs === "full" ? notice(c, 409, words.full) : refused(c, linkedAs);
 });
 
+// The page's words of a step went through HTML and a form, which may change their white space.
+const inOneSpace = (text: string) => text.replaceAll(/\s+/g, " ").trim();
+const stepMoved = (target: Target) => (form: FormData) => {
+  const step = target.steps[Number(form.get("step")) - 1];
+  return step !== undefined && inOneSpace(String(form.get("label") ?? "")) !== inOneSpace(step.label);
+};
+
 const recipePhotos = "/photos/recipe/:slug{[a-z0-9]+(?:-[a-z0-9]+)*}";
 
 photoPages.get(recipePhotos, async (c) => {
@@ -431,7 +447,7 @@ photoPages.post(recipePhotos, async (c) => {
   if (!photosReady(c.env)) return answerJson(c, { message: photosMessage }, 503);
   const own = await ownRecipeTarget(c, c.req.param("slug"));
   if (!("target" in own)) return answerJson(c, { message: own.text }, own.status);
-  const taken = await takePhotos(c, own.target, (form) => inOneField(form, `step:${form.get("step")}`), photoTooBig);
+  const taken = await takePhotos(c, own.target, (form) => inOneField(form, `step:${form.get("step")}`), photoTooBig, stepMoved(own.target));
   if ("refused" in taken) return answerJson(c, { message: taken.refused }, taken.status);
   return answerJson(c, { photos: taken.added.map(({ id }) => contentUrl(c.env, id)), message: taken.message }, 201);
 });
