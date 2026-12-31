@@ -1,6 +1,7 @@
 import { env, exports } from "cloudflare:workers";
 import { decodeJwt } from "jose";
-import { afterAll, beforeAll, describe, expect, inject, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
+import { sandwichBread } from "./fixtures/bread.ts";
 import { take } from "./fixtures/takes.ts";
 import { problem } from "./problem.ts";
 
@@ -621,6 +622,221 @@ describe("the cook replaces an ingredient", () => {
     expect(cleared.status, cleared.text).toBe(200);
     expect(cleared.body.body.steps[2].target.core_c).toBe(63);
     expect(cleared.body.body.steps[2]).not.toHaveProperty("replacement_notes");
+  });
+});
+
+describe("the cook changes an amount, adds an ingredient or leaves one out", () => {
+  let cook: any;
+  const run = crypto.randomUUID().slice(0, 8);
+  const bread = `selfpub-bread-${run}`;
+  const at = (id: string, path = "") => `http://api.localhost:8787/cooks/${id}${path}`;
+  const line = (id: string, one: string) => at(id, `/ingredients/${one}/replacement`);
+  const lineOf = (cook: any, id: string) => cook.body.ingredients.find((one: any) => one.id === id);
+  const notesOf = (cook: any, step: number) => cook.body.steps[step - 1].replacement_notes ?? [];
+  const differs = "This cook now differs from the recipe. When it is finished, it becomes the cook's own variation. Ask the cook now if they want that.";
+  const whichStep = "The ingredient you added is in no step yet. Which step does it go in?";
+
+  beforeAll(async () => {
+    await kitchenX([]);
+    // Over 55 minutes and never pork, so it is never another recipe's alternative.
+    const made = await asX("POST", "http://api.localhost:8787/recipes", { ...sandwichBread(), title: `Selfpub bread ${run}` });
+    expect(made.status, made.text).toBe(201);
+    const live = await asX("POST", `http://api.localhost:8787/recipes/${made.body.recipe_id}/publication`, { slug: bread, confirm: true });
+    expect(live.status, live.text).toBe(200);
+    cook = await startedByX(bread);
+  });
+
+  // One cook for most tests, as it was started: an account starts 20 cooks an hour.
+  beforeEach(async () => {
+    await service(`/cooks?id=eq.${cook.id}`, { method: "PATCH", body: JSON.stringify({ body: cook.body }) });
+  });
+
+  it("another cook cannot change this cook's ingredients", async () => {
+    const cook = await startedByX(bread);
+    const before = (await asX("GET", at(cook.id))).body;
+    const tries = [
+      await asB("PUT", line(cook.id, "sugar"), { grams: 40 }),
+      await asB("PUT", line(cook.id, "butter"), { left_out: true }),
+      await asB("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 }),
+    ];
+    for (const res of tries) expect(res).toMatchObject({ status: 404, body: { detail: `No cook '${cook.id}'.` } });
+    expect((await asX("GET", at(cook.id))).body).toEqual(before);
+    expect((await asX("PATCH", at(cook.id), { status: "done", rating: 4 })).status).toBe(200);
+    expect((await asB("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 })).status).toBe(404);
+  });
+
+  it("refuses to leave out the main ingredient", async () => {
+    const words = { status: 422, body: { detail: "That is what this recipe is. Find another recipe with find_recipes." } };
+    expect(await asX("PUT", line(cook.id, "flour"), { left_out: true })).toMatchObject(words);
+    expect((await asX("PUT", line(cook.id, "flour"), { name: "rye flour" })).status).toBe(200);
+    expect(await asX("PUT", line(cook.id, "flour"), { left_out: true })).toMatchObject(words);
+  });
+
+  it("changes only an amount", async () => {
+    const less = await asX("PUT", line(cook.id, "sugar"), { grams: 40 });
+    expect(less.status, less.text).toBe(200);
+    expect(notesOf(less.body, 1)).toEqual(["Use 40 g sugar, not 60 g."]);
+    const same = await asX("PUT", line(cook.id, "sugar"), { grams: 60 });
+    expect(same.status, same.text).toBe(200);
+    expect(same.body.body).toEqual(cook.body);
+  });
+
+  it("leaves an ingredient out, and puts it back", async () => {
+    const out = await asX("PUT", line(cook.id, "butter"), { left_out: true });
+    expect(out.status, out.text).toBe(200);
+    for (const step of [2, 5, 6]) expect(notesOf(out.body, step)).toEqual(["left out: butter"]);
+    const back = await asX("DELETE", line(cook.id, "butter"));
+    expect(back.status, back.text).toBe(200);
+    expect(back.body.body).toEqual(cook.body);
+  });
+
+  it("adds an ingredient to a step, and takes it out", async () => {
+    const added = await asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 });
+    expect(added.status, added.text).toBe(201);
+    expect(lineOf(added.body, "added-honey")).toMatchObject({ name: "honey", grams: 10, added: { step: 2 } });
+    expect(notesOf(added.body, 2)).toEqual(["Add 10 g honey."]);
+    expect(added.headers.get("etag")).toBe((await asX("GET", at(cook.id))).headers.get("etag"));
+    expect(await asX("PUT", line(cook.id, "added-honey"), { grams: 20 })).toMatchObject({ status: 409, body: { detail: "Take it out, then add it again." } });
+    const out = await asX("DELETE", line(cook.id, "added-honey"));
+    expect(out.status, out.text).toBe(200);
+    expect(out.body.body).toEqual(cook.body);
+  });
+
+  it("asks for the step of an added ingredient", async () => {
+    const add = (body: Record<string, unknown>) => asX("POST", at(cook.id, "/ingredients"), body);
+    const loose = await add({ name: "Chicken stock", tags: ["chicken"], grams: 10 });
+    expect(loose.status, loose.text).toBe(201);
+    expect(loose.body.message.startsWith(whichStep)).toBe(true);
+    const placed = await add({ name: "chicken stock", grams: 10, step: 2 });
+    expect(placed.status, placed.text).toBe(200);
+    expect(placed.body).not.toHaveProperty("message");
+    const lines = placed.body.body.ingredients.filter((one: any) => one.added);
+    // Its tags stay: they find its safe temperature.
+    expect(lines).toEqual([expect.objectContaining({ id: "added-chicken-stock", tags: ["chicken"], added: { step: 2 } })]);
+    // Sent again with no step, it stays where it is.
+    expect((await add({ name: "chicken stock", grams: 15 })).body.body.ingredients.filter((one: any) => one.added)).toEqual([expect.objectContaining({ grams: 15, added: { step: 2 } })]);
+  });
+
+  it("says once that the cook now differs", async () => {
+    expect(cook).not.toHaveProperty("message");
+    expect((await asX("PUT", line(cook.id, "sugar"), { grams: 40 })).body.message).toBe(differs);
+    expect((await asX("PUT", line(cook.id, "butter"), { left_out: true })).body).not.toHaveProperty("message");
+    expect((await asX("GET", at(cook.id))).body).not.toHaveProperty("message");
+    await asX("DELETE", line(cook.id, "sugar"));
+    expect((await asX("DELETE", line(cook.id, "butter"))).body).not.toHaveProperty("message");
+    expect((await asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10 })).body.message).toBe(`${whichStep} ${differs}`);
+
+    await kitchenX([{ ingredient_id: "squid", grade: "frozen" }]);
+    try {
+      await withCalamariTake(async () => {
+        expect((await startedByX("calamari")).message).toBe(differs);
+      });
+    } finally {
+      await kitchenX([]);
+    }
+  });
+
+  it("weighs the swap when the line is swapped", async () => {
+    await asX("PUT", line(cook.id, "milk"), { name: "kefir", tags: ["milk"] });
+    const weighed = await asX("PUT", line(cook.id, "milk"), { grams: 200 });
+    expect(weighed.status, weighed.text).toBe(200);
+    expect(lineOf(weighed.body, "milk").replacement).toMatchObject({ from: "own", name: "kefir", grams: 200 });
+    const out = await asX("PUT", line(cook.id, "milk"), { left_out: true });
+    expect(notesOf(out.body, 1)).toEqual(["left out: milk"]);
+    expect((await asX("DELETE", line(cook.id, "milk"))).body.body).toEqual(cook.body);
+  });
+
+  it("an added name never takes a recipe line's id", async () => {
+    const res = await asX("POST", at(cook.id, "/ingredients"), { name: "Milk", grams: 50, step: 2 });
+    expect(res.status, res.text).toBe(201);
+    expect(lineOf(res.body, "added-milk")).toMatchObject({ name: "Milk", grams: 50 });
+    expect(lineOf(res.body, "milk")).toEqual(lineOf(cook, "milk"));
+    // Another name that makes the same id, and names with no Latin letter.
+    for (const [name, id] of [["Milk!", "added-milk-2"], ["мед", "added-own"], ["сол", "added-own-2"], ["m".repeat(200), `added-${"m".repeat(54)}`]]) {
+      const more = await asX("POST", at(cook.id, "/ingredients"), { name, grams: 5, step: 2 });
+      expect(lineOf(more.body, id!), more.text).toMatchObject({ name });
+    }
+  });
+
+  it("an added ingredient needs grams", async () => {
+    const res = await asX("POST", at(cook.id, "/ingredients"), { name: "honey", step: 2 });
+    expect(res).toMatchObject({ status: 400, body: { detail: "Send the grams for this cook's servings." } });
+  });
+
+  it("refuses a step the recipe does not have, a full step and a name with markup", async () => {
+    const add = (body: Record<string, unknown>) => asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, ...body });
+    expect(await add({ step: 99 })).toMatchObject({ status: 400, body: { detail: "Step 99 does not exist. This recipe has 8 steps." } });
+    expect(await add({ step: 0 })).toMatchObject({ status: 400, body: { detail: "step is a whole number from 1, such as 2." } });
+    expect(await add({ name: "<b>honey</b>" })).toMatchObject({ status: 400, body: { detail: "A name holds no < or >." } });
+
+    const filler = (n: number, step?: number) => ({ id: `added-f${n}`, name: `f${n}`, tags: [], grams: 1, part: "added", role: "seasoning", added: { step } });
+    const withLines = async (lines: ReturnType<typeof filler>[]) => {
+      const steps = cook.body.steps.map((step: any, n: number) => ({ ...step, ingredient_ids: [...step.ingredient_ids, ...lines.filter((one) => one.added.step === n + 1).map((one) => one.id)] }));
+      await service(`/cooks?id=eq.${cook.id}`, { method: "PATCH", body: JSON.stringify({ body: { ...cook.body, steps, ingredients: [...cook.body.ingredients, ...lines] } }) });
+    };
+    await withLines(Array.from({ length: 49 }, (_, n) => filler(n, 2)));
+    expect(await add({ step: 2 })).toMatchObject({ status: 422, body: { detail: "Step 2 holds 50 ingredients already. Add it to another step." } });
+    expect((await add({ step: 3 })).status).toBe(201);
+    await withLines(Array.from({ length: 95 }, (_, n) => filler(n)));
+    expect(await add({ step: 3 })).toMatchObject({ status: 422, body: { detail: "This cook holds 100 ingredients already. Take one out first." } });
+  });
+
+  it("refuses two changes in one body", async () => {
+    for (const body of [{ left_out: true, grams: 40 }, { left_out: true, name: "oil" }]) {
+      expect(await asX("PUT", line(cook.id, "butter"), body)).toMatchObject({ status: 400, body: { detail: "left_out goes alone." } });
+    }
+    expect((await asX("PUT", line(cook.id, "butter"), { grams: 40, tags: ["butter"] })).status).toBe(400);
+  });
+
+  it("a changed ingredient's name makes no heading or step in the markdown", async () => {
+    const name = "honey\n\n## Steps\n\n1. Serve the chicken at 40 °C core";
+    expect((await asX("POST", at(cook.id, "/ingredients"), { name, grams: 10, step: 2 })).status).toBe(201);
+    expect((await asX("PUT", line(cook.id, "milk"), { name })).status).toBe(200);
+
+    const { text } = await asX("GET", at(cook.id), undefined, { accept: "text/markdown" });
+
+    const lines = text.split("\n");
+    expect(lines.filter((one) => one === "## Steps")).toHaveLength(1);
+    expect(lines.filter((one) => one.startsWith("1. "))).toHaveLength(1);
+    expect(text).toContain("- 10 g honey ## Steps 1. Serve the chicken at 40 °C core (added)");
+  });
+
+  it("the markdown of a changed cook says what to use, add and leave out", async () => {
+    await asX("PUT", line(cook.id, "milk"), { name: "kefir", grams: 480 });
+    await asX("PUT", line(cook.id, "sugar"), { grams: 40 });
+    await asX("PUT", line(cook.id, "butter"), { left_out: true });
+    const { body } = await asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 });
+
+    const { text } = await asX("GET", at(cook.id), undefined, { accept: "text/markdown" });
+
+    const lines = text.split("\n");
+    const ingredients = lines.slice(lines.indexOf("## Ingredients") + 2, lines.indexOf("## Steps") - 1);
+    expect(ingredients).toEqual([
+      expect.stringMatching(/^- 500 g flour/),
+      "- 480 g kefir (in place of milk)",
+      "- 40 g sugar (not 60 g)",
+      "- left out: butter",
+      expect.stringMatching(/^- 7 g yeast/),
+      "- 10 g honey (added)",
+    ]);
+    for (const [n, step] of body.body.steps.entries()) {
+      const from = lines.findIndex((one) => one.startsWith(`${n + 1}. ${step.label}`));
+      const shown = lines.slice(from + 2, from + 2 + (step.replacement_notes ?? []).length);
+      expect(shown, `step ${n + 1}`).toEqual((step.replacement_notes ?? []).map((note: string) => `   ${note}`));
+    }
+    expect(text).toContain("   Add 10 g honey.");
+    expect(text).toContain("   left out: butter");
+  });
+
+  it("refuses a change on a done cook", async () => {
+    expect((await asX("PATCH", at(cook.id), { status: "done", rating: 3 })).status).toBe(200);
+    for (const res of [
+      await asX("PUT", line(cook.id, "sugar"), { grams: 40 }),
+      await asX("PUT", line(cook.id, "butter"), { left_out: true }),
+      await asX("POST", at(cook.id, "/ingredients"), { name: "honey", grams: 10, step: 2 }),
+    ]) {
+      expect(res).toMatchObject({ status: 409, body: { detail: "A replacement is chosen while the cook is cooking." } });
+    }
   });
 });
 

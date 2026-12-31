@@ -514,11 +514,14 @@ describe("/recipes", () => {
   it("draws the gallery and the table, and page 2 repeats no featured recipe", async () => {
     expect(await (await at(`${site}/recipes?view=gallery`)).text()).toContain('class="grid"');
     expect(await (await at(`${site}/recipes?view=table`)).text()).toContain("<table");
-    const top = featured(await listPublished(split, undefined, indexCap)).map(({ row: { id } }) => id);
-    const second = await at(`${site}/recipes?page=2`);
-    expect(second.status).toBe(200);
-    const ids = listed(await second.text());
-    for (const id of top) expect(ids).not.toContain(id);
+    // A cook finished between the two reads can change the most cooked, which sends the old one to page 2.
+    await vi.waitFor(async () => {
+      const top = featured(await listPublished(split, undefined, indexCap)).map(({ row: { id } }) => id);
+      const second = await at(`${site}/recipes?page=2&try=${crypto.randomUUID()}`);
+      expect(second.status).toBe(200);
+      const ids = listed(await second.text());
+      for (const id of top) expect(ids).not.toContain(id);
+    }, oneMoment);
   });
 
   it("answers a filter that does not parse with the parser's message", async () => {

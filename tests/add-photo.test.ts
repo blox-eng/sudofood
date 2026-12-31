@@ -392,6 +392,30 @@ describe("add_photo on a recipe", () => {
   });
 });
 
+describe("add_photo on a full step", () => {
+  it("a full step says so before anything is fetched or stored", async () => {
+    const id = await liveRecipe();
+    const photos = await (await fetch(`${fixture.setupUrl}/attachments/${caller.userId}/10`, { method: "POST" })).json();
+    const { steps } = await current(id);
+    const change = new Request(`${api}/recipes/${id}`, {
+      method: "PATCH",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+      body: JSON.stringify({ steps: steps.map((step, n) => (n === 3 ? { ...step, attachment_ids: photos } : step)) }),
+    });
+    const changed = await exports.default.fetch(change);
+    expect(changed.status, await changed.clone().text()).toBe(200);
+    const before = (await rowsOf(token)).length;
+    asked.length = 0;
+    for (const place of [["step:4"], ["cover", "step:4"]]) {
+      const res = await addPhoto(token, { recipe_id: id, photos: place.map(() => ({ link: plate })), place });
+      expect(res.status, res.text).toBe(422);
+      expect(res.body.detail).toBe("Step 4 holds 10 photos already. Remove one first.");
+    }
+    expect(asked).toEqual([]);
+    expect(await rowsOf(token)).toHaveLength(before);
+  });
+});
+
 describe("add_photo on a cook", () => {
   const cookerId = decodeJwt(cooker).sub!;
   afterAll(() => serviceCall(`/cooks?user_id=eq.${cookerId}`, { method: "DELETE" }));

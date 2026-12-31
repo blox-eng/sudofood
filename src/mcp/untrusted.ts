@@ -14,17 +14,24 @@ function marked(row: Row, written: Written): Row {
 }
 
 const cookWords: Written = (key) => key === "handle" || key === "notes" || key === "vote_comment";
-// A cook's own replacement is the cook's words, and its name runs through the body's steps.
-const ownReplacement = (row: Row) =>
-  ((row.body as { ingredients?: { replacement?: { from?: string } }[] } | undefined)?.ingredients ?? []).some((line) => line.replacement?.from === "own");
+// A cook's own replacement, and an ingredient the cook added, is the cook's words, and its name runs
+// through the body's steps.
+const ownIngredient = (row: Row) =>
+  ((row.body as { ingredients?: { replacement?: { from?: string }; added?: object }[] } | undefined)?.ingredients ?? []).some(
+    (line) => line.replacement?.from === "own" || line.added !== undefined,
+  );
 // A cook of a recipe a cook wrote copies that cook's steps and weights into its body.
 const recipeByCook = (row?: Row) => row === undefined || row.recipe_written_by_cook === true;
-const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownReplacement(row) || recipeByCook(row)));
+const cookAnswer: Written = (key, row) => cookWords(key) || (key === "body" && (row === undefined || ownIngredient(row) || recipeByCook(row)));
 const cookSummaryWords: Written = (key, row) => cookWords(key) || (key === "title" && recipeByCook(row));
 // A step's replacement notes can name a cook's own replacement; a step of a cook-written recipe is all
 // its author's words but for what the server sets.
 const stepServerSet = new Set(["n", "state", "technique", "equipment_ids", "ingredient_ids", "verify_fields", "recipe_written_by_cook"]);
-const stepWords: Written = (key, row) => key === "replacement_notes" || (recipeByCook(row) && !stepServerSet.has(key));
+// An added line's id is made from its name (addedId in src/api/routes/cooks.ts), so a step that lists one
+// holds the cook's words there too.
+const listsAdded = (row?: Row) => row === undefined || ((row.ingredient_ids as string[] | undefined) ?? []).some((id) => id.startsWith("added-"));
+const stepWords: Written = (key, row) =>
+  key === "replacement_notes" || (key === "ingredient_ids" && listsAdded(row)) || (recipeByCook(row) && !stepServerSet.has(key));
 const observationWords: Written = (key) => key === "id" || key === "answer" || key === "actual" || key === "note";
 // A draft is all its author's words but for what the server sets.
 const serverSet = new Set(["id", "uuid", "codes", "credit", "based_on", "recipe_id", "status", "version", "servings", "basic", "verify", "created_at", "updated_at", "written_by_cook"]);
@@ -33,9 +40,9 @@ const authorWords: Written = (key) => !serverSet.has(key);
 const failureModeServerSet = new Set(["n", "step", "technique_id", "verify", "draft", "observed"]);
 const failureModeWords: Written = (key) => !failureModeServerSet.has(key);
 
-// The owner's queue: a draft's title, suggested slug and content are its author's; a report's reason is
+// The owner's queue: a draft's title and content are its author's; a report's reason is
 // its reporter's, and the cook's handle and title are the cook's.
-const draftWords: Written = (key) => key === "title" || key === "slug" || key === "content";
+const draftWords: Written = (key) => key === "title" || key === "content";
 const reportWords: Written = (key) => key === "reason" || key === "handle" || key === "title";
 
 // A client names itself, and a cook picks the handle: both are strangers' words.
@@ -58,9 +65,12 @@ const versionOrAsk: Marking = { written: (key, row) => (asks(row) ? askWords(key
 
 // Which keys strangers wrote, in the answer itself or in each of a page's items. With when, only the
 // rows it picks are marked: a published row is not a stranger's.
-// sometimes names the keys that only some rows mark, as body is only for a cook with an own replacement.
+// sometimes names the keys that only some rows mark, as body is only for a cook with an ingredient of the cook's own.
 type Marking = { written: Written; page?: true; when?: (row: Row) => boolean; sometimes?: (key: string) => boolean };
 
+// A variation's title names ingredients, and so does what finishing a changed cook asks first.
+const finishWords: Written = (key, row) =>
+  cookAnswer(key, row) || key === "variation_title" || key === "recipe_title" || ((row === undefined || asks(row)) && (askWords(key) || key === "changes"));
 const cookMarking: Marking = { written: cookAnswer, sometimes: (key) => key === "body" };
 
 // An offered swap is its recipe author's but for what the server sets.
@@ -69,11 +79,12 @@ const offerServerSet = new Set(["n", "from", "id", "grams", "recipe_written_by_c
 const byOperation: Record<string, Marking> = {
   put_cook: cookMarking,
   get_cook: cookMarking,
-  update_cook: cookMarking,
+  update_cook: { written: finishWords, sometimes: (key) => key === "body" || askWords(key) || key === "changes" },
   update_cook_step: cookMarking,
   replace_ingredient: cookMarking,
   clear_replacement: cookMarking,
-  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && !stepServerSet.has(key) },
+  add_ingredient: cookMarking,
+  list_cook_steps: { written: stepWords, page: true, sometimes: (key) => key !== "replacement_notes" && (key === "ingredient_ids" || !stepServerSet.has(key)) },
   list_cooks: { written: cookSummaryWords, page: true, sometimes: (key) => key === "title" },
   put_observation: { written: observationWords },
   list_observations: { written: observationWords, page: true },

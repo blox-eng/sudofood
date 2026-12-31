@@ -289,6 +289,10 @@ export const variationCheck = z
       .optional()
       .openapi({ description: "true: nothing was written; ask the cook with message, then send confirm: true. false: nothing to ask." }),
     message: z.string().optional().openapi({ description: "What changed, to ask the cook; or, when done is false, why nothing was written." }),
+    must_cook: z
+      .string()
+      .optional()
+      .openapi({ description: "Present when a cook put in a raw food that only a later step may heat: ask the cook if that step cooks it. Save it only if it does." }),
     done: z.literal(false).optional().openapi({ description: "Present when the cook chose not to save in the form: nothing was written." }),
     diff: z
       .object({
@@ -304,7 +308,7 @@ export const variationCheck = z
   .openapi("VariationCheck");
 export type VariationCheck = z.infer<typeof variationCheck>;
 
-const staleSaid = (diff: VariationDiff) =>
+export const staleSaid = (diff: VariationDiff) =>
   diff.stale.map(({ step, names }) => `Step ${step} still says ${names.join(", ")}. This recipe has none of them.`);
 function changedFrom(diff: VariationDiff, title: string): string[] {
   if (diff.same) return [`This is the same recipe as ${title}. Save it anyway?`];
@@ -459,7 +463,7 @@ export async function addOwnPhotos(c: Context<ApiEnv>, recipe: string, added: Ph
 
 const publicationBody = z.object({
   slug: z.string().optional().openapi({ description: "The address to publish a new recipe at; a live recipe keeps its own. Without it, one from the title." }),
-  confirm: z.boolean().optional().openapi({ description: "true to publish; without it nothing is published, and the answer says the address." }),
+  confirm: z.boolean().optional().openapi({ description: "true to publish; without it nothing is published, and the answer says what to ask the cook." }),
 });
 const publicationAnswer = z
   .object({
@@ -467,7 +471,7 @@ const publicationAnswer = z
     id: z.string().optional().openapi({ description: "The recipe's id, its address, once published." }),
     url: z.string().optional().openapi({ description: "The recipe's page." }),
     confirm_needed: z.literal(true).optional().openapi({ description: "Present when nothing was published: ask the cook, then send confirm: true." }),
-    slug: z.string().optional().openapi({ description: "The address it would go live at." }),
+    slug: z.string().optional().openapi({ description: "The address it would go live at, when you sent slug." }),
     message: z.string().optional().openapi({ description: "What would happen, to ask the cook; or, when done is false, why nothing happened." }),
     done: z.literal(false).optional().openapi({ description: "Present when the cook declined or closed the form: nothing was published." }),
   })
@@ -479,14 +483,14 @@ export const publishRecipe = createRoute({
   operationId: "publish_recipe",
   summary: "Publish your recipe",
   description:
-    "Puts your recipe's newest draft version live, where anyone can read and cook it. A new recipe goes live at slug; a live one keeps its address. " +
-    "Without confirm: true nothing is published, and the answer gives the address to ask the cook about. Uses none of your daily drafts. Needs a sudo.food sign-in.",
+    "Puts your recipe's newest draft version live, where anyone can read and cook it. A new recipe goes live at slug, or at an address made from its title; a live one keeps its address. " +
+    "Without confirm: true nothing is published, and the answer gives the question to ask the cook. Uses none of your daily drafts. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: recipeId }),
     body: { required: true, content: { "application/json": { schema: publicationBody } } },
   },
   responses: {
-    200: { description: "Published, or the address it would take.", content: { "application/json": { schema: publicationAnswer } } },
+    200: { description: "Published, or the question to ask the cook.", content: { "application/json": { schema: publicationAnswer } } },
     400: errorResponse("The draft is not valid or not safe. The detail says why."),
     404: errorResponse("No draft of yours has that id."),
     409: errorResponse("The address is taken, or the draft changed while publishing."),
@@ -507,14 +511,25 @@ export function slugFromTitle(title: string): string {
     .replace(/-+$/, "");
 }
 
-// The title's address, or its next free one: -2, -3, … within 63 characters.
+const endingLetters = "abcdefghijklmnopqrstuvwxyz0123456789";
+const randomEnding = (length: number) => Array.from(crypto.getRandomValues(new Uint8Array(length)), (byte) => endingLetters[byte % endingLetters.length]).join("");
+
+// The title's address, or, when it is taken, the title's with a random ending, such as carbonara-k7x2,
+// within 63 characters.
 export async function freeSlug(env: Env, title: string): Promise<string> {
   // No address starts with draft-: a title "Draft …" offers the rest.
   const fromTitle = slugFromTitle(title).replace(/^(draft(-|$))+/, "");
   const base = fromTitle.length >= 2 ? fromTitle : "recipe";
-  const tries = [base, ...Array.from({ length: 19 }, (_, n) => `${base.slice(0, 63 - String(n + 2).length - 1).replace(/-+$/, "")}-${n + 2}`)];
+  const ended = (length: number) => `${base.slice(0, 62 - length).replace(/-+$/, "")}-${randomEnding(length)}`;
+  const tries = [base, ...Array.from({ length: 5 }, () => ended(4))];
   const taken = new Set((await readRows<{ id: string }>(byLink(env), `/recipes?select=id&id=in.(${tries.join(",")})`)).map((row) => row.id));
-  return tries.find((one) => !taken.has(one)) ?? `${base.slice(0, 54)}-${crypto.randomUUID().slice(0, 8)}`;
+  return tries.find((one) => !taken.has(one)) ?? ended(8);
+}
+
+// Whether a publish failed because another recipe has the address.
+export async function addressTaken(res: Response): Promise<boolean> {
+  const { code, message } = (await res.clone().json().catch(() => ({}))) as { code?: string; message?: string };
+  return code === "PT409" && message === "That address is taken. Pick another.";
 }
 
 export async function publishError(res: Response): Promise<ApiError> {
@@ -1017,22 +1032,28 @@ export function addRecipeRoutes(app: OpenAPIHono<ApiEnv>) {
       if (recipe === undefined || recipe.author_id !== cook.userId || recipe.status === "rejected") throw notYours;
       const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${id}&status=eq.draft&order=version.desc&limit=1`);
       if (newest === undefined) throw notYours;
-      const address = id.startsWith("draft-") ? (sent ?? (await freeSlug(c.env, recipe.title))) : id;
-      // The address rule the database holds (check_slug), so the form never offers one it refuses.
-      if (!slug.test(address) || address.length < 2 || address.length > 63 || address.startsWith("draft-")) {
+      const isNew = id.startsWith("draft-");
+      const named = sent === undefined || isNew ? sent : id;
+      // The address rule the database holds (check_slug), so the question never names one it refuses.
+      if (named !== undefined && (!slug.test(named) || named.length < 2 || named.length > 63 || named.startsWith("draft-"))) {
         throw new ApiError(422, "unprocessable", "A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.");
       }
       const origin = readConfig(c.env).publicOrigin;
       if (confirm !== true) {
-        return c.json({ confirm_needed: true as const, slug: address, message: `Publish "${recipe.title}" at ${origin}/recipes/${address}? Anyone can read and cook it then.` }, 200);
+        const at = named === undefined ? "" : ` at ${origin}/recipes/${named}`;
+        return c.json({ confirm_needed: true as const, ...(named !== undefined && { slug: named }), message: `Publish "${recipe.title}"${at}? Anyone can read and cook it then.` }, 200);
       }
       // A version written straight to the database gets the same checks as one sent here.
       await checkRecipeDraft(write, newest.body);
-      const res = await privileged(c.env, "/rpc/publish_own_recipe", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ author: cook.userId, recipe_id: id, slug: address, checked_body: newest.body }),
-      });
+      const publish = async () =>
+        privileged(c.env, "/rpc/publish_own_recipe", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ author: cook.userId, recipe_id: id, slug: named ?? (isNew ? await freeSlug(c.env, recipe.title) : id), checked_body: newest.body }),
+        });
+      let res = await publish();
+      // Another recipe may take the address while this one publishes: then another free one, once.
+      if (!res.ok && named === undefined && (await addressTaken(res))) res = await publish();
       if (!res.ok) throw await publishError(res);
       const published = (await res.json()) as string;
       await forgetRecipePage(c.env, published);

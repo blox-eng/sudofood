@@ -55,7 +55,7 @@ describe("reading levels", () => {
   it("a step title is its own heading", async () => {
     const res = await new Hono<{ Bindings: Env }>().get("/", (c) => recipeDocument(c, page)).request("/", {}, hosts);
     const markup = await res.text();
-    const steps = /<ol class="steps">([^]*?)<\/ol>/.exec(markup)![1]!;
+    const steps = /<ol class="steps"[^>]*>([^]*?)<\/ol>/.exec(markup)![1]!;
 
     expect(steps).not.toContain("<strong>");
     expect(steps).toContain('<li><h3>1 Boil the pasta</h3><p>Boil the pasta in salted water.</p><p class="meta">4 min</p></li>');

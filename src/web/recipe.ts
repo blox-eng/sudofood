@@ -179,7 +179,11 @@ const stripCss = `.shown img{width:100%;max-height:420px;object-fit:cover}
 .serve{min-width:44px;min-height:44px;margin:0 6px;font-size:18px}
 .check{margin:6px 0;color:#9ccf6e}
 .steps{list-style:none;padding:0}
-.steps>li+li{margin-top:22px}`;
+.steps>li+li{margin-top:22px}
+.steps .add-photo{display:block;min-width:44px;min-height:44px;padding:0;background:none;color:#959083;font-weight:400;text-align:left}
+.steps .add-photo:not([disabled]):hover{color:#9ccf6e}
+.steps .add-photo[disabled]{opacity:1}
+.said{color:#e8845a;margin:0}`;
 
 const basedOnLine = (parent: Parent) => (parent === "removed" ? "based on a removed recipe" : html`based on <a href="/recipes/${parent.slug}">${parent.title}</a>`);
 
@@ -225,7 +229,7 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ["ingredients", html`<ul class="plain">${page.ingredients.map((ingredient) => html`<li>${approximately(ingredient.estimated && ingredient.grams !== undefined)}${ingredientMarkup(ingredient)}</li>`)}</ul>`],
     [
       "steps",
-      html`<ol class="steps">${page.steps.map(
+      html`<ol class="steps" data-sitekey="${c.env.TURNSTILE_SITE_KEY}">${page.steps.map(
         (step, i) =>
           html`<li><h3>${i + 1} ${step.label}</h3><p>${step.text}</p>${stepFigures(step) && html`<p class="meta">${stepFigures(step)}</p>`}${step.question && html`<p class="check">checkpoint: ${step.question}</p>`}${step.images.map((src) => html`<img src="${src}" alt="${`${title}, ${step.label}`}" loading="lazy">`)}</li>`,
       )}</ol>`,
@@ -260,7 +264,7 @@ ${estimates && html`<p class="dim">≈ estimate, not yet checked</p>`}`,
     ],
   ];
   const body = html`${panels.map(([name, content], i) => panel(`[${i + 1}] ${name}`, content))}`;
-  return renderPage(c, { title, body, scriptSrc: "/assets/recipe.js", css: stripCss, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
+  return renderPage(c, { title, body, scriptSrc: "/assets/recipe.js", turnstile: "on demand", css: stripCss, description: describe(page), canonical, image, jsonLd, imgOrigin: api, cacheSeconds: pageSeconds });
 }
 
 const pageKey = (env: Env, slug: string) => `${readHosts(env).site}/recipes/${slug}`;

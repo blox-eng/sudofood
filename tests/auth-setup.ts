@@ -126,11 +126,16 @@ export type AuthFixture = {
   mcpAddPhotoCooks: string[];
   // Accounts of their own for tests/mcp-what-changed.test.ts: a cook who saves variations over MCP, and an author whose recipes that cook cooks.
   whatChangedCooks: string[];
+  // Accounts of their own for tests/finish-variation.test.ts: an author, three cooks who finish changed cooks,
+  // one whose day of drafts is spent, and two who finish over MCP.
+  finishCooks: string[];
   // Accounts of their own for tests/mcp-form-expiry.test.ts: an author asked to publish, and another account that echoes the form.
   formExpiryCooks: string[];
   // Accounts of their own for tests/mcp-jobs.test.ts: a cook with a kitchen, a cook without one, and a cook whose writes the file tests.
   jobsCooks: string[];
-  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, and a stranger to it. session is the
+  // Accounts of their own for tests/photo-link-many.test.ts: a cook whose upload link it is, a stranger to it,
+  // the author of the recipe pages, whose uploads count apart from the first cook's day, and the author of
+  // recipes that are full or changed. session is the
   // browser's sign-in (the page's cookie); api is the same account's token for the API.
   photoLinkCooks: { session: string; api: string }[];
   // The rate limits in the stack's private.settings, by key (limit_handle_per_day, ...).
@@ -611,6 +616,16 @@ select current_setting('setup.id');`;
       });
       whatChangedCooks.push(await forResource(firstParty));
     }
+    const finishCooks: string[] = [];
+    for (let i = 0; i < 7; i++) {
+      const firstParty = await signIn(await newCook());
+      await call(`${API_URL}/rest/v1/profiles`, {
+        method: "POST",
+        headers: { apikey: PUBLISHABLE_KEY, authorization: `Bearer ${firstParty}`, "content-type": "application/json" },
+        body: JSON.stringify({ handle: `finish-${randomBytes(3).toString("hex")}` }),
+      });
+      finishCooks.push(await forResource(firstParty));
+    }
     const formExpiryCooks: string[] = [];
     for (let i = 0; i < 2; i++) {
       const firstParty = await signIn(await newCook());
@@ -632,7 +647,7 @@ select current_setting('setup.id');`;
       jobsCooks.push(await forResource(firstParty));
     }
     const photoLinkCooks: { session: string; api: string }[] = [];
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 4; i++) {
       const firstParty = await signIn(await newCook());
       await call(`${API_URL}/rest/v1/profiles`, {
         method: "POST",
@@ -734,6 +749,7 @@ select current_setting('setup.id');`;
       addPhotoCooks,
       mcpAddPhotoCooks,
       whatChangedCooks,
+      finishCooks,
       formExpiryCooks,
       jobsCooks,
       photoLinkCooks,

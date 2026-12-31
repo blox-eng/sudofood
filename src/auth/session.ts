@@ -93,11 +93,14 @@ export function forgetSignIn(c: PageContext): void {
   if (getCookie(c, bindingCookie) !== undefined) deleteCookie(c, bindingCookie, signInPath);
 }
 
+// Too busy or down: it says nothing about the session, so nobody is signed out for it.
+const cannotSay = (res: Response) => res.status === 429 || res.status >= 500;
+
 async function userId(env: Env, token: string): Promise<string | null> {
   const res = await auth(env, "/user", { token });
   if (!res.ok) {
     await res.body?.cancel();
-    if (res.status >= 500) throw new Error(`Supabase Auth answered ${res.status} to /user.`);
+    if (cannotSay(res)) throw new Error(`Supabase Auth answered ${res.status} to /user.`);
     return null;
   }
   // Only the id; the email in this answer is never kept or shown.
@@ -119,6 +122,7 @@ export async function currentSession<E extends PageEnv>(c: Context<E>): Promise<
   const res = await auth(c.env, "/token?grant_type=refresh_token", { body: { refresh_token: refresh } });
   if (!res.ok) {
     await res.body?.cancel();
+    if (cannotSay(res)) throw new Error(`Supabase Auth answered ${res.status} to a refresh.`);
     endSession(c);
     return null;
   }

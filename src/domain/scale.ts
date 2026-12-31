@@ -54,7 +54,7 @@ function trace(value: number): number {
 }
 
 // Tidies floating-point error first, so 1.35 stored as 1.3499999999999999 still rounds up.
-function roundTo(value: number, places: number): number {
+export function roundTo(value: number, places: number): number {
   const factor = 10 ** places;
   return Math.round(Number((value * factor).toPrecision(12))) / factor;
 }

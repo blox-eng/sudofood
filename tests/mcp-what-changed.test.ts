@@ -69,7 +69,7 @@ async function doneCook(replace?: { line: string; name: string; tags: string[] }
     const replaced = await send(cook, "PUT", `/cooks/${id}/ingredients/${replace.line}/replacement`, { name: replace.name, tags: replace.tags });
     expect(replaced.status, replaced.text).toBe(200);
   }
-  const finished = await send(cook, "PATCH", `/cooks/${id}`, { status: "done", rating: 5 });
+  const finished = await send(cook, "PATCH", `/cooks/${id}`, { status: "done", rating: 5, as_variation: false });
   expect(finished.status, finished.text).toBe(200);
   return id;
 }

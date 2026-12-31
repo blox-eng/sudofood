@@ -260,7 +260,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     expect(tools.find((tool) => tool.name === "review_queue")!.annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
   });
 
-  it("lists drafts, publishes one with the listed sha256 and a slug, and rejects another", async () => {
+  it("the owner publishes a recipe draft with no address, and rejects another", async () => {
     const kept = await newDraft();
     const dropped = await newDraft();
     const client = await open(fixture.owner);
@@ -270,17 +270,18 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     const items = (JSON.parse(listed.text) as { items: any[] }).items;
     const shown = items.find((item) => item.id === kept.recipe_id);
     expect(shown).toMatchObject({ kind: "recipe", id: kept.recipe_id, version: 1, sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
-    // The title, the suggested slug and the content are the author's words.
-    expect(shown.untrusted_text).toMatchObject({ title: kept.title, slug: expect.stringMatching(/^owner-carbonara-/) });
+    // The title and the content are the author's words.
+    expect(shown.untrusted_text).toMatchObject({ title: kept.title });
     expect(shown.untrusted_text.content).toBeTypeOf("object");
 
-    const slug = `owner-${crypto.randomUUID().slice(0, 8)}`;
-    const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256, slug });
+    const slug = kept.title.toLowerCase().replaceAll(" ", "-");
+    const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256 });
     expect(published.isError, published.text).toBe(false);
+    expect(JSON.parse(published.text)).toEqual({ kind: "recipe", id: slug, status: "published" });
     try {
       const recipe = (await (await send(undefined, "GET", `http://api.localhost:8787/recipes/${slug}`)).json()) as { status: string; title: string };
       expect(recipe).toMatchObject({ status: "published", title: kept.title });
-      const again = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256, slug });
+      const again = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: kept.recipe_id, version: 1, sha256: shown.sha256 });
       expect(again.isError).toBe(true);
     } finally {
       await unpublishRecipe(slug);
@@ -299,9 +300,9 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     expect(before.uuid).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
     const client = await open(fixture.owner);
     const listed = JSON.parse((await toolText(client, "review_queue", { kind: "drafts", filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
-    const slug = `uuid-soup-${crypto.randomUUID().slice(0, 8)}`;
-    const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
+    const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256 });
     expect(published.isError, published.text).toBe(false);
+    const { id: slug } = JSON.parse(published.text) as { id: string };
     try {
       for (const id of [slug, before.uuid]) {
         const res = await send(undefined, "GET", `http://api.localhost:8787/recipes/${id}`);
@@ -334,8 +335,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
       change(row!.body);
       expect((await rest(`/recipe_versions?recipe_id=eq.${draft.recipe_id}&version=eq.1`, { method: "PATCH", body: JSON.stringify({ body: row!.body }) })).ok).toBe(true);
       const listed = JSON.parse((await toolText(client, "review_queue", { kind: "drafts", filter: `id:"${draft.recipe_id}"` })).text) as { items: { sha256: string }[] };
-      const slug = `smuggled-${crypto.randomUUID().slice(0, 8)}`;
-      const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256, slug });
+      const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: draft.recipe_id, version: 1, sha256: listed.items[0]!.sha256 });
       expect(published.isError, published.text).toBe(true);
       expect(published.text).toContain(refusal);
     }
@@ -366,7 +366,7 @@ describe("the owner runs drafts, reports and cooks from the chat", () => {
     const id = crypto.randomUUID();
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}`, { recipe_id: parent, servings: 2 })).status).toBe(201);
     expect((await send(author, "PUT", `http://api.localhost:8787/cooks/${id}/ingredients/pancetta/replacement`, { name: "chicken thigh", tags: ["chicken"] })).status).toBe(200);
-    expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5 })).status).toBe(200);
+    expect((await send(author, "PATCH", `http://api.localhost:8787/cooks/${id}`, { status: "done", rating: 5, as_variation: false })).status).toBe(200);
 
     const first = await send(author, "POST", `http://api.localhost:8787/cooks/${id}/recipe`, { title: `Selfpub owner ${run} chicken`, confirm: true });
     expect(first.status, await first.clone().text()).toBe(201);
@@ -514,6 +514,30 @@ describe("a recipe with a code on its own line", () => {
     await rest(`/cooks?user_id=eq.${suggesterId}`, { method: "DELETE" });
   });
 
+  it("a technique whose name is taken is refused in words", async () => {
+    const client = await open(fixture.owner);
+    for (const [name, refusal] of [
+      ["Sear", "A technique with this id exists. Rename the draft, then publish it."],
+      ["Запичане", "This name makes no id: it needs two letters a to z or digits. Rename the draft, then publish it."],
+    ] as const) {
+      const created = await send(suggester, "POST", "http://api.localhost:8787/techniques", { name, principle: "A hot, dry pan browns.", heats: true });
+      expect(created.status, await created.clone().text()).toBe(201);
+      const { id } = (await created.json()) as { id: string };
+      try {
+        const [listed] = (JSON.parse((await toolText(client, "review_queue", { kind: "drafts", filter: `id:"${id}"` })).text) as { items: { sha256: string }[] }).items;
+        const draft = { kind: "technique", id, version: null, sha256: listed!.sha256 };
+        const refused = await toolText(client, "decide_draft", { decision: "publish", ...draft });
+        expect(refused.isError, refused.text).toBe(true);
+        expect(JSON.parse(refused.text).message).toBe(refusal);
+        const res = await send(fixture.owner, "POST", "http://api.localhost:8787/admin/publications", draft);
+        expect(res.status).toBe(name === "Sear" ? 409 : 422);
+        expect(await (await rest(`/techniques?select=status&id=eq.${id}`)).json()).toEqual([{ status: "draft" }]);
+      } finally {
+        await rest(`/techniques?id=eq.${id}`, { method: "DELETE" });
+      }
+    }
+  });
+
   it("finds a recipe by a code on its own line, and answers the code with the credit", async () => {
     const body = ((await (await send(undefined, "GET", "http://api.localhost:8787/recipes/carbonara/versions/1")).json()) as { body: any }).body;
     const ingredients = body.ingredients.map((line: { id: string }) => (line.id === "egg" ? { ...line, codes: ["3017620422003"] } : line));
@@ -522,8 +546,9 @@ describe("a recipe with a code on its own line", () => {
     const { recipe_id } = (await created.json()) as { recipe_id: string };
     const client = await open(fixture.owner);
     const [listed] = (JSON.parse((await toolText(client, "review_queue", { kind: "drafts", filter: `id:"${recipe_id}"` })).text) as { items: { sha256: string }[] }).items;
-    const slug = `coded-${crypto.randomUUID().slice(0, 8)}`;
-    expect((await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: recipe_id, version: 1, sha256: listed!.sha256, slug })).isError).toBe(false);
+    const published = await toolText(client, "decide_draft", { decision: "publish", kind: "recipe", id: recipe_id, version: 1, sha256: listed!.sha256 });
+    expect(published.isError, published.text).toBe(false);
+    const { id: slug } = JSON.parse(published.text) as { id: string };
     try {
       const found = (await (await send(suggester, "GET", `http://api.localhost:8787/recipes?filter=${encodeURIComponent('ingredients.code:"3017620422003"')}`)).json()) as { items: { id: string }[] };
       expect(found.items.map((item) => item.id)).toEqual([slug]);

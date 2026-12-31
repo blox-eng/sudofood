@@ -30,7 +30,7 @@ async function draft(token: string, title: string): Promise<string> {
   expect(made.recipe_id, `${title}: ${JSON.stringify(made)}`).toEqual(expect.any(String));
   return made.recipe_id;
 }
-const publishInWords = (token: string, id: string, slug: string) => tool(token, "publish_recipe", { id, slug, confirm: true }, {}, noForms);
+const publishInWords = (token: string, id: string) => tool(token, "publish_recipe", { id, confirm: true }, {}, noForms);
 
 // The site's page, never an earlier copy from the edge cache unless asked.
 async function page(slug: string, fresh = true): Promise<{ status: number; text: string }> {
@@ -52,16 +52,14 @@ const live = `selfpub-stair-${run}`;
 const later = `selfpub-stair-${run}-later`;
 
 describe("the staircase, end to end", () => {
-  it("a new account publishes in a form with the address, and the recipe opens at its address with no owner action", async () => {
+  it("a new account publishes in a form, and the recipe opens at its address with no owner action", async () => {
     const id = await draft(author, `Selfpub stair ${run}`);
     const asked = await modernTool(author, "publish_recipe", { id });
     expect(asked.result.resultType).toBe("input_required");
-    const form = asked.result.inputRequests.confirm.params;
-    expect(form.requestedSchema.properties.slug.default).toBe(live);
 
     const done = await tool(author, "publish_recipe", { id }, {
       requestState: asked.result.requestState,
-      inputResponses: { confirm: { action: "accept", content: { slug: live, confirm: true } } },
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
     expect(done).toMatchObject({ published: true, id: live });
     const shown = await page(live);
@@ -72,7 +70,6 @@ describe("the staircase, end to end", () => {
   it("in the same form, Decline leaves no recipe at that address", async () => {
     const id = await draft(author, `Selfpub stair ${run} later`);
     const asked = await modernTool(author, "publish_recipe", { id });
-    expect(asked.result.inputRequests.confirm.params.requestedSchema.properties.slug.default).toBe(later);
     const declined = await tool(author, "publish_recipe", { id }, { requestState: asked.result.requestState, inputResponses: { confirm: { action: "decline" } } });
     expect(declined).toMatchObject({ done: false, message: "Not published. Say the word when you want it live." });
     expect((await page(later)).status).toBe(404);
@@ -113,8 +110,8 @@ describe("the staircase, end to end", () => {
   it("a client with no forms publishes with confirm: true and votes with vote: up", async () => {
     const slug = `selfpub-stair-${run}-words`;
     const id = await draft(wordsOnly, `Selfpub stair ${run} words`);
-    expect(await tool(wordsOnly, "publish_recipe", { id }, {}, noForms)).toMatchObject({ confirm_needed: true, slug });
-    expect(await publishInWords(wordsOnly, id, slug)).toMatchObject({ published: true, id: slug });
+    expect(await tool(wordsOnly, "publish_recipe", { id }, {}, noForms)).toMatchObject({ confirm_needed: true });
+    expect(await publishInWords(wordsOnly, id)).toMatchObject({ published: true, id: slug });
     expect((await page(slug)).status).toBe(200);
 
     const cook = crypto.randomUUID();
@@ -130,7 +127,7 @@ describe("the staircase, end to end", () => {
     await draftsUpTo(author, 24);
     const slug = `selfpub-stair-${run}-25th`;
     const id = await draft(author, `Selfpub stair ${run} 25th`);
-    expect(await publishInWords(author, id, slug)).toMatchObject({ published: true, id: slug });
+    expect(await publishInWords(author, id)).toMatchObject({ published: true, id: slug });
     const over = await modernTool(author, "save_recipe", await recipeBody(`Selfpub stair ${run} 26th`));
     expect(over.result.isError).toBe(true);
     expect(answerOf(over)).toMatchObject({ code: "RATE_LIMITED", message: `${daily} You're at level 1; 7 more 👍 on your recipes reach level 2.` });
@@ -161,7 +158,7 @@ describe("the staircase, end to end", () => {
       for (let n = 1; n <= 30; n++) {
         const slug = `selfpub-stair-${run}-owner-${n}`;
         const id = await draft(owner, `Selfpub stair ${run} owner ${n}`);
-        expect(await publishInWords(owner, id, slug), slug).toMatchObject({ published: true, id: slug });
+        expect(await publishInWords(owner, id), slug).toMatchObject({ published: true, id: slug });
       }
       expect(await writesToday(owner)).toBeGreaterThanOrEqual(30);
     } finally {

@@ -36,39 +36,56 @@ const page = async (slug: string) => (await exports.default.fetch(new Request(`$
 const draftsToday = async (token: string) => Number(await (await fetch(`${fixture.setupUrl}/ledger/${idOf(token)}/draft`)).text());
 
 describe("publish_recipe", () => {
-  it("publishes no one else's draft", async () => {
-    const id = await draft(cookA, `Selfpub ${run} theirs`);
-    const res = await send(cookB, "POST", `/recipes/${id}/publication`, { slug: `selfpub-${run}-theirs`, confirm: true });
-    expect(res.status).toBe(404);
-    expect(res.body.detail).toBe("No draft of yours has that id.");
-    expect(await page(`selfpub-${run}-theirs`)).toBe(404);
+  it("a recipe never goes live without the question", async () => {
+    const id = await draft(cookA, `Selfpub ${run} asked`);
+    const isDraft = async () => expect((await send(cookA, "GET", `/recipes/${id}`)).body.status).toBe("draft");
+    expect(answerOf(await modernTool(cookA, "publish_recipe", { id }, {}, noForms))).toMatchObject({ confirm_needed: true });
+    await isDraft();
+    // The model's own confirm: true is not the cook's.
+    const formed = await modernTool(cookA, "publish_recipe", { id, confirm: true });
+    expect(formed.result.resultType).toBe("input_required");
+    await isDraft();
   });
 
-  it("refuses an address with a newline or a path in it", async () => {
-    const id = await draft(cookA, `Selfpub ${run} odd`);
-    for (const slug of ["selfpub\nx", "../selfpub", "draft-selfpub"]) {
-      for (const confirm of [true, false]) {
-        const res = await send(cookA, "POST", `/recipes/${id}/publication`, { slug, confirm });
-        expect(res.status, `${slug} ${confirm}`).toBe(422);
-        expect(res.body.detail).toBe("A slug is 2 to 63 lowercase letters, digits and hyphens, and does not start with draft-.");
-      }
-    }
-    const drafty = await draft(cookA, `Draft draft selfpub ${run}`);
-    expect((await send(cookA, "POST", `/recipes/${drafty}/publication`, {})).body.slug).toBe(`selfpub-${run}`);
+  // One draft for two tests, under the cook's draft limit.
+  const title = `Selfpub ${run} quiet`;
+  let quiet: Promise<string> | undefined;
+  const quietDraft = () => (quiet ??= draft(cookB, title));
+
+  it("the question names no address", async () => {
+    const id = await quietDraft();
+    const question = `Publish "${title}"? Anyone can read and cook it then.`;
+    expect((await send(cookB, "POST", `/recipes/${id}/publication`, {})).body).toEqual({ confirm_needed: true, message: question });
+    expect(answerOf(await modernTool(cookB, "publish_recipe", { id }, {}, noForms))).toEqual({ confirm_needed: true, message: question });
+    const form = (await modernTool(cookB, "publish_recipe", { id })).result.inputRequests.confirm.params;
+    expect(form.message).toBe(question);
+    expect(Object.keys(form.requestedSchema.properties)).toEqual(["confirm"]);
   });
 
-  it("asks in a form with the address from the title, and goes live on accept, with no draft slot spent", async () => {
+  it("REST still takes slug", async () => {
+    const id = await quietDraft();
+    const address = `selfpub-${run}-chosen`;
+    const publish = (body: object) => send(cookB, "POST", `/recipes/${id}/publication`, body);
+    const taken = await publish({ slug: "porchetta", confirm: true });
+    expect(taken.status).toBe(409);
+    expect(taken.body.detail).toBe("That address is taken. Pick another.");
+    // The question names an address only when the caller did.
+    expect((await publish({ slug: address })).body).toMatchObject({ confirm_needed: true, slug: address, message: expect.stringContaining(`/recipes/${address}?`) });
+    expect((await publish({ slug: address, confirm: true })).body).toMatchObject({ published: true, id: address });
+    expect(await page(address)).toBe(200);
+  });
+
+  it("asks in a form, and goes live on accept at the title's address, with no draft slot spent", async () => {
     const id = await draft(cookA, `Selfpub ${run} live`);
     const asked = await modernTool(cookA, "publish_recipe", { id });
     expect(asked.result.resultType).toBe("input_required");
     const form = asked.result.inputRequests.confirm.params;
-    expect(form.requestedSchema.properties.slug.default).toBe(`selfpub-${run}-live`);
     expect(form.requestedSchema.properties.confirm.type).toBe("boolean");
 
     const before = await draftsToday(cookA);
     const done = await modernTool(cookA, "publish_recipe", { id }, {
       requestState: asked.result.requestState,
-      inputResponses: { confirm: { action: "accept", content: { slug: `selfpub-${run}-live`, confirm: true } } },
+      inputResponses: { confirm: { action: "accept", content: { confirm: true } } },
     });
     expect(answerOf(done)).toMatchObject({ published: true, id: `selfpub-${run}-live` });
     expect(await page(`selfpub-${run}-live`)).toBe(200);
@@ -95,20 +112,36 @@ describe("publish_recipe", () => {
   it("asks in words a client with no forms, and publishes on confirm: true", async () => {
     const id = await draft(cookB, `Selfpub ${run} words`);
     const asked = await modernTool(cookB, "publish_recipe", { id }, {}, noForms);
-    expect(answerOf(asked)).toMatchObject({ confirm_needed: true, slug: `selfpub-${run}-words` });
+    expect(answerOf(asked)).toMatchObject({ confirm_needed: true });
     expect(await page(`selfpub-${run}-words`)).toBe(404);
-    const done = await modernTool(cookB, "publish_recipe", { id, slug: `selfpub-${run}-words`, confirm: true }, {}, noForms);
+    const done = await modernTool(cookB, "publish_recipe", { id, confirm: true }, {}, noForms);
     expect(answerOf(done)).toMatchObject({ published: true, id: `selfpub-${run}-words`, url: expect.stringMatching(new RegExp(`/recipes/selfpub-${run}-words$`)) });
     expect(await page(`selfpub-${run}-words`)).toBe(200);
   });
 
-  it("offers the next free address when the title's is taken, and refuses a taken one", async () => {
-    const id = await draft(cookB, "Porchetta");
-    const asked = await send(cookB, "POST", `/recipes/${id}/publication`, {});
-    expect(asked.body).toMatchObject({ confirm_needed: true, slug: "porchetta-2" });
-    const taken = await send(cookB, "POST", `/recipes/${id}/publication`, { slug: "porchetta", confirm: true });
-    expect(taken.status).toBe(409);
-    expect(taken.body.detail).toBe("That address is taken. Pick another.");
+  it("a taken title gets a random ending", async () => {
+    const title = `Selfpub ${run} twice`;
+    const base = `selfpub-${run}-twice`;
+    const first = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(first.body.id).toBe(base);
+    const second = await send(cookB, "POST", `/recipes/${await draft(cookB, title)}/publication`, { confirm: true });
+    expect(second.status, JSON.stringify(second.body)).toBe(200);
+    expect(second.body.id).toMatch(new RegExp(`^${base}-[a-z0-9]{4}$`));
+    expect(await page(second.body.id)).toBe(200);
+  });
+
+  it("a 63-character title still fits", async () => {
+    // The ending cuts the title at a space, which leaves no second hyphen.
+    const title = `Selfpub ${run} ${"a".repeat(42)} bcdef`;
+    expect(title).toHaveLength(63);
+    const ids = [await draft(cookB, title), await draft(cookB, title)];
+    // At once: the one that finds its address taken while it publishes gets another.
+    const both = await Promise.all(ids.map((id) => send(cookB, "POST", `/recipes/${id}/publication`, { confirm: true })));
+    expect(both.map((res) => res.status), JSON.stringify(both)).toEqual([200, 200]);
+    const [first, second] = both.map((res) => res.body.id as string).sort((a, b) => b.length - a.length);
+    expect(first).toBe(`selfpub-${run}-${"a".repeat(42)}-bcdef`);
+    expect(second).toMatch(new RegExp(`^selfpub-${run}-a{42}-[a-z0-9]{4}$`));
+    expect(second!.length).toBeLessThanOrEqual(63);
   });
 });
 
@@ -249,7 +282,7 @@ describe("a cook-written recipe, as an assistant reads it", () => {
     expect(swap.untrusted_text.name).toBe(injected);
     expect(swap.tags).toBeUndefined();
     expect(Array.isArray(swap.untrusted_text.tags)).toBe(true);
-    const wrong = await modernTool(cookB, "swap_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
+    const wrong = await modernTool(cookB, "change_ingredient", { id, line: first.id, swap_id: "no-such-swap" });
     expect(JSON.stringify(wrong)).not.toContain(injected);
     await modernTool(cookB, "delete", { kind: "cook", id });
   });
@@ -299,7 +332,7 @@ describe("the owner takes a recipe down", () => {
     const line = template!.ingredients as { id: string }[];
     const replaced = await send(cookA, "PUT", `/cooks/${cookId}/ingredients/${line[0]!.id}/replacement`, { name: "fresh pasta", tags: ["pasta"] });
     expect(replaced.status, JSON.stringify(replaced.body)).toBe(200);
-    expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4 })).status).toBe(200);
+    expect((await send(cookA, "PATCH", `/cooks/${cookId}`, { status: "done", rating: 4, as_variation: false })).status).toBe(200);
     expect((await exports.default.fetch(new Request(`${api}/cooks/${cookId}`))).status).toBe(200);
 
     const asked = await modernTool(fixture.owner, "moderate", { action: "take_down", id: down });

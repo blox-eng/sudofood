@@ -73,4 +73,11 @@ describe("variationDiff", () => {
     const after = { ...next(), ingredients: [...next().ingredients, line("egg", "Whole egg", ["egg"])] };
     expect(variationDiff(before, withStep(after, "Beat the egg.")).stale).toEqual([]);
   });
+
+  it("a kept ingredient whose name holds a gone one's is not stale", () => {
+    const before = { ...base(), ingredients: [...base().ingredients, line("butter", "butter", ["butter"])] };
+    const after = { ...next(), ingredients: [...next().ingredients, line("peanut-butter", "peanut butter", [])] };
+    expect(variationDiff(before, withStep(after, "Stir. Add the peanut butter.")).stale).toEqual([]);
+    expect(variationDiff(before, withStep(after, "Melt the butter. Add the peanut butter.")).stale).toEqual([{ step: 1, names: ["butter"] }]);
+  });
 });

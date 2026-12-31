@@ -91,7 +91,7 @@ describe("an error about a cook-written recipe", () => {
       expect(leaks(answer.body.detail), `${path}: ${answer.body.detail}`).toBe(false);
     }
 
-    const message = messageOf(await modernTool(cook, "swap_ingredient", { id, line: "bacon", ingredient_id: "pork" }));
+    const message = messageOf(await modernTool(cook, "change_ingredient", { id, line: "bacon", ingredient_id: "pork" }));
     expect(leaks(message), message).toBe(false);
   });
 

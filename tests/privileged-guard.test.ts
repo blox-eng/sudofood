@@ -8,6 +8,9 @@ const allowed = [
   "src/index.ts",
   "src/auth/pages.ts", // the wrong-code counter
   "src/api/routes/cooks.ts", // a cook's retry_of, read for its own cook alone; the resolved body and step marks, which only the Worker writes
+  // The caller's own cook saved as their variation, moved out of cooks.ts: its credit, its link to the cook
+  // and its publish, which only the Worker writes, each filtered to the caller or to the draft it just made.
+  "src/api/save-variation.ts",
   "src/api/routes/attachments.ts", // the caller's own file, read for them alone; the confirm, which only the Worker writes after its checks
   "src/photos/link.ts", // the photo link: a file for the user of the one cook its signed token names, linked to that cook alone
   "src/api/routes/admin.ts", // /admin, behind Cloudflare Access: drafts, reports, publishing and hiding; and the web report form's report

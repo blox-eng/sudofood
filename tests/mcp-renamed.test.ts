@@ -57,6 +57,13 @@ describe("an old tool name", () => {
     expect(toolError(reply).message).toBe("`list_standards` is now `look_up` with kind: standards.");
   });
 
+  it("swap_ingredient says change_ingredient", async () => {
+    const reply = await modernTool(cook, "swap_ingredient", { id: cookId, line: "guanciale", ingredient_id: "pork" }, {}, noForms);
+
+    expect(toolError(reply).message).toBe("`swap_ingredient` is now `change_ingredient`.");
+    expect(JSON.stringify(await rest("GET", `/cooks/${cookId}`))).not.toContain('"replacement"');
+  });
+
   it("get_shopping_list and list_exports say they are not built yet", async () => {
     for (const [name, args] of [["get_shopping_list", { id: cookId }], ["list_exports", {}]] as const) {
       const reply = await modernTool(cook, name, args, {}, noForms);

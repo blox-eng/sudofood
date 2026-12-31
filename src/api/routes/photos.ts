@@ -2,19 +2,20 @@ import { createRoute, type OpenAPIHono, z } from "@hono/zod-openapi";
 import type { Context } from "hono";
 import type { ApiEnv } from "../../auth/verify.ts";
 import { dohResolver, fetchImage } from "../../photos/fetch-link.ts";
-import { maxSend, photosLink, tooMuchSent } from "../../photos/link.ts";
+import { photosLink } from "../../photos/link.ts";
 import { photoPlaces } from "../../photos/places.ts";
+import { maxPhotos, maxSend, photoTypes, tooMuchSent } from "../../photos/send.ts";
 import { storePhoto } from "../../photos/store.ts";
 import type { PhotoType } from "../../photos/strip.ts";
 import { db } from "../../store/db.ts";
 import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, unavailable } from "../errors.ts";
-import { photoMessage, photoTypes } from "./attachments.ts";
+import { photoMessage } from "./attachments.ts";
+import { stepHolds } from "../save-variation.ts";
 import { draftError, draftResponses, draftWrite, ownTechniqueDraft, type Read, readRows } from "./catalog.ts";
 import { cookFull, dbError, noCook, ownCook } from "./cooks.ts";
 import { addOwnPhotos, changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
 
-export const maxPhotos = 10;
 const maxRecipePhotos = 50;
 const maxCookPhotos = 50;
 const maxTechniquePhotos = 50;
@@ -22,6 +23,7 @@ const dataPhotos = 3;
 // A link's fetch, every redirect and the body included, ends after this long.
 const linkMs = 10_000;
 const notFetchable = "That link is not a photo sudo.food can fetch. Send the file, or ask for an upload link.";
+const oneStep = "With upload_link, place is one step, such as step:3. Without it, the cook picks each photo's place.";
 const askCook = "Ask the cook where each photo goes, then call add_photo again with place.";
 export const noPhoto = "Send at least one photo.";
 
@@ -56,19 +58,18 @@ const addPhotoBody = z
     place: z
       .array(z.string())
       .optional()
-      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Such as step:2." }),
+      .openapi({ description: "Where each photo goes, in the order of photos. For a recipe: cover, gallery or step:N. For a cook: cook or step:N. For a technique: technique. Such as step:2. With upload_link: one step, or none." }),
     confirm: z.boolean().optional().openapi({ description: "false asks where each photo goes and stores nothing, even with place." }),
     upload_link: z
       .literal(true)
       .optional()
-      .openapi({ description: `true answers an address for the cook instead, where they send up to ${maxPhotos} photos at once and pick where each goes. Send no photos with it.` }),
+      .openapi({ description: `true answers an address for the cook instead, where they send up to ${maxPhotos} photos at once and pick where each goes, or with one step as place, all to that step. Send no photos with it.` }),
   })
   .refine((body) => [body.recipe_id, body.cook_id, body.technique_id].filter((id) => id !== undefined).length === 1, {
     error: "Send recipe_id or cook_id, one of them. For a technique's photos, send technique_id alone.",
   })
-  .refine((body) => body.upload_link === undefined || (body.photos === undefined && body.place === undefined), {
-    error: "Send photos, or upload_link: true without photos or place.",
-  })
+  .refine((body) => body.upload_link === undefined || body.photos === undefined, { error: "Send photos, or upload_link: true without photos." })
+  .refine(({ upload_link, place }) => upload_link === undefined || place === undefined || (place.length === 1 && place[0]!.startsWith("step:")), { error: oneStep })
   .refine((body) => body.upload_link !== undefined || body.photos !== undefined, { error: noPhoto });
 
 const choice = z.object({
@@ -112,7 +113,7 @@ export const addPhoto = createRoute({
     "On a recipe, a second cover goes to the gallery, a step photo makes a new version of your live recipe at once, and a cover or gallery photo makes none. A library recipe is refused. " +
     "On a cook, a step photo is a new observation of that step, whose id is photo- followed by the photo's id; the step's other observations, its checkpoint answer included, stay as they are. " +
     "On a technique, add_photo takes what update_technique's attachment_ids takes: your own draft, up to 50 photos. " +
-    `upload_link: true, for a recipe or a cook and with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. ` +
+    `upload_link: true, for a recipe or a cook and with no photos, stores nothing and answers an address instead. The cook opens it on their phone, signed in to sudo.food as themselves, picks where each photo goes from the same places, and sends up to ${maxPhotos} at once. It works for 24 hours, and its photos are stored as add_photo stores them. With place: ["step:3"] the page is for that step only. ` +
     `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ${photoPlaces.cook} ${photoPlaces.observation} ${photoPlaces.technique} ` +
     "Needs a sudo.food sign-in.",
   request: { body: { required: true, content: { "application/json": { schema: addPhotoBody } } } },
@@ -126,7 +127,7 @@ export const addPhoto = createRoute({
     ),
     412: errorResponse("The recipe changed while the photos were added. Nothing was added; call again."),
     413: errorResponse(`More than ${dataPhotos} photos' worth of data in one call, or more than 20 MB of photos in all.`),
-    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe, cook or technique would hold more than 50 photos."),
+    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe, cook or technique would hold more than 50 photos, or a recipe's step more than 10."),
     ...draftResponses,
   },
 });
@@ -215,7 +216,18 @@ async function stored(c: Context<ApiEnv>, photos: (() => Promise<Bytes>)[], plac
   }
 }
 
-async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string, photos: number): Promise<Target> {
+// The first step that has no room for the photos meant for it.
+function stepFull(steps: Steps, place: string[]): ApiError | undefined {
+  for (const [i, step] of steps.entries()) {
+    const held = ((step.attachment_ids as string[] | undefined) ?? []).length;
+    const more = place.filter((each) => each === `step:${i + 1}`).length;
+    if (more === 0 || held + more <= stepHolds) continue;
+    const way = held >= stepHolds ? `${held} photos already. Remove one first.` : `${held} photos already, and a step holds ${stepHolds}. Send at most ${stepHolds - held} for it.`;
+    return new ApiError(422, "attachment-limit", `Step ${i + 1} holds ${way}`);
+  }
+}
+
+async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string): Promise<Target> {
   const recipe = await ownRecipe(write, c.get("cook").userId, recipeId, true);
   const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${recipe.id}&order=version.desc&limit=1`);
   if (newest === undefined) throw unavailable();
@@ -233,7 +245,9 @@ async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string, p
       ...stepChoices(steps, photoPlaces.step),
     ],
     unplaced: "gallery",
-    full: () => (recipe.attachment_ids.length + photos > maxRecipePhotos ? new ApiError(422, "attachment-limit", `This recipe holds ${maxRecipePhotos} photos.`) : undefined),
+    full: (place) =>
+      stepFull(steps, place) ??
+      (recipe.attachment_ids.length + place.length > maxRecipePhotos ? new ApiError(422, "attachment-limit", `This recipe holds ${maxRecipePhotos} photos.`) : undefined),
     write: async (added, place) => {
       // Added to the list as it stands when written, so photos added at the same moment all stay.
       const on = (where: string) => added.filter((_, i) => place[i] === where);
@@ -326,7 +340,7 @@ async function appendToTechnique(c: Context<ApiEnv>, write: Read, techniqueId: s
 }
 
 // A technique's photos show only on the technique itself: one place.
-async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: string, photos: number): Promise<Target> {
+async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: string): Promise<Target> {
   const technique = await ownTechniqueDraft(c, write, techniqueId);
   return {
     noun: "technique",
@@ -336,17 +350,17 @@ async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: str
     steps: [],
     choices: [{ place: "technique", label: "The technique", shows: photoPlaces.technique }],
     unplaced: "technique",
-    full: () =>
-      technique.attachment_ids.length + photos > maxTechniquePhotos ? new ApiError(422, "attachment-limit", `This technique holds ${maxTechniquePhotos} photos.`) : undefined,
+    full: (place) =>
+      technique.attachment_ids.length + place.length > maxTechniquePhotos ? new ApiError(422, "attachment-limit", `This technique holds ${maxTechniquePhotos} photos.`) : undefined,
     write: (added) => appendToTechnique(c, write, technique.id, added),
     message: (placed) => `The technique: ${count(placed.length)}.`,
   };
 }
 
-export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string; technique_id?: string }, photos: number): Promise<Target> {
+export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string; technique_id?: string }): Promise<Target> {
   const write = db(c.env, c.get("cook").token);
-  if (sent.technique_id !== undefined) return techniqueTarget(c, write, sent.technique_id, photos);
-  return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!, photos);
+  if (sent.technique_id !== undefined) return techniqueTarget(c, write, sent.technique_id);
+  return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!);
 }
 
 // Stores the photos where checkPlaces allowed, a second cover in the gallery, and answers each by place.
@@ -366,9 +380,12 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
       if (body.technique_id !== undefined) {
         throw new ApiError(400, "bad-request", "upload_link is for a recipe or a cook. Send a technique's photos as link or data.");
       }
-      const target = await photoTarget(c, body, 0);
-      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id);
-      const message = `Give the cook this address. Signed in to sudo.food as themselves, they pick where each photo goes and send up to ${maxPhotos} at once. It works for 24 hours.`;
+      const target = await photoTarget(c, body);
+      if (place) checkPlaces(target, place, 1);
+      const step = place && Number(place[0]!.slice("step:".length));
+      const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id, step === undefined ? undefined : { n: step, label: target.steps[step - 1]!.label });
+      const does = step === undefined ? `pick where each photo goes and send up to ${maxPhotos} at once` : `send up to ${maxPhotos} photos at once, all to step ${step}`;
+      const message = `Give the cook this address. Signed in to sudo.food as themselves, they ${does}. It works for 24 hours.`;
       return c.json({ ...link, message }, 200);
     }
     const photos = body.photos!;
@@ -376,7 +393,7 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
     if (data > dataPhotos * Number(c.env.PHOTO_MAX_BYTES)) {
       throw new ApiError(413, "too-much-data", `Send at most ${dataPhotos} photos as data in one call, or ask for an upload link.`);
     }
-    const target = await photoTarget(c, body, photos.length);
+    const target = await photoTarget(c, body);
     const unplaced = photos.map(() => target.unplaced);
     checkPlaces(target, place ?? unplaced, photos.length);
     if (confirm === true && place === undefined) throw new ApiError(400, "bad-request", "Send place for each photo.");

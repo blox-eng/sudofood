@@ -325,6 +325,7 @@ const startCook: Job = {
   title: "Start a cook",
   description:
     "Starts a cook of a published recipe for the cook's kitchen and servings, under an id you choose: a new UUID. " +
+    "Start one for a cook who will change ingredients too, then make each change with change_ingredient. " +
     "The same id and body again return the same cook, so a retry is safe. When the kitchen lacks what the recipe needs, the cook does not start: " +
     "the answer names what is missing and up to two recipes that fit. Without a saved kitchen the recipe is cooked as written. " +
     'Example: { id: "<new UUID>", recipe_id: "carbonara", servings: 2 }. Needs a sudo.food sign-in.',
@@ -336,36 +337,49 @@ const startCook: Job = {
   run: (args, { answer }) => answer("put_cook", args),
 };
 
-const replacements = ["swap_id", "ingredient_id", "name", "tags", "codes", "grams"];
-
-const swapIngredient: Job = {
-  name: "swap_ingredient",
-  title: "Swap an ingredient",
+const changeIngredient: Job = {
+  name: "change_ingredient",
+  title: "Change an ingredient",
   description:
-    "Sets what stands in for one ingredient line of the cook's cook while it cooks: a swap_id (get_cook's swaps_for lists them), an ingredient_id, " +
-    "or the cook's own name with tags. Each step of that ingredient then says what to use, and a step that heats it takes the safe target of a hotter food: " +
-    "read the steps' replacement_notes to the cook. clear: true puts the recipe's own ingredient back. Returns the cook. " +
-    'Example: { id: "<cook id>", line: "guanciale", ingredient_id: "pork" }. Needs a sudo.food sign-in.',
+    "Changes one ingredient of the cook's cook while it cooks. With line: a swap_id (get_cook's swaps_for lists them), an ingredient_id or the cook's own name swaps it, " +
+    "grams alone changes its amount, left_out: true leaves it out, and clear: true puts the recipe's back, or takes out one the cook added. " +
+    "With no line, name, tags and grams add an ingredient to step. Always send tags for meat, fish, egg or dairy: a step that heats it then takes its safe target. " +
+    "Read the steps' replacement_notes to the cook, and ask what message says. Returns the cook. " +
+    'Examples: { id: "<cook id>", line: "guanciale", ingredient_id: "pork" }; { id: "<cook id>", name: "honey", grams: 10, step: 2 }. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: true,
   access: "cook",
-  input: strictInput("swap_ingredient", {
-    ...fieldsOf("replace_ingredient", "params"),
-    clear: z.literal(true, { error: "clear is true, or left out." }).optional().openapi({ description: "true puts the recipe's own ingredient back." }),
+  input: strictInput("change_ingredient", {
+    id: fieldsOf("replace_ingredient", "params").id!,
+    line: fieldsOf("replace_ingredient", "params").line!.optional().openapi({ description: "The ingredient's id in the cook. Leave it out to add one." }),
+    clear: z.literal(true, { error: "clear is true, or left out." }).optional().openapi({ description: "true undoes the change." }),
     ...fieldsOf("replace_ingredient", "body"),
+    tags: fieldsOf("add_ingredient", "body").tags!,
+    step: fieldsOf("add_ingredient", "body").step!,
   }),
-  routes: ["replace_ingredient", "clear_replacement"],
+  routes: ["replace_ingredient", "clear_replacement", "add_ingredient"],
   run: async (args, { answer }) => {
-    const { id, line, clear, ...replacement } = args;
-    if (clear !== true) return answer("replace_ingredient", { id, line, ...replacement });
-    if (replacements.some((field) => replacement[field] !== undefined)) {
-      return refused('clear puts the recipe\'s own ingredient back: send it without swap_id, ingredient_id or name. Example: { id, line: "guanciale", clear: true }.');
+    const { id, line, clear, ...change } = args;
+    const sent = Object.keys(change).filter((field) => change[field] !== undefined);
+    if (line === undefined) {
+      if (clear || change.left_out) return refused("Send line too: the ingredient of the cook to change.");
+      if (change.name === undefined || sent.some((field) => !["name", "tags", "grams", "step"].includes(field))) {
+        return refused("To add an ingredient, send its name, tags and grams.");
+      }
+      return answer("add_ingredient", { id, ...change });
     }
-    return answer("clear_replacement", { id, line });
+    if (clear) {
+      if (sent.length > 0) return refused('clear puts the recipe\'s own ingredient back: send only id, line and clear. Example: { id, line: "guanciale", clear: true }.');
+      return answer("clear_replacement", { id, line });
+    }
+    if (change.step !== undefined) return refused("step is for an ingredient you add. To add one, leave out line; else leave out step.");
+    const other = sent.find((field) => field !== "left_out");
+    if (change.left_out && other !== undefined) return refused(`left_out leaves the ingredient out: send it alone, or send ${other} without it.`);
+    return answer("replace_ingredient", { id, line, ...change });
   },
 };
 
-const { attachment_ids: _photos, ...finishFields } = fieldsOf("update_cook", "body");
+const { attachment_ids: _photos, confirm: _confirm, ...finishFields } = fieldsOf("update_cook", "body");
 
 const finishCook: Job = {
   name: "finish_cook",
@@ -373,6 +387,9 @@ const finishCook: Job = {
   description:
     "Finishes the cook's cook: status done (the cook becomes public) or abandoned, a rating of 1 to 5, and notes. On a done cook it also adds or changes " +
     "the rating, the notes and, on someone else's recipe, a vote (up or down) with a vote_comment, public with the cook's handle. " +
+    "A cook with changed ingredients becomes the cook's own variation when it is done, live at once and credited to their handle. " +
+    "A client that shows forms asks the cook, so leave as_variation out. Without forms, ask the cook first and send their answer: as_variation: false keeps it a cook only. " +
+    "Give the cook variation's url, or tell them what no_variation says. notes stay on the cook; variation_note shows on the variation. " +
     'Example: { id: "<cook id>", status: "done", rating: 5, notes: "a bit salty" }. Add photos with add_photo. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: false,
@@ -508,7 +525,7 @@ const addPhoto: Job = {
   description:
     "Adds photos to the cook's own cook (cook_id), own recipe (recipe_id) or own technique draft (technique_id). There are three ways to send them: link, a public http or https address sudo.food fetches; " +
     "data, the file in base64, only for an image under about 45 KB; or upload_link: true with no photos, for a cook or a recipe, which answers an address for the cook to open on their phone, " +
-    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours. A phone photo goes by link or by upload_link. " +
+    "signed in to sudo.food, where they send up to 10 photos at once and pick each one's place, for 24 hours; with place: [\"step:3\"] they go on that step. You cannot read a photo on the cook's phone: send them an upload_link for it. " +
     "place says where each photo goes. On a recipe: cover shows first on the recipe page and in lists; gallery shows only on the recipe page; step:N shows under step N " +
     "on the recipe page and in that step while cooking, and makes a new version of a live recipe. On a cook: cook shows on the cook; step:N on that step's observation. On a technique: technique. " +
     "A cook's photos are its cook's alone until it is done, then show on the recipe page it cooked. Without place, a client that shows forms asks the cook; " +
@@ -526,7 +543,7 @@ const saveRecipe: Job = {
   name: "save_recipe",
   title: "Write a recipe",
   description:
-    "Writes the cook's own recipe. Without id it sends a new recipe as a draft, version 1: the fields of get_recipe's body, in grams for base_servings; " +
+    "Writes the cook's own recipe. Not for cooking with changes: use start_cook, then change_ingredient. Without id it sends a new recipe as a draft, version 1: the fields of get_recipe's body, in grams for base_servings; " +
     "based_on names the published recipe it is a variation of. With id it changes the fields sent (each replaces the one before): a draft changes in place, " +
     "and a live recipe's change goes live at once as a new version. attachment_ids replaces the whole list of the recipe's photos; to add a photo, use add_photo. " +
     "A variation asks first: a client that shows forms asks the cook what changed. Without forms, a step that still names an ingredient the recipe no longer has " +
@@ -554,10 +571,11 @@ const saveCookAsRecipe: Job = {
   title: "Save my cook as my version",
   description:
     "Saves the cook's done cook as their own variation of its recipe, live at once at its own address, credited to their handle: each swapped ingredient as its swap, " +
-    "each time, temperature or number recorded with record_step, and their note. Their photos come along: a step's under that step, the cook's own on the recipe, " +
+    "each time, temperature or number recorded with record_step, and their note. finish_cook does this by itself for a cook with changed ingredients. " +
+    "Use this for a cook kept as a cook only, a done cook with no change, or when no_variation says so. Their photos come along: a step's under that step, the cook's own on the recipe, " +
     "the first as the cover; a recipe holds 50, and photo_note says when some stayed behind. A core temperature below the safe one is never published: kept says where. " +
     "A client that shows forms asks the cook first, with what changed from the version cooked. Without forms it saves at once, unless a step still names an ingredient " +
-    "the variation no longer has: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
+    "the variation no longer has, or only a later step can heat a raw food the cook added: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
     "Saving the same cook again answers the same variation; change its title or note with save_recipe. Uses one of the cook's daily drafts. Give the cook the url. " +
     'Example: { id: "<cook id>", title: "Carbonara with bacon" }. Needs a sudo.food sign-in.',
   effect: "write",
@@ -568,18 +586,21 @@ const saveCookAsRecipe: Job = {
   run: (args, { answer }) => answer("save_cook_as_recipe", args),
 };
 
+// REST callers may name the address; an assistant never does, and never asks the cook about one.
+const { slug: _, ...publicationFields } = fieldsOf("publish_recipe", "body");
+
 const publishRecipe: Job = {
   name: "publish_recipe",
   title: "Put my recipe live",
   description:
-    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. A new recipe goes live at slug, its address, made from the title " +
-    "when left out; a live recipe keeps its address. It asks first: a client that shows forms asks the cook, who may change the address; without forms, " +
-    "confirm_needed gives the address to ask the cook about, then call again with confirm: true. Uses none of the cook's daily drafts. " +
-    'Example: { id: "<recipe id>", slug: "my-carbonara", confirm: true }. Needs a sudo.food sign-in.',
+    "Puts the newest draft version of the cook's recipe live, where anyone can read and cook it. Not for cooking with changes: use start_cook, then change_ingredient. sudo.food makes a new recipe's address from its title; " +
+    "a live recipe keeps its own. It asks first: a client that shows forms asks the cook; without forms, message is the question to ask the cook, " +
+    "then call again with confirm: true. Uses none of the cook's daily drafts. Once it is live, give the cook the url. " +
+    'Example: { id: "<recipe id>", confirm: true }. Needs a sudo.food sign-in.',
   effect: "write",
   idempotent: false,
   access: "cook",
-  input: strictInput("publish_recipe", { ...fieldsOf("publish_recipe", "params"), ...fieldsOf("publish_recipe", "body") }),
+  input: strictInput("publish_recipe", { ...fieldsOf("publish_recipe", "params"), ...publicationFields }),
   routes: ["publish_recipe"],
   run: (args, { answer }) => answer("publish_recipe", args),
 };
@@ -638,7 +659,7 @@ const reviewQueue: Job = {
   title: "Review the owner's queue",
   description:
     "Lists what waits for the owner, by kind. drafts: the recipes, techniques and equipment cooks sent, oldest first, each with its kind, id, version, " +
-    "sha256 and a suggested slug, which decide_draft takes. reports: the reported cooks, newest first, each with the reason and whether the cook is hidden; " +
+    "and sha256, which decide_draft takes. reports: the reported cooks, newest first, each with the reason and whether the cook is hidden; " +
     "act on one with moderate or remove_cook. activity: who called which tool, newest first, how it went and how long it took; it holds no arguments, tokens or emails. " +
     `Example: { kind: "drafts", filter: "kind:recipe" }. ${ownerOnly}`,
   effect: "read",
@@ -664,18 +685,18 @@ const reviewQueue: Job = {
 
 const decisions = { publish: "publish_draft", reject: "reject_draft", credit: "credit_recipe" } as const;
 type Decision = keyof typeof decisions;
-const decisionFields: Record<Decision, string[]> = { publish: ["kind", "version", "sha256", "slug"], reject: ["kind", "version"], credit: ["confirm"] };
+const decisionFields: Record<Decision, string[]> = { publish: ["kind", "version", "sha256"], reject: ["kind", "version"], credit: ["confirm"] };
 const draftFields = fieldsOf("publish_draft", "body");
 
 const decideDraft: Job = {
   name: "decide_draft",
   title: "Decide on a draft",
   description:
-    "The owner's decision on a draft from review_queue. publish puts it live under slug, when its content still has the sha256 review_queue gave: send kind, id, version, sha256 and slug. " +
+    "The owner's decision on a draft from review_queue. publish puts it live, when its content still has the sha256 review_queue gave: send kind, id, version and sha256. The answer gives its id. " +
     "reject rejects it, with kind, id and version: a recipe never published goes with it; a published recipe keeps its published versions. " +
     "credit makes the owner the author of a library recipe (id is the recipe's id), or of one the owner wrote that does not yet read as theirs; it asks first: " +
     "a client that shows forms asks the owner; without forms the answer says what would change, then call again with confirm: true. " +
-    `Example: { decision: "publish", kind: "recipe", id: "<draft id>", version: 1, sha256: "<sha256>", slug: "tomato-soup" }. ${ownerOnly}`,
+    `Example: { decision: "publish", kind: "recipe", id: "<draft id>", version: 1, sha256: "<sha256>" }. ${ownerOnly}`,
   effect: "write",
   idempotent: false,
   access: "owner",
@@ -685,7 +706,6 @@ const decideDraft: Job = {
     kind: draftFields.kind!.optional(),
     version: draftFields.version!.optional().openapi({ description: "The draft's version, as review_queue gives it: null for a technique or equipment." }),
     sha256: draftFields.sha256!.optional().openapi({ description: "The draft's sha256, as review_queue gives it." }),
-    slug: draftFields.slug!.optional().openapi({ description: "The address to publish it at: lowercase words joined by hyphens, such as tomato-soup." }),
     confirm: fieldsOf("credit_recipe", "body").confirm!,
   }),
   routes: Object.values(decisions),
@@ -775,7 +795,7 @@ export const jobs: Job[] = [
   saveKitchen,
   startCook,
   recordStep,
-  swapIngredient,
+  changeIngredient,
   finishCook,
   addPhoto,
   saveCookAsRecipe,

@@ -3,6 +3,7 @@ import type { Context } from "hono";
 import { type ApiEnv, type Cook, readerCook } from "../../auth/verify.ts";
 import { assetAllowed, networkMessage, restReadRefusal, writeRefusal } from "../../limits.ts";
 import { longWay } from "../../photos/places.ts";
+import { photoTypes } from "../../photos/send.ts";
 import { type Photo, stripMetadata } from "../../photos/strip.ts";
 import { fileKey, signedUrl, storageFetch, uploadKey, uploadSeconds } from "../../storage.ts";
 import { db } from "../../store/db.ts";
@@ -26,7 +27,6 @@ const attachments: FieldList = {
   },
 };
 
-export const photoTypes = ["image/jpeg", "image/png", "image/webp"] as const;
 export const photoMessage = "Photos must be JPEG, PNG or WebP under 5 MB.";
 
 const prepareBody = z.strictObject({
