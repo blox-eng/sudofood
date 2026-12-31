@@ -201,7 +201,7 @@ async function opened(c: Context<ApiEnv>, link: string): Promise<Opened> {
   if (session === null) return { status: 401, text: words.signIn, signIn: true };
   c.set("cook", session);
   try {
-    const target = await photoTarget(c, linked.sent, 0);
+    const target = await photoTarget(c, linked.sent);
     if (linked.step === undefined) return { target };
     const only = target.choices.find((choice) => choice.place === `step:${linked.step}`);
     return only ? { target, only } : { status: 410, text: words.noStep(linked.step) };
@@ -335,7 +335,7 @@ async function ownRecipeTarget(c: Context<ApiEnv>, recipe_id: string): Promise<{
   if (session === null) return { status: 401, text: words.signInAsAuthor };
   c.set("cook", session);
   try {
-    return { target: await photoTarget(c, { recipe_id }, 0) };
+    return { target: await photoTarget(c, { recipe_id }) };
   } catch (err) {
     if (err instanceof ApiError && err.status === 404) return { status: 403, text: words.notAuthor };
     if (err instanceof ApiError && err.status === 409) return { status: 409, text: err.message };

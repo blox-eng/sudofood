@@ -409,6 +409,9 @@ Architecture:
 - R1: `an egg added to the dough takes its target in the baking step, and the variation goes live` finished with no yes. It now sees the question first, then says yes, and its name ends "after a yes".
 - R2: "Add the peanut butter." in a step made that step stale for a cook who left out the butter, so nothing went live. A gone ingredient's word inside a kept one's name no longer counts. Test: `a kept ingredient whose name holds a gone one's is not stale`.
 - R2: several foods added to one step make one sentence: "Add the honey and salt." An ingredient added to no step is in no step's text.
+- R3: "holds 10 photos already" is not true of a step with 8 and a send of 3. Those get "Step 3 holds 8 photos already, and a step holds 10. Send at most 2 for it." An `upload_link` for a full step is refused when it is asked for.
+- R3: a recipe's limit of 50 photos is checked before the upload from the pages too. They passed 0 as the count, so only the database refused, after the photos were stored.
+- R3: the tests of a full step have a cook of their own (`tests/auth-setup.ts`), because one day of uploads and recipe changes does not hold them.
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 

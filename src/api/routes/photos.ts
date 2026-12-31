@@ -11,6 +11,7 @@ import { db } from "../../store/db.ts";
 import { etagOf } from "../etag.ts";
 import { ApiError, errorResponse, unavailable } from "../errors.ts";
 import { photoMessage } from "./attachments.ts";
+import { stepHolds } from "../save-variation.ts";
 import { draftError, draftResponses, draftWrite, ownTechniqueDraft, type Read, readRows } from "./catalog.ts";
 import { cookFull, dbError, noCook, ownCook } from "./cooks.ts";
 import { addOwnPhotos, changeOwnRecipe, ownRecipe, type RecipeChange, type VersionRow, versionColumns } from "./recipes.ts";
@@ -126,7 +127,7 @@ export const addPhoto = createRoute({
     ),
     412: errorResponse("The recipe changed while the photos were added. Nothing was added; call again."),
     413: errorResponse(`More than ${dataPhotos} photos' worth of data in one call, or more than 20 MB of photos in all.`),
-    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe, cook or technique would hold more than 50 photos."),
+    422: errorResponse("A link is not a photo sudo.food can fetch, a file is not a photo or is over 5 MB, or the recipe, cook or technique would hold more than 50 photos, or a recipe's step more than 10."),
     ...draftResponses,
   },
 });
@@ -215,7 +216,18 @@ async function stored(c: Context<ApiEnv>, photos: (() => Promise<Bytes>)[], plac
   }
 }
 
-async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string, photos: number): Promise<Target> {
+// The first step that has no room for the photos meant for it.
+function stepFull(steps: Steps, place: string[]): ApiError | undefined {
+  for (const [i, step] of steps.entries()) {
+    const held = ((step.attachment_ids as string[] | undefined) ?? []).length;
+    const more = place.filter((each) => each === `step:${i + 1}`).length;
+    if (more === 0 || held + more <= stepHolds) continue;
+    const way = held >= stepHolds ? `${held} photos already. Remove one first.` : `${held} photos already, and a step holds ${stepHolds}. Send at most ${stepHolds - held} for it.`;
+    return new ApiError(422, "attachment-limit", `Step ${i + 1} holds ${way}`);
+  }
+}
+
+async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string): Promise<Target> {
   const recipe = await ownRecipe(write, c.get("cook").userId, recipeId, true);
   const [newest] = await readRows<VersionRow>(write, `/recipe_versions?select=${versionColumns}&recipe_id=eq.${recipe.id}&order=version.desc&limit=1`);
   if (newest === undefined) throw unavailable();
@@ -233,7 +245,9 @@ async function recipeTarget(c: Context<ApiEnv>, write: Read, recipeId: string, p
       ...stepChoices(steps, photoPlaces.step),
     ],
     unplaced: "gallery",
-    full: () => (recipe.attachment_ids.length + photos > maxRecipePhotos ? new ApiError(422, "attachment-limit", `This recipe holds ${maxRecipePhotos} photos.`) : undefined),
+    full: (place) =>
+      stepFull(steps, place) ??
+      (recipe.attachment_ids.length + place.length > maxRecipePhotos ? new ApiError(422, "attachment-limit", `This recipe holds ${maxRecipePhotos} photos.`) : undefined),
     write: async (added, place) => {
       // Added to the list as it stands when written, so photos added at the same moment all stay.
       const on = (where: string) => added.filter((_, i) => place[i] === where);
@@ -326,7 +340,7 @@ async function appendToTechnique(c: Context<ApiEnv>, write: Read, techniqueId: s
 }
 
 // A technique's photos show only on the technique itself: one place.
-async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: string, photos: number): Promise<Target> {
+async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: string): Promise<Target> {
   const technique = await ownTechniqueDraft(c, write, techniqueId);
   return {
     noun: "technique",
@@ -336,17 +350,17 @@ async function techniqueTarget(c: Context<ApiEnv>, write: Read, techniqueId: str
     steps: [],
     choices: [{ place: "technique", label: "The technique", shows: photoPlaces.technique }],
     unplaced: "technique",
-    full: () =>
-      technique.attachment_ids.length + photos > maxTechniquePhotos ? new ApiError(422, "attachment-limit", `This technique holds ${maxTechniquePhotos} photos.`) : undefined,
+    full: (place) =>
+      technique.attachment_ids.length + place.length > maxTechniquePhotos ? new ApiError(422, "attachment-limit", `This technique holds ${maxTechniquePhotos} photos.`) : undefined,
     write: (added) => appendToTechnique(c, write, technique.id, added),
     message: (placed) => `The technique: ${count(placed.length)}.`,
   };
 }
 
-export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string; technique_id?: string }, photos: number): Promise<Target> {
+export function photoTarget(c: Context<ApiEnv>, sent: { recipe_id?: string; cook_id?: string; technique_id?: string }): Promise<Target> {
   const write = db(c.env, c.get("cook").token);
-  if (sent.technique_id !== undefined) return techniqueTarget(c, write, sent.technique_id, photos);
-  return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!, photos);
+  if (sent.technique_id !== undefined) return techniqueTarget(c, write, sent.technique_id);
+  return sent.cook_id !== undefined ? cookTarget(c, write, sent.cook_id) : recipeTarget(c, write, sent.recipe_id!);
 }
 
 // Stores the photos where checkPlaces allowed, a second cover in the gallery, and answers each by place.
@@ -366,7 +380,7 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
       if (body.technique_id !== undefined) {
         throw new ApiError(400, "bad-request", "upload_link is for a recipe or a cook. Send a technique's photos as link or data.");
       }
-      const target = await photoTarget(c, body, 0);
+      const target = await photoTarget(c, body);
       if (place) checkPlaces(target, place, 1);
       const step = place && Number(place[0]!.slice("step:".length));
       const link = await photosLink(c.env, target.noun === "recipe" ? "r" : "c", target.id, step);
@@ -379,7 +393,7 @@ export function addPhotoRoutes(app: OpenAPIHono<ApiEnv>) {
     if (data > dataPhotos * Number(c.env.PHOTO_MAX_BYTES)) {
       throw new ApiError(413, "too-much-data", `Send at most ${dataPhotos} photos as data in one call, or ask for an upload link.`);
     }
-    const target = await photoTarget(c, body, photos.length);
+    const target = await photoTarget(c, body);
     const unplaced = photos.map(() => target.unplaced);
     checkPlaces(target, place ?? unplaced, photos.length);
     if (confirm === true && place === undefined) throw new ApiError(400, "bad-request", "Send place for each photo.");

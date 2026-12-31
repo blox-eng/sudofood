@@ -14,7 +14,7 @@ import { addressTaken, askFirst, checkRecipeDraft, freeSlug, publishError, stale
 import { variationDiff } from "./variation-diff.ts";
 
 const recipeHolds = 50;
-const stepHolds = 10;
+export const stepHolds = 10;
 
 // The cook's photos for its variation: each observation's onto its step (1-based), in the order recorded,
 // and the cook's own onto the recipe, the first the cover. Publishing adds the step photos after the

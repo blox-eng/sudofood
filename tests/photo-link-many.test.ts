@@ -11,7 +11,7 @@ import { answerOf, modernTool } from "./mcp-client.ts";
 
 const fixture = inject("auth");
 type Who = { session: string; api: string };
-const [owner, stranger, author] = fixture.photoLinkCooks as [Who, Who, Who];
+const [owner, stranger, author, filler] = fixture.photoLinkCooks as [Who, Who, Who, Who];
 const api = "http://api.localhost:8787";
 const origin = "http://localhost:8787";
 const service = { apikey: env.SUPABASE_SECRET_KEY, authorization: `Bearer ${env.SUPABASE_SECRET_KEY}` };
@@ -132,8 +132,17 @@ async function current(id: string, who = owner) {
   return (await res.json()) as { version: number; attachment_ids: string[]; steps: { attachment_ids?: string[] }[] };
 }
 
+// Puts photos on step 3 with no upload, so none counts toward the cook's day.
+async function photosOnStep3(recipe: string, count: number, who: Who) {
+  const res = await fetch(`${fixture.setupUrl}/attachments/${decodeJwt(who.api).sub}/${count}`, { method: "POST" });
+  const attachment_ids = (await res.json()) as string[];
+  const { steps } = await current(recipe, who);
+  const changed = await asApi(who, "PATCH", `/recipes/${recipe}`, { steps: steps.map((step, n) => (n === 2 ? { ...step, attachment_ids } : step)) });
+  expect(changed.status, JSON.stringify(changed.body)).toBe(200);
+}
+
 afterAll(async () => {
-  for (const each of [owner, stranger, author]) {
+  for (const each of [owner, stranger, author, filler]) {
     const user = decodeJwt(each.api).sub;
     await fetch(`${env.SUPABASE_URL}/rest/v1/cooks?user_id=eq.${user}`, { method: "DELETE", headers: service });
     await fetch(`${env.SUPABASE_URL}/rest/v1/attachments?user_id=eq.${user}`, { method: "DELETE", headers: service });
@@ -413,6 +422,29 @@ describe("the upload link for one step", () => {
     expect(stepsWithPhotos(variation)).toEqual([3]);
   });
 
+  it("a full step says so before the upload", async () => {
+    const recipe = await bread(filler);
+    const path = await uploadLink(filler, { recipe_id: recipe, place: ["step:3"] });
+    const several = await uploadLink(filler, { recipe_id: recipe });
+    await photosOnStep3(recipe, 8, filler);
+    const before = await filesOf(filler);
+    const nearly = "Step 3 holds 8 photos already, and a step holds 10. Send at most 2 for it.";
+    for (const res of [await sendToStep(path, [jpeg, jpeg, jpeg], {}, filler), await send(several, [1, 2, 3].map(() => ({ place: "step:3" })), { as: filler })]) {
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(nearly);
+    }
+    await photosOnStep3(recipe, 10, filler);
+    const full = "Step 3 holds 10 photos already. Remove one first.";
+    for (const res of [await sendToStep(path, [jpeg], {}, filler), await send(several, [{ place: "cover" }, { place: "step:3" }], { as: filler })]) {
+      expect(res.status).toBe(422);
+      expect(await res.text()).toContain(full);
+    }
+    expect(await asApi(filler, "POST", "/photos", { recipe_id: recipe, upload_link: true, place: ["step:3"] })).toMatchObject({ status: 422, body: { detail: full } });
+    expect(await filesOf(filler)).toBe(before + 10);
+    expect(await current(recipe, filler)).toMatchObject({ version: 3 });
+    expect((await send(several, [{ place: "step:4" }], { as: filler })).status).toBe(200);
+  });
+
   it("a step that is not there is refused", async () => {
     const recipe = await bread();
     for (const [place, detail] of [
@@ -596,6 +628,15 @@ describe("the recipe page's own check and upload", () => {
     }
     expect(await filesOf(author)).toBe(before);
     expect(await current(recipe, author)).toMatchObject({ version: 1, attachment_ids: [] });
+  });
+
+  it("a full step says so before the upload", async () => {
+    const recipe = await bread(author);
+    await photosOnStep3(recipe, 10, author);
+    const before = await filesOf(author);
+    expect(await answer(await sendTo(recipe, [jpeg]))).toEqual({ status: 422, body: { message: "Step 3 holds 10 photos already. Remove one first." } });
+    expect(await filesOf(author)).toBe(before);
+    expect(await current(recipe, author)).toMatchObject({ version: 2 });
   });
 
   it("two sends at once lose no photo, and one that is refused says to send again", async () => {
