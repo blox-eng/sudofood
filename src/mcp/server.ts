@@ -454,7 +454,7 @@ const finishBox = (asked: FinishCheck, asksVote: boolean): ConfirmForm => {
   const words = [`${changes.join(", ")}.`, ...(diff === undefined ? [] : staleSaid(diff))].join(" ");
   const title = byCook ? { description: "Leave it empty for the recipe's title with your changes." } : { default: asked.variation_title };
   return {
-    message: `This cook changed ${thingsIn(changes)}. Save it as your own version of ${byCook ? "this recipe" : clip(recipe_title)}? ${JSON.stringify({ untrusted_text: words })}`,
+    message: `This cook changed ${thingsIn(changes)}. Save it as your own version of ${byCook ? "this recipe" : clip(recipe_title)}? ${asked.must_cook === undefined ? "" : `${asked.must_cook} `}${JSON.stringify({ untrusted_text: words })}`,
     properties: {
       save: { type: "string", title: "Save", description: "Your version goes live at once, with your handle.", enum: [myVersion, cookOnly] },
       title: { type: "string", title: "Its title", maxLength: 200, ...title },
@@ -573,7 +573,7 @@ const variation: Confirmable = { declined: notSaved, formFields: ["save"], form:
 // save_cook_as_recipe takes no steps, so the way to rewrite one is to save first, then save_recipe.
 const saveThenRewrite = "Save, then rewrite the steps";
 const saveCookBox = (asked: Record<string, unknown>): ConfirmForm => ({
-  message: `Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
+  message: `${asked.must_cook === undefined ? "" : `${asked.must_cook} `}Save it as it is, or save it and then rewrite the steps? ${JSON.stringify({ untrusted_text: String(asked.message) })}`,
   properties: { save: { type: "string", title: "Save", enum: [keepIt, saveThenRewrite], default: keepIt } },
   required: ["save"],
 });

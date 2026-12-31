@@ -575,7 +575,7 @@ const saveCookAsRecipe: Job = {
     "Use this for a cook kept as a cook only, a done cook with no change, or when no_variation says so. Their photos come along: a step's under that step, the cook's own on the recipe, " +
     "the first as the cover; a recipe holds 50, and photo_note says when some stayed behind. A core temperature below the safe one is never published: kept says where. " +
     "A client that shows forms asks the cook first, with what changed from the version cooked. Without forms it saves at once, unless a step still names an ingredient " +
-    "the variation no longer has: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
+    "the variation no longer has, or only a later step can heat a raw food the cook added: then it writes nothing and names the steps; ask the cook, call again with confirm: true, then rewrite them with save_recipe. " +
     "Saving the same cook again answers the same variation; change its title or note with save_recipe. Uses one of the cook's daily drafts. Give the cook the url. " +
     'Example: { id: "<cook id>", title: "Carbonara with bacon" }. Needs a sudo.food sign-in.',
   effect: "write",

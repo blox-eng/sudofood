@@ -403,6 +403,10 @@ Architecture:
 - Task 14: `codeFor` and `turnstilePassed` moved from `e2e/signin.spec.ts` to `e2e/cook.ts`, for both specs.
 - Task 14: `tests/web-type-scale.test.ts` finds the step list by `<ol class="steps">`, which now carries the site key. Only the pattern that finds it changed.
 - Added Task 14a: a sign-in service that is busy or down (429 or 5xx) signs nobody out. `currentSession` cleared the cookies on any failed refresh, and each recipe page view of a signed-in cook now runs it. Test: `a sign-in service that cannot answer signs nobody out, and one that says no does`. Commit: `fix(auth): a busy sign-in service signs nobody out`.
+- R1: the form and the preview speak to the cook, so they say "An ingredient you added in step 1 must be cooked in step 2 to be safe. Save it only if step 2 cooks it." Both answers carry it in `must_cook` too, so the MCP forms show it outside `untrusted_text`: it names no ingredient. Several foods or steps take the plural.
+- R1: with a stale step in the same cook, `no_variation` says the safety line first, then the stale step's own words, which hold the one way on.
+- R1: `as_variation: true` is a yes to this too, as it is for a stale step. Its description, and `save_cook_as_recipe`'s, now tell the assistant to ask whether the later step cooks the food.
+- R1: `an egg added to the dough takes its target in the baking step, and the variation goes live` finished with no yes. It now sees the question first, then says yes, and its name ends "after a yes".
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 

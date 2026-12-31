@@ -2,7 +2,7 @@
 import type { z } from "@hono/zod-openapi";
 import { readConfig } from "../config.ts";
 import { changeKey, changesOf } from "../domain/changes.ts";
-import { neverHeated, variationFromCook } from "../domain/replace.ts";
+import { heatedLater, listed, neverHeated, variationFromCook } from "../domain/replace.ts";
 import type { Cook } from "../domain/resolve.ts";
 import type { Version } from "../domain/version.ts";
 import { db } from "../store/db.ts";
@@ -126,10 +126,27 @@ const rawFood = () =>
     "An ingredient you added is never heated in this recipe, and it needs a safe temperature. sudo.food does not publish that. Your cook is saved.",
   );
 
+const stepsSaid = (steps: number[]) => `${steps.length === 1 ? "step" : "steps"} ${listed(steps)}`;
+
+// What the cook must say before a food that a later step may heat goes live, or undefined for no such
+// food. It names no ingredient, as rawFood does.
+function mustCook(foods: { steps: number[]; later: number }[]): { needs: string; only: string; ask: string } | undefined {
+  if (foods.length === 0) return undefined;
+  const pairs = Map.groupBy(foods, ({ steps, later }) => `${stepsSaid(steps)} must be cooked in step ${later} to be safe.`);
+  const needs = [...pairs].map(([where, some]) => `${some.length === 1 ? "An ingredient" : "Ingredients"} you added in ${where}`).join(" ");
+  const laters = [...new Set(foods.map(({ later }) => later))].sort((a, b) => a - b);
+  const cooks = `${stepsSaid(laters)} ${laters.length === 1 ? "cooks" : "cook"} ${foods.length === 1 ? "it" : "them"}`;
+  return {
+    needs,
+    only: `Save it only if ${cooks}.`,
+    ask: `Ask the cook if ${cooks}. If ${laters.length === 1 ? "it does" : "they do"}, call save_cook_as_recipe with confirm: true.`,
+  };
+}
+
 type Check = z.infer<typeof variationCheck>;
 // asks: nothing was written. Its title is the one the variation would have.
 // joined: the variation is an earlier cook's, as it was.
-type Saved = { status: 200; body: Variation; joined?: true } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string };
+type Saved = { status: 200; body: Variation; joined?: true } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string; heat?: ReturnType<typeof mustCook> };
 
 // The caller's own cook, already read, as their variation. The caller checks that the cook is done. With
 // join, a cook with the changes of an earlier one takes that one's live variation.
@@ -261,6 +278,13 @@ export async function saveVariation(
   // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
   await checkRecipeDraft(write, built);
   const diff = variationDiff(version, built);
+  const heat = confirm === true ? undefined : mustCook(heatedLater(version, cook.body as unknown as Cook));
+  if (heat !== undefined) {
+    const changes = askFirst(diff, false, version.title)?.message;
+    const way = confirm === false ? [heat.only, changes] : diff.stale.length === 0 ? [heat.ask, changes] : [heat.only, changes, rewriteAfterSave];
+    const body = { confirm_needed: true, message: [heat.needs, ...way].join(" "), diff, must_cook: `${heat.needs} ${heat.only}` };
+    return { status: 200, asks: true, body, title: built.title, heat };
+  }
   const asked = askFirst(diff, confirm, version.title, rewriteAfterSave);
   if (asked !== undefined) return { status: 200, asks: true, body: asked, title: built.title };
   const res = await write("/rpc/create_recipe_draft", {
@@ -318,17 +342,20 @@ export type Finished = { variation?: { id: string; url: string; kept?: string[];
 const joinedBefore = "You made these changes before, so this cook joined that variation. Its title and note stay as they are.";
 
 // The variation of a cook that was just finished. It never throws: the cook is finished whatever happens
-// here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it.
+// here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it,
+// and so does a food that only a later step may heat.
 export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted, yes: boolean): Promise<Finished> {
   try {
     const saved = await saveVariation(env, caller, cook, { ...wanted, join: true, ...(yes && { confirm: true }) });
     if ("asks" in saved) {
-      const steps = (saved.body.diff?.stale ?? []).map(({ step }) => step);
+      const { heat, body } = saved;
+      const steps = (body.diff?.stale ?? []).map(({ step }) => step);
+      if (heat !== undefined && steps.length === 0) return { no_variation: `${heat.needs} ${heat.ask}` };
       const [which, still, them] = steps.length === 1 ? ["Step", "names", "it"] : ["Steps", "name", "them"];
-      const numbers = steps.length === 1 ? steps[0] : `${steps.slice(0, -1).join(", ")} and ${steps.at(-1)}`;
       return {
         no_variation:
-          `${which} ${numbers} still ${still} an ingredient this cook does not use. ` +
+          (heat === undefined ? "" : `${heat.needs} ${heat.only} `) +
+          `${which} ${listed(steps)} still ${still} an ingredient this cook does not use. ` +
           `Ask the cook, then call save_cook_as_recipe with confirm: true and rewrite ${them} with save_recipe.`,
       };
     }
@@ -351,11 +378,11 @@ export async function previewFinish(env: Env, caller: Caller, cook: CookRow, wan
   try {
     const saved = await saveVariation(env, caller, cook, { ...wanted, confirm: false });
     if (!("asks" in saved) || saved.body.diff === undefined) return { confirm_needed: false };
-    const { diff } = saved.body;
+    const { diff, must_cook } = saved.body;
     const changes = changesOf(cook.body as unknown as Cook);
     const asked = `This cook changed ${thingsIn(changes)}: ${changes.join(", ")}. Save it as your own version of ${cook.body.title}?`;
-    const message = [asked, ...staleSaid(diff)].join(" ");
-    return { confirm_needed: true, message, changes, diff, variation_title: saved.title, recipe_title: cook.body.title, recipe_written_by_cook: cook.recipe_written_by_cook };
+    const message = [asked, ...(must_cook === undefined ? [] : [must_cook]), ...staleSaid(diff)].join(" ");
+    return { confirm_needed: true, message, must_cook, changes, diff, variation_title: saved.title, recipe_title: cook.body.title, recipe_written_by_cook: cook.recipe_written_by_cook };
   } catch (err) {
     return { confirm_needed: false, no_variation: whyNot(err) };
   }

@@ -214,7 +214,8 @@ const patchBody = z.strictObject({
     .openapi({
       description:
         "The cook's answer, when status done finishes a cook with changed ingredients: true makes it their own variation, live at once, and false keeps it a cook only. " +
-        "Left out, it goes live unless a step still names an ingredient that is gone.",
+        "Before true, ask too whether a later step cooks each raw food the cook added before it. " +
+        "Left out, it goes live unless a step still names an ingredient that is gone, or only a later step can heat a raw food the cook added.",
     }),
   variation_title: variationTitle.optional().openapi({ description: "The variation's title. Left out, the recipe's and the changes." }),
   variation_note: variationNote.optional().openapi({ description: "A note the variation shows everyone. notes stay on the cook." }),
@@ -317,6 +318,7 @@ const finishCheck = z
     message: z.string().optional(),
     changes: z.array(z.string()).optional().openapi({ description: "What the cook changed, such as 40 g sugar." }),
     diff: variationCheck.shape.diff,
+    must_cook: variationCheck.shape.must_cook,
     variation_title: z.string().optional().openapi({ description: "The title the variation would have." }),
     recipe_title: z.string().optional(),
     recipe_written_by_cook: z.boolean().optional(),
@@ -736,7 +738,7 @@ export const saveCookAsRecipe = createRoute({
     `${photoPlaces.cover} ${photoPlaces.step} ${photoPlaces.gallery} ` +
     "A core temperature below the safe one is never published: the answer's kept says where the recipe's stayed. " +
     "It checks first what changed from the version cooked: confirm: false writes nothing and answers the changes, to ask the cook; " +
-    "without confirm it saves, unless a step still names an ingredient the variation no longer has. " +
+    "without confirm it saves, unless a step still names an ingredient the variation no longer has, or only a later step can heat a raw food the cook added. " +
     "Saving the same cook again answers the same variation; with a new title or note it answers 409: change those with update_recipe. Uses one of your daily drafts. Give the cook the url. Needs a sudo.food sign-in.",
   request: {
     params: z.object({ id: cookId }),

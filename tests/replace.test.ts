@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadLibrary } from "../scripts/gen-library.ts";
 import type { Kitchen } from "../src/domain/fit.ts";
-import { neverHeated, pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
+import { heatedLater, neverHeated, pantryMatches, recipeFromCook, type Replacement, replacementsFor, variationFromCook, withReplacements } from "../src/domain/replace.ts";
 import { type Cook, resolve } from "../src/domain/resolve.ts";
 import { check } from "../src/domain/safety.ts";
 import { problems, type Version, versionSchema } from "../src/domain/version.ts";
@@ -213,6 +213,8 @@ describe("neverHeated", () => {
   it("an egg added to the dough takes its target in the baking step", () => {
     const { cook, variation, raw } = replayed(bread, adding(started(bread), { ...egg, step: 1 }));
     expect(raw).toBe(false);
+    expect(heatedLater(bread, cook)).toEqual([{ steps: [1], later: 6 }]);
+    expect(heatedLater(bread, withReplacements(bread, adding(started(bread), { ...egg, step: 6 }), heats))).toEqual([]);
     expect(cook.steps[0]!.replacement_notes).toEqual(["Add 50 g egg.", "egg must reach 72 °C in step 6."]);
     expect(cook.steps[5]).toMatchObject({ target: { core_c: 72, rest_minutes: 0 }, replacement_notes: ["a target of 72 °C for egg"] });
     expect(cook.steps[5]!.ingredient_ids).toContain("added-egg");
@@ -251,6 +253,7 @@ describe("neverHeated", () => {
     const mixed: Version = { ...bread, steps: bread.steps.map((step) => ({ ...step, ingredient_ids: step.technique === "bake" ? step.ingredient_ids.filter((id) => id !== "milk") : step.ingredient_ids })) };
     const swapped = replayed(mixed, replaced(started(mixed), "milk", own("beaten egg", ["egg"], 300)));
     expect(swapped.raw).toBe(false);
+    expect(heatedLater(mixed, swapped.cook)).toEqual([{ steps: [1], later: 6 }]);
     expect(swapped.cook.steps[5]!.target).toEqual({ core_c: 72, rest_minutes: 0 });
     expect(swapped.variation.steps[5]!.ingredient_ids).toContain("beaten-egg");
     expect(swapped.variation.steps[5]!.ingredient_ids).not.toContain("milk");

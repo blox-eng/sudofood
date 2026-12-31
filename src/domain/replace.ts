@@ -97,10 +97,11 @@ function laterHeat(version: Version, line: CookLine, holding: number[], standard
 }
 
 // The cook's steps with every change applied again from the recipe's own steps: a note on each step of a
-// changed line, and an added line in the step it goes in and in the later step that heats it. A line left out stays in its steps, which
-// safety.ts checks. A swap or an added food with a standard hotter than a target of its steps raises that
-// target, and gives its last heating step a target when it has none (the step targetProblems reads). For a
-// food with no known standard that replaces one with a standard, a warning there.
+// changed line, and an added line in the step it goes in and in the later step that heats it. A line left
+// out stays in its steps, which safety.ts checks. A swap or an added food with a standard hotter than a
+// target of its steps raises that target, and gives its last heating step a target when it has none (the
+// step targetProblems reads). For a food with no known standard that replaces one with a standard, a
+// warning there.
 export function withReplacements(version: Version, cook: Cook, heats: (technique: string) => boolean): Cook {
   const steps = cook.steps.map((step, n) => {
     const { replacement_notes: _, target: __, ...rest } = step;
@@ -174,7 +175,19 @@ export function neverHeated(cook: Cook, heats: (technique: string) => boolean): 
   return cook.ingredients.some((line) => newStandard(line) !== null && !cook.steps.some((step) => step.ingredient_ids.includes(line.id) && heats(step.technique)));
 }
 
-const listed = (names: string[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
+// The foods of the cook that only a later step can heat, by what that step lists, and the steps they went
+// in (from 1). A sauce can share its oil with a pan it never meets, so the cook must say that it does.
+export function heatedLater(version: Version, cook: Cook): { steps: number[]; later: number }[] {
+  return cook.ingredients.flatMap((line) => {
+    if (newStandard(line) === null) return [];
+    const own = line.added === undefined ? version.steps.flatMap((step, n) => (step.ingredient_ids.includes(line.id) ? [n + 1] : [])) : [line.added.step];
+    const steps = own.filter((n) => n !== undefined);
+    const later = cook.steps.findIndex((step, n) => step.ingredient_ids.includes(line.id) && !steps.includes(n + 1)) + 1;
+    return later === 0 ? [] : [{ steps, later }];
+  });
+}
+
+export const listed = (names: (string | number)[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
 // An id for a name, as a recipe line's: Latin letters and digits, or "added" when it has none.
 const idFor = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "added";

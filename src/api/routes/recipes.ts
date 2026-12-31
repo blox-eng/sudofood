@@ -289,6 +289,10 @@ export const variationCheck = z
       .optional()
       .openapi({ description: "true: nothing was written; ask the cook with message, then send confirm: true. false: nothing to ask." }),
     message: z.string().optional().openapi({ description: "What changed, to ask the cook; or, when done is false, why nothing was written." }),
+    must_cook: z
+      .string()
+      .optional()
+      .openapi({ description: "Present when a cook put in a raw food that only a later step may heat: ask the cook if that step cooks it. Save it only if it does." }),
     done: z.literal(false).optional().openapi({ description: "Present when the cook chose not to save in the form: nothing was written." }),
     diff: z
       .object({
