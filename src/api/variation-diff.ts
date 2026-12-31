@@ -30,10 +30,11 @@ export function variationDiff(base: Version, next: Version): VariationDiff {
     .filter((i) => !equal(base.steps[i], next.steps[i]))
     .map((i) => i + 1);
 
-  const kept = new Set(next.ingredients.flatMap(terms).map((term) => term.toLowerCase()));
+  const keptTerms = next.ingredients.flatMap(terms);
+  const kept = new Set(keptTerms.map((term) => term.toLowerCase()));
   const gone = removed.map((line) => terms(line).filter((term) => !kept.has(term.toLowerCase())));
   const stale = next.steps.flatMap((step, i) => {
-    const names = [...new Set(gone.flatMap((words) => firstSaid(step.text, words) ?? []))];
+    const names = [...new Set(gone.flatMap((words) => firstSaid(step.text, words, keptTerms) ?? []))];
     return names.length ? [{ step: i + 1, names }] : [];
   });
 
@@ -53,10 +54,13 @@ const perServing = (grams: number, servings: number) => Math.round((grams / serv
 
 const terms = (line: Line) => [line.name, ...line.tags];
 
-function firstSaid(text: string, words: string[]): string | undefined {
+const whole = (word: string, flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])${word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, flags);
+
+// The first of the words the text says, but not inside a kept term, as butter is in peanut butter.
+function firstSaid(text: string, words: string[], kept: string[]): string | undefined {
   for (const word of words) {
-    const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const found = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, "iu").exec(text);
+    const holding = kept.filter((term) => whole(word, "iu").test(term));
+    const found = whole(word, "iu").exec(holding.reduce((left, term) => left.replaceAll(whole(term, "giu"), " "), text));
     if (found) return found[0];
   }
   return undefined;

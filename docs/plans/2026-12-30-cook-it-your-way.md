@@ -407,6 +407,8 @@ Architecture:
 - R1: with a stale step in the same cook, `no_variation` says the safety line first, then the stale step's own words, which hold the one way on.
 - R1: `as_variation: true` is a yes to this too, as it is for a stale step. Its description, and `save_cook_as_recipe`'s, now tell the assistant to ask whether the later step cooks the food.
 - R1: `an egg added to the dough takes its target in the baking step, and the variation goes live` finished with no yes. It now sees the question first, then says yes, and its name ends "after a yes".
+- R2: "Add the peanut butter." in a step made that step stale for a cook who left out the butter, so nothing went live. A gone ingredient's word inside a kept one's name no longer counts. Test: `a kept ingredient whose name holds a gone one's is not stale`.
+- R2: several foods added to one step make one sentence: "Add the honey and salt." An ingredient added to no step is in no step's text.
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 

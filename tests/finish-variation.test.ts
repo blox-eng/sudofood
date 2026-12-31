@@ -307,6 +307,7 @@ describe("finishing a cook", () => {
     const gramsOf = Object.fromEntries(read.body.ingredients.map((line: any) => [line.name, line.grams]));
     expect(gramsOf).toEqual({ flour: 500, "whole milk kefir": 300, sugar: 40, yeast: 7, honey: 10 });
     const shown = await page(variation.id);
+    expect(shown).toContain("Add the honey.");
     for (const words of ["whole milk kefir", "honey", "40", `by ${handle}`]) expect(shown).toContain(words);
     const listed = /ingredients<\/span>([^]*?)<\/section>/.exec(shown)![1]!;
     expect(listed).not.toContain("butter");

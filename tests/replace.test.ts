@@ -474,6 +474,21 @@ describe("a replacement hotter than the line it replaces", () => {
     expect(recipe.verify_fields).toContain("/steps/3/target");
   });
 
+  it("the step of an added ingredient says to add it", () => {
+    const bread = sandwichBread();
+    const honey = { id: "added-honey", name: "honey", grams: 10, step: 2 };
+    const text = (cook: Cook, version = bread) => recipeFromCook(version, withReplacements(version, cook, heats)).steps.map((step) => step.text);
+    const own = bread.steps.map((step) => step.text);
+    const said = (words: string) => own.map((one, n) => (n === 1 ? `${one} ${words}` : one));
+    expect(text(adding(started(bread), honey))).toEqual(said("Add the honey."));
+    expect(text(adding(adding(started(bread), honey), { id: "added-salt", name: "salt", grams: 5, step: 2 }))).toEqual(said("Add the honey and salt."));
+    // In no step, or heated by a later one: no other step says to add it.
+    expect(text(adding(started(bread), { ...honey, step: undefined }))).toEqual(own);
+    expect(text(adding(started(bread), { id: "added-egg", name: "egg", tags: ["egg"], grams: 50, step: 2 }))).toEqual(said("Add the egg."));
+    const bare = { ...bread, steps: bread.steps.map((step, n) => (n === 1 ? { ...step, text: "Work in the butter" } : step)) };
+    expect(text(adding(started(bare), honey), bare)[1]).toBe("Work in the butter. Add the honey.");
+  });
+
   it("raises the frying step's target when chicken replaces the frying oil", () => {
     const calamari = body("calamari");
     const cook = withReplacements(calamari, replaced(cookOf("calamari"), "sunflower-oil", own("chicken", ["chicken"], 1000)), heats);
