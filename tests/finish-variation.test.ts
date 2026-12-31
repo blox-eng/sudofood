@@ -390,6 +390,29 @@ describe("finishing a cook", () => {
     expect((await recipesBy(cookB)).at(-1)).toEqual({ id: other.body.variation.id, status: "published" });
   });
 
+  it("an edited variation is not joined", async () => {
+    const honeyed = async () => {
+      const id = await startCook(cookA);
+      await add(cookA, id, { name: "acacia honey", grams: 10, step: 2 });
+      return id;
+    };
+    const first = await finish(cookA, await honeyed());
+    const { id: made } = first.body.variation;
+    const { body: recipe } = await send(undefined, "GET", `/recipes/${made}`);
+    // Another title leaves the ingredients as the cook made them.
+    expect((await send(cookA, "PATCH", `/recipes/${made}`, { title: `Selfpub finish ${run} renamed` })).status).toBe(200);
+    expect((await finish(cookA, await honeyed())).body.variation.id).toBe(made);
+    const ingredients = recipe.ingredients.filter((line: any) => line.name !== "acacia honey");
+    const steps = recipe.steps.map((step: any) => ({ ...step, ingredient_ids: step.ingredient_ids.filter((id: string) => id !== "acacia-honey") }));
+    const edited = await send(cookA, "PATCH", `/recipes/${made}`, { ingredients, steps, confirm: true });
+    expect(edited.status, edited.text).toBe(200);
+    const again = await finish(cookA, await honeyed());
+    expect(again.body.variation?.id, again.text).toEqual(expect.any(String));
+    expect(again.body.variation.id).not.toBe(made);
+    // The next cook joins the one that still has the honey.
+    expect((await finish(cookA, await honeyed())).body.variation.id).toBe(again.body.variation.id);
+  });
+
   it("a cook that joins an earlier variation says so when a title or note was sent", async () => {
     const amount = ++grams;
     const changed = async () => {

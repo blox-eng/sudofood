@@ -412,6 +412,7 @@ Architecture:
 - R3: "holds 10 photos already" is not true of a step with 8 and a send of 3. Those get "Step 3 holds 8 photos already, and a step holds 10. Send at most 2 for it." An `upload_link` for a full step is refused when it is asked for.
 - R3: a recipe's limit of 50 photos is checked before the upload from the pages too. They passed 0 as the count, so only the database refused, after the photos were stored.
 - R3: the tests of a full step have a cook of their own (`tests/auth-setup.ts`), because one day of uploads and recipe changes does not hold them.
+- R4: "still the ones that cook made" compares the live version with version 1, by ingredients and base servings. A new title, note, step text or photo still joins.
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 

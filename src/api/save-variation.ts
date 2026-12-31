@@ -11,7 +11,7 @@ import { ApiError, rewriteAfterSave, unavailable } from "./errors.ts";
 import { byLink, draftError, type Read, readRows } from "./routes/catalog.ts";
 import { type CookRow, type FinishCheck, noCook, type Variation } from "./routes/cooks.ts";
 import { addressTaken, askFirst, checkRecipeDraft, freeSlug, publishError, staleSaid, type variationCheck } from "./routes/recipes.ts";
-import { variationDiff } from "./variation-diff.ts";
+import { equal, variationDiff } from "./variation-diff.ts";
 
 const recipeHolds = 50;
 export const stepHolds = 10;
@@ -104,7 +104,8 @@ export async function savableLink(env: Env, id: string, userId: string) {
 }
 
 // The variation that an earlier done cook of the same recipe, with the same changes, became: the first
-// one, while it is live. The newest 100 of the caller's cooks are compared.
+// one, while it is live with the ingredients of its version 1, which that cook made. The newest 100 of the
+// caller's cooks are compared.
 async function sameChangesBefore(env: Env, userId: string, cook: CookRow): Promise<string | undefined> {
   const service = byLink(env);
   const earlier = await readRows<Pick<Cook, "ingredients" | "servings"> & { recipe_draft_id: string }>(
@@ -115,8 +116,17 @@ async function sameChangesBefore(env: Env, userId: string, cook: CookRow): Promi
   const key = changeKey(cook.body as unknown as Cook);
   const same = earlier.filter((one) => changeKey(one) === key).map((one) => one.recipe_draft_id);
   if (same.length === 0) return undefined;
-  const live = await readRows<{ id: string }>(service, `/recipes?select=id&author_id=eq.${userId}&status=eq.published&id=in.(${[...new Set(same)].join(",")})`);
-  return same.findLast((id) => live.some((recipe) => recipe.id === id));
+  type Made = { id: string; ingredients: Version["ingredients"]; servings: number };
+  const ids = [...new Set(same)].join(",");
+  const what = "ingredients:body->ingredients,servings:body->base_servings";
+  const [live, first] = await Promise.all([
+    readRows<Made>(service, `/recipes_current?select=id,${what}&author_id=eq.${userId}&status=eq.published&id=in.(${ids})`),
+    readRows<Made>(service, `/recipe_versions?select=id:recipe_id,${what}&version=eq.1&recipe_id=in.(${ids})`),
+  ]);
+  return same.findLast((id) => {
+    const now = live.find((recipe) => recipe.id === id);
+    return now !== undefined && equal(now, first.find((recipe) => recipe.id === id));
+  });
 }
 
 const rawFood = () =>
