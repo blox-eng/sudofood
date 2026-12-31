@@ -473,7 +473,7 @@ async function askToFinish(env: Env, ctx: ServerContext, caller: Caller, route: 
   if (!res.ok) return { answer: await errorResult(res) };
   const asked = (await res.json()) as FinishCheck;
   if (!asked.confirm_needed) return { no_variation: asked.no_variation };
-  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool: route.operationId, argsHash: await argsHash(args, []) }, ctx);
+  const requestState = await (await stateCodec(env)).mint({ kind: "confirm", tool: route.operationId, argsHash: await argsHash(args, []), heat: asked.must_cook !== undefined }, ctx);
   const confirm = confirmRequest(finishBox(asked, asked.can_vote === true && args.vote === undefined));
   return { answer: { result: inputRequired({ inputRequests: { confirm }, requestState }), outcome: "input_required" } };
 }
@@ -490,6 +490,7 @@ async function answerFinish(env: Env, ctx: ServerContext, caller: Caller, route:
     {
       ...args,
       as_variation: yes,
+      ...(yes && state.heat && { confirm: true }),
       ...(title?.success && { variation_title: title.data }),
       ...(voted !== undefined && args.vote === undefined && { vote: voted, ...(comment !== undefined && comment !== "" && { vote_comment: comment }) }),
     },

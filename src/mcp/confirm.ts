@@ -3,7 +3,8 @@
 // same call. A form asks for plain answers only, never a secret: the spec forbids form mode for them.
 import { type ClientCapabilities, inputRequired, inputResponse, type ServerContext } from "@modelcontextprotocol/server";
 
-export type ConfirmState = { kind: "confirm"; tool: string; argsHash: string };
+// heat: the form asked whether a later step cooks a raw food.
+export type ConfirmState = { kind: "confirm"; tool: string; argsHash: string; heat?: boolean };
 
 type Field =
   | { type: "string"; title: string; description?: string; default?: string; maxLength?: number; minLength?: number; enum?: string[] }

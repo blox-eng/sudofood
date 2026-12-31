@@ -159,12 +159,13 @@ type Check = z.infer<typeof variationCheck>;
 type Saved = { status: 200; body: Variation; joined?: true } | { status: 201; body: Variation } | { status: 200; asks: true; body: Check; title?: string; heat?: ReturnType<typeof mustCook> };
 
 // The caller's own cook, already read, as their variation. The caller checks that the cook is done. With
-// join, a cook with the changes of an earlier one takes that one's live variation.
+// join, a cook with the changes of an earlier one takes that one's live variation. confirm lets a stale
+// step through; heatAsked, a food that only a later step may heat. A save's confirm: true is both.
 export async function saveVariation(
   env: Env,
   { userId, token }: { userId: string; token: string },
   cook: CookRow,
-  { title, note, confirm, join = false }: { title?: string; note?: string; confirm?: boolean; join?: boolean },
+  { title, note, confirm, heatAsked = confirm === true, join = false }: { title?: string; note?: string; confirm?: boolean; heatAsked?: boolean; join?: boolean },
 ): Promise<Saved> {
   const { id } = cook;
   const service = byLink(env);
@@ -288,7 +289,7 @@ export async function saveVariation(
   // The cook's own token makes the draft, so the draft limit and the author are as for create_recipe.
   await checkRecipeDraft(write, built);
   const diff = variationDiff(version, built);
-  const heat = confirm === true ? undefined : mustCook(heatedLater(version, cook.body as unknown as Cook));
+  const heat = heatAsked ? undefined : mustCook(heatedLater(version, cook.body as unknown as Cook));
   if (heat !== undefined) {
     const changes = askFirst(diff, false, version.title)?.message;
     const way = confirm === false ? [heat.only, changes] : diff.stale.length === 0 ? [heat.ask, changes] : [heat.only, changes, rewriteAfterSave];
@@ -352,11 +353,12 @@ export type Finished = { variation?: { id: string; url: string; kept?: string[];
 const joinedBefore = "You made these changes before, so this cook joined that variation. Its title and note stay as they are.";
 
 // The variation of a cook that was just finished. It never throws: the cook is finished whatever happens
-// here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it,
-// and so does a food that only a later step may heat.
-export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted, yes: boolean): Promise<Finished> {
+// here. yes is the cook's own answer; without it, a step that names an ingredient that is gone stops it.
+// heatAsked says the cook was also asked about a food that only a later step may heat, which stops it too:
+// a yes to "save as mine" is no answer to that.
+export async function variationAtFinish(env: Env, caller: Caller, cook: CookRow, wanted: Wanted, yes: boolean, heatAsked: boolean): Promise<Finished> {
   try {
-    const saved = await saveVariation(env, caller, cook, { ...wanted, join: true, ...(yes && { confirm: true }) });
+    const saved = await saveVariation(env, caller, cook, { ...wanted, join: true, heatAsked, ...(yes && { confirm: true }) });
     if ("asks" in saved) {
       const { heat, body } = saved;
       const steps = (body.diff?.stale ?? []).map(({ step }) => step);

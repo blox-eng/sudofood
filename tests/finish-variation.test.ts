@@ -179,9 +179,10 @@ describe("an egg in a cold sauce whose oil also fries the chicken never goes liv
   const yolk = { name: "egg yolk", tags: ["egg"], grams: 20, step: 1 };
   const needs = "An ingredient you added in step 1 must be cooked in step 2 to be safe.";
   const onlyIf = `${needs} Save it only if step 2 cooks it.`;
-  const withYolk = async (token: string, recipe = sauce) => {
-    const id = await startCook(token, recipe);
-    await add(token, id, yolk);
+  // A name of its own for a cook that goes live: the same changes would join its variation, asked before.
+  const withYolk = async (token: string, name = yolk.name) => {
+    const id = await startCook(token, sauce);
+    await add(token, id, { ...yolk, name });
     return id;
   };
   const unwritten = async (token: string, id: string, before: unknown[]) => {
@@ -212,6 +213,55 @@ describe("an egg in a cold sauce whose oil also fries the chicken never goes liv
     await expectNone(cookC, id, before);
   });
 
+  it('a yes to "save as mine" is no yes to the heat question', async () => {
+    const before = await recipesBy(cookC);
+    const rest = await withYolk(cookC);
+    const alone = await send(cookC, "PATCH", `/cooks/${rest}`, { status: "done", confirm: true });
+    expect(alone.status, alone.text).toBe(400);
+    expect(alone.body.detail).toContain("confirm: true goes with as_variation: true.");
+    expect((await send(cookC, "GET", `/cooks/${rest}`)).body.status).toBe("cooking");
+    const done = await finish(cookC, rest, { as_variation: true });
+    expect(done.status, done.text).toBe(200);
+    expect(done.body.no_variation).toBe(mustCook(1, 2));
+    await expectNone(cookC, rest, before);
+
+    // An assistant, with no forms and with them.
+    const id = await withYolk(cookC, "hen egg yolk");
+    for (const forms of [noForms, undefined]) {
+      const sneaked = await modernTool(cookC, "finish_cook", { id, status: "done", as_variation: true, confirm: true }, {}, forms);
+      expect(sneaked.result.isError, JSON.stringify(sneaked)).toBe(true);
+      expect(JSON.stringify(sneaked)).toContain("Unknown input 'confirm'");
+    }
+    expect((await send(cookC, "GET", `/cooks/${id}`)).body.status).toBe("cooking");
+    const told = answerOf(await modernTool(cookC, "finish_cook", { id, status: "done", as_variation: true }, {}, noForms));
+    expect(told).toMatchObject({ status: "done", no_variation: mustCook(1, 2) });
+    const shown = await withYolk(cookC);
+    expect(answerOf(await modernTool(cookC, "finish_cook", { id: shown, status: "done", as_variation: true })).no_variation).toBe(mustCook(1, 2));
+    for (const each of [id, shown]) await expectNone(cookC, each, before);
+
+    const saved = answerOf(await modernTool(cookC, "save_cook_as_recipe", { id, confirm: true, title: `Selfpub finish ${run} yolk` }, {}, noForms));
+    expect((await send(undefined, "GET", `/recipes/${saved.id}`)).body.status).toBe("published");
+  });
+
+  it("a yes in a form that never showed the heat question is no yes to it", async () => {
+    const before = await recipesBy(cookC);
+    const id = await startCook(cookC, sauce);
+    await replace(cookC, id, "garlic", { grams: 7 });
+    const form = await modernTool(cookC, "finish_cook", { id, status: "done" });
+    await add(cookC, id, yolk);
+    const yes = { action: "accept", content: { save: "Save it as my version", vote: "Not now" } };
+    const done = answerOf(await modernTool(cookC, "finish_cook", { id, status: "done" }, { requestState: form.result.requestState, inputResponses: { confirm: yes } }));
+    expect(done.no_variation).toBe(mustCook(1, 2));
+    await expectNone(cookC, id, before);
+  });
+
+  it("the cook's yes over REST, with confirm: true, makes it live", async () => {
+    const id = await withYolk(cookC, "duck egg yolk");
+    const done = await finish(cookC, id, { as_variation: true, confirm: true });
+    const { steps } = (await send(undefined, "GET", `/recipes/${done.body.variation?.id}`)).body;
+    expect(steps?.[1].ingredient_ids, done.text).toContain("duck-egg-yolk");
+  });
+
   it("over MCP: the finish form and the save form say it, and a cancel writes nothing", async () => {
     const before = await recipesBy(cookC);
     const id = await withYolk(cookC);
@@ -236,13 +286,13 @@ describe("an egg in a cold sauce whose oil also fries the chicken never goes liv
   });
 
   it("a yes in the form makes it live with the egg and its target in that step", async () => {
-    const id = await withYolk(cookC);
+    const id = await withYolk(cookC, "quail egg yolk");
     const form = await modernTool(cookC, "finish_cook", { id, status: "done" });
     const yes = { action: "accept", content: { save: "Save it as my version", vote: "Not now" } };
     const done = answerOf(await modernTool(cookC, "finish_cook", { id, status: "done" }, { requestState: form.result.requestState, inputResponses: { confirm: yes } }));
     const { steps } = (await send(undefined, "GET", `/recipes/${done.variation.id}`)).body;
     expect(steps[1].target.core_c).toBe(74);
-    expect(steps[1].ingredient_ids).toContain("egg-yolk");
+    expect(steps[1].ingredient_ids).toContain("quail-egg-yolk");
   });
 
   it("names every such step once, beside a stale one", async () => {

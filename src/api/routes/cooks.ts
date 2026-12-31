@@ -175,6 +175,7 @@ const voteCommentMessage = "vote_comment is at most 500 characters.";
 export const variationTitle = z.string().min(1).max(200, "A title is at most 200 characters.").regex(/^[^<>]*$/, "A title holds no < or >.");
 const variationNote = z.string().min(1).max(4000, "A note is at most 4,000 characters.");
 
+const confirmAlone = "confirm: true goes with as_variation: true. It says the cook was asked if a later step cooks the raw food they added.";
 const patchBody = z.strictObject({
   status: z.enum(["done", "abandoned"]).optional().openapi({ description: "done makes the cook public; abandoned keeps it yours." }),
   rating: z
@@ -214,16 +215,20 @@ const patchBody = z.strictObject({
     .openapi({
       description:
         "The cook's answer, when status done finishes a cook with changed ingredients: true makes it their own variation, live at once, and false keeps it a cook only. " +
-        "Before true, ask too whether a later step cooks each raw food the cook added before it. " +
+        "true alone does not say that a later step cooks a raw food the cook added: no_variation then asks it. " +
         "Left out, it goes live unless a step still names an ingredient that is gone, or only a later step can heat a raw food the cook added.",
     }),
   variation_title: variationTitle.optional().openapi({ description: "The variation's title. Left out, the recipe's and the changes." }),
   variation_note: variationNote.optional().openapi({ description: "A note the variation shows everyone. notes stay on the cook." }),
   confirm: z
-    .literal(false, { error: "confirm is false, or left out. as_variation: true is the cook's yes." })
+    .boolean({ error: "confirm is true or false." })
     .optional()
-    .openapi({ description: "false writes nothing and answers what to ask the cook before a changed cook is finished." }),
-});
+    .openapi({
+      description:
+        "false writes nothing and answers what to ask the cook before a changed cook is finished. " +
+        "true, only with as_variation: true, says that the cook was asked what must_cook says, and that the later step does cook the food.",
+    }),
+}).refine((body) => body.confirm !== true || body.as_variation === true, confirmAlone);
 
 const stepBody = z.strictObject({ state: stepState });
 
@@ -1236,7 +1241,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       let answered: CookRow = { ...cook, retry_of: before.retry_of };
       let made: Finished = {};
       if (finished !== undefined && as_variation !== false && changesIn(answered).length > 0) {
-        made = await variationAtFinish(c.env, caller, answered, { title, note }, as_variation === true);
+        made = await variationAtFinish(c.env, caller, answered, { title, note }, as_variation === true, confirm === true);
         // The link to the variation moves updated_at, and so the ETag. The cook is finished: a read that fails is no error.
         answered = (await ownCook(c.env, id, userId).catch(() => undefined)) ?? answered;
       } else if (as_variation === true) made = { no_variation: notFinishing };
