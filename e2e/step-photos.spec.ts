@@ -87,7 +87,7 @@ test("a stranger and a signed-out reader see no + photo", { tag: "@hosts" }, asy
     const theirs = await reader.newPage();
     if (cookies.length > 0) await reader.addCookies(cookies);
     const thirdParty: string[] = [];
-    theirs.on("request", (request) => request.url().includes("challenges.cloudflare.com") && thirdParty.push(request.url()));
+    theirs.on("request", (request) => new URL(request.url()).hostname === "challenges.cloudflare.com" && thirdParty.push(request.url()));
     const asked = theirs.waitForResponse((res) => new URL(res.url()).pathname === `/photos/recipe/${slug}`);
     await theirs.goto(path);
     expect(await (await asked).json()).toEqual({ mine: false });
