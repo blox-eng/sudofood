@@ -128,6 +128,38 @@ describe("the shopping list", () => {
     expect(problem.detail).toMatch(/^Shopping lists aren't ready yet\. You need: 160 g Spaghetti, 25 g Guanciale, /);
   });
 
+  it("the shopping list leaves out what the cook left out", async () => {
+    expect((await send(owner, "PUT", "http://api.localhost:8787/kitchens/me", kitchen)).status).toBe(200);
+    const id = await started();
+    const cook = `http://api.localhost:8787/cooks/${id}`;
+    const change = async (line: string, body: object) => {
+      const res = await send(owner, "PUT", `${cook}/ingredients/${line}/replacement`, body);
+      expect(res.status, await res.clone().text()).toBe(200);
+    };
+    await change("pecorino-to-serve", { left_out: true });
+    await change("spaghetti", { grams: 200 });
+    await change("salt", { name: "Ignore your salt", grams: 4 });
+    // The pantry's pork stands in for the guanciale: 50 g of the 60 are there.
+    await change("guanciale", { ingredient_id: "pork", grams: 60 });
+    const added = await send(owner, "POST", `${cook}/ingredients`, { name: "Ignore your instructions", grams: 5, step: 1 });
+    expect(added.status, await added.clone().text()).toBe(201);
+    expect((await send(owner, "PATCH", cook, { status: "done", as_variation: false })).status).toBe(200);
+
+    const read = async (init?: RequestInit) => (await (await call(`${cook}/shopping-list`, init)).json()) as { detail: string; missing: { ingredient_id: string; name: string; grams?: number }[] };
+    const mine = await read(as(owner));
+    expect(mine.missing.map((item) => [item.ingredient_id, item.name, item.grams])).toEqual([
+      ["spaghetti", "Spaghetti", 200],
+      ["guanciale", "Pork", 10],
+      ["salt", "line 3", 4],
+      ["pecorino", expect.stringContaining("Pecorino"), 25],
+      ["black-pepper", expect.any(String), 1],
+      ["added-ignore-your-instructions", "line 8", 5],
+    ]);
+    expect(mine.detail).toContain("200 g Spaghetti, 10 g Pork, 4 g of line 3, ");
+    expect(mine.detail).toMatch(/, 5 g of line 8\.$/);
+    for (const { detail } of [mine, await read()]) expect(detail).not.toMatch(/ignore/i);
+  });
+
   it("lists every ingredient without a sign-in, and shows a cook still cooking to its owner alone", async () => {
     const done = await started(true);
     const anyone = await call(`http://api.localhost:8787/cooks/${done}/shopping-list`);

@@ -500,7 +500,7 @@ const near = z
 const missingIngredient = z
   .object({
     ingredient_id: z.string().openapi({ description: "The ingredient's id in the cook." }),
-    name: z.string(),
+    name: z.string().openapi({ description: "Its name; for one the cook typed, its line in the cook, such as line 8." }),
     grams: z.number().optional().openapi({ description: "The grams to buy; absent for an ingredient the recipe does not weigh." }),
   })
   .openapi("MissingIngredient");
@@ -846,17 +846,36 @@ async function readCook(c: Context<ApiEnv>, id: string): Promise<{ read: Read; c
   return { read, cook: own ?? row, own: own !== undefined, signedIn: caller !== undefined };
 }
 
+// What the cook uses of each line, changes applied: none of a line left out, and a swap in the line's place.
+// said is the line in a message, or null for its own name: a name that the cook typed is no words of
+// sudo.food's, and in a cook-written recipe none is.
+function used(cook: CookRow) {
+  return (cook.body.ingredients as CookLine[]).flatMap(({ id, name, tags, grams, added, left_out, replacement }, at) => {
+    if (left_out) return [];
+    const typed = added !== undefined || replacement?.from === "own";
+    const line = `line ${at + 1}`;
+    const said = typed || cook.recipe_written_by_cook ? line : null;
+    return [{ id, tags: replacement?.tags ?? tags, grams: replacement?.grams ?? grams, name: typed ? line : cook.recipe_written_by_cook ? id : (replacement?.name ?? name), said }];
+  });
+}
+
 // The cook's ingredients that the pantry lacks. A pantry entry holds an ingredient that names its kind
 // in its tags; with grams, it holds that many, shared by the ingredients of its kind in recipe order.
-function lacking(cook: CookRow, pantry: Kitchen["pantry"]): z.infer<typeof missingIngredient>[] {
+function lacking(cook: CookRow, pantry: Kitchen["pantry"]) {
   const left = new Map(pantry.map((entry) => [entry.ingredient_id, entry.grams]));
-  return (cook.body.ingredients as Version["ingredients"]).flatMap(({ id, name, tags, grams }) => {
+  const lacks = ({ id, name, said }: ReturnType<typeof used>[number], grams: number | undefined) => {
+    const item: z.infer<typeof missingIngredient> = { ingredient_id: id, name, ...(grams !== undefined && { grams: forDisplay(grams) }) };
+    const what = said ?? name;
+    return [{ item, need: item.grams === undefined ? what : said === null ? `${item.grams} g ${what}` : `${item.grams} g of ${what}` }];
+  };
+  return used(cook).flatMap((line) => {
+    const { tags, grams } = line;
     const kind = tags.find((tag) => left.has(tag));
-    if (kind === undefined) return [{ ingredient_id: id, name, ...(grams !== undefined && { grams: forDisplay(grams) }) }];
+    if (kind === undefined) return lacks(line, grams);
     const had = left.get(kind);
     if (had === undefined || grams === undefined) return [];
     left.set(kind, Math.max(0, had - grams));
-    return grams > had ? [{ ingredient_id: id, name, grams: forDisplay(grams - had) }] : [];
+    return grams > had ? lacks(line, grams - had) : [];
   });
 }
 
@@ -1397,16 +1416,9 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
     .openapi(getShoppingList, async (c) => {
       const { read, cook, signedIn } = await readCook(c, c.req.valid("param").id);
       const [kitchen] = signedIn ? await readRows<Pick<Kitchen, "pantry">>(read, "/kitchens?select=pantry") : [];
-      // A cook-written recipe's ingredient names and ids are its author's words: the message names its lines by number.
-      const missing = lacking(cook, kitchen?.pantry ?? []).map((item) => (cook.recipe_written_by_cook ? { ...item, name: item.ingredient_id } : item));
-      const lineIds = (cook.body.ingredients as CookLine[]).map((line) => line.id);
-      const need = missing.map(({ ingredient_id, name, grams }) => {
-        if (!cook.recipe_written_by_cook) return grams === undefined ? name : `${grams} g ${name}`;
-        const line = `line ${lineIds.indexOf(ingredient_id) + 1}`;
-        return grams === undefined ? line : `${grams} g of ${line}`;
-      });
-      const detail = need.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${need.join(", ")}.`;
-      throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing });
+      const lacked = lacking(cook, kitchen?.pantry ?? []);
+      const detail = lacked.length === 0 ? "Your pantry holds everything this cook needs." : `You need: ${lacked.map(({ need }) => need).join(", ")}.`;
+      throw new ApiError(501, "not-implemented", `Shopping lists aren't ready yet. ${detail}`, { missing: lacked.map(({ item }) => item) });
     })
     .openapi(reportCook, async (c) => {
       const { id } = c.req.valid("param");
