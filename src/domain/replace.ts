@@ -7,14 +7,14 @@ import type { Ingredient, Version } from "./version.ts";
 const maxTitle = 200;
 
 // What stands in for a recipe line in one cook: one of the recipe's swaps, a kind from the pantry, or
-// the cook's own words; from "amount", it is the line itself at other grams. A pantry replacement's id is
+// the cook's own words; from "amount", it is the line itself at other grams. One for a line with no weight has none. A pantry replacement's id is
 // the kind's id; never the pantry item's codes.
 export type Replacement = {
   from: "swap" | "pantry" | "own" | "amount";
   id: string;
   name: string;
   tags: string[];
-  grams: number;
+  grams?: number;
   grade?: string;
   link_ids?: string[];
 };
@@ -22,6 +22,8 @@ export type Replacement = {
 type Offer = Replacement & { from: "swap" | "pantry" };
 
 export type PantryMatch = { match: "have" } | { match: "swap"; swap_id: string } | { match: "can-replace"; ingredient_id: string };
+
+export const gramsOf = (grams: number | undefined) => (grams === undefined ? {} : { grams });
 
 type PantryItem = Kitchen["pantry"][number];
 
@@ -56,7 +58,7 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
     name: swap.name,
     tags: swap.tags ?? [],
     ...(swap.grade !== undefined && { grade: swap.grade }),
-    grams: swap.grams ?? line.grams ?? 0,
+    ...gramsOf(swap.grams ?? line.grams),
   }));
   const links = new Set([...(line.link_ids ?? []), ...(line.swaps ?? []).flatMap((swap) => swap.link_ids ?? [])]);
   const tagged = new Set(kindsTagged(line.tags, catalog).map((kind) => kind.id));
@@ -65,7 +67,7 @@ export function replacementsFor(version: Pick<Version, "ingredients">, lineId: s
     const kind = catalog.ingredients.find((one) => one.id === item.ingredient_id);
     const shares = tagged.has(item.ingredient_id) || (item.link_ids ?? []).some((id) => links.has(id));
     if (kind === undefined || !shares || pantryKinds.some((offer) => offer.id === kind.id)) continue;
-    pantryKinds.push({ from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(item.grade !== undefined && { grade: item.grade }), grams: line.grams ?? 0 });
+    pantryKinds.push({ from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(item.grade !== undefined && { grade: item.grade }), ...gramsOf(line.grams) });
   }
   return [...swaps, ...pantryKinds];
 }
@@ -154,9 +156,9 @@ export function withReplacements(version: Version, cook: Cook, heats: (technique
     } else if (line.left_out) {
       say(`left out: ${line.name}`);
     } else if (replacement?.from === "amount") {
-      say(`Use ${weighed(replacement.grams)} ${line.name}${line.grams === undefined ? "" : `, not ${weighed(line.grams)}`}.`);
+      say(`Use ${weighed(replacement.grams!)} ${line.name}${line.grams === undefined ? "" : `, not ${weighed(line.grams)}`}.`);
     } else if (replacement !== undefined) {
-      say(`Use ${replacement.name} in place of ${line.name}, ${weighed(replacement.grams)}.`);
+      say(`Use ${replacement.name} in place of ${line.name}${replacement.grams === undefined ? "" : `, ${weighed(replacement.grams)}`}.`);
       const standard = hottestFor(replacement.tags, replacement.name);
       const last = lastHeating(holding);
       if (standard !== null) reach(standard, replacement.name, holding);
@@ -196,8 +198,8 @@ const idFor = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-"
 // each changed line at its new grams, written as its replacement or gone, the added lines last, and
 // every raised target kept, its path in verify_fields.
 export function recipeFromCook(version: Version, cook: Cook, title?: string): Version {
-  // A trace never scales back to 0 g, which no recipe line may hold.
-  const scaleBack = (grams: number) => (grams > 0 ? Math.max(0.1, Math.round((grams * version.base_servings * 10) / cook.servings) / 10) : 0);
+  // A trace never scales back to 0 g, which no recipe line may hold. Older cooks have 0 g for no weight.
+  const scaleBack = (grams: number | undefined) => (grams ? { grams: Math.max(0.1, Math.round((grams * version.base_servings * 10) / cook.servings) / 10) } : {});
   const taken = new Set(version.ingredients.map((line) => line.id));
   const freeId = (wanted: string, own?: string) => {
     // Room for a number within the schema's 63 characters.
@@ -222,7 +224,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
     }
     moved.set(n, ingredients.length);
     if (replacement === undefined) ingredients.push(line);
-    else if (replacement.from === "amount") ingredients.push({ ...line, grams: scaleBack(replacement.grams) });
+    else if (replacement.from === "amount") ingredients.push({ ...line, ...scaleBack(replacement.grams) });
     else {
       const id = freeId(replacement.id, line.id);
       renamed.set(line.id, id);
@@ -231,7 +233,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
         id,
         name: replacement.name,
         tags: replacement.tags,
-        grams: scaleBack(replacement.grams),
+        ...scaleBack(replacement.grams),
         part: line.part,
         role: line.role,
         ...(replacement.from === "own" && replacement.link_ids !== undefined && { link_ids: replacement.link_ids }),
@@ -241,7 +243,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   const added = cook.ingredients.flatMap((line) => {
     if (line.added === undefined) return [];
     const id = freeId(idFor(line.name));
-    ingredients.push({ id, name: line.name, tags: line.tags, grams: scaleBack(line.grams ?? 0), part: "added", role: "seasoning" });
+    ingredients.push({ id, name: line.name, tags: line.tags, ...scaleBack(line.grams), part: "added", role: "seasoning" });
     return [{ id, from: line.id, name: line.name, step: line.added.step }];
   });
 

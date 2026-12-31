@@ -390,6 +390,23 @@ describe("finishing a cook", () => {
     expect((await recipesBy(cookB)).at(-1)).toEqual({ id: other.body.variation.id, status: "published" });
   });
 
+  it("a swap of an unweighed ingredient goes live", async () => {
+    const roast = `${bread}-roast`;
+    await publish(roastWithSauce(), `Selfpub finish ${run} roast`, roast);
+    const id = await startCook(cookA, roast);
+    const pantry = await send(cookA, "PUT", `/cooks/${id}/ingredients/pepper/replacement`, { name: "chili flakes" });
+    const line = pantry.body.body.ingredients.find((one: any) => one.id === "pepper");
+    expect(line.replacement).not.toHaveProperty("grams");
+    expect(pantry.body.body.steps[1].replacement_notes).toEqual(["Use chili flakes in place of pepper, to taste."]);
+    const shown = await worker.fetch(new Request(`${api}/cooks/${id}`, { headers: { authorization: `Bearer ${cookA}`, accept: "text/markdown" } }), env);
+    expect(await shown.text()).toContain("- chili flakes (in place of pepper, to taste)");
+    const done = await finish(cookA, id);
+    expect(done.body.variation, done.text).toBeDefined();
+    const { ingredients } = (await send(undefined, "GET", `/recipes/${done.body.variation.id}`)).body;
+    expect(ingredients.find((one: any) => one.id === "chili-flakes")).not.toHaveProperty("grams");
+    expect(ingredients.some((one: any) => one.id === "pepper")).toBe(false);
+  });
+
   it("an edited variation is not joined", async () => {
     const honeyed = async () => {
       const id = await startCook(cookA);

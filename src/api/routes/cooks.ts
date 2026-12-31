@@ -4,7 +4,7 @@ import { type ApiEnv, readerCook } from "../../auth/verify.ts";
 import { changesOf } from "../../domain/changes.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { offCredit } from "../../domain/links.ts";
-import { pantryMatches, type Replacement, replacementsFor, withReplacements } from "../../domain/replace.ts";
+import { gramsOf, pantryMatches, type Replacement, replacementsFor, withReplacements } from "../../domain/replace.ts";
 import { type Cook, type Refusal, resolve } from "../../domain/resolve.ts";
 import { check } from "../../domain/safety.ts";
 import { closest } from "../../domain/text.ts";
@@ -564,7 +564,7 @@ const offerSchema = z
     id: z.string(),
     name: z.string(),
     tags: z.array(z.string()),
-    grams: z.number().openapi({ description: "Grams for this cook's servings." }),
+    grams: z.number().optional().openapi({ description: "Grams for this cook's servings; absent for an ingredient the recipe does not weigh." }),
     grade: z.string().optional(),
     recipe_written_by_cook: cookFields.recipe_written_by_cook,
   })
@@ -1320,7 +1320,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
         if (line.id === cook.body.main) throw new ApiError(422, "main-ingredient", "That is what this recipe is. Find another recipe with find_recipes.");
         return c.json(await changeLines(c, cook, changing(lineId, { left_out: true })), 200);
       }
-      const grams = sent.grams ?? line.grams ?? 0;
+      const grams = sent.grams ?? line.grams;
       let replacement: Replacement | undefined;
       if (sent.swap_id !== undefined) {
         const swap = replacementsFor({ ingredients: [line] }, lineId, [], { ingredients: [] }).find((offer) => offer.id === sent.swap_id);
@@ -1337,17 +1337,17 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
           throw new ApiError(404, "not-found", missingDetail("ingredient", sent.ingredient_id, closest(sent.ingredient_id, ids), "See them all at /ingredients."));
         }
         const grade = kitchen?.pantry.find((item) => item.ingredient_id === kind.id)?.grade;
-        replacement = { from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(grade !== undefined && { grade }), grams };
+        replacement = { from: "pantry", id: kind.id, name: kind.name, tags: kind.tags, ...(grade !== undefined && { grade }), ...gramsOf(grams) };
       } else if (sent.name === undefined) {
         const swapped = line.replacement !== undefined && line.replacement.from !== "amount";
         // The amount the cook was shown is the recipe's own, and no change.
-        const own = line.grams !== undefined && forDisplay(grams) === forDisplay(line.grams);
+        const own = line.grams !== undefined && forDisplay(sent.grams!) === forDisplay(line.grams);
         if (swapped) replacement = { ...line.replacement!, grams };
         else if (!own) replacement = { from: "amount", id: line.id, name: line.name, tags: line.tags, grams };
       } else {
         const { name } = sent;
         const link_ids = sent.codes && sent.codes.length > 0 ? await linkIdsFor(c.env, sent.codes, c.get("cook").userId) : undefined;
-        replacement = { from: "own", id: ownId(name), name, tags: sent.tags ?? [], grams, ...(link_ids !== undefined && { link_ids }) };
+        replacement = { from: "own", id: ownId(name), name, tags: sent.tags ?? [], ...gramsOf(grams), ...(link_ids !== undefined && { link_ids }) };
       }
       return c.json(await changeLines(c, cook, changing(lineId, replacement === undefined ? {} : { replacement })), 200);
     })

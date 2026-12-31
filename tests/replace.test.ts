@@ -442,6 +442,17 @@ describe("recipeFromCook", () => {
     expect(ownEgg.ingredients.map((one) => one.id)).toContain("egg-2");
   });
 
+  it("a swap for an unweighed line has no weight, nor one stored as 0 g", () => {
+    const plain: Version = { ...carbonara, ingredients: carbonara.ingredients.map(({ grams, ...line }) => (line.id === "pancetta" ? line : { ...line, ...(grams !== undefined && { grams }) })) };
+    const { grams: _, ...bacon } = own("bacon", ["bacon"], 0);
+    expect(replacementsFor(plain, "pancetta", pantry({ ingredient_id: "pork" }), catalog)[0]).not.toHaveProperty("grams");
+    for (const replacement of [bacon, { ...bacon, grams: 0 }]) {
+      const recipe = recipeFromCook(plain, withReplacements(plain, replaced(started(plain), "pancetta", replacement), heats));
+      expect(problems(versionSchema, recipe)).toEqual([]);
+      expect(recipe.ingredients.find((line) => line.id === "bacon")).not.toHaveProperty("grams");
+    }
+  });
+
   it("scales the grams back to the recipe's servings", () => {
     const recipe = recipeFromCook(carbonara, chicken(cookOf("carbonara", 4), 140));
     expect(recipe.ingredients.find((one) => one.id === "chicken-thigh")!.grams).toBe(70);

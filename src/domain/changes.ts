@@ -20,7 +20,7 @@ export function changesOf(cook: Cook): string[] {
     const kind = kindOf(line);
     if (kind === "left out") out.push(`no ${line.name}`);
     else if (kind === "added") rest.push(`${forDisplay(line.grams ?? 0)} g ${line.name} added`);
-    else if (kind === "amount") rest.push(`${forDisplay(line.replacement!.grams)} g ${line.name}`);
+    else if (kind === "amount") rest.push(`${forDisplay(line.replacement!.grams!)} g ${line.name}`);
     else if (kind === "swap") rest.push(`${line.replacement!.name} for ${line.name}`);
   }
   return [...rest, ...out];

@@ -414,6 +414,7 @@ Architecture:
 - R3: the tests of a full step have a cook of their own (`tests/auth-setup.ts`), because one day of uploads and recipe changes does not hold them.
 - R4: "still the ones that cook made" compares the live version with version 1, by ingredients and base servings. A new title, note, step text or photo still joins.
 - R5: a swap is on the list too, with its own name and grams: the list asked for the guanciale that the cook had swapped for pork. A name the cook typed reads "line 8" in the message and in `missing`, which has no `untrusted_text` over REST.
+- R6: the offers for an unweighed ingredient have no `grams` either. A cook stored with 0 g, from before this change, becomes a variation with no weight on that line.
 
 ## Review, round 1 (at 717ef20): two Important, five Minor
 
