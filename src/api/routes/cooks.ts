@@ -4,7 +4,7 @@ import { type ApiEnv, readerCook } from "../../auth/verify.ts";
 import { changesOf } from "../../domain/changes.ts";
 import { type Catalog, type Kitchen, stepNeeds } from "../../domain/fit.ts";
 import { offCredit } from "../../domain/links.ts";
-import { gramsOf, pantryMatches, type Replacement, replacementsFor, withReplacements } from "../../domain/replace.ts";
+import { gramsOf, idFor, pantryMatches, type Replacement, replacementsFor, withReplacements } from "../../domain/replace.ts";
 import { type Cook, type Refusal, resolve } from "../../domain/resolve.ts";
 import { check } from "../../domain/safety.ts";
 import { closest } from "../../domain/text.ts";
@@ -945,12 +945,9 @@ const cookStepHolds = 50;
 
 const changesIn = (cook: CookRow) => changesOf(cook.body as unknown as Cook);
 
-// A line's id for the cook's own name: Latin letters and digits, or "own" when it has none.
-const ownId = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "own";
-
 // An added line's id, never one the cook has, within the 63 characters of an id.
 function addedId(lines: CookLine[], name: string): string {
-  const base = `added-${ownId(name)}`.slice(0, 60).replace(/-$/, "");
+  const base = `added-${idFor(name, "own")}`.slice(0, 60).replace(/-$/, "");
   let id = base;
   for (let n = 2; lines.some((line) => line.id === id); n++) id = `${base}-${n}`;
   return id;
@@ -1347,7 +1344,7 @@ export function addCookRoutes(app: OpenAPIHono<ApiEnv>) {
       } else {
         const { name } = sent;
         const link_ids = sent.codes && sent.codes.length > 0 ? await linkIdsFor(c.env, sent.codes, c.get("cook").userId) : undefined;
-        replacement = { from: "own", id: ownId(name), name, tags: sent.tags ?? [], ...gramsOf(grams), ...(link_ids !== undefined && { link_ids }) };
+        replacement = { from: "own", id: idFor(name, "own"), name, tags: sent.tags ?? [], ...gramsOf(grams), ...(link_ids !== undefined && { link_ids }) };
       }
       return c.json(await changeLines(c, cook, changing(lineId, replacement === undefined ? {} : { replacement })), 200);
     })

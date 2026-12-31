@@ -191,8 +191,8 @@ export function heatedLater(version: Version, cook: Cook): { steps: number[]; la
 
 export const listed = (names: (string | number)[]) => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 
-// An id for a name, as a recipe line's: Latin letters and digits, or "added" when it has none.
-const idFor = (name: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || "added";
+// An id for a name, as a recipe line's: Latin letters and digits, or the word given when it has none.
+export const idFor = (name: string, without: string) => name.toLowerCase().replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-|-$/g, "") || without;
 
 // The cook as a recipe of its own (spec §4.2): the version it started from, at its base servings, with
 // each changed line at its new grams, written as its replacement or gone, the added lines last, and
@@ -242,7 +242,7 @@ export function recipeFromCook(version: Version, cook: Cook, title?: string): Ve
   });
   const added = cook.ingredients.flatMap((line) => {
     if (line.added === undefined) return [];
-    const id = freeId(idFor(line.name));
+    const id = freeId(idFor(line.name, "added"));
     ingredients.push({ id, name: line.name, tags: line.tags, ...scaleBack(line.grams), part: "added", role: "seasoning" });
     return [{ id, from: line.id, name: line.name, step: line.added.step }];
   });
